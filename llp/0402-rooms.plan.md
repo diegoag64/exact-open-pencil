@@ -32,8 +32,9 @@
 | `0402/browser-pin-resolution-menu` | Either peer can resolve or reopen an individual pin, including on an inactive split page. Independent resolved filters govern visibility, menu dismissal and focus. A peer update on a visible thread relabels the menu without activating a held press. (Step 23) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-pin-copy-text` | Pointer and keyboard copy the exact plain-text body of a visible pin, including resolved pins. Clipboard fallback preserves the text; even failure closes only the menu, returns focus to the pin, and leaves the card, draft and document intact. (Step 24) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-pin-delete` | The author or another account-free peer can open Delete from a visible pin. Cancel and Escape preserve the thread and reply draft. Confirming removes the thread and its replies on both peers and both saved FIGs retain a tombstone. A stale visit cannot delete. (Step 25) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
-| `0402/browser-pin-reply-delete` | Either account-free peer can immediately delete an individual reply from the open pin card. Both peers keep the thread, other replies and drafts; focus stays in the card. Both saved FIGs retain the reply tombstone. A stale visit or missing target cannot delete. (Step 26) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | fails |
-| `0402/browser-pin-card-menu` | The web pin card has localized More actions before Resolve/Reopen and Close. It offers Resolve/Reopen, Copy text and confirmed Delete, but not Hide comments. Dismissal preserves focus and the unsent reply; peer changes cannot turn a held press into the opposite action, and deleted threads have tombstones in both saved FIGs. (Step 27) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | fails |
+| `0402/browser-pin-reply-delete` | Either account-free peer can immediately delete an individual reply from the open pin card. Both peers keep the thread, other replies and drafts; focus stays in the card. Both saved FIGs retain the reply tombstone. A stale visit or missing target cannot delete. (Step 26) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-pin-card-menu` | The web pin card has localized More actions before Resolve/Reopen and Close. It offers Resolve/Reopen, Copy text and confirmed Delete, but not Hide comments. Dismissal preserves focus and the unsent reply; peer changes cannot turn a held press into the opposite action, and deleted threads have tombstones in both saved FIGs. (Step 27) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-split-pane-focus` | Resolving a pin in an inactive pane returns focus to that canvas. If an incoming room edit makes activation stale, focus stays there and activation retries against the newer snapshot. Zoom In changes only that pane. (Step 28) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 
 ## Implementation
 
@@ -252,3 +253,12 @@ menu fails the witness. Next, isolate the split-pane focus and zoom
 failures so the whole room suite can run without an omission.
 Native room controls, LLP 0202 and LLP 0301 are still open.
 Cloud and S3 remain deferred to LLP 0403.
+
+[Step 28 evidence](../evidence/0402.md#step-28-split-pane-focus-after-pin-resolution)
+covers a real worker revision refusal and a retry after room refresh.
+The full room suite passed twice with no omissions, including reply
+deletion and pin-card More actions. Neither peer made external requests.
+Both the dropped-update control and the scratch-only retry removal
+failed. Next, check Safari room discovery and convergence through the
+controlled local relay; native room controls remain open with LLP 0202
+and LLP 0301. Cloud and S3 remain deferred to LLP 0403.

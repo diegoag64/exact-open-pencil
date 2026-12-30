@@ -4935,15 +4935,7 @@ class Workspace {
       } else if (retained.next || retained.point?.history) this.previewLabel(retained);
     }
     if (followUp && !this.closed) this.command(...followUp);
-    if (!this.busy && this.pendingCommentFocus && !this.tabs.get(this.active)?.automationRefresh) {
-      const { canvas, tab } = this.pendingCommentFocus;
-      this.pendingCommentFocus = null;
-      if (!this.closed && this.active === tab && canvas === this.host.shadowRoot.activeElement) {
-        const index = this.panes.findIndex(pane => pane.canvas === canvas);
-        if (index >= 0 && this.state.paneSelections?.[index] && index !== this.state.activePane)
-          this.focusPane(index);
-      }
-    }
+    this.activateCommentCanvas();
     this.openDrops(failure);
     if (!failure) this.redrawFonts();
     this.updates?.background();
@@ -6552,6 +6544,7 @@ class Workspace {
     if (id !== "" && !tab) return;
     const changed = this.active !== id;
     if (changed) {
+      this.pendingCommentFocus = null;
       this.clearNudge();
       this.clearSizeLimitPreview();
       this.draft = null;
@@ -7153,9 +7146,36 @@ class Workspace {
     card.querySelector("textarea").focus({ preventScroll: true });
   }
   focusCommentCanvas(canvas) {
-    if (this.busy || this.tabs.get(this.active)?.automationRefresh)
+    const index = this.panes.findIndex(pane => pane.canvas === canvas);
+    if (this.state?.paneSelections?.[index] && index !== this.state.activePane &&
+        this.pendingCommentFocus?.canvas !== canvas)
       this.pendingCommentFocus = { canvas, tab: this.active };
     canvas.focus({ preventScroll: true });
+    this.activateCommentCanvas();
+  }
+  activateCommentCanvas() {
+    const pending = this.pendingCommentFocus;
+    if (!pending) return;
+    const { canvas, tab } = pending;
+    const index = this.panes.findIndex(pane => pane.canvas === canvas);
+    if (this.closed || this.active !== tab || canvas !== this.host.shadowRoot.activeElement ||
+        !this.state?.paneSelections?.[index] || index === this.state.activePane) {
+      this.pendingCommentFocus = null;
+      return;
+    }
+    const { revision } = this.state;
+    if (this.busy || this.resizing || this.drag || this.tabs.get(tab)?.automationRefresh || pending.revision === revision) return;
+    pending.revision = revision;
+    this.cancelWheel();
+    void this.run(async () => {
+      try {
+        await this.applyOnce(null, { op: "focusPane", index, revision });
+      } catch (error) {
+        if (error.message === "Revision changed") return;
+        if (this.pendingCommentFocus === pending) this.pendingCommentFocus = null;
+        throw error;
+      }
+    }, false, true, true);
   }
   focusCommentMark(pane, id) {
     const mark = pane.pinState?.marks.find(({ button, members }) =>
@@ -9991,6 +10011,7 @@ class Workspace {
     const tab = this.tabs.get(this.active);
     const key = JSON.stringify(this.state.layout);
     if (this.layoutTab !== this.active || this.layoutKey !== key) {
+      this.pendingCommentFocus = null;
       this.cancelWheel();
       this.panes.forEach(resetMinimap);
       this.layoutTab = this.active;
@@ -13291,6 +13312,7 @@ class Workspace {
       if (e.code === "Space") this.releaseHand();
     };
     c.onblur = e => {
+      if (this.pendingCommentFocus?.canvas === c) this.pendingCommentFocus = null;
       this.clearNudge();
       if (e.relatedTarget !== this.textSelection?.input && this.selectingText === c) this.clearTextSelection();
       if (this.zoomKey?.canvas === c) this.releaseZoom();
@@ -13379,6 +13401,10 @@ class Workspace {
         return this.cancelMove();
       }
       if (e.defaultPrevented || e.isComposing || e.altKey || (e.metaKey && e.ctrlKey) || !this.state || this.state.tour) return;
+      if (this.pendingCommentFocus?.canvas === c && index !== this.state.activePane && e.key !== "Tab") {
+        e.preventDefault();
+        return;
+      }
       const mod = e.metaKey || e.ctrlKey;
       if (!mod && !e.shiftKey && e.key === "Enter" && this.penDraft?.index === index) {
         e.preventDefault();

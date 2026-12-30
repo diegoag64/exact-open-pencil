@@ -235,9 +235,55 @@ async function checkCrossPageThread(host, guest) {
       pageId: thread.pageId, pane: 1, visit: workspace.state.paneVisits[1] + 1,
     });
   }), /Page changed/);
+  await host.evaluate(() => {
+    const ask = workspace.ask;
+    const probe = window.commentFocusProbe = { attempts: [], zooms: [], error: null };
+    const advance = new Promise(resolve => { probe.advance = resolve; });
+    const refresh = workspace.refreshAutomationTab;
+    workspace.refreshAutomationTab = function (...args) {
+      if (probe.attempts.length === 1) probe.changed = true;
+      return refresh.apply(this, args);
+    };
+    workspace.ask = async function (worker, request, ...rest) {
+      if (request.op === "zoomPane") probe.zooms.push(request.index);
+      if (request.op !== "focusPane" || request.index !== 1) return ask.call(this, worker, request, ...rest);
+      probe.attempts.push(request.revision);
+      if (probe.attempts.length !== 1) return ask.call(this, worker, request, ...rest);
+      await advance;
+      try {
+        return await ask.call(this, worker, request, ...rest);
+      } catch (error) {
+        probe.error = error.message;
+        throw error;
+      }
+    };
+    probe.restore = () => { workspace.ask = ask; workspace.refreshAutomationTab = refresh; };
+  });
   await resolve.click();
   await expect(margin).toHaveCount(0);
+  await host.waitForFunction(() => window.commentFocusProbe.attempts.length === 1);
   await expect(panes.nth(1).locator("canvas[tabindex]")).toBeFocused();
+  await host.keyboard.press("Control+Equal");
+  await guest.waitForFunction(() => !workspace.busy && !workspace.tabs.get(workspace.active).automationRefresh);
+  await guest.evaluate(() => {
+    const { id, x, y } = workspace.state.rows.find(row => row.name === "Room witness");
+    return workspace.apply({ kind: "move", id, x, y: y + 1 });
+  });
+  await host.waitForFunction(() => window.commentFocusProbe.changed);
+  await host.evaluate(() => window.commentFocusProbe.advance());
+  await host.waitForFunction(() => window.commentFocusProbe.error);
+  assert.equal(await host.evaluate(() => window.commentFocusProbe.error), "Revision changed");
+  await expect(panes.nth(1).locator("canvas[tabindex]")).toBeFocused();
+  await host.waitForFunction(() => workspace.state.activePane === 1);
+  const attempts = await host.evaluate(() => {
+    const probe = window.commentFocusProbe;
+    probe.restore();
+    delete window.commentFocusProbe;
+    return { revisions: probe.attempts, zooms: probe.zooms };
+  });
+  assert.equal(attempts.revisions.length, 2);
+  assert.ok(attempts.revisions[1] > attempts.revisions[0], "Pane activation must retry against a newer revision");
+  assert.deepEqual(attempts.zooms, [], "Zoom In dispatched before the focused pane became active");
   await host.waitForFunction(() => !workspace.busy && !workspace.tabs.get(workspace.active).automationRefresh);
   const scales = () => host.evaluate(() => workspace.panes.slice(0, 2).map(pane => pane.scale));
   const [leftScale, rightScale] = await scales();
@@ -248,6 +294,7 @@ async function checkCrossPageThread(host, guest) {
   assert.equal(nextLeft, leftScale, "Zoom In changed the other pane after resolving a pin");
   assert.ok(nextRight > rightScale, "Zoom In did not zoom the focused pane");
   assert.equal(await host.evaluate(() => workspace.state.activePane), 1);
+  if (process.env.ROOM_SPLIT_FOCUS_CAPTURE) await host.screenshot({ path: process.env.ROOM_SPLIT_FOCUS_CAPTURE });
   await panes.first().locator(".activate").click();
   await host.waitForFunction(() => !workspace.busy && workspace.state.activePane === 0);
   await share.click();
