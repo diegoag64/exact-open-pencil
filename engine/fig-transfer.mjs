@@ -25,6 +25,7 @@ import { instanceLayerId, overridePathKey, overrideTarget, parseInstanceLayerId,
   setLayerOverride } from "@open-pencil/scene-graph/instances";
 import { createDefaultNode } from "@open-pencil/scene-graph/node-defaults";
 import { OPEN_PENCIL_PLUGIN_DATA, OPEN_PENCIL_PLUGIN_ID, readPluginData } from "@open-pencil/scene-graph/plugin-data";
+import { POINT_COUNT_RANGE } from "@open-pencil/scene-graph/polygon";
 import { copyVariableTables, layerDependencies, libraryModeOf, matchLibraryResources,
   withoutLibraryKey } from "@open-pencil/scene-graph/transfer";
 import { mapVariableValueReferences, variableValueReferences } from "@open-pencil/scene-graph/variables";
@@ -38,7 +39,8 @@ import { placementApplied, TransferError } from "./transfer.mjs";
 
 const containers = new Set(["FRAME", "SECTION", "COMPONENT", "INSTANCE"]);
 const vectorTypes = new Set(["VECTOR", "BOOLEAN_OPERATION"]);
-const types = new Set(["RECTANGLE", "TEXT", ...vectorTypes, ...containers]);
+const shapeTypes = new Set(["ELLIPSE", "LINE", "POLYGON", "STAR"]);
+const types = new Set(["RECTANGLE", "TEXT", ...vectorTypes, ...shapeTypes, ...containers]);
 const pageContainers = new Set([...containers, "COMPONENT_SET"]);
 const booleanOperations = new Set(["UNION", "SUBTRACT", "INTERSECT", "EXCLUDE"]);
 const booleanOperand = type => types.has(type) && type !== "SECTION";
@@ -66,6 +68,7 @@ const strings = ["name", "text", "fontFamily", "fontStyle", "textAlignHorizontal
   "textDirection", "textAutoResize"];
 const colorKeys = ["r", "g", "b", "a"];
 const matrixKeys = ["m00", "m01", "m02", "m10", "m11", "m12"];
+const arcKeys = ["startingAngle", "endingAngle", "innerRadius"];
 const cornerKeys = ["topLeftRadius", "topRightRadius", "bottomLeftRadius", "bottomRightRadius"];
 const textClaims = new Set(["text", "styleRuns", "textParagraphs"]);
 const notCopied = new Set(["id", "parentId", "childIds", "type", "x", "y", "source", "expanded",
@@ -76,6 +79,7 @@ const clipboardFontDefaults = new Map(convertFontFeatures(FONT_FEATURE_DEFAULTS)
 const bad = () => new TransferError("MALFORMED_PAYLOAD");
 const unsupported = () => new TransferError("UNSUPPORTED_FLAVOR");
 const fits = (width, height) => width > 0 && height > 0 && width <= 4096 && height <= 4096;
+const fitsLine = (width, height) => Number.isFinite(width) && Math.fround(width) > 0 && width <= 4096 && height === 0;
 const fitsVector = (width, height) => width >= 0 && height >= 0 && width <= 4096 && height <= 4096;
 
 function fields(node, keys, accepts) {
@@ -95,6 +99,46 @@ const wireImageKeys = new Set(["image", "imageScaleMode", "transform", "scale", 
   "originalImageHeight", "imageShouldColorManage"]);
 
 const finiteFloat = value => typeof value === "number" && Number.isFinite(Math.fround(value));
+const unitFloat = value => finiteFloat(value) && value >= 0 && value <= 1;
+const pointCount = value => Number.isInteger(value) && value >= POINT_COUNT_RANGE.min && value <= POINT_COUNT_RANGE.max;
+const dashPattern = value => Array.isArray(value) && Array.from(value).every(n => finiteFloat(n) && n >= 0);
+
+function shapeFields(type, { arcData, pointCount: count, starInnerRadius }, wire = false) {
+  const result = {};
+  if (arcData !== undefined && (wire || arcData !== null)) {
+    if (type !== "ELLIPSE" || !recordOf(finiteFloat)(arcData) ||
+        Object.keys(arcData).some(key => !arcKeys.includes(key)) ||
+        (!wire && !arcKeys.every(key => Object.hasOwn(arcData, key))) ||
+        (Object.hasOwn(arcData, "innerRadius") && !unitFloat(arcData.innerRadius))) throw bad();
+    result.arcData = { ...arcData };
+  }
+  if (wire ? count !== undefined : type === "POLYGON" || type === "STAR") {
+    if ((type !== "POLYGON" && type !== "STAR") || !pointCount(count)) throw bad();
+    result.pointCount = count;
+  }
+  if (wire ? starInnerRadius !== undefined : type === "STAR") {
+    if (type !== "STAR" || !unitFloat(starInnerRadius)) throw bad();
+    result.starInnerRadius = starInnerRadius;
+  }
+  return result;
+}
+
+function validateWireShape(type, node) {
+  const { x, y } = node.size ?? {};
+  if (!(type === "LINE" ? fitsLine : fits)(x, y)) throw bad();
+  shapeFields(type, { arcData: node.arcData, pointCount: node.count, starInnerRadius: node.starInnerScale }, true);
+  if (node.vectorData?.vectorNetworkBlob !== undefined) throw unsupported();
+  if (Object.hasOwn(node, "strokeCap") && !strokeCaps.has(node.strokeCap) ||
+      Object.hasOwn(node, "strokeJoin") && !strokeJoins.has(node.strokeJoin) ||
+      Object.hasOwn(node, "strokeAlign") && !strokeAligns.has(node.strokeAlign) ||
+      node.strokeWeight !== undefined && (!finiteFloat(node.strokeWeight) || node.strokeWeight < 0) ||
+      node.miterLimit !== undefined && (!finiteFloat(node.miterLimit) || node.miterLimit <= 0) ||
+      node.dashPattern !== undefined && !dashPattern(node.dashPattern)) throw bad();
+}
+
+export function isClipboardShape(type) {
+  return shapeTypes.has(type);
+}
 
 function validateImageScale(scale) {
   if (scale === undefined) return;
@@ -148,7 +192,7 @@ function paint(fill) {
 
 function stroke(item) {
   const result = paint(item);
-  if (!Number.isFinite(item.weight) || item.weight < 0 || !strokeAligns.has(item.align)) throw bad();
+  if (!finiteFloat(item.weight) || item.weight < 0 || !strokeAligns.has(item.align)) throw bad();
   result.weight = item.weight;
   result.align = item.align;
   if (item.cap !== undefined) {
@@ -160,7 +204,7 @@ function stroke(item) {
     result.join = item.join;
   }
   if (item.dashPattern !== undefined) {
-    if (!Array.isArray(item.dashPattern) || !item.dashPattern.every(n => Number.isFinite(n) && n >= 0)) throw bad();
+    if (!dashPattern(item.dashPattern)) throw bad();
     result.dashPattern = [...item.dashPattern];
   }
   if (result.imageTransform && result.imageScaleMode !== "CROP") throw unsupported();
@@ -261,18 +305,21 @@ function layer(node) {
     ...fields(node, ["variableBindingScales"], recordOf(Number.isFinite)),
   };
   const vector = vectorTypes.has(node.type);
-  const withinBounds = vector ? fitsVector : fits;
+  const shape = shapeTypes.has(node.type);
+  const withinBounds = node.type === "LINE" ? fitsLine : vector ? fitsVector : fits;
   if (!withinBounds(result.width, result.height) || !Array.isArray(node.fills)) throw bad();
+  if (shape) Object.assign(result, shapeFields(node.type, node));
   if (node.type === "BOOLEAN_OPERATION") {
     if (node.booleanOperation !== undefined && !booleanOperations.has(node.booleanOperation)) throw bad();
     result.booleanOperation = node.booleanOperation ?? "UNION";
   }
   if (result.opacity !== undefined && (result.opacity < 0 || result.opacity > 1)) throw bad();
   if (result.fontSize !== undefined && (result.fontSize <= 0 || result.fontSize > 512)) throw bad();
-  if (result.strokeWeight !== undefined && result.strokeWeight < 0) throw bad();
-  if (result.strokeMiterLimit !== undefined && result.strokeMiterLimit <= 0) throw bad();
+  if (result.strokeWeight !== undefined && (!finiteFloat(result.strokeWeight) || result.strokeWeight < 0)) throw bad();
+  if (result.strokeMiterLimit !== undefined && (!finiteFloat(result.strokeMiterLimit) || Math.fround(result.strokeMiterLimit) <= 0))
+    throw bad();
   if (node.dashPattern !== undefined) {
-    if (!Array.isArray(node.dashPattern) || !node.dashPattern.every(n => Number.isFinite(n) && n >= 0)) throw bad();
+    if (!dashPattern(node.dashPattern)) throw bad();
     result.dashPattern = [...node.dashPattern];
   }
   if (node.type === "INSTANCE") {
@@ -283,6 +330,12 @@ function layer(node) {
   if (node.strokes !== undefined) {
     if (!Array.isArray(node.strokes)) throw bad();
     result.strokes = node.strokes.map(stroke);
+    if (shape && result.strokes.length) {
+      const [first] = result.strokes;
+      if (result.strokes.some(item => item.weight !== first.weight || item.align !== first.align ||
+          (item.cap ?? result.strokeCap) !== result.strokeCap || (item.join ?? result.strokeJoin) !== result.strokeJoin ||
+          !isEqual(item.dashPattern ?? [], first.dashPattern ?? []))) throw unsupported();
+    }
   }
   if (node.vectorNetwork !== undefined) {
     if (node.vectorNetwork !== null) {
@@ -561,9 +614,11 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     if (message.pasteAssetType != null && message.pasteAssetType !== "UNKNOWN") throw unsupported();
     const blobs = (message.blobs ?? []).map(blob => blob.bytes);
     for (const change of message.nodeChanges) {
-      if ((change.type === "COMPONENT" || !types.has(change.type)) &&
+      const type = change.type === "REGULAR_POLYGON" ? "POLYGON" : change.type;
+      if ((type === "COMPONENT" || !types.has(type)) &&
           !variableTypes.has(change.type) && !["SYMBOL", "DOCUMENT", "CANVAS"].includes(change.type))
         throw unsupported();
+      if (shapeTypes.has(type)) validateWireShape(type, change);
       if (change.type === "INSTANCE" && !change.symbolData?.symbolID) throw bad();
       for (const item of change.fillPaints ?? []) validateWirePaint(item, false, blobs);
       for (const item of change.strokePaints ?? []) validateWirePaint(item, true, blobs);
@@ -587,7 +642,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     const { graph, sources } = fragment;
     for (const change of message.nodeChanges) {
       const node = graph.getNode(sources.get(guidToString(change.guid)));
-      if (!node || !graph.closest(node.id, item => item.type === "BOOLEAN_OPERATION")) continue;
+      if (!node || (!shapeTypes.has(node.type) && !graph.closest(node.id, item => item.type === "BOOLEAN_OPERATION"))) continue;
       if (change.vectorData?.vectorNetworkBlob !== undefined && !node.vectorNetwork) throw bad();
       for (const field of ["fillGeometry", "strokeGeometry"]) {
         if (change[field]?.length && change[field].length !== node[field].length) throw bad();
@@ -621,7 +676,10 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     const frame = target?.parentId === state.page && plainFrame(target) &&
         !readPluginData(target.pluginData, OPEN_PENCIL_PLUGIN_DATA.icon) &&
         getNodeEditCapability(destination, targetId).editable &&
-        rootIds.every(id => ["RECTANGLE", "FRAME", "TEXT", "BOOLEAN_OPERATION"].includes(graph.getNode(id).type))
+        rootIds.every(id => {
+          const { type } = graph.getNode(id);
+          return shapeTypes.has(type) || ["RECTANGLE", "FRAME", "TEXT", "BOOLEAN_OPERATION"].includes(type);
+        })
       ? target : undefined;
     frameId = placeFragment(fragment, viewport, frame, sources, returningTo === targetId, pasteInPlace);
   }

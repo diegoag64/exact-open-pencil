@@ -1520,7 +1520,7 @@ async function booleanClipboard() {
       const before = view.snapshot(), nodes = structuredClone([...target.nodes]);
       for (const [name, props, code] of [
         ["Union cutter", { booleanOperation: 127 }, "MALFORMED_PAYLOAD"],
-        ["Union cutter", { type: "ELLIPSE" }, "UNSUPPORTED_FLAVOR"],
+        ["Union cutter", { type: "GROUP" }, "UNSUPPORTED_FLAVOR"],
         ["Base", { size: { x: -90, y: 80 } }, "MALFORMED_PAYLOAD"],
         ["Vector", { vectorData: { vectorNetworkBlob: message.blobs.length } }, "MALFORMED_PAYLOAD"],
         ["Subtract", { fillGeometry: [{ windingRule: "ODD", commandsBlob: message.blobs.length }] }, "MALFORMED_PAYLOAD"],
@@ -1599,6 +1599,157 @@ async function booleanClipboard() {
   console.log("PASS Boolean Kiwi exchange, nested operands, paints and geometry, frame/page placement, Cut/Paste history, FIG reopen and atomic refusals");
 }
 
+async function shapeClipboard() {
+  const source = new SceneGraph();
+  const [sourcePage] = source.getPages();
+  const fill = { type: "SOLID", color: red, opacity: 1, visible: true };
+  const dash = [12, 5];
+  const line = source.createNode("LINE", sourcePage.id, { name: "Dash", x: 20, y: 28, width: 128, height: 0,
+    strokes: [{ ...fill, weight: 6, align: "CENTER", cap: "ROUND", join: "BEVEL", dashPattern: dash }],
+  });
+  const ellipse = source.createNode("ELLIPSE", sourcePage.id, { name: "Arc", x: 30, y: 50, width: 96, height: 80,
+    fills: [fill], arcData: { startingAngle: -0.5, endingAngle: 3.25, innerRadius: 0.5 },
+  });
+  const plain = source.createNode("ELLIPSE", sourcePage.id, { name: "Oval", x: 160, y: 50, width: 72, height: 40 });
+  const polygon = source.createNode("POLYGON", sourcePage.id, { name: "Heptagon", x: 150, y: 135,
+    width: 80, height: 72, pointCount: 7, fills: [fill],
+  });
+  const root = source.createNode("BOOLEAN_OPERATION", sourcePage.id, { name: "Shape Union", x: 270, y: 45,
+    width: 76, height: 70, fills: [fill],
+  });
+  source.createNode("STAR", root.id, { name: "Star operand", width: 76, height: 70,
+    pointCount: 8, starInnerRadius: 0.625, fills: [fill],
+  });
+  const star = source.createNode("STAR", sourcePage.id, { name: "Star", x: 270, y: 140, width: 76, height: 70,
+    pointCount: 6, starInnerRadius: 0.25, fills: [fill],
+  });
+  const roots = [line, ellipse, plain, polygon, root, star];
+  const projectShape = (graph, node) => [
+    node.name, node.type, node.width, node.height, node.arcData, node.pointCount,
+    node.type === "STAR" ? node.starInnerRadius : null,
+    node.type === "LINE" ? [node.strokeWeight, node.strokeCap, node.strokeJoin, node.dashPattern,
+      ...node.strokes.map(({ weight, align, cap, join, dashPattern }) => [weight, align, cap, join, dashPattern])] : null,
+    graph.getChildren(node.id).map(child => projectShape(graph, child)),
+  ];
+  const expected = roots.map(node => projectShape(source, node));
+  const verify = (graph, nodes) => {
+    assert.deepEqual(nodes.map(node => projectShape(graph, node)), expected);
+    assert.deepEqual(nodes.map(node => [node.x - nodes[0].x, node.y - nodes[0].y]),
+      roots.map(node => [node.x - line.x, node.y - line.y]));
+  };
+  const archive = await archiveOf();
+  const target = archive.graph;
+  const [page] = target.getPages();
+  const history = (view, kind) => assert.equal(view.apply(view.request({ kind })).reason, undefined);
+  try {
+    await withClipboard(source, target, async ({ copy, cut, paste, view }) => {
+      const html = await copy(roots);
+      const fromPort = await parseFigmaClipboard(html);
+      assert.equal(fromPort.nodes.find(node => node.name === polygon.name).type, "REGULAR_POLYGON");
+      const core = materializeFigFragment(fromPort.nodes, fromPort.blobs);
+      verify(core.graph, core.rootIds.map(id => core.graph.getNode(id)));
+
+      const fromCore = await buildFigmaClipboardHTML(roots, source);
+      await paste(fromCore);
+      const added = target.getChildren(page.id);
+      verify(target, added);
+      assert.deepEqual(view.snapshot().selection, added.map(node => node.id));
+      assert.equal(view.snapshot().undo, "Paste");
+      history(view, "undo");
+      assert.deepEqual(target.getChildren(page.id), []);
+      history(view, "redo");
+      verify(target, target.getChildren(page.id));
+
+      const { meta, binary } = decodeFigmaHtmlPayload(fromCore);
+      const [schema, data] = parseFigKiwiChunks(binary);
+      const codec = compileSchemaTables(decodeBinarySchema(inflateSync(schema)), undefined, { preserveUnknownEnums: true });
+      const definition = codec.definition("Message");
+      const message = codec.decode(definition, new ByteBuffer(decompressFigKiwiData(data)));
+      const withChanges = (name, props) => {
+        const changes = structuredClone(message);
+        Object.assign(changes.nodeChanges.find(node => node.name === name), props);
+        const buffer = new ByteBuffer();
+        codec.encode(definition, changes, buffer);
+        return wrapFigmaClipboardHtml({ meta, binary: buildFigKiwi(schema, buffer.toUint8Array()) });
+      };
+      const before = view.snapshot(), nodes = structuredClone([...target.nodes]);
+      for (const [name, props] of [
+        ["Arc", { arcData: { startingAngle: NaN, endingAngle: 3.25, innerRadius: 0.5 } }],
+        ["Arc", { arcData: { innerRadius: 1.25 } }],
+        ["Dash", { size: { x: 128, y: 1 } }],
+        ["Dash", { size: { x: 0, y: 0 } }],
+        ["Dash", { size: { x: Infinity, y: 0 } }],
+        ["Dash", { size: { x: 4097, y: 0 } }],
+        ["Dash", { strokeCap: 127 }],
+        ["Dash", { strokeWeight: -1 }],
+        ["Dash", { dashPattern: [12, -5] }],
+        ["Heptagon", { count: 61 }],
+        ["Star operand", { count: 2 }],
+        ["Star", { starInnerScale: 1.25 }],
+      ]) {
+        await assert.rejects(paste(withChanges(name, props)), { code: "MALFORMED_PAYLOAD" });
+        assert.deepEqual(view.snapshot(), before);
+        assert.deepEqual([...target.nodes], nodes);
+      }
+      for (const [node, change, field] of [
+        [ellipse, { arcData: { startingAngle: Infinity, endingAngle: 1, innerRadius: 0.5 } }, "arcData"],
+        [ellipse, { arcData: { innerRadius: 0.5 } }, "arcData"],
+        [line, { height: 1 }, "height"],
+        [polygon, { pointCount: 3.5 }, "pointCount"],
+        [star, { starInnerRadius: -0.25 }, "starInnerRadius"],
+      ]) {
+        const original = node[field];
+        source.updateNode(node.id, change);
+        const clipboard = written, start = structuredClone([...source.nodes]);
+        await assert.rejects(copy(roots), { code: "MALFORMED_PAYLOAD" });
+        await assert.rejects(cut(roots), { code: "MALFORMED_PAYLOAD" });
+        assert.equal(written, clipboard);
+        assert.deepEqual([...source.nodes], start);
+        source.updateNode(node.id, { [field]: original });
+      }
+    });
+    await withClipboard(target, target, async ({ cut, paste, view }) => {
+      const oldNodes = target.getChildren(page.id);
+      const html = await cut(oldNodes);
+      assert.deepEqual(target.getChildren(page.id), []);
+      assert.equal(view.snapshot().undo, "Cut");
+      await paste(html);
+      verify(target, target.getChildren(page.id));
+      history(view, "undo");
+      assert.deepEqual(target.getChildren(page.id), []);
+      history(view, "undo");
+      assert.deepEqual(target.getChildren(page.id).map(node => node.id), oldNodes.map(node => node.id));
+      history(view, "redo");
+      assert.deepEqual(target.getChildren(page.id), []);
+      history(view, "redo");
+      verify(target, target.getChildren(page.id));
+    });
+    await reopen(archive, graph => verify(graph, graph.getChildren(graph.getPages()[0].id)));
+    const frame = target.createNode("FRAME", page.id, { x: 0, y: 0, width: 600, height: 400 });
+    await withClipboard(target, target, async ({ copy, cut, paste, view }) => {
+      const members = target.getChildren(page.id).filter(node => node.id !== frame.id);
+      const html = await copy(members);
+      const select = ids => {
+        assert.equal(view.apply(view.request({ kind: "select", ids })).reason, undefined);
+        assert.deepEqual(view.snapshot().selection, ids);
+      };
+      select([frame.id]);
+      await paste(html);
+      const nested = target.getChildren(frame.id);
+      verify(target, nested);
+      select(nested.map(node => node.id));
+      const nestedHtml = await cut(nested);
+      assert.deepEqual(target.getChildren(frame.id), []);
+      select([frame.id]);
+      await paste(nestedHtml);
+      verify(target, target.getChildren(frame.id));
+    });
+  } finally {
+    archive.close();
+  }
+  console.log("PASS geometric Kiwi exchange, Boolean operand, atomic refusal, Cut/Paste history and FIG reopen");
+}
+
 await existingPageOrder();
 await flippedSourceFrame();
 await repeatPair();
@@ -1610,6 +1761,7 @@ await pastePageContainers();
 await paintedStrokeClipboard();
 await vectorAndIconClipboard();
 await booleanClipboard();
+await shapeClipboard();
 
 const errors = [];
 for (const test of [sameDocumentVariables, crossDocumentVariables, unresolvedClipboardVariables]) {

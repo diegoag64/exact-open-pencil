@@ -61,6 +61,7 @@ const finite = (...values) => values.every(Number.isFinite);
 const key = (value) => typeof value === "string" && value.length > 0;
 const local = new Set(["select", "camera", "page"]);
 export const frameTypes = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE"]);
+const selectableFrameShapes = new Set(["BOOLEAN_OPERATION", "ELLIPSE", "LINE", "POLYGON", "STAR"]);
 
 export function plainFrame(frame) {
   return frame?.type === "FRAME" && frame.visible && !frame.locked &&
@@ -894,7 +895,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (editableLabel(node, page, graph)) return true;
     if (["GROUP", "VECTOR", "TEXT", "BOOLEAN_OPERATION"].includes(node.type) &&
         !node.isMask && vectorArtworkParent(page, node)) return true;
-    if (node.type === "BOOLEAN_OPERATION" && !node.isMask && plainFrameAncestry(graph, node.parentId, page)) return true;
+    if (selectableFrameShapes.has(node.type) && !node.isMask && plainFrameAncestry(graph, node.parentId, page)) return true;
     if (node.type === "RECTANGLE" && rectangleParent(page, node.parentId)) return true;
     // Frame navigation reaches every frame placed in sections, however deep.
     if (frameTypes.has(node.type)) {
