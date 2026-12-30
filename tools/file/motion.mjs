@@ -325,7 +325,10 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
       "Choose destination", "Row 2 · 2 · Green", "Row 2 · 3 · Skipped", "Row 2 · 4 · Red",
     ]);
     await destination.selectOption({ label: side === "before" ? "Row 2 · 2 · Green" : "Row 2 · 3 · Skipped" });
-    if (screenshot && side === "after") await page.screenshot({ path: screenshot + ".beside-before.png" });
+    if (screenshot && side === "after") {
+      await editor.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: screenshot + ".beside-before.png" });
+    }
     if (side === "before") await before.press("Enter");
     else await after.click();
     await checkPosition(1, order, 1);
