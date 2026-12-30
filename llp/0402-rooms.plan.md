@@ -29,6 +29,7 @@
 | `0402/browser-thread-numbers` | Share labels threads by document-wide creation order and page name. Deleted threads keep their slots. The numbers survive page changes, independent sorts and filters on two peers, and a FIG round trip. (Step 20) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-thread-pages` | Share lists threads across pages by default and restores Only current page locally. Opening a result on another page clears selection and centers its pin at the destination zoom in the active pane. Page and reply drafts survive the round trip. (Step 21) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-hide-comments` | Hide comments persists locally and hides pins and clusters across panes. Share still centers results and receives replies and resolution. Showing pins restores the selected visible thread and draft. The other peer keeps its own visibility. (Step 22) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-pin-resolution-menu` | Either peer can resolve or reopen an individual pin, including on an inactive split page. Independent resolved filters govern visibility, menu dismissal and focus. A peer update on a visible thread relabels the menu without activating a held press. (Step 23) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 
 ## Implementation
 
@@ -207,8 +208,16 @@ the visibility guard or preference write failed the probe. Review checks
 cover Control-click on macOS and restoring the selected view after a
 sibling closes without handing the card to a replacement pane.
 
-Next, port Resolve and Reopen to the pin menu from
-`CommentActionsMenu.vue`. Check a remote change while the menu is open,
-focus after resolution and independent resolved filters on two peers.
+[Step 23 evidence](../evidence/0402.md#step-23-web-room-pin-resolution-menu)
+covers Resolve and Reopen in the pin menu. The base lacked Resolve.
+Two peers kept independent filters while resolving and reopening a
+thread. The focused menu action survived a remote change when visible;
+its old button did not survive the held press. When the thread vanished,
+focus returned to the canvas. A split-page check rejected a stale
+visit and then resolved from the inactive pane. When its pin vanished,
+that canvas took focus and became active for keyboard shortcuts.
+
+Next, check Copy text from `CommentActionsMenu.vue` as a separate pin
+menu step, including keyboard and clipboard behavior.
 Native room controls, LLP 0202 and LLP 0301 are still open.
 Cloud and S3 remain deferred to LLP 0403.
