@@ -6,7 +6,8 @@ import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { figFormat } from "@open-pencil/core/io";
 import { parseFigFile, populateAllFigPages, stopFigReaderWorker } from "@open-pencil/core/io/formats/fig";
 import { fontManager } from "@open-pencil/core/text";
-import { resolveVariableInModes } from "@open-pencil/scene-graph/variables";
+import { SceneGraph } from "@open-pencil/scene-graph";
+import { defaultVariableValue, resolveVariableInModes } from "@open-pencil/scene-graph/variables";
 import { characterStyles } from "../../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { withTextMeasurer } from "../../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { openArchive } from "../../engine/archive.mjs";
@@ -24,6 +25,7 @@ const measured = (run) => withTextMeasurer((node) => ({ width: node.width, heigh
 function send(view, intent) {
   const result = measured(() => view.apply(view.request(intent)));
   if (result.reason) throw Error(JSON.stringify({ intent, result }));
+  return result;
 }
 const reject = (view, intent, reason) =>
   equal(measured(() => view.apply(view.request(intent))).reason, reason, "refusal");
@@ -646,6 +648,95 @@ await run("variable-override-precedence", () => {}, ({ graph, both, cycle }) => 
   } finally {
     port?.close();
     seed.close();
+  }
+}
+
+{
+  let next = 0;
+  const seed = new SceneGraph(() => "910:" + ++next);
+  const collection = seed.createCollection("Local");
+  const first = collection.defaultModeId, second = seed.createMode(collection.id, "Night");
+  const [page] = seed.getPages();
+  const layer = seed.createNode("RECTANGLE", page.id, { name: "Width witness", width: 16, height: 24 });
+  const bytes = (await figFormat.writeDocument(seed)).data;
+  const port = await openArchive(bytes), core = await parseFigFile(bytes, { populate: "first-page" });
+  const source = createEditor({ graph: core });
+  const session = bindDocument("new variables in FIG", port.graph);
+  const view = session.attach("writer");
+  const project = (graph) => {
+    const { variableIds, modes } = graph.variableCollections.get(collection.id);
+    const node = graph.getNode(layer.id);
+    return { modes, variableIds, variables: [...graph.variables.values()].map(
+      ({ id, name, type, collectionId, deleted, valuesByMode }) =>
+        ({ id, name, type, collectionId, deleted: !!deleted, valuesByMode })),
+      layer: [node.width, node.variableModes, node.boundVariables] };
+  };
+  const before = project(port.graph);
+  const compare = (label) => {
+    equal(project(port.graph), project(core), label);
+    const { undo, redo } = view.snapshot();
+    equal([undo, redo], [source.undo.undoLabel, source.undo.redoLabel], label + " history");
+  };
+  const reopenTwice = async (label) => {
+    let exact = (await port.save()).data, reference = (await figFormat.writeDocument(core)).data;
+    const expected = project(core);
+    for (let i = 1; i <= 2; i++) {
+      const portCopy = await openArchive(exact);
+      const coreCopy = await parseFigFile(reference, { populate: "first-page" });
+      try {
+        equal(project(portCopy.graph), expected, label + " port reopen " + i);
+        equal(project(coreCopy), expected, label + " Core reopen " + i);
+        if (i === 1) {
+          exact = (await portCopy.save()).data;
+          reference = (await figFormat.writeDocument(coreCopy)).data;
+        }
+      } finally {
+        portCopy.close();
+        stopFigReaderWorker(coreCopy);
+      }
+    }
+  };
+  try {
+    const created = [];
+    for (const [type, name] of [
+      ["COLOR", "New color"], ["FLOAT", "New number"], ["STRING", "New text"],
+      ["BOOLEAN", "New boolean"], ["EASING", "New easing"], ["TIMING", "New timing"],
+    ]) {
+      const { created: id } = send(view, { kind: "variableAdd", type, collectionId: collection.id });
+      source.addVariable({ id, name, type, collectionId: collection.id,
+        valuesByMode: { [first]: defaultVariableValue(type), [second]: defaultVariableValue(type) },
+        description: "", hiddenFromPublishing: false });
+      created.push(id);
+      compare("added " + type);
+    }
+    const width = created[1];
+    send(view, setValue(width, second, 48));
+    source.updateVariableValue(width, second, 48);
+    send(view, { kind: "variableMode", id: layer.id, collectionId: collection.id, modeId: second });
+    source.updateNodeWithUndo(layer.id, { variableModes: { [collection.id]: second } }, "Apply variable mode");
+    send(view, { kind: "variableBinding", id: layer.id, field: "width", variableId: width });
+    source.bindVariable(layer.id, "width", width);
+    compare("bound a new variable");
+    equal(port.graph.getNode(layer.id).width, 48, "the selected mode drives the layer");
+    const total = created.length + 3;
+    for (let i = 0; i < total; i++) {
+      send(view, { kind: "undo" });
+      source.undo.undo();
+      compare("undo " + i);
+    }
+    equal(project(port.graph), before, "undo removes the variables rather than leaving tombstones");
+    await reopenTwice("undone");
+    for (let i = 0; i < total; i++) {
+      send(view, { kind: "redo" });
+      source.undo.redo();
+      compare("redo " + i);
+    }
+    await reopenTwice("redone and bound");
+    console.log("Variable creation FIG: six types, bound edit, nine undo/redo steps and two reopens of each state match Core");
+  } finally {
+    session.close();
+    port.close();
+    stopFigReaderWorker(core);
   }
 }
 

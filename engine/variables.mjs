@@ -8,12 +8,13 @@ import { collectNodeFontFaceRefs, fontManager } from "@open-pencil/core/text";
 import { rangeBindingChanges } from "../node_modules/@open-pencil/core/dist/figma-api/text/bindings.js";
 import { rangePaintBindingRuns } from "../node_modules/@open-pencil/core/dist/text/character/bindings.js";
 import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
-import { isLibraryCollection, TEXT_BINDABLE_FIELDS } from "@open-pencil/scene-graph";
+import { isLibraryCollection, TEXT_BINDABLE_FIELDS, VARIABLE_TYPES } from "@open-pencil/scene-graph";
 import { TEXT_SHAPING_FIELDS } from "@open-pencil/scene-graph/fields";
 import { TEXT_PARAGRAPH_SPACING_FIELDS } from "@open-pencil/scene-graph/text";
 import {
-  easingSchema, effectBindableProperties, effectBindingTarget, everyVariableIdOf, formulaTypeOf,
-  effectBindingVariableType, formatVariableFormula, getNodeExplicitVariableModeId, isFormulaOperation, isNumericVariableBindingField, paintBindingTarget,
+  defaultVariableValue, easingSchema, effectBindableProperties, effectBindingTarget, everyVariableIdOf, formulaTypeOf,
+  effectBindingVariableType, formatVariableFormula, formulaTokenName, formulaTokens, getNodeExplicitVariableModeId,
+  isFormulaOperation, isNumericVariableBindingField, mapVariableValueReferences, paintBindingTarget,
   parseVariableFormula,
   resolveVariableInModes, TEXT_CONTENT_VARIABLE_TYPES, variableColorExpressionSchema,
   variableFormulaSchema, VariableFormulaError, variableValueReferences, VISIBILITY_VARIABLE_TYPES,
@@ -150,6 +151,21 @@ export function variableDefinition(graph, { id, modeId, value }) {
 
 export function setValue(editor, intent) {
   editor.updateVariableValue(intent.id, intent.modeId, variableDefinition(editor.graph, intent).value);
+}
+
+export function remapVariableValue(value, ids) {
+  if (value == null) return value;
+  const mapped = id => ids.get(id) ?? id;
+  const source = value?.formulaSource;
+  if (typeof source !== "string") return mapVariableValueReferences(value, mapped);
+  let next = source;
+  for (const token of formulaTokens(source).reverse()) {
+    if (token.kind !== "reference") continue;
+    const name = formulaTokenName(token);
+    if (name.startsWith("#") && ids.has(name.slice(1)))
+      next = next.slice(0, token.from) + "{#" + mapped(name.slice(1)) + "}" + next.slice(token.to);
+  }
+  return { formulaSource: next };
 }
 
 export function validDesignTokenFiles(files) {
@@ -457,6 +473,7 @@ export function setBinding(editor, history, page, intent) {
 }
 
 export const collectionEdits = new Set([
+  "variableAdd",
   "variableCollectionAdd", "variableCollectionRename", "variableCollectionRemove",
   "variableCollectionModeAdd", "variableCollectionModeDuplicate", "variableCollectionModeRename",
   "variableCollectionModeDefault", "variableCollectionModeRemove",
@@ -464,12 +481,19 @@ export const collectionEdits = new Set([
 
 const validName = name => typeof name === "string" && name.trim().length > 0 && text(name);
 
-export function collectionError(graph, { kind, collectionId, modeId, name }) {
+const variableNames = {
+  COLOR: "New color", FLOAT: "New number", STRING: "New text",
+  BOOLEAN: "New boolean", EASING: "New easing", TIMING: "New timing",
+};
+
+export function collectionError(graph, { kind, collectionId, modeId, name, type = "COLOR", value }) {
   if (kind === "variableCollectionAdd")
     return name === undefined || validName(name) ? null : "invalid";
   const collection = graph.variableCollections.get(collectionId);
   if (!collection || collection.deleted) return "unknown-collection";
   if (isLibraryCollection(collection)) return "read-only";
+  if (kind === "variableAdd") return collection.modes.length > 0 && VARIABLE_TYPES.includes(type) &&
+    (name === undefined || validName(name)) && (value === undefined || literals[type](value)) ? null : "invalid";
   if (kind === "variableCollectionRename") return validName(name) ? null : "invalid";
   if (kind === "variableCollectionRemove") return null;
   if (kind === "variableCollectionModeAdd")
@@ -488,8 +512,17 @@ export function collectionError(graph, { kind, collectionId, modeId, name }) {
   return null;
 }
 
-export function editCollection(editor, { kind, collectionId, modeId, name }) {
+export function editCollection(editor, { kind, collectionId, modeId, name, type = "COLOR", value }) {
   switch (kind) {
+    case "variableAdd": {
+      const id = editor.graph.nextNodeId();
+      const { modes } = editor.graph.variableCollections.get(collectionId);
+      const initial = defaultVariableValue(type, value === undefined ? undefined : literals[type](value).value);
+      const valuesByMode = Object.fromEntries(modes.map(({ modeId }) => [modeId, structuredClone(initial)]));
+      editor.addVariable({ id, name: name?.trim() ?? variableNames[type], type, collectionId,
+        valuesByMode, description: "", hiddenFromPublishing: false });
+      return id;
+    }
     case "variableCollectionAdd": {
       const id = editor.graph.nextNodeId();
       const defaultModeId = editor.graph.nextNodeId(new Set([id]));
