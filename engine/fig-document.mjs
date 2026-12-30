@@ -69,7 +69,7 @@ import { saveFigGrids } from "./fig-grid.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
 import { resolvePresentationTransition } from "./motion.mjs";
-import { deckRowTargets, deckSlideEditorRows, emptyDeckTarget, presentationSlides, slideNotesTarget } from "./presentation.mjs";
+import { deckRowTargets, deckSlideEditorRows, deckSlideTarget, emptyDeckTarget, presentationSlides, slideNotesTarget } from "./presentation.mjs";
 import { editableImageFillIndex, figTransferDocument, imageCropWindow, isClipboardShape } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
@@ -2794,7 +2794,7 @@ function isolatedDeckSlides(pageId, ids) {
   return scene;
 }
 
-async function renderMotionSample(state, viewport, takeSample, slideId) {
+async function renderSlidePreview(state, viewport, slideId, takeSample) {
   const { x, y, width, height, scale } = motionViewport(viewport ?? undefined);
   const nestedSlide = slideId && graph.getNode(slideId).type === "SLIDE" && graph.getNode(slideId).parentId !== state.page;
   const scene = nestedSlide ? isolatedDeckSlides(state.page, [slideId]) : extractExportGraph(graph,
@@ -2804,15 +2804,15 @@ async function renderMotionSample(state, viewport, takeSample, slideId) {
     const ids = scene.getNode(state.page).childIds;
     await prepareGraphFonts(scene, ids, { treatUnknownCoverageAsMissing: true });
     renderer.syncFontGeneration();
-    const sample = withTextMeasurer((node, maxWidth) => renderer.measureTextNode(node, maxWidth),
+    const sample = takeSample && withTextMeasurer((node, maxWidth) => renderer.measureTextNode(node, maxWidth),
       () => withTextBaselineMeasurer(node => renderer.measureTextBaseline(node),
         takeSample));
-    if (sample.reason) throw Error(sample.reason);
+    if (sample?.reason) throw Error(sample.reason);
     const pageColor = toExtendedSRGB(getPageColor(scene.getNode(state.page)), scene.documentColorSpace);
     const bounds = slideId ? getAxisAlignedWorldBounds(scene.getNode(slideId), scene) : null;
     const data = renderToBytes(ck, renderer, {
       graph: scene, pageId: state.page, width, height,
-      overlays: {
+      overlays: sample && {
         motion: new Map(sample.layers.map(({ id, ...layer }) => [id, layer])),
         ...(sample.build && {
           layerMotion: new Map(sample.build.layers.map(({ id, ...layer }) => [id, layer])),
@@ -2834,7 +2834,7 @@ async function renderMotionSample(state, viewport, takeSample, slideId) {
         }
       },
     }, { format: "PNG", quality: 100, trimTransparent: false });
-    if (!data) throw Error("Cannot render motion");
+    if (!data) throw Error(takeSample ? "Cannot render motion" : "Cannot render thumbnail");
     return { sample, data };
   });
 }
@@ -2844,7 +2844,7 @@ async function scrubMotion(state, { frameId, time, viewport, activePane }) {
   if (!target || frameId !== target.frameId ||
       activePane !== (tree ? leaves(tree).indexOf(view) : 0) ||
       !Number.isFinite(time)) throw Error("Invalid motion target");
-  const { sample, data } = await renderMotionSample(state, viewport, () => view.sampleMotion(frameId, time));
+  const { sample, data } = await renderSlidePreview(state, viewport, null, () => view.sampleMotion(frameId, time));
   return { frameId, time: sample.time, revision: sample.revision, visit: state.visit, data };
 }
 
@@ -2855,11 +2855,19 @@ async function samplePresentation(state, { slideIndex, time, buildClock, viewpor
   if (reason) throw Error(reason);
   const slide = slides[Math.min(Math.max(slideIndex, 0), slides.length - 1)];
   if (!slide) throw Error("no-slides");
-  const { sample, data } = await renderMotionSample(state, viewport,
-    () => view.samplePresentation(slideIndex, time, buildClock), slide.id);
+  const { sample, data } = await renderSlidePreview(state, viewport, slide.id,
+    () => view.samplePresentation(slideIndex, time, buildClock));
   return { slideIndex: sample.slideIndex, slideNumber: sample.slideNumber, slideCount: sample.slideCount,
     slideId: sample.frameId, time: sample.time, revision: sample.revision, visit: state.visit, data,
     ...(sample.build && { buildClock: { clicks: sample.build.clicks, time: sample.build.time } }) };
+}
+
+async function slideThumbnail(state, { slideId, page, activePane }) {
+  if (page !== state.page || activePane !== (tree ? leaves(tree).indexOf(view) : 0) || state.access !== "edit" ||
+      typeof slideId !== "string" || !deckSlideTarget(graph, page, slideId) || !getNodeEditCapability(graph, slideId).editable)
+    throw Error("Invalid slide thumbnail target");
+  const { data } = await renderSlidePreview(state, { x: 0, y: 0, scale: 1, width: 128, height: 72 }, slideId);
+  return { slideId, page, activePane, revision: state.revision, visit: state.visit, data };
 }
 
 function validateFindTarget(pageId, { match, size, zoom }) {
@@ -3024,12 +3032,13 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   // The widget can keep editing while its host holds the previous save
   // ticket. beginSave captures the history cursor that ack will commit.
   if (message.op === "widgetEdit") return widgetEdit(message.intent);
-  if (["scrubMotion", "samplePresentation", "samplePresentationTransition"].includes(message.op)) {
+  if (["scrubMotion", "samplePresentation", "samplePresentationTransition", "slideThumbnail"].includes(message.op)) {
     if (!view || chapters) throw Error(message.op === "scrubMotion" ? "No motion view" : "No presentation view");
     const current = view.snapshot();
     if (current.reason) throw Error(current.reason);
     if (message.revision !== current.revision) throw Error("Revision changed");
     if (message.visit !== current.visit) throw Error("Page changed");
+    if (message.op === "slideThumbnail") return slideThumbnail(current, message);
     if (message.op === "samplePresentationTransition") return samplePresentationTransition(current, message);
     return message.op === "samplePresentation" ? samplePresentation(current, message) : scrubMotion(current, message);
   }

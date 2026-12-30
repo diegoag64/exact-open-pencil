@@ -6473,8 +6473,8 @@ class Workspace {
     return reply;
   }
   sendRequest(worker, message) {
-    // A save shows no new pictures, so fonts that arrived since the last request wait.
-    if (!["save", "ack", "snapshot"].includes(message.op))
+    // Saves and thumbnails do not consume font arrivals for the main canvas.
+    if (!["save", "ack", "snapshot", "slideThumbnail"].includes(message.op))
       Object.assign(worker, { fontArrivals: this.fontArrivals, onlineFonts: this.onlineFonts === true, fontList: this.fontList });
     message.onlineFonts = this.onlineFonts === true && worker.onlineFonts;
     message.fontList = worker.fontList;
@@ -8121,6 +8121,7 @@ class Workspace {
     delete state.findMark;
     const addedVariable = intent?.kind === "variableAdd" && state.browsedVariable;
     if (addedVariable) tab.variableQuery = "";
+    if (request?.op === "fonts") this.slideFilmstripPreviews = null;
     this.update(state);
     if (addedVariable) this.variableValueGroup.scrollIntoView({ block: "nearest" });
     if (state.pickedSlide) this.syncSlideNotesEditor(state.pickedSlide);
@@ -10516,6 +10517,7 @@ class Workspace {
     if (strip.hidden) {
       if (this.slideFilmstripItems) strip.replaceChildren();
       this.slideFilmstripOptions = this.slideFilmstripItems = null;
+      this.slideFilmstripPreviews = null;
       return;
     }
     const language = this.language ?? "en";
@@ -10550,6 +10552,10 @@ class Workspace {
           mark.textContent = skippedLabel;
           item.append(mark);
         }
+        const preview = document.createElement("canvas");
+        preview.className = "slide-filmstrip-thumbnail";
+        preview.setAttribute("aria-hidden", "true");
+        item.append(preview);
         item.onclick = async () => {
           if (strip.hidden || this.slideFilmstripItems?.[index] !== item ||
               (this.busy && !this.slideNotesCommit)) return;
@@ -10580,6 +10586,48 @@ class Workspace {
       const selected = item.dataset.slideId === picked;
       item.setAttribute("aria-selected", String(selected));
       item.tabIndex = selected ? 0 : -1;
+    }
+    const { page, visit, revision, activePane = 0 } = this.state;
+    const scope = { tab: this.active, worker: this.worker, page, visit, revision, activePane, items: this.slideFilmstripItems };
+    const previous = this.slideFilmstripPreviews;
+    if (previous && Object.keys(scope).every(key => scope[key] === previous[key])) return;
+    this.slideFilmstripPreviews = scope;
+    for (const item of scope.items) item.lastElementChild.width = 0;
+    this.drawSlideFilmstripPreviews();
+  }
+  async drawSlideFilmstripPreviews() {
+    if (this.slideFilmstripDrawing) return;
+    this.slideFilmstripDrawing = true;
+    try {
+      let previews;
+      while (!this.closed && (previews = this.slideFilmstripPreviews)) {
+        const { worker, page, visit, revision, activePane, items } = previews;
+        for (const item of items) {
+          if (this.slideFilmstripPreviews !== previews) break;
+          const slideId = item.dataset.slideId;
+          try {
+            const result = await this.ask(worker, { op: "slideThumbnail", slideId, page, visit, revision, activePane });
+            if (this.slideFilmstripPreviews !== previews) continue;
+            if (result.slideId !== slideId || result.page !== page || result.visit !== visit ||
+                result.revision !== revision || result.activePane !== activePane) continue;
+            const bitmap = await createImageBitmap(new Blob([result.data], { type: "image/png" }));
+            try {
+              if (this.slideFilmstripPreviews !== previews) continue;
+              const canvas = item.lastElementChild;
+              canvas.width = bitmap.width;
+              canvas.height = bitmap.height;
+              canvas.getContext("2d").drawImage(bitmap, 0, 0);
+            } finally {
+              bitmap.close();
+            }
+          } catch {
+            // A missing preview must not block the rest of the filmstrip or its controls.
+          }
+        }
+        if (this.slideFilmstripPreviews === previews) break;
+      }
+    } finally {
+      this.slideFilmstripDrawing = false;
     }
   }
   syncSlideNotesEditor(picked) {
@@ -14189,6 +14237,7 @@ class Workspace {
     this.keptFonts?.close();
     this.cancelMove();
     this.closed = true;
+    this.syncSlideFilmstrip([]);
     this.closePhotoPicker();
     this.clearNudge();
     this.panes.forEach(releaseTiles);

@@ -317,7 +317,13 @@ async function checkSlideFilmstrip(browser, name, screenshot) {
   await expect(strip.getByRole("group", { name: "Row 1" }).locator("bdi")).toHaveText(["Blue", "Skipped", "Green"]);
   await expect(strip.getByRole("group", { name: "Row 2" }).locator("bdi")).toHaveText(["Red"]);
   await expect(strip.locator(".slide-filmstrip-skipped")).toHaveText(["Skipped"]);
+  const rgba = (option, x, y) => option.locator(".slide-filmstrip-thumbnail").evaluate((canvas, [x, y]) =>
+    canvas.width ? Array.from(canvas.getContext("2d").getImageData(x, y, 1, 1).data) : null, [x, y]);
   const before = await workspaceState(board);
+  const blue = [0, 0, 255, 255];
+  const colors = [blue, [255, 0, 255, 255], [0, 255, 0, 255], [255, 0, 0, 255]];
+  await expect.poll(() => Promise.all(colors.map((_, index) => rgba(slides.nth(index), 64, 36)))).toEqual(colors);
+  await expect.poll(() => rgba(slides.nth(0), 3, 36)).toEqual(blue);
   const picked = async (index, slideName, cue = "") => {
     await expect(slides.nth(index)).toBeFocused();
     await expect(slides.nth(index)).toHaveAttribute("aria-selected", "true");
@@ -364,6 +370,13 @@ async function checkSlideFilmstrip(browser, name, screenshot) {
   await picked(0, "Blue", editedBlueNotes);
   await expect(board).toHaveAttribute("data-revision", "1");
   console.log("PASS", name, "one filmstrip click picks Green while edited speaker notes save to Blue");
+  await page.getByRole("combobox", { name: "Slide size preset", exact: true }).selectOption("square");
+  await expect(board).toHaveAttribute("data-revision", "2");
+  await expect.poll(() => rgba(slides.nth(0), 3, 36)).toEqual([0, 0, 0, 255]);
+  await expect.poll(() => Promise.all(colors.map((_, index) => rgba(slides.nth(index), 64, 36)))).toEqual(colors);
+  assert.equal((await workspaceState(board)).selection, before.selection);
+  await expect(board).toHaveAttribute("data-revision", "2");
+  console.log("PASS", name, "DECK thumbnail pixels include the skipped slide and refresh after resizing Blue");
   assert.deepEqual(errors, []);
   await page.close();
   console.log("PASS", name, "DECK filmstrip row order, skipped marker, pointer and keyboard picks, unchanged revision and presenter order");
