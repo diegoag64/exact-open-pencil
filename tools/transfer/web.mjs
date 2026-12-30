@@ -174,12 +174,15 @@ try {
   else if (mode === "--groups") await verifyGroups();
   else if (mode === "--vectors") {
     await verifyVectors();
-    await verifyVectors(true);
+    await verifyVectors("Bound");
+    await verifyVectors("Rotated");
   }
   else await verifyTransfer();
 
-  async function verifyVectors(boundText = false) {
-    const title = boundText ? "Bound Vectors.fig" : "Vectors.fig";
+  async function verifyVectors(variant = "") {
+    const boundText = variant === "Bound", rotated = variant === "Rotated";
+    const title = (variant ? variant + " " : "") + "Vectors.fig";
+    const tab = title => page.locator("#workspace-tabs").getByRole("button", { name: new RegExp("^" + title.replace(".", "\\.")) });
     const input = resolve(".parity/vectors.fig");
     execFileSync(process.env.BUN || "bun", ["-e", `
       import { figFormat } from "@open-pencil/core/io";
@@ -190,12 +193,15 @@ try {
       const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
       graph.createNode("FRAME", page.id, { name: "Leading frame", x: -180, width: 140, height: 170 });
       const host = graph.createNode("FRAME", page.id, {
-        name: "Mixed frame", x: 210, width: 240, height: 186, fills: fill(1, 1, 1), clipsContent: true,
+        name: ${rotated} ? "Empty frame" : "Mixed frame", x: 210, width: 240, height: 186,
+        fills: ${rotated} ? fill(0.86, 0.9, 0.93) : fill(1, 1, 1), clipsContent: true,
       });
-      graph.createNode("RECTANGLE", host.id, { name: "Backdrop", width: 240, height: 186, fills: fill(0.86, 0.9, 0.93) });
-      const inset = graph.createNode("FRAME", host.id, { name: "Inset", x: 190, y: 124,
-        width: 36, height: 42, fills: [] });
-      graph.createNode("RECTANGLE", inset.id, { name: "Inset tile", width: 15, height: 15 });
+      if (!${rotated}) {
+        graph.createNode("RECTANGLE", host.id, { name: "Backdrop", width: 240, height: 186, fills: fill(0.86, 0.9, 0.93) });
+        const inset = graph.createNode("FRAME", host.id, { name: "Inset", x: 190, y: 124,
+          width: 36, height: 42, fills: [] });
+        graph.createNode("RECTANGLE", inset.id, { name: "Inset tile", width: 15, height: 15 });
+      }
       if (${boundText}) {
         const component = graph.createNode("COMPONENT", page.id, {
           name: "Label component", x: -180, y: 210, width: 80, height: 22, fills: [],
@@ -211,16 +217,17 @@ try {
         editor.dispose();
       }
       const zero = { x: 0, y: 0 };
-      graph.createNode("VECTOR", page.id, { name: "Coral vector", x: 18, y: 38, width: 100, height: 70,
+      const width = ${rotated} ? 140 : 100;
+      graph.createNode("VECTOR", page.id, { name: "Coral vector", x: 18, y: 38, width, height: 70, rotation: ${rotated} ? 90 : 0,
         fills: fill(1, 0.25, 0.25), vectorNetwork: {
-          vertices: [{ x: 50, y: 0 }, { x: 100, y: 70 }, { x: 0, y: 70 }],
+          vertices: [{ x: width / 2, y: 0 }, { x: width, y: 70 }, { x: 0, y: 70 }],
           segments: [0, 1, 2].map(start => ({ start, end: (start + 1) % 3, tangentStart: zero, tangentEnd: zero })),
           regions: [{ windingRule: "NONZERO", loops: [[0, 1, 2]] }],
         } });
       await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
     `, input], { cwd: source, stdio: "inherit" });
     await drop([{ name: title, bytes: await readFile(input, "base64") }]);
-    await page.locator("#workspace-tabs").getByRole("button", { name: boundText ? /^Bound Vectors\.fig/ : /^Vectors\.fig/ }).waitFor();
+    await tab(title).waitFor();
     const initial = (await snapshot(0)).children;
     const ids = initial.split(",");
     const frame = ids[1], sourceVector = ids.at(-1);
@@ -238,7 +245,8 @@ try {
     const checkVector = async (id, parent) => {
       await expect(layer(id)).toHaveAttribute("data-parent", parent);
       const [x, y] = await Promise.all(["X", "Y"].map(name => page.getByLabel(name, { exact: true }).inputValue()));
-      const points = [[50, 40], [6, 8]].map(([dx, dy]) => [210 + Number(x) + dx, Number(y) + dy]);
+      const points = (rotated ? [[8, 20], [55, 20]] : [[50, 40], [6, 8]])
+        .map(([dx, dy]) => [210 + Number(x) + dx, Number(y) + dy]);
       await expect.poll(() => canvas.evaluate((element, points) => {
         const ctx = element.getContext("2d");
         return points.map(([x, y]) => {
@@ -282,13 +290,13 @@ try {
     const restored = await snapshot(5);
     assert.ok(restored.selection && restored.selection !== pasted.selection);
     await checkVector(restored.selection, frame);
-    if (!boundText) await page.screenshot({ path: proof, animations: "disabled" });
+    if (!variant) await page.screenshot({ path: proof, animations: "disabled" });
     await page.getByTestId("save").click();
     await expect(board).toHaveAttribute("data-saved", "5");
     const pending = page.waitForEvent("download");
     await page.getByRole("link", { name: "Download FIG" }).click();
     await drop([{ name: "Reopened " + title, bytes: await readFile(await (await pending).path(), "base64") }]);
-    await page.locator("#workspace-tabs").getByRole("button", { name: boundText ? /^Reopened Bound Vectors\.fig/ : /^Reopened Vectors\.fig/ }).waitFor();
+    await tab("Reopened " + title).waitFor();
     const [, reopenedFrame] = (await snapshot(0)).children.split(",");
     const reopenedVector = await page.locator(`button[data-parent="${reopenedFrame}"]`)
       .filter({ hasText: "Coral vector" }).getAttribute("data-layer");
@@ -296,6 +304,7 @@ try {
     await checkVector(reopenedVector, reopenedFrame);
     assert.deepEqual(errors, []);
     if (boundText) console.log("PASS shipped Chromium vector selection alongside editable bound text");
+    if (rotated) console.log("PASS shipped Chromium rotated vector hit outside its unrotated box");
     console.log("PASS shipped Chromium VECTOR Copy/Cut/Paste, mixed frame Layers, canvas selection, Undo/Redo, pixels and FIG reopen");
   }
 

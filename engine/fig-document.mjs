@@ -1043,9 +1043,8 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     const line = simpleLine(n) && graph.getNode(n.parentId)?.type === "CANVAS";
     if (vectorLayer(n)) {
       if (!n.visible) row.hidden = true;
-      else if (n.type === "VECTOR" && (world || (isTransformed(n) && row.nested &&
-          plainFrame(graph.getNode(n.parentId)) && !vectorArtworkChildren(graph, graph.getNode(n.parentId))))) {
-        if (!world && isTransformed(n)) Object.assign(row, projectedBox(n, graph, row));
+      else if (n.type === "VECTOR" && (world || (row.nested && isTransformed(n) && plainFrame(graph.getNode(n.parentId))))) {
+        if (!world) Object.assign(row, projectedBox(n, graph, row));
         row.boxHit = true;
       }
       else if (n.type === "VECTOR" && (n.width === 0 || n.height === 0) && n.strokes.some(paintShows)) {
