@@ -76,7 +76,9 @@ Step 28 adds **Delete slide** to the web DECK inspector. It removes the picked s
 
 Step 29 exposes **Add first slide** on editable, empty DECK pages without a picked slide. It creates a section and a blank wide slide named **1**, then selects it. Skipped and noneditable slides still count. One Undo removes the new section and slide; another can restore the previously deleted last slide. Redo restores the same new IDs.
 
-Next open step: resize the picked DECK slide. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
+Step 30 adds editable width and height for the picked DECK slide, including skipped slides. **Scale content** fits the layers uniformly and centers them; turning it off uses Core's constraints. Automatic layout reflows, manual placement stays as imported, and Undo and Redo keep the resized slide picked.
+
+Next: finish the Step 30 packaged browser capture and Exact checks before advancing DECK authoring. On macOS 26.6.2 arm64, `tools/file.py --motion` and `tools/native.py --workspace-scenario` stopped at `git rev-parse HEAD` because the pinned Exact SDK checkout was absent. Provision the SDK and release CLI at `d877907d`, then rerun the disposable checks linked below. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -112,3 +114,4 @@ Next open step: resize the picked DECK slide. Native presenter keyboard parity a
 - [Step 27: duplicating the picked DECK slide](../evidence/0303.md#step-27-duplicating-the-picked-deck-slide)
 - [Step 28: deleting the picked DECK slide](../evidence/0303.md#step-28-deleting-the-picked-deck-slide)
 - [Step 29: adding the first slide to an empty DECK](../evidence/0303.md#step-29-adding-the-first-slide-to-an-empty-deck)
+- [Step 30: resizing the picked DECK slide](../evidence/0303.md#step-30-resizing-the-picked-deck-slide)

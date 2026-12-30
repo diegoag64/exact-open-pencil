@@ -502,6 +502,12 @@ a {display:inline-block;margin:10px 0;color:var(--primary)}
 .slide-moves button {flex:auto}
 .slide-moves select {width:100%;min-width:0}
 .slide-notes-editor textarea {box-sizing:border-box;width:100%;min-width:0;resize:vertical;font:inherit}
+.slide-resize-editor {display:grid;gap:6px;margin-block:8px}
+.slide-resize-editor .slide-size {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.slide-size label {display:grid;gap:4px}
+.slide-size input {box-sizing:border-box;width:100%;min-width:0}
+.slide-scale-content {display:flex;align-items:center;gap:6px}
+.slide-scale-content input {width:auto;margin:0;accent-color:var(--primary)}
 .drawer,.mobile-history {display:none}
 
   .compact:not(.home,.tour,.drawer-full,.short) .mobile-history {

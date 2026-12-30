@@ -2,7 +2,7 @@ import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
 import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomCopyTextLabels, roomDeleteLabels, roomDeleteReplyLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideAddLabels, slideDeleteLabels, slideDestinationLabels, slideDuplicateLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, renderThreadReplies, threadLabel, trackPinDrag } from "./comment-pins.mjs";
-import { roomClusterLabels, slideAddFirstLabels } from "./locale.mjs";
+import { roomClusterLabels, slideAddFirstLabels, slideResizeLabels } from "./locale.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
 import { hitsShape, nodeCornerRadii, polygonVertices, traceSmoothRect, svgPathSink, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
@@ -1674,6 +1674,14 @@ class Workspace {
               <select class="slide-row-position"></select>
               <button type="button" class="slide-new-row"></button>
             </div>
+          </div>
+          <div class="slide-resize-editor" hidden>
+            <div class="slide-size">
+              <label><span></span><input class="slide-width" type="number" min="1" step="any" dir="ltr"></label>
+              <label><span></span><input class="slide-height" type="number" min="1" step="any" dir="ltr"></label>
+            </div>
+            <label class="slide-scale-content"><input type="checkbox" checked><span></span></label>
+            <button type="button" class="slide-resize"></button>
           </div>
           <h3 id="position-heading"></h3>
           <div class="fields coordinates"><label>X<input type="number" step="any" disabled></label>
@@ -4824,6 +4832,7 @@ class Workspace {
     this.libraryApplyButton.disabled = true;
     this.cropImageButton.disabled = true;
     this.inspectPropertyControls();
+    this.slideWidth.disabled = this.slideHeight.disabled = this.slideScaleContent.disabled = this.slideResize.disabled = true;
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
       this.slideAddFirst.disabled = true;
@@ -10197,6 +10206,27 @@ class Workspace {
     this.slideNotesEditor = this.find(".slide-notes-editor");
     this.slideNotesPicker = this.find(".slide-notes-editor select");
     this.slideNotesField = this.find(".slide-notes-editor textarea");
+    this.slideResizeEditor = this.find(".slide-resize-editor");
+    this.slideWidth = this.find(".slide-width");
+    this.slideHeight = this.find(".slide-height");
+    this.slideScaleContent = this.find(".slide-scale-content input");
+    this.slideResize = this.find(".slide-resize");
+    this.slideWidth.oninput = this.slideHeight.oninput = () => this.syncSlideResizeAction();
+    this.slideResize.onclick = async () => {
+      const target = this.slideNotesTarget;
+      const { value: widthValue, valueAsNumber: width } = this.slideWidth;
+      const { value: heightValue, valueAsNumber: height } = this.slideHeight;
+      const fit = this.slideScaleContent.checked ? "scale" : "constraints";
+      if (this.slideNotesCommit) await this.slideNotesCommit;
+      const current = this.slideNotesTarget;
+      if (!target || target.tab !== current?.tab || target.page !== current.page || target.visit !== current.visit ||
+          target.id !== current.id || target.width !== current.width || target.height !== current.height ||
+          widthValue !== this.slideWidth.value || heightValue !== this.slideHeight.value) return;
+      if (!current.canResize || this.presentation || this.busy || this.slideResize.disabled ||
+          !Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1 ||
+          (width === current.width && height === current.height)) return;
+      return this.apply({ kind: "slideResize", id: target.id, width, height, fit });
+    };
     this.slideAddFirst = this.find(".slide-add-first");
     this.slideAdd = this.find(".slide-add");
     this.slideDuplicate = this.find(".slide-duplicate");
@@ -10335,6 +10365,7 @@ class Workspace {
     editor.hidden = !slides.length;
     if (editor.hidden) {
       this.slideNotesTarget = null;
+      this.slideResizeEditor.hidden = true;
       return;
     }
     const { slideLabel, notesLabel } = speakerNotesLabels(this.language ?? "en");
@@ -10400,8 +10431,32 @@ class Workspace {
       this.slideNextRow.textContent = nextRow;
       this.slideNewRow.textContent = newRow;
     }
+    const { width, height, canResize } = slide;
     this.slideNotesTarget = { tab: this.active, page: state.page, visit: state.visit, selected,
-      id: slide.id, notes, skipped, earlierId, laterId, previousRowEndId, nextRowEndId, beforeId, besideId };
+      id: slide.id, notes, skipped, earlierId, laterId, previousRowEndId, nextRowEndId, beforeId, besideId,
+      width, height, canResize };
+    this.slideResizeEditor.hidden = typeof canResize !== "boolean";
+    if (!this.slideResizeEditor.hidden) {
+      const [widthLabel, heightLabel] = sizingLabels[this.language] ?? sizingLabels.en;
+      const [scaleContent, resize] = slideResizeLabels[this.language] ?? slideResizeLabels.en;
+      this.find(".slide-size label:first-child span").textContent = widthLabel;
+      this.find(".slide-size label:nth-child(2) span").textContent = heightLabel;
+      this.find(".slide-scale-content span").textContent = scaleContent;
+      this.slideResize.textContent = resize;
+      if (!samePage || previous.id !== slide.id || previous.width !== width || previous.height !== height) {
+        this.slideWidth.value = width;
+        this.slideHeight.value = height;
+      }
+      this.slideWidth.disabled = this.slideHeight.disabled = this.slideScaleContent.disabled = !canResize || !!this.busy;
+      this.syncSlideResizeAction();
+    }
+  }
+  syncSlideResizeAction() {
+    const target = this.slideNotesTarget;
+    const width = this.slideWidth.valueAsNumber, height = this.slideHeight.valueAsNumber;
+    this.slideResize.disabled = !target?.canResize || !!this.busy || !!this.presentation ||
+      !Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1 ||
+      (width === target.width && height === target.height);
   }
   syncSlideDestination(slide, slides, rowLabel, keepSelection) {
     const picker = this.slideDestination;

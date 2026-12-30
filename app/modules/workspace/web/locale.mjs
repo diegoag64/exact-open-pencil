@@ -1898,6 +1898,21 @@ export const slideAddLabels = {
   "zh-CN": "在后面添加幻灯片",
 };
 
+export const slideResizeLabels = {
+  en: ["Scale content", "Resize slide"],
+  ar: ["تحجيم المحتوى", "تغيير حجم الشريحة"],
+  de: ["Inhalt skalieren", "Foliengröße ändern"],
+  es: ["Escalar contenido", "Cambiar tamaño de la diapositiva"],
+  fr: ["Mettre le contenu à l’échelle", "Redimensionner la diapositive"],
+  it: ["Ridimensiona contenuto", "Ridimensiona diapositiva"],
+  ja: ["コンテンツを拡大・縮小", "スライドのサイズを変更"],
+  ko: ["콘텐츠 크기 조정", "슬라이드 크기 변경"],
+  pl: ["Skaluj zawartość", "Zmień rozmiar slajdu"],
+  "pt-BR": ["Redimensionar conteúdo", "Redimensionar slide"],
+  ru: ["Масштабировать содержимое", "Изменить размер слайда"],
+  "zh-CN": ["缩放内容", "调整幻灯片大小"],
+};
+
 export const slideDuplicateLabels = {
   en: "Duplicate slide",
   ar: "تكرار الشريحة",
