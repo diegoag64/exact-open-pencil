@@ -88,7 +88,9 @@ Step 34 draws live thumbnails for the editable DECK filmstrip, including skipped
 
 Step 35 reorders slides by dragging in the web filmstrip. Dropping on either side of a slide moves the dragged slide within or across rows, including beside skipped slides, in one undoable edit. The inspector picks the moved slide without changing the canvas selection.
 
-Next (Step 36): add section folding to the web filmstrip. Single-slide stage mode remains open. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie and the separate speaker window remain open.
+Step 36 folds multi-slide sections in the web filmstrip. The first slide stays visible, keyboard navigation passes hidden slides, and picking a hidden slide elsewhere reopens its section. Folding follows the section ID and changes only the filmstrip, not the DECK or presenter order.
+
+Next (Step 37): add a single-slide stage view. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie and the separate speaker window remain open.
 
 ## Verification
 
@@ -130,3 +132,4 @@ Next (Step 36): add section folding to the web filmstrip. Single-slide stage mod
 - [Step 33: Browse and pick DECK slides in the filmstrip](../evidence/0303.md#step-33-browse-and-pick-deck-slides-in-the-filmstrip)
 - [Step 34: Live DECK filmstrip thumbnails](../evidence/0303.md#step-34-live-deck-filmstrip-thumbnails)
 - [Step 35: Reorder DECK slides in the filmstrip](../evidence/0303.md#step-35-reorder-deck-slides-in-the-filmstrip)
+- [Step 36: Fold DECK filmstrip sections](../evidence/0303.md#step-36-fold-deck-filmstrip-sections)

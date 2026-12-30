@@ -2019,18 +2019,18 @@ export const slideRowLabels = {
 };
 
 export const slideFilmstripLabels = {
-  en: ["Slides", "Skipped"],
-  ar: ["الشرائح", "تم التخطي"],
-  de: ["Folien", "Übersprungen"],
-  es: ["Diapositivas", "Omitida"],
-  fr: ["Diapositives", "Ignorée"],
-  it: ["Diapositive", "Saltata"],
-  ja: ["スライド", "スキップ済み"],
-  ko: ["슬라이드", "건너뜀"],
-  pl: ["Slajdy", "Pominięty"],
-  "pt-BR": ["Slides", "Ignorado"],
-  ru: ["Слайды", "Пропущен"],
-  "zh-CN": ["幻灯片", "已跳过"],
+  en: ["Slides", "Skipped", "Collapse section", "Expand section"],
+  ar: ["الشرائح", "تم التخطي", "طي القسم", "توسيع القسم"],
+  de: ["Folien", "Übersprungen", "Abschnitt einklappen", "Abschnitt ausklappen"],
+  es: ["Diapositivas", "Omitida", "Contraer sección", "Expandir sección"],
+  fr: ["Diapositives", "Ignorée", "Réduire la section", "Développer la section"],
+  it: ["Diapositive", "Saltata", "Comprimi sezione", "Espandi sezione"],
+  ja: ["スライド", "スキップ済み", "セクションを折りたたむ", "セクションを展開"],
+  ko: ["슬라이드", "건너뜀", "섹션 접기", "섹션 펼치기"],
+  pl: ["Slajdy", "Pominięty", "Zwiń sekcję", "Rozwiń sekcję"],
+  "pt-BR": ["Slides", "Ignorado", "Recolher seção", "Expandir seção"],
+  ru: ["Слайды", "Пропущен", "Свернуть раздел", "Развернуть раздел"],
+  "zh-CN": ["幻灯片", "已跳过", "折叠分区", "展开分区"],
 };
 
 export const slideSkipLabels = {

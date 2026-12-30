@@ -301,7 +301,7 @@ async function checkSlideResize(browser, save, name, screenshot) {
   console.log("PASS", name, "square slide preset, Undo/Redo and clean reopen");
 }
 
-async function checkSlideFilmstrip(browser, name, screenshot) {
+async function checkSlideFilmstrip(browser, save, artifact, name, screenshot) {
   const { page, open, errors } = await openWorkspace(browser);
   await open("deck", "deck");
   const board = page.locator("[data-page][data-revision]");
@@ -348,6 +348,49 @@ async function checkSlideFilmstrip(browser, name, screenshot) {
     await strip.scrollIntoViewIfNeeded();
     await page.screenshot({ path: screenshot + ".filmstrip.png" });
   }
+  const collapse = strip.getByRole("button", { name: "Collapse section: Row 1", exact: true });
+  const expand = strip.getByRole("button", { name: "Expand section: Row 1", exact: true });
+  await expect(strip.locator(".slide-filmstrip-disclosure")).toHaveCount(1);
+  await expect(collapse).toHaveAttribute("aria-expanded", "true");
+  await expect(slides).toHaveCount(4);
+  await collapse.click();
+  await expect(expand).toHaveAttribute("aria-expanded", "false");
+  await expect(slides).toHaveCount(2);
+  await expect(picker.locator("option:checked")).toHaveText("Skipped");
+  await expect(slides.first()).toHaveAttribute("tabindex", "0");
+  await expand.press("ArrowRight");
+  await expect(slides).toHaveCount(4);
+  await collapse.press("ArrowLeft");
+  await expect(slides).toHaveCount(2);
+  await expand.click();
+  await expect(slides).toHaveCount(4);
+  await slides.first().click();
+  await page.keyboard.press("ArrowLeft");
+  await expect(expand).toBeVisible();
+  await expect(slides).toHaveCount(2);
+  await page.keyboard.press("ArrowDown");
+  await picked(1, "Red");
+  await page.keyboard.press("ArrowUp");
+  await picked(0, "Blue", blueNotes);
+  await expect(expand).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(slides).toHaveCount(4);
+  await page.keyboard.press("ArrowLeft");
+  await picker.selectOption({ label: "Green" });
+  await expect(collapse).toBeVisible();
+  await expect(slides).toHaveCount(4);
+  await expect(slides.nth(2)).toHaveAttribute("aria-selected", "true");
+  await expect(notes).toHaveValue(greenNotes);
+  await collapse.click();
+  await expect(slides).toHaveCount(2);
+  assert.deepEqual(await workspaceState(board), before);
+  if (screenshot) {
+    await strip.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: screenshot + ".filmstrip-folded.png" });
+  }
+  await save(artifact, "deck", 0, page);
+  assert.deepEqual(await workspaceState(board), before);
+  console.log("PASS", name, "DECK section folds by pointer and keyboard without changing revision, dirty state or history");
   await page.getByRole("button", { name: "Present", exact: true }).click();
   await expect(strip).toBeHidden();
   for (const [index, cue] of [blueNotes, greenNotes, ""].entries()) {
@@ -359,6 +402,8 @@ async function checkSlideFilmstrip(browser, name, screenshot) {
   }
   await page.keyboard.press("Escape");
   assert.deepEqual(await workspaceState(board), before);
+  await expect(expand).toBeVisible();
+  await expand.click();
   await slides.nth(0).click();
   await picked(0, "Blue", blueNotes);
   const editedBlueNotes = blueNotes + "\nEdited before picking Green";
@@ -1364,7 +1409,7 @@ try {
   await checkSlideOrder(browser, save);
   await checkSlideRowMove(browser, save, "deck-rows", process.env.PRESENTATION_ROWS_SCREENSHOT);
   await checkSlideResize(browser, save, "deck-resize", process.env.PRESENTATION_ROWS_SCREENSHOT);
-  await checkSlideFilmstrip(browser, `Chromium ${browser.version()}`, process.env.PRESENTATION_ROWS_SCREENSHOT);
+  await checkSlideFilmstrip(browser, save, "deck-filmstrip-fold", `Chromium ${browser.version()}`, process.env.PRESENTATION_ROWS_SCREENSHOT);
 
   assert.deepEqual(errors, []);
   console.log("PASS scrub is transient and selection changes dismiss it", browser.version());
@@ -1387,7 +1432,7 @@ try {
   try {
     await checkSlideRowMove(profile, save, "deck-rows-webkit");
     await checkSlideResize(profile, save, "deck-resize-webkit");
-    await checkSlideFilmstrip(profile, `WebKit ${browser.version()}`);
+    await checkSlideFilmstrip(profile, save, "deck-filmstrip-fold-webkit", `WebKit ${browser.version()}`);
   } finally {
     await profile.close();
   }
