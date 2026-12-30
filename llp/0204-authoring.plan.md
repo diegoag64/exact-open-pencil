@@ -3,7 +3,7 @@
 **Type:** Plan
 **Status:** Planned
 **Governs:** `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/Engine.swift`, `tools/native.py`, `tools/native/Witness.swift`, `tools/file/geometry.mjs`, `tools/parity/ledger.json`, `evidence/0204.md`
-**Source:** `tests/e2e/canvas/top-level-frame-click.spec.ts`, `tests/helpers/canvas/click-depth/scene.ts`, `packages/core/src/editor/tool-registry.ts`, `packages/core/src/editor/structure`, `packages/core/src/editor/handles`, `packages/vue/src/primitives/LayerTree/useLayerDrag.ts`, `packages/vue/src/shared/input/resize/rect.ts`, `packages/vue/tests/shared/input/resize/aspect-ratio.test.ts`, `src/components/LayerTree`, `src/components/properties`, `tests/e2e/layers`, `tests/e2e/editor`, `tests/e2e/design`
+**Source:** `tests/e2e/canvas/top-level-frame-click.spec.ts`, `tests/helpers/canvas/click-depth/scene.ts`, `packages/core/src/editor/tool-registry.ts`, `packages/core/src/editor/structure`, `packages/core/src/editor/handles`, `packages/vue/src/primitives/LayerTree/useLayerDrag.ts`, `packages/vue/src/shared/input/resize/rect.ts`, `packages/vue/tests/shared/input/resize/aspect-ratio.test.ts`, `packages/vue/src/shared/input/duplicate-drag.ts`, `packages/vue/src/shared/input/move/drag.ts`, `packages/vue/tests/shared/input/select/shift.test.ts`, `src/components/LayerTree`, `src/components/properties`, `tests/e2e/layers`, `tests/e2e/editor`, `tests/e2e/design`
 **Related:** LLP 0201, LLP 0203
 
 ## Properties
@@ -14,6 +14,7 @@
 | `0204/card-gap` | Drag Auto card by its padding in AppKit. Both children move with it, the card stays selected through undo and redo, and the move survives FIG reopen. The plain gap stays background. (Step 24) | `python3 tools/native.py --nested-placement` | holds |
 | `0204/parent-reversal` | Reverse Grid and Cell through AppKit Layers. Preserve world bounds and Cell selection through two undos and redos. Reject cycles without a delta and retain the reversed tree on FIG reopen. (Step 25) | `python3 tools/native.py --nested-placement` | holds |
 | `0204/shift-resize` | Resize an unlocked rectangle in AppKit. Shift changes the held preview, Escape preserves history, and a committed edge resize survives undo, redo and FIG reopen without a ratio lock. (Step 26) | `python3 tools/native.py --shift-resize` | holds |
+| `0204/alt-duplicate` | Option-drag an unlocked rectangle in AppKit. Toggle Option during preview, cancel without editing or commit one selected copy above its siblings. Undo, redo and FIG reopen preserve the expected order and bounds. (Step 27) | `python3 tools/native.py --alt-duplicate` | holds |
 
 ## Implementation
 
@@ -80,7 +81,9 @@ The recheck rejected a drop into a second page frame and moved Cell while Label'
 
 **Step 26:** [Shift resize in AppKit](../evidence/0204.md#resize-with-shift-in-appkit) replays Step 13. The original board failed the first handle check. Free and Shift corner drags reached widths 260 and 280. Disabling Shift failed the held preview check. Escape preserved the redo step. The edge resize reached (200, 125, 300, 150) in one edit and survived undo, redo and FIG reopen without a ratio lock. The witness checks an unlocked rectangle in the background. Foreground routing and stored locks remain unmeasured.
 
-Next, replay Step 14's Alt-drag duplicate in background AppKit. Page-level rotated frames and rotated rectangle leaves remain read-only. The full authoring property remains unmeasured.
+**Step 27:** [Option-drag in AppKit](../evidence/0204.md#duplicate-with-option-drag-in-appkit) replays Step 14. Option toggles the stationary source during a held drag. Escape and a stationary click preserved redo. Option+Shift appended a selected copy at (320, 150) in one Duplicate step. Undo, redo, FIG reopen and an independent Core read confirmed the expected geometry and order. The background witness covers a single unlocked rectangle.
+
+Next, replay Step 15's repeated arrow nudge in background AppKit. Page-level rotated frames and rotated rectangle leaves remain read-only. The full authoring property remains unmeasured.
 
 On macOS 26.6.2 arm64, the full `python3 tools/parity/scratch.py run python3 tools/file.py --viewport` stops in the existing `pageWorker` before the card replay on both Step 9 and Step 10: `Cannot read properties of undefined (reading 'slice')`. Next, inspect the reply to the cross-pane move and undo in that fixture before reading `panePages`.
 

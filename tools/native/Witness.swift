@@ -157,7 +157,7 @@ extension Board {
   }
 
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
-    if trial.hasPrefix("placement-") || trial == "shift-resize" {
+    if trial.hasPrefix("placement-") || trial == "shift-resize" || trial == "alt-duplicate" {
       completion(folder.appendingPathComponent(trial + "-copy.fig"))
       return
     }
@@ -249,6 +249,11 @@ extension Board {
         }
         if trial.hasPrefix("placement-") {
           try await checkNestedPlacement()
+          return
+        }
+        if trial == "alt-duplicate" {
+          guard let window else { throw Failure("Missing document window") }
+          try await checkAltDuplicate(window)
           return
         }
         if trial == "shift-resize" {
@@ -1341,6 +1346,117 @@ extension Board {
     event.flags = held ? .maskShift : []
     guard let flags = NSEvent(cgEvent: event) else { throw Failure("Could not bridge Shift event") }
     flagsChanged(with: flags)
+  }
+
+  private func checkAltDuplicate(_ window: NSWindow) async throws {
+    newDesign()
+    try await settle()
+    guard window.makeFirstResponder(self) else { throw Failure("Duplicate focus") }
+    let source = CGRect(x: 160, y: 150, width: 90, height: 70)
+    let sibling = CGRect(x: 380, y: 300, width: 60, height: 45)
+    let target = source.offsetBy(dx: 160, dy: 0)
+    let before = [source, sibling], after = before + [target]
+    func finish(_ x: CGFloat, _ y: CGFloat, _ flags: NSEvent.ModifierFlags = []) async throws {
+      mouseUp(with: placementMouse(window, .leftMouseUp, x, y, flags))
+      try await settle()
+    }
+    for box in before {
+      keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+        timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "r",
+        charactersIgnoringModifiers: "r", isARepeat: false, keyCode: 15)!)
+      mouseDown(with: placementMouse(window, .leftMouseDown, box.minX, box.minY))
+      mouseDragged(with: placementMouse(window, .leftMouseDragged, box.maxX, box.maxY))
+      try await finish(box.maxX, box.maxY)
+    }
+    guard let initial = state, initial.rows.map(\.box) == before else { throw Failure("Duplicate fixture") }
+    let ids = initial.rows.map(\.id)
+    func selectSource() async throws {
+      mouseDown(with: placementMouse(window, .leftMouseDown, 205, 185))
+      try await finish(205, 185)
+    }
+    func drag(_ x: CGFloat, _ y: CGFloat, _ flags: NSEvent.ModifierFlags = []) {
+      mouseDown(with: placementMouse(window, .leftMouseDown, 205, 185, flags))
+      mouseDragged(with: placementMouse(window, .leftMouseDragged, x, y, flags))
+    }
+    func option(_ held: Bool, shift: Bool = false) throws {
+      guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 58, keyDown: held)
+      else { throw Failure("Option event") }
+      event.type = .flagsChanged
+      event.flags = held ? .maskAlternate : []
+      if shift { event.flags.insert(.maskShift) }
+      guard let flags = NSEvent(cgEvent: event) else { throw Failure("Option bridge") }
+      flagsChanged(with: flags)
+    }
+    func check(_ revision: Int, _ boxes: [CGRect], _ undo: String, redo: String? = nil) throws {
+      guard let state, state.revision == revision, state.dirty, state.rows.map(\.box) == boxes,
+            state.rows.prefix(2).map(\.id) == ids, state.undo == undo, state.redo == redo,
+            state.selection == [boxes == after ? state.rows[2].id : ids[0]]
+      else { throw Failure("Expected \(undo) at \(revision), got \(state?.undo ?? "-") \(String(describing: state?.rows.map(\.box)))") }
+    }
+    try await selectSource()
+    try check(2, before, "Create rectangle")
+    let image = try placementCapture()
+    guard let ink = placementSample(image, placementPoint(205, 190)),
+          let blank = placementSample(image, placementPoint(360, 190)), ink != blank
+    else { throw Failure("Missing source ink") }
+    func pixels(_ original: NSColor, _ copy: NSColor) throws {
+      let image = try placementCapture()
+      guard placementSample(image, placementPoint(205, 190)) == original,
+            placementSample(image, placementPoint(360, 190)) == copy
+      else { throw Failure("Duplicate preview at revision \(state?.revision ?? -1)") }
+    }
+    drag(365, 215)
+    try await finish(365, 215)
+    try check(3, [target.offsetBy(dx: 0, dy: 30), sibling], "Move")
+    history("undo")
+    try await settle()
+    try await selectSource()
+    try check(4, before, "Create rectangle", redo: "Move")
+    drag(365, 185, .option)
+    try pixels(ink, ink)
+    try check(4, before, "Create rectangle", redo: "Move")
+    placementEscape(window)
+    try await finish(365, 185, .option)
+    try pixels(ink, blank)
+    mouseDown(with: placementMouse(window, .leftMouseDown, 205, 185, .option))
+    try await finish(205, 185, .option)
+    try check(4, before, "Create rectangle", redo: "Move")
+
+    drag(365, 215, .shift)
+    try pixels(blank, ink)
+    try option(true, shift: true)
+    try pixels(ink, ink)
+    try option(false, shift: true)
+    try pixels(blank, ink)
+    try option(true, shift: true)
+    try await finish(365, 215, [.shift, .option])
+    try check(5, after, "Duplicate")
+    guard let copy = state?.selected?.id, !ids.contains(copy) else { throw Failure("Duplicate identity") }
+    history("undo")
+    try await settle()
+    try check(6, before, "Create rectangle", redo: "Duplicate")
+    history("redo")
+    try await settle()
+    try check(7, after, "Duplicate")
+    try pixels(ink, ink)
+    guard state?.selection == [copy], let png = try placementCapture().representation(using: .png, properties: [:])
+    else { throw Failure("Duplicate redo") }
+    try png.write(to: folder.appendingPathComponent(trial + ".png"))
+    saveCopy()
+    try await settle()
+    open(folder.appendingPathComponent(trial + "-copy.fig"))
+    try await settle()
+    guard let reopened = state, reopened.revision == 0, !reopened.dirty, reopened.undo == nil,
+          reopened.redo == nil, reopened.rows.map(\.box) == after
+    else { throw Failure("Duplicate FIG reopen") }
+    try pixels(ink, ink)
+    drag(297, 185)
+    try option(true)
+    try await finish(297, 185, .option)
+    guard let state, state.revision == 1, state.undo == "Duplicate",
+          state.rows.map(\.box) == after + [source.offsetBy(dx: 90, dy: 0)]
+    else { throw Failure("Duplicate snap to source") }
+    print("Passed " + trial)
   }
 
   private func checkShiftResize(_ window: NSWindow) async throws {

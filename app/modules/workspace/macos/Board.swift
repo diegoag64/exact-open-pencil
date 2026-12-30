@@ -1173,7 +1173,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var movePane = 0
   private var moveBounds = CGRect.null
   private var moveGuides = [CanvasGuide]()
-  private var moveTargets = [CGRect]()
+  private var moveTargets = [(box: CGRect, selected: Bool)]()
+  private var duplicatePoint: CGPoint?
+  private var duplicating = false
   private var nestedMoveRequest: UUID?
   private var nestedMoveDelta: CGPoint?
   private var nestedMovePainting = false
@@ -3059,7 +3061,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   // Quartz otherwise blends in the display profile. Composite in the document profile
   // before the final color conversion, one device-aligned patch at a time.
   private func composite(_ layers: [Layer], profile: String?, page: PagePaint,
-                         imageFor: ((String) -> (NSImage, CGPoint)?)? = nil, target: (Layer) -> CGRect?) -> Bool {
+                         imageFor: ((String) -> (NSImage, CGPoint)?)? = nil, target: (Int, Layer) -> CGRect?) -> Bool {
     // Source-over also needs the document profile when the destination is sRGB.
     guard profile == "display-p3" || layers.contains(where: { blend($0) != .normal }),
           let display = NSGraphicsContext.current?.cgContext,
@@ -3067,8 +3069,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let clip = display.convertToDeviceSpace(display.boundingBoxOfClipPath).integral
     guard !clip.isEmpty, !clip.isInfinite, !clip.isNull else { return false }
     var sources: [(CGImage, CGRect, CGBlendMode)] = []
-    for row in layers {
-      guard let box = target(row), let (image, _) = (imageFor ?? picture)(row.id) else { continue }
+    for (slot, row) in layers.enumerated() {
+      guard let box = target(slot, row), let (image, _) = (imageFor ?? picture)(row.id) else { continue }
       let rect = display.convertToDeviceSpace(box)
       if !clip.intersects(rect) { continue }
       guard let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return false }
@@ -3120,7 +3122,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       let raster = CGRect(origin: CGPoint(x: row.x + offset.x, y: row.y + offset.y), size: image.size)
       return map.project(raster)
     }
-    if !composite(rows, profile: state.colorSpace, page: state.panePages?[index].pageColor ?? state.pageColor, target: position) {
+    if !composite(rows, profile: state.colorSpace, page: state.panePages?[index].pageColor ?? state.pageColor,
+                  target: { _, row in position(row) }) {
       edge.fill()
       for row in rows {
         guard let box = position(row) else { continue }
@@ -4517,22 +4520,26 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       NSGraphicsContext.current?.cgContext.translateBy(x: delta.x, y: delta.y)
       let boxDrag = marquee?.index == index ? marquee : nil
       let selection = Set(boxDrag?.ids ?? state.paneSelections?[index] ?? state.selection)
-      let rows = state.visibleLayers(in: index)
+      var rows = state.visibleLayers(in: index)
+      // Reuse the source raster at the top of the stack, including in the document-profile compositor.
+      let originalCount = rows.count
+      let copying = duplicating && index == movePane
+      if copying, let moveTarget { rows.append(moveTarget) }
       func raster(_ id: String) -> (NSImage, CGPoint)? {
         if index == movePane, let draft = nestedMoveRaster, draft.id == id { return draft.picture }
         return picture(id)
       }
-      func position(_ row: Layer) -> CGRect? {
+      func position(_ slot: Int, _ row: Layer) -> CGRect? {
         guard let (image, offset) = raster(row.id) else { return nil }
-        let box = displayedBox(row, in: index)
+        let box = copying && slot < originalCount ? row.box : displayedBox(row, in: index)
         let raster = CGRect(origin: CGPoint(x: box.minX + offset.x, y: box.minY + offset.y), size: image.size)
         return pane.visibleRaster(raster, delta: delta)
       }
       if !composite(rows, profile: state.colorSpace, page: state.panePages?[index].pageColor ?? state.pageColor,
                     imageFor: raster, target: position) {
         pane.bounds.offsetBy(dx: -delta.x, dy: -delta.y).fill()
-        for row in rows {
-          guard let box = position(row) else { continue }
+        for (slot, row) in rows.enumerated() {
+          guard let box = position(slot, row) else { continue }
           raster(row.id)?.0.draw(in: box, from: .zero, operation: .sourceOver, fraction: 1,
                                   respectFlipped: true, hints: nil)
         }
@@ -6559,6 +6566,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   override func flagsChanged(with event: NSEvent) {
+    updateDuplicate(event.modifierFlags)
     if let start, let resize = resizeDraft, let point = resize.point {
       resizeDraft?.box = resize.bounds(from: start, to: point, shift: event.modifierFlags.contains(.shift))
       needsDisplay = true
@@ -8214,7 +8222,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       movePane = index
       moveGuides = state.panePages?[index].guides ?? state.guides ?? []
       let excluded = Set(moveSelection)
-      moveTargets = siblings.compactMap { $0.hidden == true || excluded.contains($0.id) ? nil : $0.worldBox }
+      moveTargets = siblings.compactMap { $0.hidden == true ? nil : ($0.worldBox, excluded.contains($0.id)) }
       let moving = Set(movable)
       moveBounds = candidates.reduce(CGRect.null) { moving.contains($1.id) ? $0.union($1.worldBox) : $0 }
       moveTarget = hit
@@ -8332,7 +8340,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       needsDisplay = true
       return
     }
-    var dx = p.x - start.x, dy = p.y - start.y
+    let dx = p.x - start.x, dy = p.y - start.y
     if cardRemoval != nil {
       if dx * dx + dy * dy >= 9 { cardRemoval?.dragged = true }
       return
@@ -8341,13 +8349,26 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     // Match drag-threshold.ts in screen points. Once crossed, keep
     // tracking the pointer even if it returns inside the threshold.
     guard preview != nil || dx * dx + dy * dy >= 9 else { return }
-    if event.modifierFlags.contains(.shift) {
+    if row.duplicable == true && moveSelection.count == 1 { duplicatePoint = p }
+    updateMove(row, from: start, to: p, flags: event.modifierFlags)
+  }
+
+  private func updateDuplicate(_ flags: NSEvent.ModifierFlags) {
+    guard let start, let row = moveTarget, let point = duplicatePoint,
+          duplicating != flags.contains(.option) else { return }
+    updateMove(row, from: start, to: point, flags: flags)
+  }
+
+  private func updateMove(_ row: Layer, from start: CGPoint, to point: CGPoint, flags: NSEvent.ModifierFlags) {
+    duplicating = duplicatePoint != nil && flags.contains(.option)
+    var dx = point.x - start.x, dy = point.y - start.y
+    if flags.contains(.shift) {
       if abs(dx) >= abs(dy) { dy = 0 } else { dx = 0 }
     }
     dx /= moveScale
     dy /= moveScale
     snapLines.removeAll(keepingCapacity: true)
-    if row.moveOrigin == nil, !event.modifierFlags.contains(.control), !moveBounds.isNull {
+    if row.moveOrigin == nil, !flags.contains(.control), !moveBounds.isNull {
       let box = moveBounds.offsetBy(dx: dx, dy: dy)
       func correction(_ axis: String, _ anchors: [CGFloat]) -> CGFloat {
         var best: CanvasGuide?
@@ -8366,7 +8387,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         // Equal-distance lines at the same position share one visible span.
         let x = axis == "x"
         var matches = [CGFloat: SnapLine]()
-        for target in moveTargets {
+        for (target, selected) in moveTargets where !selected || duplicating {
           let low = x ? target.minX : target.minY
           let high = x ? target.maxX : target.maxY
           let middle = x ? target.midX : target.midY
@@ -8394,7 +8415,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
       dx += correction("x", [box.minX, box.midX, box.maxX])
       dy += correction("y", [box.minY, box.midY, box.maxY])
-      if event.modifierFlags.contains(.shift) {
+      if flags.contains(.shift) {
         if abs(dx) >= abs(dy) { dy = 0 } else { dx = 0 }
       }
     }
@@ -8643,8 +8664,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
       return
     }
-    // Match onMouseUp: commit the last displayed move. Modifiers
-    // changed without a drag event must not change the result.
+    // Like the web board, reconcile Option at release using the last drag point.
+    updateDuplicate(event.modifierFlags)
     guard let box = preview, let row = moveTarget else {
       let ids = removeOnClick
       let nestedClick = moveTarget?.nested == true
@@ -8660,7 +8681,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
       return
     }
-    let selected = moveSelection, ids = movable
+    let selected = moveSelection, ids = movable, duplicate = duplicating
     cancelOperation(nil)
     guard row.box != box else { return }
     let commit = { [weak self] in
@@ -8668,7 +8689,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if row.nested == true || selected.count > 1 {
         self.apply(self.nestedMoveIntent(row, ids: ids, delta: CGPoint(x: box.minX - row.x, y: box.minY - row.y)))
       } else {
-        self.apply(["kind": "move", "id": row.id, "x": box.minX, "y": box.minY])
+        self.apply(["kind": duplicate ? "duplicate" : "move", "id": row.id, "x": box.minX, "y": box.minY])
       }
     }
     if busy { afterEdit = commit }
@@ -8703,6 +8724,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guideDrag = nil
     marquee = nil
     moveTarget = nil
+    duplicatePoint = nil
+    duplicating = false
     moveGuides = []
     moveTargets = []
     nestedMoveRequest = nil
