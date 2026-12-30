@@ -377,6 +377,53 @@ async function checkSlideFilmstrip(browser, name, screenshot) {
   assert.equal((await workspaceState(board)).selection, before.selection);
   await expect(board).toHaveAttribute("data-revision", "2");
   console.log("PASS", name, "DECK thumbnail pixels include the skipped slide and refresh after resizing Blue");
+  const option = name => strip.getByRole("option", { name, exact: true });
+  const row = number => strip.getByRole("group", { name: `Row ${number}` }).locator("bdi");
+  async function startDrag(from, target, side) {
+    await from.scrollIntoViewIfNeeded();
+    await target.scrollIntoViewIfNeeded();
+    const source = await from.boundingBox();
+    const destination = await target.boundingBox();
+    assert(source && destination, "drag endpoints are visible");
+    await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(destination.x + destination.width / 2,
+      destination.y + destination.height * (side === "before" ? 0.25 : 0.75), { steps: 8 });
+    await expect(target).toHaveAttribute("data-drop", side);
+  }
+  async function checkOrder(revision, firstRow, secondRow, pickedName) {
+    await expect(board).toHaveAttribute("data-revision", String(revision));
+    await expect(row(1)).toHaveText(firstRow);
+    await expect(row(2)).toHaveText(secondRow);
+    await expect(picker.locator("option:checked")).toHaveText(pickedName);
+    await expect(strip.locator("[data-drop]")).toHaveCount(0);
+    assert.equal((await workspaceState(board)).selection, before.selection);
+  }
+  const original = ["Blue", "Skipped", "Green"];
+  const reordered = ["Skipped", "Green", "Blue"];
+  await startDrag(option("Blue"), option("Green"), "after");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await checkOrder(2, original, ["Red"], "Blue");
+  await startDrag(option("Blue"), option("Green"), "after");
+  await page.mouse.up();
+  await checkOrder(3, reordered, ["Red"], "Blue");
+  await picked(2, "Blue", editedBlueNotes);
+  await page.getByTestId("undo").click();
+  await checkOrder(4, original, ["Red"], "Blue");
+  await page.getByTestId("redo").click();
+  await checkOrder(5, reordered, ["Red"], "Blue");
+  await startDrag(option("Red"), slides.nth(0), "before");
+  if (screenshot) await page.screenshot({ path: screenshot + ".filmstrip-drag.png" });
+  await page.mouse.up();
+  const combined = ["Red", ...reordered];
+  await checkOrder(6, combined, [], "Red");
+  await picked(0, "Red");
+  await page.getByTestId("undo").click();
+  await checkOrder(7, reordered, ["Red"], "Red");
+  await page.getByTestId("redo").click();
+  await checkOrder(8, combined, [], "Red");
+  console.log("PASS", name, "DECK filmstrip pointer reorder within and across rows, beside a skipped slide, with cancellation and Undo/Redo");
   assert.deepEqual(errors, []);
   await page.close();
   console.log("PASS", name, "DECK filmstrip row order, skipped marker, pointer and keyboard picks, unchanged revision and presenter order");

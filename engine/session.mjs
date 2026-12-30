@@ -720,6 +720,14 @@ function avoidSlideOverlap(graph, slide, destination) {
   graph.updateNode(slide.id, { x: slide.x + (bounds.x + bounds.width - moving.minX) });
 }
 
+function slideBesideIndex(graph, row, id, anchor, side) {
+  const children = row.childIds.filter(child => child !== id);
+  let index = children.indexOf(anchor);
+  if (side !== "before") return index + 1;
+  while (index > 0 && graph.getNode(children[index - 1]).type !== "SLIDE") index--;
+  return index;
+}
+
 function sectionBounds(graph, row) {
   const children = graph.getChildren(row.id).map(child => {
     const bounds = getNodeWorldBounds(child);
@@ -1310,9 +1318,13 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         const slide = deckSlideTarget(graph, page, id);
         const anchor = deckSlideTarget(graph, page, besideId ?? afterId);
         if (!slide || !anchor) return "unknown-layer";
-        if (slide.parentId === anchor.parentId) return "invalid";
+        if (slide.id === anchor.id || (afterId && slide.parentId === anchor.parentId)) return "invalid";
         if (graph.closest(id, node => node.id !== page && node.locked) ||
             graph.closest(anchor.id, node => node.id !== page && node.locked)) return "locked";
+        if (slide.parentId === anchor.parentId) {
+          const row = graph.getNode(slide.parentId);
+          if (slideBesideIndex(graph, row, id, anchor.id, side) === row.childIds.indexOf(id)) return "invalid";
+        }
         if (afterId) {
           const target = deckSlideEditorRows(graph, page).find(entry => entry.id === id);
           if (target?.previousRowEndId !== afterId && target?.nextRowEndId !== afterId) return "invalid";
@@ -2179,13 +2191,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           } else {
             const anchor = graph.getNode(intent.besideId ?? intent.afterId);
             const row = graph.getNode(anchor.parentId);
-            avoidSlideOverlap(graph, slide, row);
+            if (row !== source) avoidSlideOverlap(graph, slide, row);
             // Core places "before" after the preceding slide, even when
             // imported rows contain other kinds of children in between.
-            let index = row.childIds.indexOf(anchor.id);
-            if (intent.side === "before") {
-              while (index > 0 && graph.getNode(row.childIds[index - 1]).type !== "SLIDE") index--;
-            } else index++;
+            const index = slideBesideIndex(graph, row, id, anchor.id, intent.side);
             graph.insertChildAt(id, row.id, index);
           }
           if (!source.childIds.length) graph.deleteNode(source.id);
@@ -2196,6 +2205,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           }
           editor.runLayoutForNode(grid.id);
         });
+        if (kind === "slideMoveRow" && intent.besideId && cursor() !== before) pickedSlide = id;
         break;
       }
       case "slideReorder": {
@@ -2268,7 +2278,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       if (kind === "slideAdd" || kind === "slideDuplicate") slidePicks.set(step, { undo: id, redo: created });
       if (kind === "slideAddFirst") slidePicks.set(step, { redo: created });
       if (kind === "slideDelete") slidePicks.set(step, { undo: id, redo: pickedSlide });
-      if (kind === "slideResize") slidePicks.set(step, { undo: id, redo: id });
+      if (kind === "slideResize" || (kind === "slideMoveRow" && pickedSlide)) slidePicks.set(step, { undo: id, redo: id });
       if ((kind === "move" || kind === "batch") && step &&
           (!gesturedMove || step.coalesceKey === moveGesture.key)) {
         moveOwners.set(step, view.token);
