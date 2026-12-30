@@ -1341,6 +1341,20 @@ class DocumentFailure extends Error {
   }
 }
 
+// A default switch reorders both mode names and values. Move siblings around
+// the active row so the browser neither drops nor commits a draft on removal.
+function reorderAroundFocus(rows, keys, keyFor) {
+  if (rows.length !== keys.length || rows.every((row, i) => keyFor(row) === keys[i])) return;
+  const focused = rows.find(row => row.matches(":focus-within"));
+  if (!focused) return;
+  const byKey = new Map(rows.map(row => [keyFor(row), row]));
+  const ordered = keys.map(key => byKey.get(key));
+  if (ordered.some(row => !row)) return;
+  const index = ordered.indexOf(focused);
+  focused.before(...ordered.slice(0, index));
+  focused.after(...ordered.slice(index + 1));
+}
+
 function variableInputText(type, value) {
   if (type === "TIMING") return String(Number((value * 1000).toFixed(2)));
   if (type === "FLOAT") return String(Number(value.toPrecision(7)));
@@ -8752,6 +8766,9 @@ class Workspace {
       const section = group.children[index];
       const disabled = readOnly || !!this.textSelection || (this.busy && !this.editing);
       this.updateCollectionField(section.firstElementChild, title, addMode, name, name, disabled);
+      if (section.matches(":focus-within"))
+        reorderAroundFocus([...section.children].slice(1), modes.map(mode => mode.id),
+          row => row.querySelector("input").dataset.modeId);
       // Keep existing drafts focused when a mode is appended or undone.
       while (section.children.length > modes.length + 1) section.lastElementChild.remove();
       modes.forEach((mode, i) => {
@@ -9010,6 +9027,8 @@ class Workspace {
     const choices = (browsed ? [browsed] : this.state?.variableValues ?? []).flatMap(variable =>
       variable.modes.map(mode => ({ variable, mode, key: JSON.stringify([variable.id, mode.id, variable.type, !!mode.alias]) })));
     group.hidden = !choices.length;
+    if (group.matches(":focus-within"))
+      reorderAroundFocus([...group.children], choices.map(choice => choice.key), row => row.dataset.key);
     if (group.children.length !== choices.length ||
         choices.some(({ key }, index) => group.children[index].dataset.key !== key)) {
       group.replaceChildren(...choices.map(({ variable, mode, key }) => {

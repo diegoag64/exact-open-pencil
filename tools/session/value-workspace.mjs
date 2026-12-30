@@ -466,6 +466,31 @@ try {
   assert.equal(await modeName("Theme", "Sunrise").count(), 1, "commit the rename before changing default");
   assert.ok(await setDefault("Theme", "Night").isEnabled());
   assert.equal((await snapshot()).revision, 2);
+  // Start typing while the worker is still switching the order of the mode rows.
+  async function draftDuringSwitch(mode, input, draft) {
+    await tab.evaluate(() => {
+      workspace.worker.draftReply = new Promise(resolve => { window.releaseDefault = resolve; });
+    });
+    await setDefault("Theme", mode).click();
+    await input.fill(draft);
+    await tab.evaluate(() => {
+      window.releaseDefault();
+      delete window.releaseDefault;
+    });
+    await settled();
+    assert.equal(await input.and(tab.locator(":focus")).count(), 1, "reordering keeps the draft focused");
+    assert.equal(await input.inputValue(), draft);
+  }
+  const sunrise = modeName("Theme", "Sunrise");
+  await draftDuringSwitch("Night", sunrise, "Morning");
+  await sunrise.press("Escape");
+  assert.equal(await sunrise.inputValue(), "Sunrise");
+  const widthDraft = await field("CardWidth", "Sunrise");
+  await draftDuringSwitch("Sunrise", widthDraft, "36");
+  await widthDraft.blur();
+  await settled();
+  assert.equal((await snapshot()).childWidth, 36);
+  assert.equal((await snapshot()).revision, 5);
   console.log("Set as default changed Label and kept explicit and inherited Day through history and two FIG reopens");
   await tab.evaluate(async () => workspace.open(new File([await (await fetch("/values.fig")).arrayBuffer()], "Original.fig")));
   await select("Child");
