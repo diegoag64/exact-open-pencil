@@ -706,6 +706,17 @@ function outlineShape(n) {
   };
 }
 
+function clipboardHitOutline(n) {
+  const visible = { visible: true, opacity: 1 };
+  return { ...outlineShape(n), strokeWeight: n.strokeWeight, strokeCap: n.strokeCap,
+    fills: n.type !== "LINE" && n.fills.some(paintShows) ? [visible] : [],
+    strokes: n.strokes.filter(paintShows).map(({ weight, align, cap }) => ({ ...visible, weight, align, cap })),
+    ...(n.type === "ELLIPSE" ? { arcData: n.arcData, fillGeometry: [], strokeGeometry: [],
+      ...(n.arcData && { ellipseContours: arcOutline(n).contours }) } :
+      n.type !== "LINE" ? { pointCount: n.pointCount, starInnerRadius: n.starInnerRadius } : {}),
+  };
+}
+
 // Imported circles often carry a four-cubic outline. Only project a
 // single simple convex contour: cancelled edges and holes need a full
 // winding-aware stroke probe on the native side.
@@ -1043,14 +1054,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       if (!n.visible) row.hidden = true;
       else {
         if (!world && (n.rotation || n.flipX || n.flipY)) Object.assign(row, projectedBox(n, graph, row));
-        const visible = { visible: true, opacity: 1 };
-        row.outline = { ...outlineShape(n), strokeWeight: n.strokeWeight, strokeCap: n.strokeCap,
-          fills: n.type !== "LINE" && n.fills.some(paintShows) ? [visible] : [],
-          strokes: n.strokes.filter(paintShows).map(({ weight, align, cap }) => ({ ...visible, weight, align, cap })),
-          ...(n.type === "ELLIPSE" ? { arcData: n.arcData, fillGeometry: [], strokeGeometry: [],
-            ...(n.arcData && { ellipseContours: arcOutline(n).contours }) } :
-            n.type !== "LINE" ? { pointCount: n.pointCount, starInnerRadius: n.starInnerRadius } : {}),
-        };
+        row.outline = clipboardHitOutline(n);
         if (world) row.worldOutline = true;
       }
       continue;
@@ -1148,6 +1152,20 @@ function forgetMissingFonts() {
   rendered.clear();
 }
 
+function slideStageRow(node, nested = false) {
+  const { id, parentId, name, type, width, height, locked, visible } = node;
+  const [a, c, x, b, d, y] = getWorldMatrix(node, graph);
+  const contents = graph.getChildren(id).filter(child => !child.internalOnly && !child.isMask)
+    .map(child => slideStageRow(child, true));
+  return { id, parentId, name, type, x, y, width, height, nested, locked, hidden: !visible,
+    bounds: getAxisAlignedWorldBounds(node, graph), axes: [a, b, c, d, 0, 0],
+    ...(clipboardPageShape(node) ? { outline: clipboardHitOutline(node), worldOutline: true } : { boxHit: true }),
+    ...(!nested && { layoutMode: node.layoutMode }),
+    frame: container(node), clip: clipsChildren(node),
+    hasPaint: node.fills.some(paintShows) || node.strokes.some(paintShows),
+    ...(contents.length && { contents }) };
+}
+
 async function projection(index = chapter, prepared) {
   const state = view.snapshot();
   const pages = graph.getPages();
@@ -1195,7 +1213,9 @@ async function projection(index = chapter, prepared) {
       const editable = id => getNodeEditCapability(graph, id).editable;
       const emptyDeck = emptyDeckTarget(graph, state.page);
       state.canAddFirstSlide = !!emptyDeck && !emptyDeck.locked && editable(emptyDeck.id);
-      state.deckSlideEditorRows = deckSlideEditorRows(graph, state.page, editable);
+      state.deckSlideEditorRows = deckSlideEditorRows(graph, state.page, editable).map(slide => ({
+        ...slide, stage: slideStageRow(graph.getNode(slide.id)),
+      }));
       state.deckRowTargets = deckRowTargets(graph, state.page, editable);
     }
     const presentation = view.presentationSlides();
@@ -2823,7 +2843,7 @@ function isolatedDeckSlides(pageId, ids) {
   return scene;
 }
 
-async function renderSlidePreview(state, viewport, slideId, takeSample) {
+async function renderSlidePreview(state, viewport, slideId, takeSample, stage = false) {
   const { x, y, width, height, scale } = motionViewport(viewport ?? undefined);
   const nestedSlide = slideId && graph.getNode(slideId).type === "SLIDE" && graph.getNode(slideId).parentId !== state.page;
   const scene = nestedSlide ? isolatedDeckSlides(state.page, [slideId]) : extractExportGraph(graph,
@@ -2849,7 +2869,11 @@ async function renderSlidePreview(state, viewport, slideId, takeSample) {
         }),
       },
       setup(canvas) {
-        if (bounds) {
+        if (stage) {
+          canvas.clear(ck.TRANSPARENT);
+          canvas.scale(width / bounds.width, height / bounds.height);
+          canvas.translate(-bounds.x, -bounds.y);
+        } else if (bounds) {
           const place = placeSlide(bounds.width, bounds.height, width, height);
           canvas.clear(ck.BLACK);
           canvas.translate(place.x, place.y);
@@ -2896,6 +2920,19 @@ async function slideThumbnail(state, { slideId, page, activePane }) {
       typeof slideId !== "string" || !deckSlideTarget(graph, page, slideId) || !getNodeEditCapability(graph, slideId).editable)
     throw Error("Invalid slide thumbnail target");
   const { data } = await renderSlidePreview(state, { x: 0, y: 0, scale: 1, width: 128, height: 72 }, slideId);
+  return { slideId, page, activePane, revision: state.revision, visit: state.visit, data };
+}
+
+async function slideStage(state, { slideId, page, activePane }) {
+  const slide = typeof slideId === "string" && deckSlideTarget(graph, page, slideId);
+  if (!slide || page !== state.page || activePane !== (tree ? leaves(tree).indexOf(view) : 0) ||
+      state.access !== "edit" || !getNodeEditCapability(graph, slideId).editable) throw Error("Invalid slide stage target");
+  const bounds = getAxisAlignedWorldBounds(slide, graph);
+  if (!(bounds.width > 0 && bounds.height > 0)) throw Error("Invalid slide bounds");
+  const scale = Math.min(2, 2048 / Math.max(bounds.width, bounds.height));
+  const viewport = { x: 0, y: 0, scale: 1,
+    width: Math.max(1, Math.round(bounds.width * scale)), height: Math.max(1, Math.round(bounds.height * scale)) };
+  const { data } = await renderSlidePreview(state, viewport, slideId, null, true);
   return { slideId, page, activePane, revision: state.revision, visit: state.visit, data };
 }
 
@@ -3061,13 +3098,14 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   // The widget can keep editing while its host holds the previous save
   // ticket. beginSave captures the history cursor that ack will commit.
   if (message.op === "widgetEdit") return widgetEdit(message.intent);
-  if (["scrubMotion", "samplePresentation", "samplePresentationTransition", "slideThumbnail"].includes(message.op)) {
+  if (["scrubMotion", "samplePresentation", "samplePresentationTransition", "slideThumbnail", "slideStage"].includes(message.op)) {
     if (!view || chapters) throw Error(message.op === "scrubMotion" ? "No motion view" : "No presentation view");
     const current = view.snapshot();
     if (current.reason) throw Error(current.reason);
     if (message.revision !== current.revision) throw Error("Revision changed");
     if (message.visit !== current.visit) throw Error("Page changed");
     if (message.op === "slideThumbnail") return slideThumbnail(current, message);
+    if (message.op === "slideStage") return slideStage(current, message);
     if (message.op === "samplePresentationTransition") return samplePresentationTransition(current, message);
     return message.op === "samplePresentation" ? samplePresentation(current, message) : scrubMotion(current, message);
   }

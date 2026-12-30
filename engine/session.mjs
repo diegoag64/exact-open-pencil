@@ -898,6 +898,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (!node || node.internalOnly) return false;
     if (node.parentId === page) return true;
     if (node.type === "SLIDE" && deckSlideTarget(graph, page, id)) return true;
+    const slide = !node.isMask && graph.closest(node.parentId, ancestor => ancestor.type === "SLIDE" ||
+      ancestor.internalOnly || ancestor.isMask);
+    if (slide?.type === "SLIDE" && deckSlideTarget(graph, page, slide.id)) return true;
     if (slotOwner(graph, node)?.parentId === page &&
       !graph.closest(id, layer => layer.internalOnly)) return true;
     if (editableLabel(node, page, graph)) return true;

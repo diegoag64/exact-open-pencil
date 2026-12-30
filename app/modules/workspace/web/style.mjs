@@ -498,6 +498,7 @@ select {width:100%}
 a {display:inline-block;margin:10px 0;color:var(--primary)}
 [hidden] {display:none!important}
 .presentation-notes {white-space:pre-wrap;overflow-wrap:anywhere}
+.slide-filmstrip-header {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-block-start:8px}
 .slide-filmstrip {display:grid;gap:8px;max-block-size:14rem;overflow:auto;margin-block:8px;padding:4px}
 .slide-filmstrip [role=group] {display:grid;gap:4px;min-width:0}
 .slide-filmstrip [role=group] > span,.slide-filmstrip-skipped {font-size:.85em}
