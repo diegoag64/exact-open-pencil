@@ -741,7 +741,7 @@ export function motionCases(test, equal, ids, send) {
       const refuse = (view, intent) => view.apply(view.request(intent)).reason;
       equal(refuse(session.attach("reader", "read"), move), "forbidden");
       equal(refuse(session.attach("mover", "move"), move), "forbidden");
-      for (const invalid of [{ side: "left" }, { side: undefined }, { besideId: "" }, { besideId: stay.id },
+      for (const invalid of [{ side: "left" }, { side: undefined }, { besideId: "" }, { besideId: stay.id, side: "before" },
         { besideId: moving.id }, { afterId: last.id }]) equal(refuse(writer, { ...move, ...invalid }), "invalid");
       equal(refuse(writer, { ...move, besideId: row.id }), "unknown-layer");
       for (const node of [grid, source, moving, row, anchor]) {
@@ -753,7 +753,7 @@ export function motionCases(test, equal, ids, send) {
         [node.id, node.parentId, node.childIds, node.x, node.y, node.width, node.height]);
       const stale = writer.request(move);
       core.moveSlides([moving.id], { type: "beside", slideId: anchor.id, side });
-      send(writer, move);
+      equal(send(writer, move).pickedSlide, moving.id);
       equal(writer.apply(stale).reason, "stale");
       function check(revision, moved) {
         const state = writer.snapshot();
@@ -776,6 +776,29 @@ export function motionCases(test, equal, ids, send) {
       session.close();
     });
   }
+
+  test("DECK moves a slide within its row in one step without selecting it on canvas", () => {
+    const { graph, slide, other } = notesDocument(ids, true);
+    const row = graph.getNode(slide.parentId);
+    const last = graph.createNode("SLIDE", row.id);
+    const session = bindDocument("beside in row", graph);
+    const writer = session.attach("writer");
+    const move = { kind: "slideMoveRow", id: slide.id, besideId: last.id, side: "after" };
+    send(writer, { kind: "select", ids: [other.id] });
+    equal(writer.apply(writer.request({ ...move, besideId: other.id, side: "before" })).reason, "invalid");
+    equal(writer.snapshot().revision, 0);
+    for (const [index, intent, order] of [
+      [1, move, [other.id, last.id, slide.id]],
+      [2, { kind: "undo" }, [slide.id, other.id, last.id]],
+      [3, { kind: "redo" }, [other.id, last.id, slide.id]],
+    ]) {
+      equal(send(writer, intent).pickedSlide, slide.id);
+      equal(writer.snapshot().revision, index);
+      equal(writer.snapshot().selection, [other.id]);
+      equal(row.childIds, order);
+    }
+    session.close();
+  });
 
   test("DECK before placement respects intervening non-slide children and foreign grids", () => {
     const { graph, page, other, second, start, end } = rowDocument(ids);

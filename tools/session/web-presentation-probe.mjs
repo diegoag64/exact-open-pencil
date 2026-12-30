@@ -38,6 +38,8 @@ const mutations = {
     'this.syncSlideFilmstrip(deck?.length ? state.presentationSlides.slides.map(({ id }) => deck.find(slide => slide.id === id)) : [], slide.id);'],
   "filmstrip-stale-thumbnail": ["Object.keys(scope).every(key => scope[key] === previous[key])",
     'Object.keys(scope).every(key => key === "page" || scope[key] === previous[key])'],
+  "filmstrip-drop-side": ['event.clientY < top + height / 2 ? "before" : "after"',
+    'event.clientY < top + height / 2 ? "after" : "before"'],
   "beside-side": ['this.slideBefore, "besideId", "before"', 'this.slideBefore, "besideId", "after"'],
 };
 assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
@@ -1031,6 +1033,93 @@ assert.equal(thumbnailRequests.length, 0, "empty decks request no thumbnails");
 holdThumbnails = false;
 console.log("PASS DECK filmstrip thumbnails include skipped slides, update by revision, and ignore stale replies");
 console.log("PASS DECK filmstrip uses editor row order, marks skipped slides, picks locally and clears on empty, page and tab changes");
+const dragDeck = { ...filmstripDeck,
+  deckSlideEditorRows: filmstripDeck.deckSlideEditorRows.map(slide => ({ ...slide, canInsertRow: true })) };
+ws.update(dragDeck);
+let [, dragSkipped, dragRed] = ws.slideFilmstripItems;
+assert.equal(typeof dragRed.onpointerdown, "function", "filmstrip option starts a pointer drag");
+const pointerWindow = new Map();
+globalThis.window = {
+  addEventListener(type, listener) { pointerWindow.set(type, listener); },
+  removeEventListener(type, listener) { if (pointerWindow.get(type) === listener) pointerWindow.delete(type); },
+};
+let dropOption;
+ws.host.shadowRoot.elementFromPoint = () => dropOption && { closest: () => dropOption };
+const dragEdits = [];
+const applySlide = ws.apply;
+ws.apply = intent => dragEdits.push(intent);
+const pointer = { pointerId: 1, button: 0, clientX: 0, clientY: 135 };
+const sendPointer = (type, props) => pointerWindow.get(type)?.({ ...pointer, type, ...props });
+function dragToSkipped() {
+  [, dragSkipped, dragRed] = ws.slideFilmstripItems;
+  dragSkipped.getBoundingClientRect = () => ({ top: 100, height: 40 });
+  dragRed.onpointerdown(pointer);
+  dropOption = dragSkipped;
+  sendPointer("pointermove", { clientX: 10 });
+  assert.equal(dragSkipped.dataset.drop, "after", "hover over bottom half offers placement after skipped slide");
+}
+dragRed.onpointerdown(pointer);
+sendPointer("pointermove", { clientX: 3 });
+await sendPointer("pointerup");
+await dragRed.onclick({ detail: 1 });
+filmstripPick(dragRed);
+assert.deepEqual(dragEdits, [], "pointer movement below the threshold still clicks without editing");
+dragToSkipped();
+await sendPointer("pointerup");
+assert.deepEqual(dragEdits.splice(0), [{ kind: "slideMoveRow", id: "red", besideId: "green", side: "after" }]);
+assert.equal(dragSkipped.dataset.drop, undefined);
+assert.equal(pointerWindow.size, 0);
+for (const cancel of ["self", "outside", "protected", "pointercancel", "released", "Escape", "blur",
+  "revision", "page", "visit", "tab", "busy", "presentation", "hidden"]) {
+  ws.update(dragDeck);
+  dragToSkipped();
+  if (cancel === "self") dropOption = dragRed;
+  if (cancel === "outside") dropOption = null;
+  if (cancel === "protected") ws.update({ ...dragDeck, deckSlideEditorRows: dragDeck.deckSlideEditorRows.map(
+    slide => slide.id === "green" ? { ...slide, canInsertRow: false } : slide) });
+  if (cancel === "pointercancel") await sendPointer("pointercancel");
+  if (cancel === "released") sendPointer("pointermove", { buttons: 0 });
+  if (cancel === "Escape") pointerWindow.get("keydown")({ key: cancel, preventDefault: noOp, stopPropagation: noOp });
+  if (cancel === "blur") pointerWindow.get("blur")();
+  if (cancel === "revision") ws.update({ ...dragDeck, revision: 10 });
+  if (cancel === "page") ws.update({ ...dragDeck, page: "other" });
+  if (cancel === "visit") ws.update({ ...dragDeck, visit: 3 });
+  if (cancel === "tab") ws.activate("two", true);
+  if (cancel === "busy") ws.busy = true;
+  if (cancel === "presentation") {
+    ws.presentation = {};
+    ws.syncSlideNotesEditor();
+  }
+  if (cancel === "hidden") ws.syncSlideFilmstrip([]);
+  await sendPointer("pointerup");
+  assert.equal(dragSkipped.dataset.drop, undefined, cancel);
+  assert.deepEqual(dragEdits, [], cancel);
+  assert.equal(pointerWindow.size, 0, cancel);
+  if (cancel === "tab") ws.activate("one", true);
+  ws.busy = false;
+  ws.presentation = null;
+}
+ws.update(dragDeck);
+const [, notesSkipped, notesRed] = ws.slideFilmstripItems;
+notesSkipped.getBoundingClientRect = () => ({ top: 100, height: 40 });
+let finishDropNotes;
+ws.slideNotesCommit = new Promise(resolve => { finishDropNotes = resolve; });
+ws.busy = true;
+notesRed.onpointerdown(pointer);
+dropOption = notesSkipped;
+sendPointer("pointermove", { clientX: 10 });
+const pendingDrop = sendPointer("pointerup");
+assert.deepEqual(dragEdits, [], "drop waits for an in-flight notes commit");
+ws.busy = false;
+ws.update({ ...dragDeck, revision: 10 });
+finishDropNotes();
+await pendingDrop;
+assert.deepEqual(dragEdits, [], "a notes commit advancing the revision cancels the drop");
+assert.equal(pointerWindow.size, 0);
+ws.slideNotesCommit = null;
+ws.apply = applySlide;
+delete globalThis.window;
+console.log("PASS DECK filmstrip drag places beside skipped slides and cancels invalid or stale drops");
 ws.update(deckProjection(deckRows));
 await settle();
 const fallbackPreview = filmstrip.children[0].children[1].lastElementChild;

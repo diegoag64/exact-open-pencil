@@ -3666,7 +3666,9 @@ class Workspace {
       this.paint();
     };
     this.cancelHiddenMove = () => {
-      if (document.hidden) this.cancelMove();
+      if (!document.hidden) return;
+      this.cancelMove();
+      this.cancelSlideFilmstripDrag();
     };
     document.addEventListener("visibilitychange", this.cancelHiddenMove);
     this.refreshHover = event => {
@@ -3894,6 +3896,7 @@ class Workspace {
   }
   setDrawer(id, level = id ? this.drawerLevel || 1 : 0) {
     this.cancelDrawer();
+    if (id !== "design-panel") this.cancelSlideFilmstripDrag();
     if (id) this.lastPanel = id;
     this.drawerLevel = level;
     this.find(".drawer-grip").setAttribute("aria-valuenow", String(level));
@@ -5973,6 +5976,7 @@ class Workspace {
       if (this.compact.matches) return;
       const tab = this.tabs.get(this.active);
       tab.collapsed = !tab.collapsed;
+      if (tab.collapsed) this.cancelSlideFilmstripDrag();
       this.keepDrawing(() => this.find(".shell").classList.toggle("collapsed", tab.collapsed));
       this.activeCanvas().focus();
       return;
@@ -10530,9 +10534,100 @@ class Workspace {
       event.stopPropagation();
     };
   }
+  currentSlideFilmstripDrag(drag) {
+    const state = this.state;
+    return state && !this.closed && !this.presentation && !this.slideFilmstrip.hidden &&
+      drag.tab === this.active && drag.worker === this.worker && drag.page === state.page &&
+      drag.visit === state.visit && drag.revision === state.revision && drag.activePane === (state.activePane ?? 0);
+  }
+  cancelSlideFilmstripDrag() {
+    this.slideFilmstripDrag?.cleanup();
+    this.slideFilmstripDrag = null;
+  }
+  startSlideFilmstripDrag(event, item) {
+    if (event.button !== 0 || this.slideFilmstripDrag) return;
+    this.suppressSlideFilmstripClick = false;
+    if (event.pointerType === "touch") return;
+    const state = this.state, id = item.dataset.slideId;
+    const source = state?.deckSlideEditorRows?.find(slide => slide.id === id);
+    if (!source?.canInsertRow || (this.busy && !this.slideNotesCommit) ||
+        !this.slideFilmstripItems?.includes(item)) return;
+    const { page, visit, revision, activePane = 0 } = state;
+    const drag = { tab: this.active, worker: this.worker, page, visit, revision, activePane };
+    if (!this.currentSlideFilmstripDrag(drag)) return;
+    const { pointerId, clientX, clientY } = event;
+    let moved = false, released = false, hit;
+    const clearDrop = () => {
+      if (hit) delete hit.dataset.drop;
+      hit = null;
+    };
+    const targetAt = event => {
+      const option = this.host.shadowRoot.elementFromPoint(event.clientX, event.clientY)
+        ?.closest(".slide-filmstrip [data-slide-id]");
+      if (!option || option === item || !this.slideFilmstripItems?.includes(option)) return;
+      const target = this.state.deckSlideEditorRows.find(slide => slide.id === option.dataset.slideId);
+      if (!target?.canInsertRow) return;
+      const { top, height } = option.getBoundingClientRect();
+      const side = event.clientY < top + height / 2 ? "before" : "after";
+      if (target.id === (side === "before" ? source.laterId : source.earlierId)) return;
+      return { option, besideId: target.id, side };
+    };
+    const move = event => {
+      if (released || event.pointerId !== pointerId) return;
+      if (event.buttons === 0 || !this.currentSlideFilmstripDrag(drag) ||
+          (this.busy && !this.slideNotesCommit)) return cancel();
+      if (!moved && Math.hypot(event.clientX - clientX, event.clientY - clientY) < 4) return;
+      moved = this.suppressSlideFilmstripClick = true;
+      clearDrop();
+      const target = targetAt(event);
+      if (!target) return;
+      hit = target.option;
+      hit.dataset.drop = target.side;
+    };
+    const cancel = () => this.cancelSlideFilmstripDrag();
+    const finish = async event => {
+      if (released || event.pointerId !== pointerId) return;
+      released = true;
+      const target = event.type === "pointerup" && moved &&
+        this.currentSlideFilmstripDrag(drag) && targetAt(event);
+      clearDrop();
+      if (!target) return cancel();
+      if (this.slideNotesCommit) await this.slideNotesCommit;
+      if (this.slideFilmstripDrag !== drag) return;
+      cancel();
+      if (this.busy || !this.currentSlideFilmstripDrag(drag)) return;
+      await this.apply({ kind: "slideMoveRow", id, besideId: target.besideId, side: target.side });
+      if (this.currentSlideFilmstripDrag({ ...drag, revision: revision + 1 }) && this.slideNotesTarget?.id === id)
+        this.slideFilmstripItems.find(option => option.dataset.slideId === id)?.focus();
+    };
+    const key = event => {
+      if (event.key !== "Escape") return;
+      if (moved) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      cancel();
+    };
+    drag.cleanup = () => {
+      clearDrop();
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("blur", cancel);
+    };
+    this.slideFilmstripDrag = drag;
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("blur", cancel);
+  }
   syncSlideFilmstrip(slides, picked) {
     const strip = this.slideFilmstrip;
     strip.hidden = !slides.length;
+    if (this.slideFilmstripDrag && !this.currentSlideFilmstripDrag(this.slideFilmstripDrag))
+      this.cancelSlideFilmstripDrag();
     if (strip.hidden) {
       if (this.slideFilmstripItems) strip.replaceChildren();
       this.slideFilmstripOptions = this.slideFilmstripItems = null;
@@ -10542,6 +10637,7 @@ class Workspace {
     const language = this.language ?? "en";
     const options = JSON.stringify([language, slides.map(({ id, name, rowNumber, skipped }) => [id, name, rowNumber, skipped])]);
     if (this.slideFilmstripOptions !== options) {
+      this.cancelSlideFilmstripDrag();
       const [title, skippedLabel] = slideFilmstripLabels[language] ?? slideFilmstripLabels.en;
       const [rowLabel] = slideRowLabels[language] ?? slideRowLabels.en;
       const { slideLabel } = speakerNotesLabels(language);
@@ -10575,8 +10671,10 @@ class Workspace {
         preview.className = "slide-filmstrip-thumbnail";
         preview.setAttribute("aria-hidden", "true");
         item.append(preview);
-        item.onclick = async () => {
-          if (strip.hidden || this.slideFilmstripItems?.[index] !== item ||
+        item.onpointerdown = event => this.startSlideFilmstripDrag(event, item);
+        item.onclick = async event => {
+          if ((event?.detail && this.suppressSlideFilmstripClick) ||
+              strip.hidden || this.slideFilmstripItems?.[index] !== item ||
               (this.busy && !this.slideNotesCommit)) return;
           const tab = this.active, { page, visit } = this.state;
           item.focus();

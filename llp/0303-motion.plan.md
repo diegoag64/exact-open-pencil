@@ -86,7 +86,9 @@ Step 33 adds a web DECK filmstrip grouped in editor row order, including skipped
 
 Step 34 draws live thumbnails for the editable DECK filmstrip, including skipped slides. Thumbnails show authored content without advancing motion or editing the document, and discard stale replies when the revision, page or tab changes.
 
-Next (Step 35): add drag reorder to the web filmstrip. Section folding and single-slide stage mode remain open. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie and the separate speaker window remain open.
+Step 35 reorders slides by dragging in the web filmstrip. Dropping on either side of a slide moves the dragged slide within or across rows, including beside skipped slides, in one undoable edit. The inspector picks the moved slide without changing the canvas selection.
+
+Next (Step 36): add section folding to the web filmstrip. Single-slide stage mode remains open. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie and the separate speaker window remain open.
 
 ## Verification
 
@@ -127,3 +129,4 @@ Next (Step 35): add drag reorder to the web filmstrip. Section folding and singl
 - [Step 32: slide size presets](../evidence/0303.md#step-32-slide-size-presets)
 - [Step 33: Browse and pick DECK slides in the filmstrip](../evidence/0303.md#step-33-browse-and-pick-deck-slides-in-the-filmstrip)
 - [Step 34: Live DECK filmstrip thumbnails](../evidence/0303.md#step-34-live-deck-filmstrip-thumbnails)
+- [Step 35: Reorder DECK slides in the filmstrip](../evidence/0303.md#step-35-reorder-deck-slides-in-the-filmstrip)
