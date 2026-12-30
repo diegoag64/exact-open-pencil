@@ -66,7 +66,9 @@ Step 23 adds Move to new row to the web inspector. It appends a Core section in 
 
 Step 24 adds a position picker to Move to new row. It defaults to the end and can insert before a named section by ID. Manual grids use the available gap and shift lower rows together to make room. Automatic grids use Core layout. One Undo restores the previous structure and positions, including a removed source section.
 
-Next open step: move one DECK slide beside a chosen slide in another row with Core's `beside` placement. Verify both sides of the target, skipped slides, manual and automatic layout, presenter order and history through save and reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
+Step 25 adds **Choose destination**, **Move before** and **Move after** to the web DECK inspector. A slide can move to either side of a slide in another row, including a skipped slide. The inspector uses row and slide numbers to distinguish duplicate names. The session matches Core's child order and automatic layout in one undo step. Manual rows retain their positions unless the incoming slide needs to clear an overlap.
+
+Next open step: insert one blank slide after the picked slide in an imported DECK using Core's `addSlide` defaults. Verify size, placement, names, presenter order and one-step history through save and reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -97,3 +99,4 @@ Next open step: move one DECK slide beside a chosen slide in another row with Co
 - [Step 22: removing and restoring an empty DECK row](../evidence/0303.md#step-22-removing-and-restoring-an-empty-deck-row)
 - [Step 23: moving a slide into a new final DECK row](../evidence/0303.md#step-23-moving-a-slide-into-a-new-final-deck-row)
 - [Step 24: inserting a DECK row before a section](../evidence/0303.md#step-24-inserting-a-deck-row-before-a-section)
+- [Step 25: moving beside a chosen DECK slide](../evidence/0303.md#step-25-moving-beside-a-chosen-deck-slide)
