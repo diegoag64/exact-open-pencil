@@ -107,6 +107,101 @@ function rowDocument(ids) {
 }
 
 export function motionCases(test, equal, ids, send) {
+  test("DECK creates the first slide after deleting the last, with Core history and defaults", () => {
+    function deck(generateId = ids()) {
+      const graph = new SceneGraph(generateId);
+      graph.documentKind = "slides";
+      const [page] = graph.getPages();
+      const grid = createSlideGrid(graph, page.id);
+      const row = createSlideRow(graph, grid.id);
+      const slide = createSlide(graph, row.id);
+      graph.updateNode(slide.id, { name: "1", width: 320, height: 180 });
+      computeAllLayouts(graph);
+      return { graph, page, grid, slide };
+    }
+    const { graph, page, grid, slide } = deck();
+    const core = createEditor({ graph: deck().graph });
+    const session = bindDocument("slide-add-first", graph);
+    const writer = session.attach("writer");
+    const add = { kind: "slideAddFirst" };
+    const refuse = view => view.apply(view.request(add)).reason;
+    equal(refuse(session.attach("reader", "read")), "forbidden");
+    equal(refuse(writer), "invalid");
+    graph.updateNode(slide.id, { slide: { ...defaultSlideSettings(), skipped: true } });
+    equal(writer.presentationSlides().slides, []);
+    equal(refuse(writer), "invalid");
+    graph.updateNode(slide.id, { slide: defaultSlideSettings(),
+      librarySource: { readOnly: true, sourceNodeId: "source",
+        identity: { libraryId: "library", assetKey: "slide", revisionId: "v1" } } });
+    equal(refuse(writer), "invalid");
+    graph.updateNode(slide.id, { librarySource: null });
+    const tree = scene => scene.flattenTree(page.id).map(({ node }) =>
+      [node.id, node.parentId, [...node.childIds], node.type, node.name, node.x, node.y,
+        node.width, node.height, node.fills, node.clipsContent, node.slide]);
+    const original = tree(graph);
+    send(writer, { kind: "slideDelete", id: slide.id });
+    core.deleteSlides([slide.id]);
+    equal(graph.getNode(grid.id).childIds, []);
+    graph.updateNode(grid.id, { locked: true });
+    equal(refuse(writer), "locked");
+    graph.updateNode(grid.id, { locked: false });
+    const request = writer.request(add);
+    const result = writer.apply(request);
+    if (result.reason) throw Error(JSON.stringify(result));
+    const added = core.addSlide();
+    equal([result.created, result.pickedSlide, writer.apply(request).created], [added, added, added]);
+    equal(writer.snapshot().selection, [added]);
+    equal([...core.state.selectedIds], [added]);
+    equal(tree(graph), tree(core.graph));
+    equal(refuse(writer), "invalid");
+    equal(send(writer, { kind: "undo" }).pickedSlide, undefined);
+    core.undo.undo();
+    equal(writer.snapshot().selection, []);
+    equal(tree(graph), tree(core.graph));
+    equal(send(writer, { kind: "undo" }).pickedSlide, slide.id);
+    core.undo.undo();
+    equal(tree(graph), original);
+    equal(tree(graph), tree(core.graph));
+    send(writer, { kind: "redo" });
+    core.undo.redo();
+    equal(tree(graph), tree(core.graph));
+    equal(send(writer, { kind: "redo" }).pickedSlide, added);
+    core.undo.redo();
+    equal(writer.snapshot().selection, [added]);
+    equal(tree(graph), tree(core.graph));
+    send(writer, { kind: "slideNotes", id: added, notes: "Replay cue" });
+    let generateId = ids();
+    const fresh = deck(() => generateId());
+    generateId = ids(5272);
+    const replayed = replay("slide-add-first-replay", session.log(), ids(5272), fresh.graph);
+    const [replayedId] = presentedSlides(fresh.graph, page.id);
+    equal(replayedId === added, false);
+    equal(fresh.graph.getNode(replayedId).slide.notes, "Replay cue");
+    replayed.session.close();
+    core.dispose();
+    session.close();
+  });
+
+  test("First-slide creation requires a DECK and restores a gridless page on Undo", () => {
+    const graph = new SceneGraph(ids());
+    const [page] = graph.getPages();
+    const session = bindDocument("slide-add-first-gridless", graph);
+    const writer = session.attach("writer");
+    const add = { kind: "slideAddFirst" };
+    equal(writer.apply(writer.request(add)).reason, "invalid");
+    graph.documentKind = "slides";
+    equal(writer.apply(writer.request({ ...add, id: page.id })).reason, "invalid");
+    const { created } = send(writer, add);
+    const slide = graph.getNode(created), row = graph.getNode(slide.parentId);
+    const grid = graph.getNode(row.parentId);
+    equal([slide.name, row.type, grid.type, grid.parentId], ["1", "SLIDE_ROW", "SLIDE_GRID", page.id]);
+    send(writer, { kind: "undo" });
+    equal(graph.getChildren(page.id), []);
+    equal(send(writer, { kind: "redo" }).pickedSlide, created);
+    equal(graph.getChildren(page.id).map(node => node.id), [grid.id]);
+    session.close();
+  });
+
   test("DECK deletes one slide with Core's layout and history, including the last slide", () => {
     function deck(generateId = ids()) {
       const graph = new SceneGraph(generateId);

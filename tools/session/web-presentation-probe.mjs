@@ -29,6 +29,7 @@ const mutations = {
   "before-row": ["beforeId: target.beforeId", "beforeId: target.id"],
   "beside-anchor": ["besideId: target.besideId", "besideId: target.id"],
   "add-slide": ['kind: "slideAdd", id: target.id', 'kind: "slideAdd", id: target.earlierId'],
+  "add-first-slide": ['this.apply({ kind: "slideAddFirst" })', 'this.apply({ kind: "slideAdd" })'],
   "duplicate-slide": ['kind: "slideDuplicate", id: target.id', 'kind: "slideDuplicate", id: target.earlierId'],
   "delete-slide": ['kind: "slideDelete", id: target.id', 'kind: "slideDelete", id: target.earlierId'],
   "beside-side": ['this.slideBefore, "besideId", "before"', 'this.slideBefore, "besideId", "after"'],
@@ -108,7 +109,7 @@ const els = new Map([".presentation-control", "#presentation-bar", ".shell", ".r
   ".slide-notes-editor label:first-child", ".slide-notes-editor label:first-child span",
   ".slide-notes-editor label:nth-child(2) span", ".slide-skip", ".slide-moves", ".slide-earlier", ".slide-later",
   ".slide-previous-row", ".slide-next-row", ".slide-new-row", ".slide-row-position",
-  ".slide-destination", ".slide-before", ".slide-after", ".slide-add", ".slide-duplicate", ".slide-delete",
+  ".slide-destination", ".slide-before", ".slide-after", ".slide-add-first", ".slide-add", ".slide-duplicate", ".slide-delete",
   ".room-share", ".room-details"]
   .map(key => [key, element()]));
 const find = key => els.get(key);
@@ -1018,3 +1019,24 @@ console.log("PASS Delete slide targets the picked skipped slide, respects locked
 ws.update({ ...projection([]), page: "empty", deckSlideEditorRows: [] });
 assert.equal(editor.hidden, true);
 console.log("PASS DECK inspector can unskip, refreshes on history and page change, and is read-only during playback");
+const firstSlide = find(".slide-add-first");
+assert(source.includes('class="slide-add-first"'), "missing Add first slide button");
+assert.equal(firstSlide.hidden, true, "an empty editor projection is insufficient");
+ws.update({ ...projection([]), page: "empty", canAddFirstSlide: true, deckSlideEditorRows: [] });
+assert.equal(firstSlide.hidden, false);
+assert.equal(firstSlide.disabled, false);
+assert.equal(firstSlide.textContent, "Add first slide");
+assert.equal(editor.hidden, true, "no anchor-dependent actions in an empty DECK");
+const beforeBusyAdd = edits.length;
+ws.busy = true;
+ws.syncSlideNotesEditor();
+assert.equal(firstSlide.disabled, true);
+await firstSlide.onclick();
+assert.equal(edits.length, beforeBusyAdd);
+ws.busy = false;
+ws.syncSlideNotesEditor();
+await firstSlide.onclick();
+assert.deepEqual(edits.at(-1), { kind: "slideAddFirst" }, "empty DECK sends an anchorless intent");
+ws.update(choices);
+assert.equal(firstSlide.hidden, true);
+console.log("PASS only an eligible empty DECK can send Add first slide without an anchor");

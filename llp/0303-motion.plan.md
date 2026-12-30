@@ -74,7 +74,9 @@ Step 27 adds **Duplicate slide** to the web DECK inspector. It clones the picked
 
 Step 28 adds **Delete slide** to the web DECK inspector. It removes the picked slide and its descendants, drops its row if empty and picks the next slide, or the previous slide at the end. It can leave the deck empty. Undo restores the tree and picks the restored slide; Redo repeats the deletion. Imported titles stay intact.
 
-Next open step: add the first slide to an empty DECK without requiring a picked slide. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
+Step 29 exposes **Add first slide** on editable, empty DECK pages without a picked slide. It creates a section and a blank wide slide named **1**, then selects it. Skipped and noneditable slides still count. One Undo removes the new section and slide; another can restore the previously deleted last slide. Redo restores the same new IDs.
+
+Next open step: resize the picked DECK slide. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -109,3 +111,4 @@ Next open step: add the first slide to an empty DECK without requiring a picked 
 - [Step 26: inserting a blank DECK slide](../evidence/0303.md#step-26-inserting-a-blank-deck-slide)
 - [Step 27: duplicating the picked DECK slide](../evidence/0303.md#step-27-duplicating-the-picked-deck-slide)
 - [Step 28: deleting the picked DECK slide](../evidence/0303.md#step-28-deleting-the-picked-deck-slide)
+- [Step 29: adding the first slide to an empty DECK](../evidence/0303.md#step-29-adding-the-first-slide-to-an-empty-deck)

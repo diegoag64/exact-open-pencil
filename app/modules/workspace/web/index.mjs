@@ -2,7 +2,7 @@ import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
 import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomCopyTextLabels, roomDeleteLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideAddLabels, slideDeleteLabels, slideDestinationLabels, slideDuplicateLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, threadLabel, trackPinDrag } from "./comment-pins.mjs";
-import { roomClusterLabels } from "./locale.mjs";
+import { roomClusterLabels, slideAddFirstLabels } from "./locale.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
 import { hitsShape, nodeCornerRadii, polygonVertices, traceSmoothRect, svgPathSink, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
@@ -1655,6 +1655,7 @@ class Workspace {
               <p class="presentation-notes" role="group" dir="auto" hidden></p>
             </div>
           </div>
+          <button type="button" class="slide-add-first" hidden></button>
           <div class="slide-notes-editor" hidden>
             <label><span aria-live="polite"></span><select></select></label>
             <label><span></span><textarea rows="3" dir="auto"></textarea></label>
@@ -4825,6 +4826,7 @@ class Workspace {
     this.inspectPropertyControls();
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
+      this.slideAddFirst.disabled = true;
       this.slideDelete.disabled = this.slideDuplicate.disabled = this.slideAdd.disabled = this.slideSkipButton.disabled = this.slideNotesField.disabled = this.slideNotesPicker.disabled = true;
       this.slideEarlier.disabled = this.slideLater.disabled = true;
       this.slidePreviousRow.disabled = this.slideNextRow.disabled = this.slideNewRow.disabled = true;
@@ -10174,6 +10176,7 @@ class Workspace {
     this.slideNotesEditor = this.find(".slide-notes-editor");
     this.slideNotesPicker = this.find(".slide-notes-editor select");
     this.slideNotesField = this.find(".slide-notes-editor textarea");
+    this.slideAddFirst = this.find(".slide-add-first");
     this.slideAdd = this.find(".slide-add");
     this.slideDuplicate = this.find(".slide-duplicate");
     this.slideDelete = this.find(".slide-delete");
@@ -10220,6 +10223,10 @@ class Workspace {
         return this.apply({ kind: "slideMoveRow", id: target.id, afterId: target[field] });
       if (field !== "skipped") return this.apply({ kind: "slideReorder", id: target.id, besideId: target[field] });
       return this.apply({ kind: "slideSkip", id: target.id, skipped: !target.skipped });
+    };
+    this.slideAddFirst.onclick = () => {
+      if (this.slideAddFirst.hidden || this.slideAddFirst.disabled || this.busy || this.presentation) return;
+      return this.apply({ kind: "slideAddFirst" });
     };
     this.slideAdd.onclick = () => editSlide(this.slideAdd, "add");
     this.slideDuplicate.onclick = () => editSlide(this.slideDuplicate, "duplicate");
@@ -10296,6 +10303,10 @@ class Workspace {
   }
   syncSlideNotesEditor(picked) {
     const state = this.state;
+    const addFirst = this.slideAddFirst;
+    addFirst.hidden = this.presentation || !state?.canAddFirstSlide;
+    addFirst.disabled = addFirst.hidden || !!this.busy;
+    if (!addFirst.hidden) addFirst.textContent = slideAddFirstLabels[this.language] ?? slideAddFirstLabels.en;
     const deck = state?.deckSlideEditorRows;
     const slides = this.presentation ? [] : deck?.length ? deck :
       state?.presentationSlides?.slides.filter(slide => slide.notesEditable) ?? [];
