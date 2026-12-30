@@ -374,9 +374,13 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
   await checkPosition(1, initial);
   await picker.selectOption({ label: "Skipped" });
   await expect(add).toBeEnabled();
-  await editor.scrollIntoViewIfNeeded();
-  if (screenshot) await page.screenshot({ path: screenshot + ".blank-before.png" });
-  if (screenshot) await add.press("Enter");
+  async function captureBlank(stage) {
+    if (!screenshot) return;
+    await editor.evaluate(element => element.scrollIntoView({ block: "center" }));
+    await page.screenshot({ path: screenshot + ".blank-" + stage + ".png" });
+  }
+  await captureBlank("before");
+  if (name === "deck-rows") await add.press("Enter");
   else await add.click();
   await checkBlank();
   const blankId = await picker.inputValue();
@@ -389,7 +393,7 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
   await checkBlank();
   await expect(picker).toHaveValue(blankId);
   await expect(board).toHaveAttribute("data-dirty", "true");
-  if (screenshot) await page.screenshot({ path: screenshot + ".blank-after.png" });
+  await captureBlank("after");
   await checkPresenter([blueNotes, "", greenNotes, ""]);
   await save(blank + "-redo", "deck", 3, page);
   await open(blank + "-redo", "deck");
