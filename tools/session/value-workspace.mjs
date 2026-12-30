@@ -19,6 +19,7 @@ const { values } = parseArgs({ args, options: {
   "write-remove-collection-visual": { type: "string" },
   "write-add-collection-visual": { type: "string" },
   "write-add-variable-visual": { type: "string" },
+  "write-variable-rename-visual": { type: "string" },
 } });
 const { chromium, webkit } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const useWebKit = process.env.PORT_VALUES_BROWSER === "webkit";
@@ -55,6 +56,7 @@ try {
     window.effectRequests = [];
     window.modeValueRequests = [];
     window.collectionDraftRequests = [];
+    window.variableRenameRequests = [];
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (message, ...rest) {
       if (message?.intent?.kind === "variableValue") window.effectRequests.push(message.effectInput === true);
@@ -73,6 +75,7 @@ try {
       if (["variableCollectionRename", "variableCollectionModeRename", "variableValue"].includes(message?.intent?.kind))
         window.collectionDraftRequests.push(message.intent.kind);
       if (message?.op === "browseVariable") window.collectionDraftRequests.push(message.op);
+      if (message?.intent?.kind === "variableRename") window.variableRenameRequests.push(message.intent);
       return post.call(this, message, ...rest);
     };
   });
@@ -1024,7 +1027,7 @@ try {
   await settled();
   await select("Child");
   const tokenSelection = (await tokenState()).selection;
-  const filter = tab.locator(".variable-browser input");
+  const filter = tab.locator('.variable-browser input[type="search"]');
   await filter.fill("no matching variable");
   const tokenIds = [];
   for (const [i, expected] of coreTokens.tokens.entries()) {
@@ -1085,6 +1088,177 @@ try {
   assert.equal(await modeName(tokenCollection, "Daylight").inputValue(), "Daylight");
   assert.equal((await tokenState()).revision, 2, "queued add follows the draft as a separate edit");
   console.log("Add variable matched pinned Core for all six types through keyboard history and two FIG reopens; guards and queued draft checked");
+
+  await openAddFixture("rename-variables.fig");
+  const coreRename = JSON.parse(await readFile(join(work, "rename-variables.json"), "utf8"));
+  const renameField = tab.getByRole("textbox", { name: "Variable name", exact: true });
+  const browseForRename = async id => {
+    await documentPicker.selectOption(id);
+    await settled();
+  };
+  const renameRequests = () => tab.evaluate(() => window.variableRenameRequests);
+  assert.equal(await renameField.count(), 0, "no name field before opening a document variable");
+  await browseForRename(coreRename.id);
+  assert.equal(await renameField.count(), 1, "name field for an opened document variable without a layer selection");
+  assert.ok(await renameField.isEditable());
+  assert.equal(await renameField.inputValue(), "CardWidth");
+  await browseForRename("920:3");
+  assert.equal(await renameField.inputValue(), "Locked");
+  assert.ok(await renameField.isDisabled(), "library-owned variable name is read-only");
+  await browseForRename("920:7");
+  assert.equal(await renameField.inputValue(), "File-owned");
+  assert.ok(await renameField.isEditable(), "file-owned variable in a library collection is editable");
+  await renameField.fill("File-owned width");
+  await renameField.blur();
+  await settled();
+  assert.equal(await renameField.inputValue(), "File-owned width");
+  assert.deepEqual((await renameRequests()).at(-1),
+    { kind: "variableRename", variableId: "920:7", name: "File-owned width" });
+
+  await openAddFixture("rename-variables.fig");
+  await browseForRename(coreRename.id);
+  await tab.evaluate(async () => {
+    await workspace.ask(workspace.worker, { op: "widgetMode", mode: "read" });
+    await workspace.apply({ kind: "select", ids: [] });
+  });
+  assert.ok(await renameField.isDisabled(), "read-only view cannot rename local variables");
+  await openAddFixture("rename-variables.fig");
+  await select("Child");
+  await browseForRename(coreRename.id);
+  const originalToken = await tokenState();
+  const originalPicture = await snapshot();
+  await tab.evaluate(() => { window.variableRenameRequests.length = 0; });
+  for (const [draft, key] of [["  ", "Enter"], [" CardWidth ", "Enter"], ["Cancelled", "Escape"]]) {
+    await renameField.fill(draft);
+    await renameField.press(key);
+    await settled();
+    assert.equal(await renameField.inputValue(), "CardWidth");
+  }
+  await renameField.fill("Composing");
+  await renameField.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  assert.equal(await renameField.and(tab.locator(":focus")).count(), 1);
+  assert.equal(await renameField.inputValue(), "Composing");
+  await renameField.press("Escape");
+  assert.deepEqual(await renameRequests(), []);
+  assert.deepEqual(await tokenState(), originalToken);
+  await renameField.fill("Stale draft");
+  await tab.evaluate(() => workspace.apply(null, { op: "browseVariable", id: "910:7", revision: workspace.state.revision }));
+  assert.equal(await renameField.inputValue(), "Shown");
+  await renameField.press("Enter");
+  await settled();
+  assert.deepEqual(await renameRequests(), [], "a draft cannot rename the newly browsed variable");
+  await browseForRename(coreRename.id);
+
+  const checkRename = async (name, revision, undo, redo) => {
+    const { browsedVariable, ...history } = await tokenState();
+    assert.deepEqual(history, { revision, undo, redo, selection: originalToken.selection });
+    assert.deepEqual(browsedVariable, { ...originalToken.browsedVariable, name });
+    assert.deepEqual(Object.fromEntries(browsedVariable.modes.map(({ id, value }) => [id, value])),
+      coreRename.valuesByMode);
+    assert.equal(await documentPicker.inputValue(), coreRename.id);
+    assert.equal(await documentPicker.locator("option:checked").textContent(), "Theme / " + name);
+    assert.equal(await renameField.inputValue(), name);
+    assert.deepEqual(await snapshot(), { ...originalPicture, revision });
+    for (const { name: mode, value } of browsedVariable.modes) {
+      const field = tab.getByRole("spinbutton", { name: `Theme / ${name} / ${mode}`, exact: true });
+      assert.equal(await field.inputValue(), String(value));
+    }
+  };
+  await renameField.fill("  " + coreRename.name + "  ");
+  await renameField.press("Enter");
+  await settled();
+  assert.deepEqual(await renameRequests(), [{ kind: "variableRename", variableId: coreRename.id, name: coreRename.name }],
+    "rename intent targets the opened variable ID");
+  await checkRename(coreRename.name, 1, "Rename variable", null);
+  if (values["write-variable-rename-visual"]) {
+    await renameField.evaluate(input => input.scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-variable-rename-visual"] });
+  }
+  await tab.keyboard.press("Control+z");
+  await settled();
+  await checkRename("CardWidth", 2, null, "Rename variable");
+  await tab.keyboard.press("Control+Shift+z");
+  await settled();
+  await checkRename(coreRename.name, 3, "Rename variable", null);
+  await tab.evaluate(() => workspace.command("saveCopy"));
+  await settled();
+  await tab.evaluate(async () => {
+    const { keys, getCopy } = await import("/copies.mjs");
+    if (workspace.state.dirty) throw Error("Save Copy did not acknowledge the renamed revision");
+    const copy = await getCopy((await keys()).at(-1));
+    await workspace.command("closeTab");
+    await workspace.open(copy);
+  });
+  await select("Child");
+  await browseForRename(coreRename.id);
+  await checkRename(coreRename.name, 0, null, null);
+
+  const delayRenameNeighbour = () => tab.evaluate(() => {
+    window.variableRenameRequests.length = 0;
+    workspace.worker.draftReply = new Promise(resolve => { window.releaseRenameNeighbour = resolve; });
+  });
+  const releaseRenameNeighbour = async () => {
+    await tab.evaluate(() => window.releaseRenameNeighbour());
+    await settled();
+  };
+  await delayRenameNeighbour();
+  await addCollection.click();
+  await renameField.fill("Surviving draft");
+  await releaseRenameNeighbour();
+  assert.equal(await renameField.and(tab.locator(":focus")).count(), 1);
+  assert.equal(await renameField.inputValue(), "Surviving draft");
+  assert.deepEqual(await renameRequests(), []);
+  await renameField.press("Escape");
+  await delayRenameNeighbour();
+  await removeCollection("Theme").click();
+  await renameField.fill("Removed draft");
+  await renameField.press("Enter");
+  assert.deepEqual(await tab.evaluate(() => workspace.pendingEdits.map(edit => edit.variableRename)),
+    [{ kind: "variableRename", variableId: coreRename.id, name: "Removed draft" }]);
+  await releaseRenameNeighbour();
+  assert.deepEqual(await renameRequests(), [], "collection removal drops its queued rename");
+  assert.equal(await renameField.count(), 0);
+  console.log("Variable name matched pinned Core through keyboard history and Save Copy/reopen; stable ID, unchanged raster and width, guards and drafts checked");
+
+  await openAddFixture("rename-variables.fig");
+  await browseForRename(coreRename.id);
+  await renameField.fill("Saved draft");
+  await tab.evaluate(() => workspace.command("saveCopy"));
+  await settled();
+  assert.equal(await renameField.inputValue(), "Saved draft", "Save Copy commits the focused variable name");
+  await tab.evaluate(async () => {
+    const { keys, getCopy } = await import("/copies.mjs");
+    if (workspace.state.dirty) throw Error("Save Copy did not acknowledge the focused rename");
+    const copy = await getCopy((await keys()).at(-1));
+    await workspace.command("closeTab");
+    await workspace.open(copy);
+  });
+  await browseForRename(coreRename.id);
+  assert.equal(await renameField.inputValue(), "Saved draft", "Saved copy preserves the focused rename");
+  await renameField.fill("Closing draft");
+  await tab.evaluate(() => workspace.command("closeTab"));
+  await settled();
+  assert.equal(await tab.evaluate(() => workspace.pendingClose?.id === workspace.active && workspace.state.dirty),
+    true, "Close Tab warns about the focused rename on an otherwise clean document");
+  assert.equal((await tokenState()).browsedVariable.name, "Closing draft");
+  await tab.evaluate(() => workspace.resolveClose("cancel"));
+  console.log("Save Copy and Close Tab committed the focused variable name");
+
+  await select("Child");
+  const label = await layer("Label");
+  const labelPoint = await tab.evaluate(({ x, y, width, height }) => {
+    const pane = workspace.panes[workspace.state.activePane ?? 0];
+    const rect = pane.canvas.getBoundingClientRect();
+    return { x: rect.left + pane.left + (x + width / 2) * pane.scale,
+      y: rect.top + pane.top + (y + height / 2) * pane.scale };
+  }, label);
+  await renameField.fill("Canvas draft");
+  await tab.mouse.click(labelPoint.x, labelPoint.y);
+  await settled();
+  const canvasRename = await tokenState();
+  assert.equal(canvasRename.browsedVariable.name, "Canvas draft", "canvas click commits the focused rename");
+  assert.deepEqual(canvasRename.selection, [label.id], "canvas click selects the layer after the rename");
+  console.log("Canvas click committed the focused variable name and selected the clicked layer");
 
   await tab.evaluate(async () => workspace.open(new File([await (await fetch("/values.fig")).arrayBuffer()], "Original.fig")));
   await select("Child");

@@ -1832,6 +1832,7 @@ class Workspace {
           <div class="variable-browser" hidden>
             <label><span></span><input type="search" dir="auto" autocomplete="off" spellcheck="false"></label>
             <label><span></span><select dir="auto"></select></label>
+            <label class="variable-name" hidden><span></span><input dir="auto" autocomplete="off" disabled></label>
             <small role="status"></small>
           </div>
           <div class="fields variable-values" hidden></div>
@@ -3357,6 +3358,25 @@ class Workspace {
       const id = target.value || null;
       if (this.editing) this.pendingEdits.push({ browseVariable: { id } });
       else this.apply(null, { op: "browseVariable", id, revision: this.state.revision });
+    };
+    this.variableName = this.find(".variable-name input");
+    this.variableName.onkeydown = event => {
+      if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") event.target.value = event.target.defaultValue;
+      this.activeCanvas().focus({ preventScroll: true });
+    };
+    this.variableName.onchange = ({ target }) => {
+      const { tab, variableId } = target.dataset;
+      const variable = this.state?.browsedVariable;
+      const name = target.value.trim();
+      target.value = target.defaultValue;
+      if (target.disabled || tab !== this.active || !variable || variable.id !== variableId ||
+          !name || name === variable.name) return;
+      const intent = { kind: "variableRename", variableId, name };
+      if (this.editing) this.pendingEdits.push({ variableRename: intent });
+      else if (!this.busy) this.apply(intent);
     };
     this.variableValueGroup = this.find(".variable-values");
     this.variableValueGroup.oninput = ({ target }) => {
@@ -5796,7 +5816,7 @@ class Workspace {
       return;
     }
     if (this.textSelection && endsText) this.finishLabelInput();
-    // A keyboard shortcut leaves focus in a typed coordinate. Commit it first.
+    // A keyboard shortcut can leave focus in an inspector draft. Commit it first.
     if (["saveCopy", "choose", "activate", "closeTab", "newTab", "newDesign", "newBoard"].includes(name) &&
         this.inspectorInputs.includes(this.host.shadowRoot.activeElement)) this.activeCanvas().focus();
     // Like their keys, these need no reply from the document worker.
@@ -7899,6 +7919,10 @@ class Workspace {
           await this.applyOnce(edit.collectionEdit);
           continue;
         }
+        if (edit.variableRename) {
+          await this.applyOnce(edit.variableRename);
+          continue;
+        }
         if (browseVariable) {
           await this.applyOnce(null, { op: "browseVariable", id: browseVariable.id, revision: this.state.revision });
           continue;
@@ -8080,9 +8104,10 @@ class Workspace {
       tab.collapsedLayers?.delete(intent.parentId);
     if (intent?.kind === "variableCollectionRemove") {
       const live = new Set(state.variableCatalog.map(variable => variable.id));
-      this.pendingEdits = this.pendingEdits.filter(({ collectionEdit, variableValue, browseVariable }) =>
+      this.pendingEdits = this.pendingEdits.filter(({ collectionEdit, variableValue, variableRename, browseVariable }) =>
         collectionEdit?.collectionId !== intent.collectionId &&
         (!variableValue || live.has(variableValue.id)) &&
+        (!variableRename || live.has(variableRename.variableId)) &&
         (browseVariable?.id == null || live.has(browseVariable.id)));
     } else if (intent?.kind === "variableCollectionModeRemove") {
       const { collectionId, modeId } = intent;
@@ -8692,7 +8717,7 @@ class Workspace {
   }
   get inspectorInputs() {
     return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.limitMenus, ...this.layoutFields.map(entry => entry.input), ...this.gridTracks.querySelectorAll("input, select"), this.linkInput, ...this.typography, ...this.vectorCaps, this.vectorVertex, this.vectorRadius,
-      this.variableSearch, this.slideNotesPicker, this.slideNotesField,
+      this.variableSearch, this.variableName, this.slideNotesPicker, this.slideNotesField,
       ...this.variableCollectionGroup.querySelectorAll("input"),
       // A checkbox commits as it is clicked.
       ...this.variableValueGroup.querySelectorAll("input:not([type=checkbox]), textarea")];
@@ -9447,9 +9472,22 @@ class Workspace {
       easingEdit: target.closest(".variable-easing") ? readValue : undefined });
   }
   inspectVariableBrowser() {
-    const [search, picker, layer, empty] = variableBrowserLabels[this.language] ?? variableBrowserLabels.en;
+    const [search, picker, layer, empty, name] = variableBrowserLabels[this.language] ?? variableBrowserLabels.en;
     const catalog = this.state?.variableCatalog ?? [];
     this.variableBrowser.hidden = !catalog.length;
+    const browsed = this.state?.browsedVariable;
+    const input = this.variableName;
+    const variableId = browsed?.id ?? "";
+    const value = browsed?.name ?? "";
+    if (input.dataset.tab !== this.active || input.dataset.variableId !== variableId ||
+        input.defaultValue !== value || !input.matches(":focus")) input.value = value;
+    input.dataset.tab = this.active;
+    input.dataset.variableId = variableId;
+    input.defaultValue = value;
+    input.disabled = !browsed || browsed.readOnly || this.state.access !== "edit" ||
+      !!this.textSelection || (this.busy && !this.editing);
+    input.parentElement.hidden = !browsed;
+    input.previousElementSibling.textContent = name;
     if (!catalog.length) return;
     this.variableSearch.previousElementSibling.textContent = search;
     this.variablePicker.previousElementSibling.textContent = picker;
@@ -12822,7 +12860,8 @@ class Workspace {
         ? coordinate(hit, position.axis, position.value) : NaN;
       const focused = this.host.shadowRoot.activeElement;
       const commitsOnBlur = focused === this.canvasSpacingEditor?.input ||
-        focused === this.linkInput || this.variableValueGroup.contains(focused) || this.variableCollectionGroup.contains(focused) ||
+        focused === this.linkInput || focused === this.variableName ||
+        this.variableValueGroup.contains(focused) || this.variableCollectionGroup.contains(focused) ||
         (this.gridTrackDraft && focused === this.gridTrackDraft.input) ||
         this.layoutFields.some(entry => entry.input === focused) || position?.ids.length > 1;
       c.focus();
