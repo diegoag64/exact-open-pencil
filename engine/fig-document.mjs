@@ -1925,12 +1925,14 @@ function draftNestedMove(current, intent) {
   return withEditTrial(root, current.page, move, (preview, frame) => render([frame], preview), current.selection);
 }
 
-function draftHeightLimit(current, { id, field, value }, rasterizer) {
+const previewSizeLimits = new Set(["minWidth", "minHeight", "maxHeight"]);
+
+function draftSizeLimit(current, { id, field, value }, rasterizer) {
   const node = graph.getNode(id);
   if (chapters || current.selection.length !== 1 || current.selection[0] !== id ||
-      (field !== "minHeight" && field !== "maxHeight") || node?.parentId !== current.page ||
+      !previewSizeLimits.has(field) || node?.parentId !== current.page ||
       node[field] == null || !Number.isFinite(value) ||
-      !getNodeEditCapability(graph, id).editable) throw Error("Invalid height limit draft");
+      !getNodeEditCapability(graph, id).editable) throw Error("Invalid size limit draft");
   return renderLayoutDraft(current, node, { kind: "layout", id, field, value }, rasterizer);
 }
 
@@ -1959,18 +1961,18 @@ function renderLayoutDraft(current, node, intent, rasterizer, index) {
       const { images } = await render([{ id, x: frame.x, y: frame.y }], preview);
       const { width, height } = frame;
       const result = { images, box: { width, height } };
-      const heightLimit = field === "minHeight" || field === "maxHeight";
-      if (heightLimit || field.startsWith("padding")) {
+      const sizeLimit = previewSizeLimits.has(field);
+      if (sizeLimit || field.startsWith("padding")) {
         result.previewBoxes = [
           { id, x: frame.x, y: frame.y, width, height },
           ...preview.getChildren(id).map(child => {
             const box = { id: child.id, x: frame.x + child.x, y: frame.y + child.y, width: child.width, height: child.height };
-            if (heightLimit && isTransformed(child)) Object.assign(box, projectedBox(child, preview, box));
+            if (sizeLimit && isTransformed(child)) Object.assign(box, projectedBox(child, preview, box));
             return box;
           }),
         ];
       }
-      if (heightLimit) return result;
+      if (sizeLimit) return result;
       const marks = [...canvasGapMarks(frame, preview), ...canvasPaddingMarks(frame)];
       const tick = marks.find(mark => mark.field === field && mark.index === index)?.tick ??
         (field === "paddingTop" ? { x: width / 2, y: 0 }
@@ -3050,7 +3052,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     if (result.reason) throw Error(result.reason);
     return result.matches.map(match => ({ ...match, pageName: graph.getNode(match.pageId).name }));
   }
-  if (message.op === "draftHeightLimit") return draftHeightLimit(current, message, rasterizer);
+  if (message.op === "draftSizeLimit") return draftSizeLimit(current, message, rasterizer);
   if (message.op === "draftCanvasGap") return draftCanvasSpacing(current, message, rasterizer);
   if (message.op === "draftCanvasPadding") return draftCanvasPadding(current, message, rasterizer);
   if (message.op === "draftNestedMove") return draftNestedMove(current, message.intent);
