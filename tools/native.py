@@ -644,6 +644,69 @@ def verify_rooms(product, folder, bun, negative, visual_out):
         print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
 
 
+def verify_rooms_interop(product, folder, bun, negative, visual_out):
+    (folder / "welcome.done").touch()
+    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+        work = Path(tmp)
+        dist = work / "site"
+        workspace = dist / "workspace"
+        shutil.copytree(ROOT / "app/modules/workspace/web", workspace)
+        web.bundle_web_helpers(workspace)
+        bundle(work, dist / "engine", False, "fig-worker.mjs", "worker.js")
+        for name in ("native-interop.mjs", "mqtt-relay.mjs", "stun-server.mjs"):
+            shutil.copyfile(ROOT / "tools/rooms" / name, work / name)
+        cmd = ["node", "native-interop.mjs", str(folder)]
+        if negative:
+            cmd.append("--negative-control")
+        peer = subprocess.Popen(cmd, cwd=work, stdout=subprocess.PIPE, text=True)
+        try:
+            line = peer.stdout.readline()
+            assert line, "native-interop browser peer exited before announcing relay/STUN"
+            environment = json.loads(line)
+            output = launch(product, folder,
+                            "native-rooms-interop-negative" if negative else "native-rooms-interop",
+                            "wait:90000", "light", timeout=110, environment=environment)
+            peer_code = peer.wait(timeout=30)
+        finally:
+            if peer.poll() is None:
+                peer.terminate()
+                peer.wait(timeout=10)
+    if negative:
+        assert "FAIL native rooms: dropped browser update did not reach native" in output, output
+        assert peer_code == 1, f"expected browser negative control exit 1, got {peer_code}"
+        raise SystemExit("Negative control: blocked WebRTC Yjs update left native without the browser edit")
+    assert peer_code == 0, f"native-interop browser peer failed with exit {peer_code}"
+    assert "PASS native-to-browser room interop, reconnect convergence, and reverse join" in output, output
+    subprocess.run([bun, "-e", """
+      import assert from "node:assert/strict";
+      import { parseFigFile } from "@open-pencil/core/io/formats/fig";
+      async function page(path) {
+        const graph = await parseFigFile(await Bun.file(path).arrayBuffer());
+        return graph.getChildren(graph.getPages()[0].id);
+      }
+      for (const [label, path] of [["native", process.argv[1]], ["browser", process.argv[2]]]) {
+        const nodes = await page(path);
+        const byName = name => nodes.find(node => node.name === name);
+        assert.ok(byName("Port witness"), label + ": missing Port witness");
+        assert.equal(byName("Browser live edit")?.x, 180, label + ": Browser live edit");
+        assert.equal(byName("Native live edit")?.x, 16, label + ": Native live edit");
+        assert.equal(byName("Native offline layer")?.x, 20, label + ": Native offline layer");
+        assert.equal(byName("Native offline layer")?.y, 190, label + ": Native offline layer y");
+        assert.equal(byName("Browser offline layer")?.x, 120, label + ": Browser offline layer");
+        assert.equal(byName("Browser offline layer")?.y, 190, label + ": Browser offline layer y");
+        assert.equal(byName("Post-leave browser edit"), undefined, label + ": post-leave edit leaked");
+      }
+      console.log("PASS decoded FIG: native and browser detached copies converged with identical offline and live edits");
+    """, folder / "native-interop-copy.fig", folder / "browser-interop-copy.fig"], cwd=SOURCE, check=True)
+    png = (folder / "native-browser-rooms.png").read_bytes()
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    if visual_out:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        capture = visual_out / "0402-step31-native-browser-rooms.png"
+        capture.write_bytes(png)
+        print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
+
+
 def verify_scoped_files(product, folder):
     (folder / "welcome.done").touch()
     source = folder / "gold-preview.fig"
@@ -3899,6 +3962,8 @@ if __name__ == "__main__":
     mode.add_argument("--board-specs", action="store_true", help="run the background board and Markdown spec workflows")
     mode.add_argument("--scoped-files", action="store_true", help="run the background macOS storage workflow")
     mode.add_argument("--rooms", action="store_true", help="verify account-free rooms in background AppKit")
+    mode.add_argument("--rooms-interop", action="store_true",
+                      help="verify native-to-browser room interoperability and reconnect convergence")
     mode.add_argument("--automation", action="store_true", help="verify background macOS automation")
     mode.add_argument("--launch-files", action="store_true",
                       help="open files in the packaged app through LaunchServices, hidden")
@@ -3930,6 +3995,7 @@ if __name__ == "__main__":
     image_replace = args.image_replace or args.image_replace_negative_control
     icon_picker = args.icon_picker or args.icon_picker_negative_control
     photo_picker = args.photo_picker or args.photo_picker_negative_control
+    rooms = args.rooms or args.rooms_interop
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
         raise SystemExit("Wrong SDK")
     os.environ["EXACT_ROOT"] = str(SDK)
@@ -3946,7 +4012,7 @@ if __name__ == "__main__":
                 or args.alt_duplicate or args.vectors
                 or args.workspace_keys or args.workspace_scenario
                 or args.board_specs or args.scoped_files or args.transfer or automation or image_crop or image_replace
-                or icon_picker or photo_picker or args.rooms):
+                or icon_picker or photo_picker or rooms):
             target = Path(tmp) / "scoped-test"
         product = package(Path(tmp), target, not out, scoped_files=args.scoped_files, automation=automation,
                           vectors=args.vectors, board_specs=args.board_specs, negative_control=args.negative_control,
@@ -3957,12 +4023,14 @@ if __name__ == "__main__":
                           icon_picker=icon_picker, icon_picker_negative_control=args.icon_picker_negative_control,
                           photo_picker=photo_picker, photo_picker_negative_control=args.photo_picker_negative_control,
                           nested_placement=args.nested_placement, shift_resize=args.shift_resize,
-                          alt_duplicate=args.alt_duplicate, rooms=args.rooms)
+                          alt_duplicate=args.alt_duplicate, rooms=rooms)
         if not out:
             folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
             print("Capture", folder, flush=True)
             if args.rooms:
                 verify_rooms(product, folder, bun, args.negative_control, args.visual_out)
+            elif args.rooms_interop:
+                verify_rooms_interop(product, folder, bun, args.negative_control, args.visual_out)
             elif args.scoped_files:
                 verify_scoped_files(product, folder)
             elif automation:

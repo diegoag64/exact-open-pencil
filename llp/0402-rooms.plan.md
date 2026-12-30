@@ -37,6 +37,7 @@
 | `0402/browser-split-pane-focus` | Resolving a pin in an inactive pane returns focus to that canvas. If an incoming room edit makes activation stale, focus stays there and activation retries against the newer snapshot. Zoom In changes only that pane. (Step 28) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/webkit-room-convergence` | Separate headless WebKit profiles discover a room through a loopback relay and exchange edits over WebRTC. After a partition with zero peers, both peers reconnect on new WebRTC connections and save both offline edits in their FIGs without external requests. (Step 29) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/native-rooms` | The native workspace shares and copies an edit link, joins a room in a new tab without changing the original file, exchanges live edits including an instance swap, and saves the detached copy as a scoped FIG without applying later peer edits. (Step 30) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms` | holds |
+| `0402/native-browser-rooms` | Native macOS and browser peers share and join each other's room links in both directions, exchange live edits, survive a WebRTC partition with concurrent offline edits, reconnect on a new WebRTC connection and converge, and save matching detached FIG copies isolated from later peer edits. (Step 31) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 
 ## Implementation
 
@@ -281,3 +282,16 @@ copy retained the LLP 0301 instance swap after the peer reverted it.
 Dropping the swap update left the guest linked to the original component
 and failed the witness. Next, qualify native-to-browser interoperability
 and reconnect convergence. Cloud and S3 remain deferred to LLP 0403.
+
+[Step 31 evidence](../evidence/0402.md#step-31-native-to-browser-room-interoperability-and-reconnect-convergence)
+unifies `parseRoomLink` across web and native so browser peers accept
+native `https://app.openpencil.dev/rooms/<id>` and `openpencil://join?room=<id>`
+links alongside web `?room=` and `#room=` links, and qualifies background AppKit
+with headless Chromium 159.0.8154.6 over loopback MQTT and STUN. Both directions
+(native Share -> browser Join and browser Share -> native Join) exchange live
+edits; after a forced WebRTC partition with concurrent offline edits, both peers
+reconnect on a new WebRTC connection, converge, and save matching detached FIGs
+isolated from post-leave edits with zero external browser requests. Dropping a
+WebRTC `yjs-update` leaves native missing the browser edit and fails the witness.
+Next, qualify native presence, comments or voice controls. Cloud and S3 remain
+deferred to LLP 0403.

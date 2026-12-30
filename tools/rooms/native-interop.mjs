@@ -1,0 +1,241 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { readFile, rename, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { join, resolve, sep } from "node:path";
+import { chromium, expect } from "@playwright/test";
+import { attachMqttRelay } from "./mqtt-relay.mjs";
+import { startStunServer } from "./stun-server.mjs";
+
+const witness = resolve(process.argv[2]);
+const negativeControl = process.argv.includes("--negative-control");
+const timeout = 25000;
+
+const html = `<!doctype html><style>html,body,#mount { margin:0; height:100% }</style>
+<div hidden><div id="workspace-tabs"></div></div><div id="mount"></div>
+<script type="module">
+  import { roster } from "/workspace/index.mjs";
+  window.workspace = new roster["drawing-view"].view({
+    element: document.querySelector("#mount"), events: { emit() {} }, roomTransport: window.roomTransportOptions,
+  });
+</script>`;
+const site = resolve("site");
+const types = { js: "text/javascript", mjs: "text/javascript", wasm: "application/wasm" };
+
+async function serveWorkspace(req, res) {
+  const path = new URL(req.url, "http://localhost").pathname;
+  if (path === "/") return res.writeHead(200, { "Content-Type": "text/html" }).end(html);
+  try {
+    const file = resolve(site, "." + decodeURIComponent(path));
+    if (!file.startsWith(site + sep)) throw Error("outside site");
+    const data = await readFile(file);
+    res.writeHead(200, { "Content-Type": types[path.split(".").at(-1)] ?? "application/octet-stream" }).end(data);
+  } catch {
+    res.writeHead(404).end();
+  }
+}
+
+async function waitForMarker(name, ms = 45000) {
+  const path = join(witness, name);
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    try { return (await readFile(path, "utf8")).trim(); } catch {}
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  throw Error("Timed out waiting for marker: " + name);
+}
+
+async function writeMarker(name, value = "ok") {
+  const tmp = join(witness, name + ".tmp");
+  await writeFile(tmp, String(value));
+  await rename(tmp, join(witness, name));
+}
+
+async function saveCopy(page) {
+  await page.waitForFunction(() => !workspace.busy);
+  await page.evaluate(() => workspace.command("saveCopy"));
+  await page.waitForFunction(() => !workspace.busy && !workspace.state.dirty);
+}
+
+async function savedBytes(page) {
+  await saveCopy(page);
+  const encoded = await page.evaluate(async () => {
+    const copy = await fetch(workspace.url);
+    return (await copy.bytes()).toBase64();
+  });
+  return Buffer.from(encoded, "base64");
+}
+
+const server = createServer(serveWorkspace);
+const relay = attachMqttRelay(server);
+const stun = await startStunServer();
+const browser = await chromium.launch();
+const errors = [];
+let networkRequests = 0;
+
+try {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const relayUrl = origin.replace(/^http:/, "ws:") + "/mqtt";
+  console.log(JSON.stringify({ NATIVE_ROOM_RELAY: relayUrl, NATIVE_ROOM_STUN: stun.url }));
+
+  const context = await browser.newContext({
+    locale: "en", viewport: { width: 1100, height: 700 }, serviceWorkers: "block",
+  });
+  await context.route("**/*", route => {
+    const url = route.request().url();
+    if (url.startsWith(origin + "/") || url === origin || url.startsWith("blob:") || url.startsWith("data:")) {
+      return route.continue();
+    }
+    networkRequests++;
+    return route.abort();
+  });
+  await context.routeWebSocket(url => url.href !== relayUrl, ws => {
+    networkRequests++;
+    ws.close({ code: 1008, reason: "blocked" });
+  });
+  await context.addInitScript(({ relayUrl, stunUrl }) => {
+    window.roomTransportOptions = { relayUrls: [relayUrl], rtcConfig: { iceServers: [{ urls: stunUrl }] } };
+    const links = window.roomLinks = new Map();
+    window.RTCPeerConnection = class extends RTCPeerConnection {
+      constructor(config) {
+        super(config);
+        const urls = this.getConfiguration().iceServers.flatMap(server => server.urls);
+        if (urls.length !== 1 || urls[0] !== stunUrl) throw Error("expected only the loopback STUN server");
+        this.addEventListener("icecandidate", ({ candidate }) => {
+          if (candidate?.type === "srflx") window.sawRoomCandidate = true;
+        });
+        this.addEventListener("datachannel", ({ channel }) => links.set(this, channel));
+      }
+      createDataChannel(...args) {
+        const channel = super.createDataChannel(...args);
+        links.set(this, channel);
+        return channel;
+      }
+    };
+    window.connectedRoomLink = () => [...links].find(([pc, channel]) =>
+      pc.connectionState === "connected" && channel.readyState === "open");
+  }, { relayUrl, stunUrl: stun.url });
+
+  const page = await context.newPage();
+  page.on("pageerror", error => errors.push(error.message));
+  page.setDefaultTimeout(timeout);
+  await page.goto(origin);
+  await page.waitForFunction(() => window.workspace?.language);
+  await page.evaluate(() => workspace.open());
+
+  const panel = page.getByRole("dialog", { name: "Share room" });
+  const button = (parent, name) => parent.getByRole("button", { name, exact: true });
+
+  // Phase 1: Native shares https://app.openpencil.dev/rooms/<id>; browser joins it.
+  const nativeLink = await waitForMarker("native-link.txt");
+  assert.match(nativeLink, /^https:\/\/app\.openpencil\.dev\/rooms\/[\w-]{16,128}$/);
+  await button(page, "Join").click();
+  const joinDialog = page.getByRole("dialog", { name: "Join room" });
+  await joinDialog.getByRole("textbox", { name: "Room link or ID" }).fill(nativeLink);
+  await button(joinDialog, "Join room").click();
+  await page.waitForFunction(() =>
+    !workspace.busy && workspace.state?.rows.some(row => row.name === "Port witness") && Boolean(window.connectedRoomLink()),
+    null, { timeout });
+  assert.equal(relay.stats.connects, 2);
+  assert.ok(relay.stats.deliveries > 0, "expected local MQTT signaling deliveries");
+  assert.ok(stun.stats.responses > 0, "expected loopback STUN binding responses");
+
+  await page.evaluate(() => workspace.apply({ kind: "create", name: "Browser live edit", x: 180, y: 120, width: 80, height: 60 }));
+  await page.waitForFunction(() => workspace.state.rows.some(row => row.name === "Browser live edit" && row.x === 180));
+  await writeMarker("browser-live.txt");
+
+  await waitForMarker("native-live.txt");
+  await page.waitForFunction(() => workspace.state.rows.some(row => row.name === "Native live edit" && row.x === 16), null, { timeout });
+  console.error("PASS native Share link joined by browser and bidirectional live edits converged");
+
+  if (negativeControl) {
+    await page.evaluate(() => {
+      const { send } = RTCDataChannel.prototype;
+      const decoder = new TextDecoder();
+      RTCDataChannel.prototype.send = function (data) {
+        const action = data instanceof Uint8Array && data[0] === 1 ?
+          data.subarray(3 + new DataView(data.buffer, data.byteOffset, data.byteLength).getUint16(1)) : null;
+        if (action?.[0] === 2 && (action[1] & 0x0f) === 0 &&
+            decoder.decode(action.subarray(2, 13)) === "yjs-update\0") {
+          window.droppedInteropUpdates = (window.droppedInteropUpdates ?? 0) + 1;
+          return;
+        }
+        return send.call(this, data);
+      };
+    });
+    await page.evaluate(() => workspace.apply({ kind: "create", name: "Dropped browser edit", x: 260, y: 120, width: 80, height: 60 }));
+    await page.waitForFunction(() => window.droppedInteropUpdates > 0, null, { timeout });
+    await writeMarker("negative-sent.txt");
+    await waitForMarker("negative-done.txt");
+    console.error("FAIL native-browser room divergence: dropped WebRTC Yjs update did not reach native");
+    process.exitCode = 1;
+  } else {
+    // Phase 2: Forced WebRTC partition, concurrent offline edits, reconnect convergence, detached FIG saves.
+    relay.paused = true;
+    await page.evaluate(() => {
+      window.interruptedRoomPeer = window.connectedRoomLink()[0];
+      window.roomLinks.get(window.interruptedRoomPeer).close();
+    });
+    await page.waitForFunction(() =>
+      window.interruptedRoomPeer.connectionState === "closed" && !window.connectedRoomLink(), null, { timeout });
+    await writeMarker("partitioned.txt");
+
+    await page.evaluate(() => workspace.apply({ kind: "create", name: "Browser offline layer", x: 120, y: 190, width: 80, height: 60 }));
+    await page.waitForFunction(() => workspace.state.rows.some(row => row.name === "Browser offline layer" && row.x === 120));
+    await waitForMarker("native-offline.txt");
+    assert.equal(await page.evaluate(() => workspace.state.rows.some(row => row.name === "Native offline layer")), false);
+
+    const deliveries = relay.stats.deliveries;
+    const responses = stun.stats.responses;
+    relay.paused = false;
+    await page.waitForFunction(() =>
+      Boolean(window.connectedRoomLink()) && window.connectedRoomLink()[0] !== window.interruptedRoomPeer &&
+      workspace.state.rows.some(row => row.name === "Native offline layer" && row.x === 20 && row.y === 190),
+      null, { timeout });
+    assert.equal(relay.stats.connects, 2);
+    assert.ok(relay.stats.deliveries > deliveries, "expected reconnect MQTT signaling");
+    assert.ok(stun.stats.responses > responses, "expected reconnect STUN binding");
+    await writeMarker("reconnected.txt");
+    console.error("PASS WebRTC partition, concurrent offline edits, and reconnect convergence across native and browser");
+
+    await waitForMarker("native-left.txt");
+    const browserCopy = await savedBytes(page);
+    await writeFile(join(witness, "browser-interop-copy.fig"), browserCopy);
+    await page.evaluate(() => workspace.apply({ kind: "create", name: "Post-leave browser edit", x: 260, y: 190, width: 80, height: 60 }));
+    await page.waitForFunction(() => workspace.state.rows.some(row => row.name === "Post-leave browser edit"));
+    await writeMarker("browser-post-leave.txt");
+    await waitForMarker("native-detached-verified.txt");
+
+    // Phase 3: Reverse direction — browser shares http://127.0.0.1:<port>/?room=<id>; native joins it.
+    await button(panel, "Leave").click();
+    await expect(button(page, "Share")).toBeVisible();
+    await page.evaluate(() => workspace.open());
+    await page.waitForFunction(() => !workspace.busy && workspace.state.rows.length === 0);
+    await page.evaluate(() => workspace.apply({ kind: "create", name: "Browser host layer", x: 40, y: 80, width: 80, height: 60 }));
+    await page.waitForFunction(() => workspace.state.rows.some(row => row.name === "Browser host layer" && row.x === 40));
+    await button(page, "Share").click();
+    const browserLink = await panel.getByRole("textbox", { name: "Room link" }).inputValue();
+    assert.ok(browserLink.startsWith(origin + "/?room="), "expected browser room link");
+    await writeMarker("browser-link.txt", browserLink);
+
+    await waitForMarker("native-guest.txt");
+    await page.waitForFunction(() => workspace.state.rows.some(row => row.name === "Native guest edit" && row.x === 160 && row.y === 80),
+      null, { timeout });
+    await button(panel, "Leave").click();
+    await expect(button(page, "Share")).toBeVisible();
+
+    assert.deepEqual(errors, []);
+    assert.deepEqual(relay.errors, []);
+    assert.deepEqual(stun.errors, []);
+    assert.equal(networkRequests, 0);
+    await writeMarker("interop-done.txt");
+    console.error("PASS browser Share link joined by native and reverse edit converged");
+  }
+} finally {
+  await browser.close();
+  await relay.close();
+  server.close();
+  await stun.close();
+}
