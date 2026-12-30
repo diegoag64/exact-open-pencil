@@ -74,7 +74,23 @@ extension Board {
     let peer = Engine()
     defer { peer.close() }
     try await peer.start()
-    let _: Snapshot = try await peer.request(["op": "new", "name": "Room peer.fig"])
+    let pending: Snapshot = try await peer.request(["op": "new", "name": "Room peer.fig"])
+    let waiting: RoomStatus = try await peer.request(["op": "roomAttach", "roomId": UUID().uuidString, "seed": false])
+    guard !waiting.hasDocument else { throw Failure("Empty room unexpectedly contained a document") }
+    let blank = folder.appendingPathComponent("waiting-room.fig")
+    let grant = ScopedFile(blank, access: .create)
+    peer.scopedFiles.grant(grant)
+    do {
+      let _: Snapshot = try await peer.request(["op": "scopedSave", "id": grant.id, "roomId": waiting.id,
+                                                "revision": pending.revision, "visit": pending.visit])
+      throw Failure("Save Copy accepted a missing room document")
+    } catch {
+      guard error.localizedDescription.contains("Room document unavailable"),
+            !FileManager.default.fileExists(atPath: blank.path) else { throw error }
+    }
+    peer.scopedFiles.revoke(grant.id)
+    let _: Bool = try await peer.request(["op": "roomLeave"])
+    print("PASS room Save Copy refused the empty guest placeholder")
     let _: RoomStatus = try await peer.request(["op": "roomAttach", "roomId": share.link, "seed": false])
     try await untilRoom("Share did not deliver the original file to the peer") {
       try await peerState(peer).rows.contains { $0.name == original.name && $0.x == original.x }

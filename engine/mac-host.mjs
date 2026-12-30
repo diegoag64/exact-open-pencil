@@ -333,6 +333,7 @@ async function exchange(message, signal) {
   let result;
   try {
     if (message.op === "scopedSave") {
+      if (room && !room.hasDocument()) throw Error("Room document unavailable");
       if (message.roomId !== undefined) {
         if (room?.roomId !== message.roomId) throw Error("Document changed");
         const { revision, visit } = nativeDocumentStorage().state();
