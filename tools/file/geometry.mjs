@@ -639,6 +639,19 @@ await Bun.write(process.env.GEOMETRY + ".second-board.fig", (await figFormat.wri
 
 // A vector group is a container in Layers but does not consume a frame level.
 import { straightNetwork } from "@open-pencil/scene-graph/vector-network";
+const partialBoard = new SceneGraph(), partialPage = partialBoard.getPages()[0];
+createNestedBoard(partialBoard, partialPage.id);
+const [partialRoot] = partialBoard.getChildren(partialPage.id);
+const unsupportedInset = partialBoard.createNode("FRAME", partialRoot.id, {
+  name: "Unprojected inset", x: 270, y: 270, width: 24, height: 24, fills: [],
+});
+partialBoard.createNode("RECTANGLE", unsupportedInset.id, { width: 12, height: 12, fills: [solid(0, 0, 1)] });
+partialBoard.createNode("VECTOR", partialRoot.id, {
+  name: "Line", width: 16, height: 16, strokes: [solid(1, 0, 0)], strokeWeight: 2,
+  vectorNetwork: straightNetwork({ x: 0, y: 0 }, { x: 16, y: 16 }),
+});
+await Bun.write(process.env.GEOMETRY + ".partial-board.fig", (await figFormat.writeDocument(partialBoard)).data);
+
 for (const clipsContent of [false, true]) {
   const scene = new SceneGraph();
   const root = scene.createNode("FRAME", scene.getPages()[0].id, {

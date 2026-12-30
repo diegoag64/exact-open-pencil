@@ -1125,6 +1125,18 @@ extension Board {
       }
       print("Passed artwork drops clipped=\(clipped)")
     }
+    open(folder.appendingPathComponent("geometry.fig.partial-board.fig"))
+    try await settle()
+    guard let partialRoot = state?.rows.first, partialRoot.ownsGaps == true,
+          let partialGrid = partialRoot.parts?.first(where: { $0.name == "Grid" }),
+          let partialCell = partialGrid.contents?.first, partialCell.parentId == partialGrid.id,
+          partialRoot.parts?.contains(where: { $0.name == "Line" }) == true
+    else { throw Failure("Missing partial-projection board fixture") }
+    try await drag(partialCell, partialRoot)
+    guard state?.revision == 1, state?.rows.layer(partialCell.id)?.parentId == partialRoot.id,
+          state?.rows.layer(partialCell.id)?.worldBox == partialCell.worldBox
+    else { throw Failure("Partial board did not accept nested frame promotion") }
+    print("Passed nested frame promotion to partially projected leading frame")
     print("Passed " + trial)
   }
 
