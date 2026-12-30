@@ -68,18 +68,20 @@ graph.bindVariable(text.id, "text", "910:8");
 const { data } = await figFormat.writeDocument(graph);
 await Bun.write(join(work, "values.fig"), data);
 
-// Pinned Core changes only the targeted name, including through history.
+// Compare the complete collection and variable map through Core history.
 const editor = createEditor({ graph });
 const original = structuredClone(graph.variableCollections.get(theme));
 const variables = structuredClone(graph.variables);
 const bindings = structuredClone(child.boundVariables);
-function checkCollection(name, nightName = "Night", addedId) {
+function checkCollection(name, nightName = "Night", addedId, source = day) {
   const modes = original.modes.map(mode => mode.modeId === night ? { ...mode, name: nightName } : mode);
   const expected = structuredClone(variables);
   if (addedId) {
-    modes.push({ modeId: addedId, name: "Mode 3" });
+    modes.push({ modeId: addedId, name: source === day ? "Mode 3" : `${nightName} copy` });
     for (const variable of expected.values()) {
-      if (variable.collectionId === theme) variable.valuesByMode[addedId] = variable.valuesByMode[day];
+      if (variable.collectionId !== theme) continue;
+      const values = variable.valuesByMode;
+      values[addedId] = values[source] ?? Object.values(values)[0];
     }
   }
   assert.deepEqual(graph.variableCollections.get(theme), { ...original, name, modes });
@@ -110,6 +112,15 @@ checkCollection("Product colors", "Midnight");
 editor.undo.redo();
 checkCollection("Product colors", "Midnight", addedId);
 console.log("Core Add mode copied Day values and aliases and preserved inherited Midnight through history");
+editor.undo.undo();
+const copyId = editor.duplicateMode(theme, night);
+assert.ok(copyId && copyId !== day && copyId !== night);
+checkCollection("Product colors", "Midnight", copyId, night);
+editor.undo.undo();
+checkCollection("Product colors", "Midnight");
+editor.undo.redo();
+checkCollection("Product colors", "Midnight", copyId, night);
+console.log("Core Duplicate mode copied Midnight values and aliases and preserved inherited Midnight through history");
 
 // A shader effect over a layer whose corner radius and visibility are bound.
 const effects = new SceneGraph();
