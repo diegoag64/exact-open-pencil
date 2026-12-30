@@ -64,6 +64,10 @@ async function edit(page) {
   await page.locator('[data-dirty="false"][aria-busy="false"]').waitFor();
   await page.getByRole("button", { name: /rectangle/i }).first().click();
   await page.locator('[data-dirty="true"][aria-busy="false"]').waitFor();
+  await waitForDraft(page);
+}
+
+async function waitForDraft(page) {
   await expect.poll(() => page.evaluate(() => new Promise((resolve, reject) => {
     const request = indexedDB.open("pencil-drafts");
     request.onerror = () => reject(request.error);
@@ -108,9 +112,39 @@ function observeChecks() {
     Object.defineProperty(document, "hidden", { configurable: true, value: !visible });
     document.dispatchEvent(new Event("visibilitychange"));
   };
+  const post = ServiceWorker.prototype.postMessage;
+  window.activations = 0;
+  ServiceWorker.prototype.postMessage = function (message, ...args) {
+    if (message?.type === "SKIP_WAITING") {
+      window.activations++;
+      if (window.holdActivation) {
+        window.releaseActivation = () => post.call(this, message, ...args);
+        return;
+      }
+    }
+    return post.call(this, message, ...args);
+  };
 }
 
 const reload = page => page.getByRole("button", { name: "Reload", exact: true });
+
+async function protectedInBackground(page, reason) {
+  const requests = await page.evaluate(() => {
+    const before = window.activations;
+    window.show(false);
+    return window.activations - before;
+  });
+  assert.equal(requests, 0, reason);
+  await expect(page.getByTestId("unsaved")).toBeHidden();
+  await page.evaluate(() => window.show(true));
+}
+
+async function openSaved(page, expectedX) {
+  await page.locator('[id^="recent-open-"]').first().click();
+  await page.locator('[data-dirty="false"][aria-busy="false"]').waitFor();
+  await page.locator(".layers button").filter({ hasText: "Port witness" }).last().click();
+  await expect(page.getByRole("spinbutton", { name: "X", exact: true })).toHaveValue(expectedX);
+}
 
 async function check(engine) {
   site = engineSite = first;
@@ -202,6 +236,7 @@ async function check(engine) {
     await page.getByRole("button", { name: "Dismiss update" }).click();
     await expect(reload(page)).toHaveCount(0);
     await page.evaluate(() => window.show(false));
+    assert.equal(await page.evaluate(() => window.activations), 0, "dirty FIG must not request activation");
     assert.deepEqual(await page.evaluate(() => Promise.all(window.checks)), ["checked"]);
     await page.evaluate(() => window.show(true));
     await expect.poll(() => page.evaluate(() => Promise.all(window.checks))).toEqual(["checked", "checked"]);
@@ -218,6 +253,7 @@ async function check(engine) {
     unavailable = true;
     await context.setOffline(true);
     await page.getByTestId("home").click();
+    await protectedInBackground(page, "inactive dirty FIG");
     await reload(page).focus();
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("close-cancel")).toBeFocused();
@@ -256,6 +292,7 @@ async function check(engine) {
     unavailable = true;
     await context.setOffline(true);
     const reopened = await context.newPage();
+    await reopened.addInitScript(observeChecks);
     await reopened.goto(origin);
     await recovered(reopened);
     assert.equal(await upgraded(reopened), true);
@@ -290,10 +327,7 @@ async function check(engine) {
     await navigation;
     await expect(reload(reopened)).toHaveCount(0);
     assert.equal(await upgraded(reopened), false, "accepted update loads the waiting publication");
-    await reopened.locator('[id^="recent-open-"]').first().click();
-    await reopened.locator('[data-dirty="false"][aria-busy="false"]').waitFor();
-    await reopened.locator(".layers button").filter({ hasText: "Port witness" }).last().click();
-    await expect(reopened.getByRole("spinbutton", { name: "X", exact: true })).toHaveValue("16");
+    await openSaved(reopened, "16");
     assert.deepEqual(errors, []);
     console.log("PASS", engine, "failed save, retry, sibling guard, offline reload and reopen saved edit");
 
@@ -304,6 +338,7 @@ async function check(engine) {
     await reload(reopened).waitFor();
     const x = reopened.getByRole("spinbutton", { name: "X", exact: true });
     await x.fill("24");
+    await protectedInBackground(reopened, "uncommitted coordinate");
     // A button activation need not move focus. Keep the uncommitted
     // inspector value in place until the field's own blur handler runs.
     await reload(reopened).evaluate(button => button.click());
@@ -320,18 +355,123 @@ async function check(engine) {
     await comment.fill("Unsent");
     await comment.press("Escape");
     await expect(comment).toBeHidden();
+    await protectedInBackground(reopened, "dismissed comment draft");
     await reload(reopened).click();
     await expect(reopened.getByText("Send or clear unsent comments before reloading.")).toBeVisible();
     await share.click();
     await expect(comment).toHaveValue("Unsent");
     await comment.fill("");
     await comment.press("Escape");
-    const updated = reopened.waitForEvent("framenavigated", frame => frame === reopened.mainFrame());
-    await reload(reopened).click();
-    await updated;
+    await reopened.getByTestId("commands").click();
+    await expect(reopened.getByTestId("palette")).toBeVisible();
+    unavailable = true;
+    await context.setOffline(true);
+    await reopened.evaluate(() => window.show(false));
+    assert.equal(await reopened.evaluate(() => window.activations), 0, "open dialog");
+    const navigations = [];
+    reopened.on("framenavigated", frame => {
+      if (frame === reopened.mainFrame()) navigations.push(frame.url());
+    });
+    await reopened.keyboard.press("Escape");
+    await expect.poll(() => navigations.length).toBe(1);
+    await openSaved(reopened, "16");
     assert.equal(await upgraded(reopened), true);
+    await expect(reload(reopened)).toHaveCount(0);
+    assert.equal(navigations.length, 1);
+    console.log("PASS", engine, "cleared comment and closed dialog allow one hidden offline reload");
+
+    // Install while already hidden. Hold only the outgoing request so
+    // focus or a fresh edit can race the real worker's activation.
+    await context.setOffline(false);
+    unavailable = false;
+    site = engineSite = first;
+    await reopened.evaluate(() => {
+      window.holdActivation = true;
+      window.show(false);
+    });
+    assert.equal(await update(reopened), "installed");
+    await reopened.waitForFunction(() => window.releaseActivation);
+    await reopened.evaluate(() => {
+      window.show(true);
+      window.show(false);
+      window.show(true);
+      window.releaseActivation();
+    });
+    await reopened.waitForFunction(() => window.candidate.state === "activated");
+    await expect(reload(reopened)).toBeEnabled();
+    assert.equal(await reopened.evaluate(() => window.activations), 1);
+    await expect(x).toHaveValue("16");
+    assert.equal(navigations.length, 1, "returning during activation cancels automatic navigation");
+    assert.equal(await upgraded(reopened), false, "the active worker already serves the next engine");
+    await reopened.getByRole("button", { name: "Dismiss update" }).click();
+    const chooser = reopened.waitForEvent("filechooser");
+    await reopened.getByTestId("open").click();
+    await (await chooser).setFiles(fixture);
+    await expect(reopened.locator("output.error")).toContainText("A new version of OpenPencil is ready");
+    await expect(reopened.getByTestId(/^tab-/)).toHaveCount(1);
+    await expect(reload(reopened)).toBeEnabled();
+    await expect(x).toHaveValue("16");
+    await reopened.evaluate(() => window.show(false));
+    await expect.poll(() => navigations.length).toBe(2);
+    await openSaved(reopened, "16");
+    assert.equal(await upgraded(reopened), false);
+    console.log("PASS", engine, "hidden install, single request and foreground return during activation");
+
+    site = engineSite = second;
+    assert.equal(await update(reopened), "installed");
+    await reload(reopened).waitFor();
+    await reopened.evaluate(() => {
+      window.holdActivation = true;
+      window.show(false);
+    });
+    await x.fill("24");
+    await x.press("Enter");
+    await reopened.locator('[data-dirty="true"][aria-busy="false"]').waitFor();
+    unavailable = true;
+    await context.setOffline(true);
+    await reopened.evaluate(() => window.releaseActivation());
+    await reopened.waitForFunction(() => window.candidate.state === "activated");
+    await expect(reload(reopened)).toBeEnabled();
+    await expect(x).toHaveValue("24");
+    await expect(reopened.getByTestId("unsaved")).toBeHidden();
+    assert.equal(navigations.length, 2, "an edit during activation must survive");
+    await reopened.getByTestId("commands").click();
+    await reopened.getByTestId("palette-save-copy").click();
+    await expect.poll(() => navigations.length).toBe(3);
+    await openSaved(reopened, "24");
+    assert.equal(await upgraded(reopened), true);
+    await expect(reopened.getByTestId(/^tab-/)).toHaveCount(1);
+    await expect(reload(reopened)).toHaveCount(0);
+    assert.equal(navigations.length, 3);
+    await reopened.screenshot({ path: join(work, engine + "-background.png") });
     assert.deepEqual(errors, []);
-    console.log("PASS", engine, "dismissed room comment blocks reload until cleared");
+    console.log("PASS", engine, "late edit blocks reload until Save Copy, X = 24 reopens offline");
+
+    // An Undo can make the graph clean while its recovery copy is stale.
+    await context.setOffline(false);
+    unavailable = false;
+    site = engineSite = first;
+    assert.equal(await update(reopened), "installed");
+    await reload(reopened).waitFor();
+    await reopened.getByTestId("home").click();
+    await reopened.getByTestId("home-new-design").click();
+    await reopened.getByRole("button", { name: /rectangle/i }).first().click();
+    await waitForDraft(reopened);
+    await reopened.evaluate(() => {
+      const remove = IDBObjectStore.prototype.delete;
+      IDBObjectStore.prototype.delete = function (id) {
+        if (this.transaction.db.name === "pencil-drafts")
+          throw new DOMException("Draft deletion failed", "UnknownError");
+        return remove.call(this, id);
+      };
+    });
+    await reopened.getByTestId("undo").click();
+    await reopened.locator('[data-dirty="false"][aria-busy="false"]').waitFor();
+    await expect(reopened.locator("output.error")).toContainText("Draft deletion failed");
+    await protectedInBackground(reopened, "failed Undo cleanup");
+    assert.equal(navigations.length, 3);
+    assert.deepEqual(errors, []);
+    console.log("PASS", engine, "failed draft cleanup after Undo prevents automatic reload");
   } finally {
     heldEngine?.release.resolve();
     heldEngine = undefined;
