@@ -27,6 +27,8 @@ const mutations = {
   "slide-row": ["afterId: target[field]", "afterId: target.id"],
   "new-row": ['kind: "slideNewRow"', 'kind: "slideMoveRow"'],
   "before-row": ["beforeId: target.beforeId", "beforeId: target.id"],
+  "beside-anchor": ["besideId: target.besideId", "besideId: target.id"],
+  "beside-side": ['this.slideBefore, "besideId", "before"', 'this.slideBefore, "besideId", "after"'],
 };
 assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
 const workspaceURL = new URL("../../app/modules/workspace/web/index.mjs", import.meta.url);
@@ -103,6 +105,7 @@ const els = new Map([".presentation-control", "#presentation-bar", ".shell", ".r
   ".slide-notes-editor label:first-child", ".slide-notes-editor label:first-child span",
   ".slide-notes-editor label:nth-child(2) span", ".slide-skip", ".slide-moves", ".slide-earlier", ".slide-later",
   ".slide-previous-row", ".slide-next-row", ".slide-new-row", ".slide-row-position",
+  ".slide-destination", ".slide-before", ".slide-after",
   ".room-share", ".room-details"]
   .map(key => [key, element()]));
 const find = key => els.get(key);
@@ -948,6 +951,25 @@ position.onchange();
 await newRow.onclick();
 assert.deepEqual(edits.at(-1), { kind: "slideNewRow", id: "green", beforeId: "opening" });
 console.log("PASS skipped slide moves to a new row before the chosen section");
+const destination = find(".slide-destination");
+const choices = deckProjection([
+  ...deckRows.map(slide => ({ ...slide, canInsertRow: true })),
+  { id: "locked", name: "Red", rowNumber: 2, skipped: false, canInsertRow: false },
+  { id: "red", name: "Red", rowNumber: 3, skipped: true, canInsertRow: true },
+  { id: "pink", name: "Red", rowNumber: 3, skipped: false, canInsertRow: true },
+]);
+for (const side of ["before", "after"]) {
+  const button = find(".slide-" + side);
+  ws.update(choices);
+  assert.deepEqual(destination.children.map(option => option.value), ["", "red", "pink"]);
+  assert.equal(button.disabled, true);
+  destination.value = "red";
+  destination.onchange();
+  assert.equal(button.disabled, false);
+  await button.onclick();
+  assert.deepEqual(edits.at(-1), { kind: "slideMoveRow", id: "green", besideId: "red", side });
+}
+console.log("PASS skipped slide moves to either side of the selected skipped anchor across rows");
 ws.update({ ...projection([]), page: "empty", deckSlideEditorRows: [] });
 assert.equal(editor.hidden, true);
 console.log("PASS DECK inspector can unskip, refreshes on history and page change, and is read-only during playback");

@@ -234,6 +234,87 @@ export function motionCases(test, equal, ids, send) {
     session.close();
   });
 
+  for (const side of ["before", "after"]) {
+    test(`DECK moves ${side} a skipped slide across nonadjacent rows with Core layout and history`, () => {
+      function deck() {
+        const graph = new SceneGraph(ids());
+        graph.documentKind = "slides";
+        const [page] = graph.getPages();
+        const grid = createSlideGrid(graph, page.id);
+        const source = createSlideRow(graph, grid.id);
+        const moving = createSlide(graph, source.id);
+        const stay = createSlide(graph, source.id);
+        createSlide(graph, createSlideRow(graph, grid.id).id);
+        const row = createSlideRow(graph, grid.id);
+        const first = createSlide(graph, row.id);
+        const anchor = createSlide(graph, row.id);
+        const last = createSlide(graph, row.id);
+        graph.updateNode(anchor.id, { slide: { ...defaultSlideSettings(), skipped: true } });
+        graph.updateNode(moving.id, { name: "Opening" });
+        computeAllLayouts(graph);
+        return { graph, page, grid, source, moving, stay, row, first, anchor, last };
+      }
+      const { graph, page, grid, source, moving, stay, row, first, anchor, last } = deck();
+      const core = createEditor({ graph: deck().graph });
+      const session = bindDocument("beside", graph);
+      const writer = session.attach("writer");
+      const move = { kind: "slideMoveRow", id: moving.id, besideId: anchor.id, side };
+      const refuse = (view, intent) => view.apply(view.request(intent)).reason;
+      equal(refuse(session.attach("reader", "read"), move), "forbidden");
+      equal(refuse(session.attach("mover", "move"), move), "forbidden");
+      for (const invalid of [{ side: "left" }, { side: undefined }, { besideId: "" }, { besideId: stay.id },
+        { besideId: moving.id }, { afterId: last.id }]) equal(refuse(writer, { ...move, ...invalid }), "invalid");
+      equal(refuse(writer, { ...move, besideId: row.id }), "unknown-layer");
+      for (const node of [grid, source, moving, row, anchor]) {
+        graph.updateNode(node.id, { locked: true });
+        equal(refuse(writer, move), "locked");
+        graph.updateNode(node.id, { locked: false });
+      }
+      const layout = scene => scene.flattenTree(page.id).map(({ node }) =>
+        [node.id, node.parentId, node.childIds, node.x, node.y, node.width, node.height]);
+      const stale = writer.request(move);
+      core.moveSlides([moving.id], { type: "beside", slideId: anchor.id, side });
+      send(writer, move);
+      equal(writer.apply(stale).reason, "stale");
+      function check(revision, moved) {
+        const state = writer.snapshot();
+        equal([state.revision, state.dirty], [revision, moved]);
+        equal(graph.getNode(moving.id).name, "Opening");
+        equal(layout(graph), layout(core.graph));
+        const children = [first.id, anchor.id, last.id];
+        if (moved) children.splice(side === "before" ? 1 : 2, 0, moving.id);
+        equal(row.childIds, children);
+        equal(writer.presentationSlides().slides.map(s => s.id), presentedSlides(core.graph, page.id));
+      }
+      check(1, true);
+      core.undo.undo();
+      send(writer, { kind: "undo" });
+      check(2, false);
+      core.undo.redo();
+      send(writer, { kind: "redo" });
+      check(3, true);
+      core.dispose();
+      session.close();
+    });
+  }
+
+  test("DECK before placement respects intervening non-slide children and foreign grids", () => {
+    const { graph, page, slide, second, start, end } = rowDocument(ids);
+    const label = graph.createNode("TEXT", second.id);
+    graph.insertChildAt(label.id, second.id, 1);
+    const foreign = graph.createNode("SLIDE_ROW", graph.createNode("SLIDE_GRID", page.id).id);
+    const session = bindDocument("mixed row", graph);
+    const writer = session.attach("writer");
+    const move = { kind: "slideMoveRow", id: slide.id, besideId: end.id, side: "before" };
+    const outside = graph.createNode("SLIDE", foreign.id);
+    equal(writer.apply(writer.request({ ...move, besideId: outside.id })).reason, "unknown-layer");
+    send(writer, move);
+    equal(second.childIds, [start.id, slide.id, label.id, end.id]);
+    send(writer, { kind: "undo" });
+    equal(second.childIds, [start.id, label.id, end.id]);
+    session.close();
+  });
+
   test("DECK row moves keep both rows populated and restore parent, siblings and presenter in one step", () => {
     const { graph, page, slide, other, first, second, start, end, third, last, loose } = rowDocument(ids);
     const core = createEditor({ graph: rowDocument(ids).graph });
