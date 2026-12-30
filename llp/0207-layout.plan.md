@@ -99,13 +99,19 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 42. Preview Min W in the web inspector using the size limit trial. Compare the painted frame and moved children with pinned Vue when the minimum exceeds Max W. Check cancellation, delayed replies, click selection, history and FIG reopen with `python3 tools/layout.py --step 42`.
 
-**Next:** Compare live Max W edits with pinned Vue. Check zero with and without a minimum, cancellation, clicks after horizontal reflow, history and FIG reopen. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
+43. Preview Max W in the web inspector through the same size limit trial. Compare zero with and without Min W against pinned Vue. Check cancellation, delayed replies, selection after horizontal reflow, Undo, Redo and FIG reopen with `python3 tools/layout.py --step 43`.
+
+**Next:** Compare Arrow Up and Arrow Down in a focused size limit field with the pinned NumberField. Check the zero boundary, modifiers and undo grouping. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
 
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
 
 ## Proof
+
+[Step 43 evidence](../evidence/0207.md#step-43-live-maximum-width) compares the missing Max W 76 preview on `cadfac26` with the painted trial on arm64 macOS 26.6.2. Headless Chromium and WebKit matched widths of 16 and 0 at Max W 0, restored the original width after Escape, selected the moved Blue child and passed five edits through history and FIG reopen. Step 4 still fails on the unsupported page. Inspect the nodes remaining after Flatten. The full layout property remains unmeasured.
+
+On the same host, background `python3 tools/native.py --authoring` stopped at the SDK's ambiguous Swift overload in ControlTrace. Retry after the pin resolves it. Hostless `exact verify` still flags the same two welcome controls on main and the branch. Isolate them separately.
 
 [Step 42 evidence](../evidence/0207.md#step-42-live-minimum-width) compares the missing preview on `6a4abb47` with Min W 112 and 236 on `68adc2d7`. Headless Chromium and WebKit restored the original 88.75 width on Escape, selected Blue beyond the old frame and passed five edits, Undo, Redo and five FIG decodes each. Step 4 still stops on the unsupported page. Hostless Exact verification on both revisions flags the unnamed combobox and an occluded control. Isolate those controls in a minimal welcome screen next. The full layout property remains unmeasured.
 
