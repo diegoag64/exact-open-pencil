@@ -520,18 +520,18 @@ export const gapLabels = {
 };
 
 export const variableCollectionLabels = {
-  "en": ["Collection", "Rename mode"],
-  "ar": ["المجموعة", "إعادة تسمية الوضع"],
-  "de": ["Sammlung", "Modus umbenennen"],
-  "es": ["Colección", "Renombrar modo"],
-  "fr": ["Collection", "Renommer le mode"],
-  "it": ["Raccolta", "Rinomina modalità"],
-  "ja": ["コレクション", "モード名を変更"],
-  "ko": ["컬렉션", "모드 이름 바꾸기"],
-  "pl": ["Kolekcja", "Zmień nazwę trybu"],
-  "pt-BR": ["Coleção", "Renomear modo"],
-  "ru": ["Коллекция", "Переименовать режим"],
-  "zh-CN": ["集合", "重命名模式"],
+  "en": ["Collection", "Rename mode", "Add mode"],
+  "ar": ["المجموعة", "إعادة تسمية الوضع", "إضافة وضع"],
+  "de": ["Sammlung", "Modus umbenennen", "Modus hinzufügen"],
+  "es": ["Colección", "Renombrar modo", "Añadir modo"],
+  "fr": ["Collection", "Renommer le mode", "Ajouter un mode"],
+  "it": ["Raccolta", "Rinomina modalità", "Aggiungi modalità"],
+  "ja": ["コレクション", "モード名を変更", "モードを追加"],
+  "ko": ["컬렉션", "모드 이름 바꾸기", "모드 추가"],
+  "pl": ["Kolekcja", "Zmień nazwę trybu", "Dodaj tryb"],
+  "pt-BR": ["Coleção", "Renomear modo", "Adicionar modo"],
+  "ru": ["Коллекция", "Переименовать режим", "Добавить режим"],
+  "zh-CN": ["集合", "重命名模式", "添加模式"],
 };
 
 export const variableModeLabels = {
