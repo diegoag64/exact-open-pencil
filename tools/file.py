@@ -417,9 +417,36 @@ def install_content_edit(engine):
 
 
 def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_content=False, restore_bindings=True,
-           constant_credential=False):
+           constant_credential=False, native_room_fixture=False):
     engine.mkdir(parents=True)
     shutil.copytree(ROOT / "engine", work / "engine")
+    if native_room_fixture:
+        host = work / "engine/mac-host.mjs"
+        source = host.read_text()
+        wire = "attachWindowRoomTransport(port1, createTrysteroRoomTransport, id)"
+        hook = "async function exchange(message, signal) {"
+        assert source.count(wire) == source.count(hook) == 1
+        host.write_text(source.replace(wire, """attachWindowRoomTransport(port1, roomId => {
+          const transport = createTrysteroRoomTransport(roomId, window.witnessRoomOptions);
+          return { ...transport, makeAction(name) {
+            const [send, receive] = transport.makeAction(name);
+            return [(...args) => {
+              if (window.witnessDropRoomUpdate && name === "yjs-update") {
+                window.witnessDroppedRoomUpdates = (window.witnessDroppedRoomUpdates ?? 0) + 1;
+              } else send(...args);
+            }, receive];
+          } };
+        }, id)""").replace(hook, hook + """
+  if (message.op === "roomAttach") {
+    window.witnessRoomOptions = { relayUrls: [message.witnessRelay],
+      rtcConfig: { iceServers: [{ urls: message.witnessStun }] } };
+  }
+  if (message.op === "testDropRoomUpdates") {
+    window.witnessDropRoomUpdate = true;
+    return "true";
+  }
+  if (message.op === "testDroppedRoomUpdates") return JSON.stringify(window.witnessDroppedRoomUpdates ?? 0);
+"""))
     if constant_credential:
         automation = work / "engine/automation.mjs"
         source = automation.read_text()

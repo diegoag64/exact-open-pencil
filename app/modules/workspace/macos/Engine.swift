@@ -58,6 +58,7 @@ struct Layer: Decodable {
   let guides: [CanvasGuide]?
   let id, name: String
   let parentId: String?
+  let componentId: String?
   let hidden, unpainted, locked, textBox, editableText: Bool?
   let boxHit: Bool?
   struct LetterPath: Decodable {
@@ -1090,7 +1091,8 @@ private final class Assets: NSObject, WKURLSchemeHandler {
         data = Data("""
         <!doctype html><meta http-equiv="Content-Security-Policy"
         content="default-src 'none'; script-src pencil: 'wasm-unsafe-eval';
-        connect-src pencil: https://api.iconify.design https://api.unsplash.com https://images.unsplash.com https://api.pexels.com https://images.pexels.com;
+        connect-src pencil: https://api.iconify.design https://api.unsplash.com https://images.unsplash.com https://api.pexels.com https://images.pexels.com
+        wss://broker.emqx.io:8084 wss://public.cloud.shiftr.io wss://broker.hivemq.com:8884 wss://test.mosquitto.org:8081;
         img-src blob:; font-src pencil: data:">
         <script src="start.js"></script>
         """.utf8)
@@ -1236,8 +1238,25 @@ struct CanvasTransferReply: Decodable {
   }
 
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-    if trusted(message) { engine?.onAutomationChanged?() }
+    guard trusted(message), let engine else { return }
+    if message.name == "roomChanged" {
+      guard let body = message.body as? [String: Any], let id = body["id"] as? String,
+            engine.room?.id == id else { return }
+      if body["documentChanged"] as? Bool == true { engine.onRoomDocumentChanged?() }
+      else if body["left"] as? Bool == true { engine.room = nil }
+      else if let link = body["link"] as? String, let hasDocument = body["hasDocument"] as? Bool {
+        engine.room = RoomStatus(id: id, link: link, hasDocument: hasDocument)
+      }
+    } else {
+      engine.onAutomationChanged?()
+    }
   }
+}
+
+struct RoomStatus: Decodable, Equatable {
+  let id: String
+  let link: String
+  let hasDocument: Bool
 }
 
 @MainActor final class Engine: NSObject, WKNavigationDelegate {
@@ -1248,6 +1267,11 @@ struct CanvasTransferReply: Decodable {
   private var ready: CheckedContinuation<Void, Error>?
   var onAutomationConsent: (@MainActor ([String: Any], @escaping ([String: Any]) -> Void) -> Void)?
   var onAutomationChanged: (@MainActor () -> Void)?
+  var onRoomDocumentChanged: (@MainActor () -> Void)?
+  var onRoomChanged: (@MainActor () -> Void)?
+  var room: RoomStatus? {
+    didSet { if oldValue != room { onRoomChanged?() } }
+  }
   private var automationReply: (([String: Any]) -> Void)?
   private var automationClosed = false
 
@@ -1257,6 +1281,7 @@ struct CanvasTransferReply: Decodable {
     let automation = AutomationMessages()
     config.userContentController.addScriptMessageHandler(automation, contentWorld: .page, name: "automationConsent")
     config.userContentController.add(automation, name: "automationChanged")
+    config.userContentController.add(automation, name: "roomChanged")
     config.userContentController.addScriptMessageHandler(FontStore(), contentWorld: .page, name: "fontStore")
     config.userContentController.addScriptMessageHandler(scopedFiles, contentWorld: .page, name: "scopedFiles")
     config.userContentController.addScriptMessageHandler(transferClipboard, contentWorld: .page, name: "transferClipboard")
@@ -1293,6 +1318,10 @@ struct CanvasTransferReply: Decodable {
   }
   func close() {
     closeAutomation()
+    onRoomChanged = nil
+    onRoomDocumentChanged = nil
+    room = nil
+    web.evaluateJavaScript("window.closeRoom?.()", completionHandler: nil)
     scopedFiles.close()
     transferClipboard.writer = nil
     ready?.resume(throwing: CancellationError())

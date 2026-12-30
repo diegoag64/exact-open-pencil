@@ -36,6 +36,7 @@
 | `0402/browser-pin-card-menu` | The web pin card has localized More actions before Resolve/Reopen and Close. It offers Resolve/Reopen, Copy text and confirmed Delete, but not Hide comments. Dismissal preserves focus and the unsent reply; peer changes cannot turn a held press into the opposite action, and deleted threads have tombstones in both saved FIGs. (Step 27) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-split-pane-focus` | Resolving a pin in an inactive pane returns focus to that canvas. If an incoming room edit makes activation stale, focus stays there and activation retries against the newer snapshot. Zoom In changes only that pane. (Step 28) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/webkit-room-convergence` | Separate headless WebKit profiles discover a room through a loopback relay and exchange edits over WebRTC. After a partition with zero peers, both peers reconnect on new WebRTC connections and save both offline edits in their FIGs without external requests. (Step 29) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/native-rooms` | The native workspace shares and copies an edit link, joins a room in a new tab without changing the original file, exchanges live edits including an instance swap, and saves the detached copy as a scoped FIG without applying later peer edits. (Step 30) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms` | holds |
 
 ## Implementation
 
@@ -272,3 +273,11 @@ Dropping a guest update after discovery left the guest at X=60 and the
 host at X=40. Next, qualify native room controls with LLP 0202 and
 LLP 0301. Shipping Safari, public discovery and cross-network WebRTC
 remain unverified. Cloud and S3 remain deferred to LLP 0403.
+
+[Step 30 evidence](../evidence/0402.md#step-30-native-room-controls)
+qualifies background AppKit Share, Copy, Join and Leave with a native
+WebKit peer over fixture MQTT and STUN. The decoded LLP 0202 scoped
+copy retained the LLP 0301 instance swap after the peer reverted it.
+Dropping the swap update left the guest linked to the original component
+and failed the witness. Next, qualify native-to-browser interoperability
+and reconnect convergence. Cloud and S3 remain deferred to LLP 0403.

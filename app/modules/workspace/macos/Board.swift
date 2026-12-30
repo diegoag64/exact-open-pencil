@@ -673,7 +673,75 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   func selectFontLayers() { paneCommand("selectFontIssues", index: state?.activePane ?? 0) }
   func retryFonts() { paneCommand("fonts", index: state?.activePane ?? 0) }
-  private var engine: Engine?
+  private var engine: Engine? {
+    didSet { roomsChanged?() }
+  }
+  var roomsChanged: (() -> Void)?
+  var room: RoomStatus? { engine?.room }
+  var canShareRoom: Bool { !busy && state?.tour == false && engine != nil }
+  var canJoinRoom: Bool { !busy && !closed && state?.tour != true }
+  var roomLabels: [String: String] = [:]
+
+  func shareRoom() {
+    guard canShareRoom, let engine, engine.room == nil else { return }
+    run(keepingLabel: true) { [self] in
+      let room: RoomStatus = try await engine.request(["op": "roomAttach", "seed": true])
+      guard !closed, self.engine === engine else { return }
+      engine.room = room
+      if let state { showRevision(state) }
+    }
+  }
+
+  func joinRoom(_ input: String, joined: @escaping () -> Void) {
+    guard canJoinRoom else { return }
+    run(keepingLabel: true) { [self] in
+      let next = Engine()
+      pending = next
+      defer {
+        pending = nil
+        if engine !== next { next.close() }
+      }
+      try await next.start()
+      guard !closed else { return }
+      let parsed: String? = try await next.request(["op": "roomParse", "value": input.trimmingCharacters(in: .whitespacesAndNewlines)])
+      guard let id = parsed else { throw Failure(roomLabels["invalidRoomLink"] ?? "Enter a valid room link or ID.") }
+      if engine?.room?.id == id {
+        if let state { showRevision(state) }
+        joined()
+        return
+      }
+      if let existing = order.first(where: { tabs[$0]?.engine.room?.id == id }) {
+        switchTab(existing)
+        joined()
+        return
+      }
+      let name = (roomLabels["sharedFile"] ?? "Shared file") + ".fig"
+      let snapshot: Snapshot = try await next.request(["op": "new", "name": name])
+      let room: RoomStatus = try await next.request(["op": "roomAttach", "roomId": id, "seed": false])
+      guard !closed else { return }
+      park()
+      let previous = filename
+      filename = name
+      do { try show(snapshot, replacing: true) }
+      catch { tabs.removeValue(forKey: active); filename = previous; throw error }
+      next.room = room
+      engine = next
+      bindEngine(next, tabId: active)
+      next.room = try await next.request(["op": "roomStatus"])
+      guard !closed else { return }
+      if next.room?.hasDocument == true { refreshExternal(active, target: next) }
+      joined()
+    }
+  }
+
+  func leaveRoom() {
+    guard canShareRoom, let engine, engine.room != nil else { return }
+    run(keepingLabel: true) { [self] in
+      let _: Bool = try await engine.request(["op": "roomLeave"])
+      engine.room = nil
+      if !closed, let state { showRevision(state) }
+    }
+  }
   var vectorizeProvider: () -> VectorizeProvider? = { nil }
   private var vectorizing = Set<String>()
   var presentVectorizeMenu: (NSMenu, NSEvent, NSView) -> Void = {
@@ -701,9 +769,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       clearHover(resetPointer: oldValue?.page != state?.page || oldValue?.visit != state?.visit ||
         oldValue?.activePane != state?.activePane || oldValue?.revision != state?.revision)
       fontsChanged?()
+      if oldValue?.tour != state?.tour { roomsChanged?() }
     }
   }
-  private(set) var busy = false
+  private(set) var busy = false {
+    didSet { roomsChanged?() }
+  }
   private(set) var closed = false
   private var requestingText = false
   private var selectedText: LabelSelection? {
@@ -5240,7 +5311,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     do { try show(snapshot, replacing: true, consumePicker: path == nil && draftId == nil && !tour) }
     catch { tabs.removeValue(forKey: active); filename = previous; throw error }
     engine = next
-    bindAutomation(next, tabId: active)
+    bindEngine(next, tabId: active)
     if let path {
       paths[active] = path.standardizedFileURL
       if rememberFile { await remember(path) }
@@ -5266,7 +5337,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let displayed = active == tabId ? state : tabs[tabId]?.state
     if let result = reply["result"] as? [String: Any], let revision = result["revision"] as? Int,
        let displayed, revision > displayed.revision {
-      refreshAutomation(tabId, target: target)
+      refreshExternal(tabId, target: target)
     }
     return reply
   }
@@ -5275,7 +5346,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     automationCalls.contains(id) || automationRefreshes.contains(id)
   }
 
-  private func bindAutomation(_ target: Engine, tabId: String) {
+  private func bindEngine(_ target: Engine, tabId: String) {
     target.onAutomationConsent = { [weak self, weak target] prompt, reply in
       guard let self, let target, !closed, order.contains(tabId), pendingAutomationConsent == nil,
             pendingClose == nil, window?.attachedSheet == nil, let onAutomationConsent,
@@ -5307,7 +5378,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       ].joined(separator: "\n"))
     }
     target.onAutomationChanged = { [weak self, weak target] in
-      if let target { self?.refreshAutomation(tabId, target: target) }
+      if let target { self?.refreshExternal(tabId, target: target) }
+    }
+    target.onRoomDocumentChanged = target.onAutomationChanged
+    target.onRoomChanged = { [weak self, weak target] in
+      if let self, let target, engine === target { roomsChanged?() }
     }
   }
 
@@ -5323,7 +5398,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     onAutomationConsent?("")
   }
 
-  private func refreshAutomation(_ id: String, target: Engine) {
+  private func refreshExternal(_ id: String, target: Engine) {
     guard automationRefreshes.insert(id).inserted else { return }
     Task { @MainActor [weak self, weak target] in
       guard let self else { return }
@@ -5542,11 +5617,24 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let id = target ?? active
     let owner = active
     guard let snapshot = id == owner ? state : tabs[id]?.state, !snapshot.tour else { return }
+    let roomID = closeAfter ? nil : engine?.room?.id
     let name = id == owner ? filename : tabs[id]?.filename ?? ""
     presentFilePanel { board, window in
       guard !closeAfter || snapshot.dirty else { return }
       board.chooseSaveURL(window, name: name, fileExtension: snapshot.fileExtension) { [weak board] url in
         guard let board, let url, board.active == owner else { return }
+        if let roomID, let engine = board.engine {
+          Task { @MainActor [weak board, weak engine] in
+            while let board, !board.closed, board.active == owner, board.engine === engine,
+                  engine?.room?.id == roomID, board.busy {
+              try? await Task.sleep(for: .milliseconds(30))
+            }
+            guard let board, let engine, !board.closed, board.active == owner,
+                  board.engine === engine, engine.room?.id == roomID else { return }
+            board.save(to: url, target: id, roomID: roomID)
+          }
+          return
+        }
         let current = id == owner ? board.state : board.tabs[id]?.state
         guard current?.revision == snapshot.revision else { return }
         board.save(to: url, closeAfter: closeAfter, target: id)
@@ -5780,7 +5868,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
 
-  func save(to url: URL, closeAfter: Bool = false, target: String? = nil) {
+  func save(to url: URL, closeAfter: Bool = false, target: String? = nil, roomID: String? = nil) {
     let id = target ?? active
     let background = id != active
     guard let state = background ? tabs[id]?.state : self.state,
@@ -5801,8 +5889,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       let grant = ScopedFile(url, access: .create)
       engine.scopedFiles.grant(grant)
       defer { engine.scopedFiles.revoke(grant.id) }
-      let ack: Snapshot = try await engine.request(["op": "scopedSave", "id": grant.id,
-                                                    "revision": state.revision, "visit": state.visit])
+      var request: [String: Any] = ["op": "scopedSave", "id": grant.id,
+                                    "revision": state.revision, "visit": state.visit]
+      if let roomID { request["roomId"] = roomID }
+      let ack: Snapshot = try await engine.request(request)
       guard !closed else { return }
       if background {
         guard ack.revision == state.revision, !ack.dirty else {
