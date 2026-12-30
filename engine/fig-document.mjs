@@ -10,6 +10,7 @@ import { textAutoResizeChanges } from "../node_modules/@open-pencil/core/dist/la
 import { withTextBaselineMeasurer, withTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { characterStyles } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { isLibraryCollection } from "@open-pencil/scene-graph";
+import { collectionsBoundIn } from "@open-pencil/scene-graph/variables";
 import { faceStyleKey } from "@open-pencil/scene-graph/font-style";
 import { toExtendedSRGB } from "@open-pencil/scene-graph/color";
 import { isVisibleMask } from "@open-pencil/scene-graph/masks";
@@ -1184,12 +1185,15 @@ async function projection(index = chapter, prepared) {
       defaultModeId: collection.defaultModeId,
       modes: collection.modes.map(({ modeId, name }) => ({ id: modeId, name })),
     }));
-    state.variableModes = single ? state.variableCollections
-      .filter(collection => collection.modes.length)
-      .map(({ id, name, modes }) => ({
+    let boundCollections;
+    state.variableModes = single ? [...graph.variableCollections.values()]
+      .filter(({ id, modes, deleted }) => !deleted ? modes.length :
+        Object.hasOwn(single.variableModes, id) ||
+          (modes.length > 1 && (boundCollections ??= collectionsBoundIn(graph, [single.id])).has(id)))
+      .map(({ id, name, modes, deleted }) => ({
         collectionId: id,
         collectionName: name,
-        modes,
+        modes: deleted ? [] : modes.map(({ modeId, name }) => ({ id: modeId, name })),
         explicitModeId: single.variableModes[id] ?? null,
         effectiveModeId: graph.getNodeVariableModeId(single.id, id),
       })) : [];

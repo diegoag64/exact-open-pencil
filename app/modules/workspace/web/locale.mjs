@@ -520,18 +520,18 @@ export const gapLabels = {
 };
 
 export const variableCollectionLabels = {
-  "en": ["Collection", "Rename mode", "Add mode", "Duplicate mode", "Set as default", "Default", "Remove mode", "This mode holds a variable’s only value. Duplicate the mode before removing it."],
-  "ar": ["المجموعة", "إعادة تسمية الوضع", "إضافة وضع", "تكرار الوضع", "تعيين كافتراضي", "افتراضي", "إزالة الوضع", "يحتوي هذا الوضع على القيمة الوحيدة لأحد المتغيرات. كرّر الوضع قبل إزالته."],
-  "de": ["Sammlung", "Modus umbenennen", "Modus hinzufügen", "Modus duplizieren", "Als Standard festlegen", "Standard", "Modus entfernen", "Dieser Modus enthält den einzigen Wert einer Variablen. Dupliziere den Modus, bevor du ihn entfernst."],
-  "es": ["Colección", "Renombrar modo", "Añadir modo", "Duplicar modo", "Establecer como predeterminado", "Predeterminado", "Eliminar modo", "Este modo contiene el único valor de una variable. Duplica el modo antes de eliminarlo."],
-  "fr": ["Collection", "Renommer le mode", "Ajouter un mode", "Dupliquer le mode", "Définir par défaut", "Par défaut", "Supprimer le mode", "Ce mode contient la seule valeur d’une variable. Dupliquez le mode avant de le supprimer."],
-  "it": ["Raccolta", "Rinomina modalità", "Aggiungi modalità", "Duplica modalità", "Imposta come predefinita", "Predefinita", "Rimuovi modalità", "Questa modalità contiene l’unico valore di una variabile. Duplica la modalità prima di rimuoverla."],
-  "ja": ["コレクション", "モード名を変更", "モードを追加", "モードを複製", "デフォルトに設定", "デフォルト", "モードを削除", "このモードには変数の唯一の値が含まれています。削除する前にモードを複製してください。"],
-  "ko": ["컬렉션", "모드 이름 바꾸기", "모드 추가", "모드 복제", "기본값으로 설정", "기본값", "모드 제거", "이 모드에는 변수의 유일한 값이 있습니다. 제거하기 전에 모드를 복제하세요."],
-  "pl": ["Kolekcja", "Zmień nazwę trybu", "Dodaj tryb", "Duplikuj tryb", "Ustaw jako domyślny", "Domyślny", "Usuń tryb", "Ten tryb zawiera jedyną wartość zmiennej. Przed usunięciem zduplikuj tryb."],
-  "pt-BR": ["Coleção", "Renomear modo", "Adicionar modo", "Duplicar modo", "Definir como padrão", "Padrão", "Remover modo", "Este modo contém o único valor de uma variável. Duplique o modo antes de removê-lo."],
-  "ru": ["Коллекция", "Переименовать режим", "Добавить режим", "Дублировать режим", "Сделать основным", "По умолчанию", "Удалить режим", "Этот режим содержит единственное значение переменной. Перед удалением продублируйте режим."],
-  "zh-CN": ["集合", "重命名模式", "添加模式", "复制模式", "设为默认", "默认", "移除模式", "此模式包含某个变量的唯一值。移除前，请先复制此模式。"],
+  "en": ["Collection", "Rename mode", "Add mode", "Duplicate mode", "Set as default", "Default", "Remove mode", "This mode holds a variable’s only value. Duplicate the mode before removing it.", "Remove collection"],
+  "ar": ["المجموعة", "إعادة تسمية الوضع", "إضافة وضع", "تكرار الوضع", "تعيين كافتراضي", "افتراضي", "إزالة الوضع", "يحتوي هذا الوضع على القيمة الوحيدة لأحد المتغيرات. كرّر الوضع قبل إزالته.", "إزالة المجموعة"],
+  "de": ["Sammlung", "Modus umbenennen", "Modus hinzufügen", "Modus duplizieren", "Als Standard festlegen", "Standard", "Modus entfernen", "Dieser Modus enthält den einzigen Wert einer Variablen. Dupliziere den Modus, bevor du ihn entfernst.", "Sammlung entfernen"],
+  "es": ["Colección", "Renombrar modo", "Añadir modo", "Duplicar modo", "Establecer como predeterminado", "Predeterminado", "Eliminar modo", "Este modo contiene el único valor de una variable. Duplica el modo antes de eliminarlo.", "Eliminar colección"],
+  "fr": ["Collection", "Renommer le mode", "Ajouter un mode", "Dupliquer le mode", "Définir par défaut", "Par défaut", "Supprimer le mode", "Ce mode contient la seule valeur d’une variable. Dupliquez le mode avant de le supprimer.", "Supprimer la collection"],
+  "it": ["Raccolta", "Rinomina modalità", "Aggiungi modalità", "Duplica modalità", "Imposta come predefinita", "Predefinita", "Rimuovi modalità", "Questa modalità contiene l’unico valore di una variabile. Duplica la modalità prima di rimuoverla.", "Rimuovi raccolta"],
+  "ja": ["コレクション", "モード名を変更", "モードを追加", "モードを複製", "デフォルトに設定", "デフォルト", "モードを削除", "このモードには変数の唯一の値が含まれています。削除する前にモードを複製してください。", "コレクションを削除"],
+  "ko": ["컬렉션", "모드 이름 바꾸기", "모드 추가", "모드 복제", "기본값으로 설정", "기본값", "모드 제거", "이 모드에는 변수의 유일한 값이 있습니다. 제거하기 전에 모드를 복제하세요.", "컬렉션 제거"],
+  "pl": ["Kolekcja", "Zmień nazwę trybu", "Dodaj tryb", "Duplikuj tryb", "Ustaw jako domyślny", "Domyślny", "Usuń tryb", "Ten tryb zawiera jedyną wartość zmiennej. Przed usunięciem zduplikuj tryb.", "Usuń kolekcję"],
+  "pt-BR": ["Coleção", "Renomear modo", "Adicionar modo", "Duplicar modo", "Definir como padrão", "Padrão", "Remover modo", "Este modo contém o único valor de uma variável. Duplique o modo antes de removê-lo.", "Remover coleção"],
+  "ru": ["Коллекция", "Переименовать режим", "Добавить режим", "Дублировать режим", "Сделать основным", "По умолчанию", "Удалить режим", "Этот режим содержит единственное значение переменной. Перед удалением продублируйте режим.", "Удалить коллекцию"],
+  "zh-CN": ["集合", "重命名模式", "添加模式", "复制模式", "设为默认", "默认", "移除模式", "此模式包含某个变量的唯一值。移除前，请先复制此模式。", "移除集合"],
 };
 
 export const variableModeLabels = {
