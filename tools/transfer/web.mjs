@@ -262,15 +262,75 @@ try {
     await checkRepeat(await snapshot(revision + 5), first.selection);
     await canvas.press(mod + "+Shift+z");
     await checkRepeat(await snapshot(revision + 6), first.selection, second.selection);
-    await page.screenshot({ path: proof, animations: "disabled" });
+    let settled = revision + 6;
+    for (const name of ["Source Present", "Source Deleted"]) {
+      const deleted = name === "Source Deleted";
+      await canvas.press("PageDown");
+      await expect(page.locator("#page")).toHaveText(name);
+      const initial = await snapshot(settled);
+      const [backdrop, frame] = initial.children.split(",");
+      const stamp = page.locator("button[data-layer]").filter({ hasText: /^Stamp$/ });
+      const original = await stamp.getAttribute("data-layer");
+      await stamp.click();
+      await expect(board).toHaveAttribute("data-selection", original);
+      await page.evaluate(() => navigator.clipboard.writeText("Awaiting Stamp copy"));
+      await canvas.press(mod + "+c");
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("Stamp");
+      await canvas.press("Escape");
+      await expect(board).toHaveAttribute("data-selection", "");
+      if (deleted) {
+        const html = await page.evaluate(async () => {
+          const [item] = await navigator.clipboard.read();
+          return (await item.getType("text/html")).text();
+        });
+        await page.locator(`button[data-layer="${frame}"]`).click();
+        await expect(board).toHaveAttribute("data-selection", frame);
+        await canvas.press(mod + "+x");
+        const removal = await snapshot(++settled);
+        assert.equal(removal.children, backdrop);
+        assert.equal(removal.selection, "");
+        assert.equal(removal.undo, "Cut");
+        await page.evaluate(html => navigator.clipboard.write([new ClipboardItem({
+          "text/html": new Blob([html], { type: "text/html" }),
+          "text/plain": new Blob(["Stamp"], { type: "text/plain" }),
+        })]), html);
+      }
+      const before = await snapshot(settled);
+      const parent = deleted ? initial.page : frame;
+      await canvas.press(mod + "+v");
+      const pasted = await snapshot(++settled);
+      if (!deleted) await page.screenshot({ path: proof, animations: "disabled" });
+      async function checkStamp(state) {
+        assert.equal(state.page, initial.page);
+        assert.ok(pasted.selection && pasted.selection !== original);
+        assert.equal(state.selection, pasted.selection);
+        assert.equal(state.children, deleted ? backdrop + "," + pasted.selection : initial.children, name);
+        assert.equal(state.undo, "Paste");
+        const ids = deleted ? [pasted.selection] : [original, pasted.selection];
+        assert.deepEqual(await stamp.evaluateAll(rows => rows.map(row => row.dataset.layer)), ids);
+        await expect(page.locator(`button[data-layer="${pasted.selection}"]`)).toHaveAttribute("data-parent", parent);
+        await expect(page.getByLabel("X", { exact: true })).toHaveValue(deleted ? "165" : "45");
+        await expect(page.getByLabel("Y", { exact: true })).toHaveValue(deleted ? "145" : "65");
+      }
+      await checkStamp(pasted);
+      await canvas.press(mod + "+z");
+      const undone = await snapshot(++settled);
+      assert.equal(undone.selection, "");
+      assert.equal(undone.children, before.children);
+      assert.equal(undone.undo, before.undo);
+      assert.equal(undone.redo, "Paste");
+      await expect(stamp).toHaveCount(deleted ? 0 : 1);
+      await canvas.press(mod + "+Shift+z");
+      await checkStamp(await snapshot(++settled));
+    }
     await page.getByTestId("save").click();
-    await expect(board).toHaveAttribute("data-saved", String(revision + 6));
+    await expect(board).toHaveAttribute("data-saved", String(settled));
     await expect(board).toHaveAttribute("data-dirty", "false");
     const pending = page.waitForEvent("download");
     await page.getByRole("link", { name: "Download FIG" }).click();
     runCore(await (await pending).path());
     assert.deepEqual(errors, []);
-    console.log("PASS cross-page and repeated same-page Paste, placement, Undo, Redo and saved FIG");
+    console.log("PASS cross-page, repeated and cleared-selection Paste, placement, Undo, Redo and saved FIG");
   }
 
   async function verifyPhoto() {

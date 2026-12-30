@@ -176,9 +176,15 @@ children send the next copy to the page. Core placement runs once.
 Batches containing section, component or instance roots stay together
 on the page because those roots lose selection inside ordinary frames.
 
-Next, compare Paste with the selection cleared after Copy. Check return
-to the original frame and the page fallback after that frame is removed,
-including Undo and FIG reopen.
+[Step 24 cleared-selection Paste](../evidence/0209.md#step-24) returns
+same-document, same-page copies to their shared source frame when it
+still accepts the pasted layers. It keeps the copied canvas position
+even after the frame moves. A missing source frame falls back to the
+page, as does an offscreen copy, which centers in the viewport. Undo
+restores the empty selection and Redo restores the inserted IDs.
+
+Next, compare Paste in Place with ordinary Paste for a copied group
+whose position is outside the destination viewport.
 Verify live search, placement and reporting on both hosts when service
 keys are available.
 Selecting and editing vectors inside frames, vector layers in the clipboard

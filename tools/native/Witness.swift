@@ -9497,6 +9497,7 @@ extension Board {
       }
     }
     try await verifyRepeatedPaste()
+    try await verifyClearedSelectionPaste(board)
     try JSONEncoder().encode(views).write(to: folder.appendingPathComponent("views.json"))
     save(to: folder.appendingPathComponent("saved.fig"))
     try await settle()
@@ -9544,6 +9545,71 @@ extension Board {
       else { throw Failure("Repeat placement or selection at step \(step)") }
     }
     print("Passed repeated Paste into Right, two Undos and two Redos")
+  }
+
+  private func verifyClearedSelectionPaste(_ board: NSPasteboard) async throws {
+    func select(_ id: String) async throws {
+      try layerMouse(.leftMouseDown, id)
+      try layerMouse(.leftMouseUp, id)
+      try await settle()
+      guard state?.selection == [id] else { throw Failure("Select \(id) for cleared-selection Paste") }
+    }
+    for name in ["Source Present", "Source Deleted"] {
+      let deleted = name == "Source Deleted"
+      try await page(true)
+      guard let window, let initial = state, initial.pageName == name, initial.rows.count == 2,
+            let backdrop = initial.rows.first, let frame = initial.rows.last,
+            let stamp = frame.selectionRows.first(where: { $0.name == "Stamp" })
+      else { throw Failure("Cleared-selection fixture on " + name) }
+      try await select(stamp.id)
+      let count = board.changeCount
+      guard shortcut("c", code: 8) else { throw Failure("Copy Stamp") }
+      try await settle()
+      guard board.changeCount != count, let html = board.data(forType: .html),
+            board.string(forType: .string) == "Stamp", window.makeFirstResponder(self)
+      else { throw Failure("Read Stamp copy") }
+      keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+        isARepeat: false, keyCode: 53)!)
+      try await settle()
+      guard state?.selection == [] else { throw Failure("Clear selection on " + name) }
+      if deleted {
+        try await select(frame.id)
+        guard shortcut("x", code: 7) else { throw Failure("Cut Source Frame") }
+        try await settle()
+        guard state?.revision == initial.revision + 1, state?.undo == "Cut",
+              state?.rows.map(\.id) == [backdrop.id] else { throw Failure("Remove Source Frame") }
+        board.clearContents()
+        guard board.setData(html, forType: .html), board.setString("Stamp", forType: .string)
+        else { throw Failure("Restore Stamp copy") }
+      }
+      guard let before = state, before.selection.isEmpty, shortcut("v", code: 9)
+      else { throw Failure("Paste with empty selection on " + name) }
+      try await settle()
+      guard let id = state?.selection.first, id != stamp.id else { throw Failure("Paste a new Stamp on " + name) }
+      let original = before.rows.flatMap(\.selectionRows).map(\.id)
+      func checkPaste(_ revision: Int) throws {
+        guard let state, state.page == initial.page, state.revision == revision, state.undo == "Paste",
+              state.selection == [id], state.rows.map(\.id) == (deleted ? [backdrop.id, id] : [backdrop.id, frame.id])
+        else { throw Failure("Paste parent or selection on " + name) }
+        let rows = state.rows.flatMap(\.selectionRows)
+        guard rows.map(\.id) == original + [id], let copy = rows.last, copy.name == "Stamp",
+              copy.parentId == (deleted ? initial.page : frame.id),
+              copy.box.origin == CGPoint(x: 165, y: 145)
+        else { throw Failure("Stamp order or placement on " + name) }
+      }
+      try checkPaste(before.revision + 1)
+      guard shortcut() else { throw Failure("Undo Stamp Paste") }
+      try await settle()
+      guard state?.revision == before.revision + 2, state?.selection == [], state?.undo == before.undo,
+            state?.redo == "Paste", state?.rows.flatMap(\.selectionRows).map(\.id) == original
+      else { throw Failure("Undo Stamp Paste on " + name) }
+      guard shortcut(flags: [.command, .shift]) else { throw Failure("Redo Stamp Paste") }
+      try await settle()
+      try checkPaste(before.revision + 3)
+      print("Passed cleared-selection Paste on \(name)")
+    }
   }
 
   private func testPages() async throws {
