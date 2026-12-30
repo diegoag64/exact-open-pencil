@@ -412,8 +412,12 @@ function clipboardPageGroup(node) {
   return node.type === "GROUP" && !node.internalOnly && !node.isMask && !node.skew && node.layoutMode === "NONE";
 }
 
+function clipboardFrameVector(node) {
+  return node.type === "VECTOR" && vectorLayer(node);
+}
+
 function clipboardFrameChild(node) {
-  return clipboardPageShape(node) || clipboardPageGroup(node);
+  return clipboardPageShape(node) || clipboardPageGroup(node) || clipboardFrameVector(node);
 }
 
 function projectComponentProperties(node) {
@@ -862,6 +866,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (!row.nested && row.type && !generatedLeaves.has(n.type)) {
       const page = graph.pageOf(n.id);
       const targets = [];
+      const vectorHost = n.parentId === page && plainFrame(n);
       const collect = parent => {
         const children = graph.getChildren(parent.id);
         if (parent.itemReverseZIndex) children.reverse();
@@ -871,13 +876,18 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
             targets.push({ id: child.id, name: child.name, parentId: child.parentId, nested: true,
               editableText: true, textBox: true, x, y, width: child.width, height: child.height,
               axes: [a, b, c, d, 0, 0], bounds: getAxisAlignedWorldBounds(child, graph) });
+          } else if (vectorHost && parent === n && clipboardFrameVector(child)) {
+            const target = { id: child.id, name: child.name, parentId: child.parentId, nested: true,
+              locked: child.locked, x: row.x + child.x, y: row.y + child.y, width: child.width, height: child.height };
+            hitRows([target], 0, false, true);
+            targets.push(target);
           } else if (child.childIds.length && child.visible && !child.locked && !child.internalOnly && !child.isMask) {
             collect(child);
           }
         }
       };
       if (n.visible && !n.locked && !n.internalOnly && !n.isMask) collect(n);
-      if (targets.length) {
+      if (targets.some(target => target.editableText)) {
         row.contents = targets;
         row.boundTextContents = true;
         row.clip = clipsChildren(n);
@@ -960,16 +970,17 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (!sectionDepth && !row.nested && simpleFrame(n) && (n.layoutMode !== "NONE" || row !== rows[0])) {
       const auto = n.layoutMode !== "NONE";
       const children = graph.getChildren(n.id);
+      const hasVector = !auto && plainFrame(n) && children.some(clipboardFrameVector);
       const contents = auto ? (supportedCardChildren(children, true, true) ? children : []) : children.filter(c =>
         frameShape(c) || (plainFrame(n) && clipboardFrameChild(c)) ||
         (plainFrame(n) && c.type === "TEXT" && !c.skew && !c.isMask && !c.internalOnly) ||
         (c.type === "FRAME" && vectorArtworkChildren(graph, c)));
-      if (contents.length && (contents.length === children.length || (!auto && contents.some(clipboardPageGroup)))) {
+      if (contents.length && (contents.length === children.length || hasVector || (!auto && contents.some(clipboardPageGroup)))) {
         row.clip = clipsChildren(n);
         row.ownsGaps = auto || contents.length !== children.length;
         if (!auto) row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
         // Skip whole cards on misses only when no paint can escape the box.
-        row.childrenInside = contents.every(c => !c.visible || (c.type !== "GROUP" && !c.rotation && !c.skew &&
+        row.childrenInside = contents.every(c => !c.visible || (c.type !== "GROUP" && c.type !== "VECTOR" && !c.rotation && !c.skew &&
           !c.strokes.some(paintShows) && c.x >= 0 && c.y >= 0 &&
           c.x + c.width <= n.width && c.y + c.height <= n.height));
         row.firstOnTop = auto && n.itemReverseZIndex;
@@ -989,6 +1000,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       // pointer search follows first-on-top stacking.
       if (sectionDepth && n.layoutMode !== "NONE" && n.itemReverseZIndex) row.firstOnTop = true;
       const children = graph.getChildren(n.id);
+      const hasVector = !row.nested && plainFrame(n) && children.some(clipboardFrameVector);
       // Up to three frame levels in a section (rows, row, card).
       // Keep deeper or unsupported subtrees atomic.
       const enclosing = root ?? n;
@@ -1020,19 +1032,21 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         hitRows(row.coverage, 0, true);
       }
       row.hasPaint = (!supported && !row.coverage) || n.fills.some(paintShows) || n.strokes.some(paintShows);
-      if (children.length && supported) {
-        const parts = children.map(part);
+      const projectedChildren = supported ? children : hasVector ? children.filter(supportedChild) : [];
+      if (projectedChildren.length) {
+        const parts = projectedChildren.map(part);
         if (row.nested) {
           row.contents = parts;
           if (sectionDepth) row.clip = clipsChildren(n);
         }
         else {
           row.clip = clipsChildren(n);
+          if (!supported) row.ownsGaps = true;
           row.parts = parts;
         }
         for (let i = 0; i < parts.length; i++) {
           hitRows([parts[i]], sectionDepth ? sectionDepth + 1 : 0, false, world, frameDepth + 1,
-            enclosing, ox + children[i].x, oy + children[i].y);
+            enclosing, ox + projectedChildren[i].x, oy + projectedChildren[i].y);
         }
       }
     }
@@ -1041,7 +1055,10 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     const line = simpleLine(n) && graph.getNode(n.parentId)?.type === "CANVAS";
     if (vectorLayer(n)) {
       if (!n.visible) row.hidden = true;
-      else if (n.type === "VECTOR" && world) row.boxHit = true;
+      else if (n.type === "VECTOR" && (world || (row.nested && isTransformed(n) && plainFrame(graph.getNode(n.parentId))))) {
+        if (!world) Object.assign(row, projectedBox(n, graph, row));
+        row.boxHit = true;
+      }
       else if (n.type === "VECTOR" && (n.width === 0 || n.height === 0) && n.strokes.some(paintShows)) {
         if (!world && (n.rotation || n.skew)) Object.assign(row, projectedBox(n, graph, row));
         row.boxHit = true;

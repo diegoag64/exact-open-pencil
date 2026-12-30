@@ -906,6 +906,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (editableLabel(node, page, graph)) return true;
     if (["GROUP", "VECTOR", "TEXT", "BOOLEAN_OPERATION"].includes(node.type) &&
         !node.isMask && vectorArtworkParent(page, node)) return true;
+    if (node.type === "VECTOR" && !node.isMask) {
+      const parent = graph.getNode(node.parentId);
+      if (parent?.parentId === page && plainFrame(parent)) return true;
+    }
     if (selectableFrameShapes.has(node.type) && !node.isMask && plainFrameAncestry(graph, node.parentId, page)) return true;
     if (node.type === "RECTANGLE" && rectangleParent(page, node.parentId)) return true;
     // Frame navigation reaches every frame placed in sections, however deep.

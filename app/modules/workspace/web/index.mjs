@@ -11906,12 +11906,13 @@ class Workspace {
     const preview = pane.canvas === this.activeCanvas() && this.sizeLimitDraft?.preview;
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i].id === preview?.id ? preview.row : rows[i];
-      if (!guide && !(includeLocked && row.boundTextContents) &&
+      if (!guide &&
           row.contents && !row.hidden && (includeLocked || !row.locked) &&
           (row.clip ? hits(row) : !row.childrenInside ||
             (x >= row.x - pad && x <= row.x + row.width + pad &&
              y >= row.y - pad && y <= row.y + row.height + pad))) {
-        const item = row.firstOnTop ? row.contents.find(hits) : row.contents.findLast(hits);
+        const contentHit = child => !(includeLocked && row.boundTextContents && child.editableText) && hits(child);
+        const item = row.firstOnTop ? row.contents.find(contentHit) : row.contents.findLast(contentHit);
         if (item) return row.locked ? row : row.layoutMode === "NONE" ? drillContents(item) : item;
       }
       if (row.parts && (includeLocked || !row.locked) && (!row.clip || hits(row))) {
@@ -12004,7 +12005,7 @@ class Workspace {
           if (includeLocked || e.metaKey || e.ctrlKey) return row;
           return background ? { ...row, parts: row.contents } : undefined;
         }
-        if (row.parts && (!row.hasPaint || (!background && !e.metaKey && !e.ctrlKey))) continue;
+        if (row.parts && !row.ownsGaps && (!row.hasPaint || (!background && !e.metaKey && !e.ctrlKey))) continue;
         return row;
       }
     }
@@ -13275,7 +13276,7 @@ class Workspace {
           return pressCheckbox(tick, tab, page);
         }
       }
-      const scope = target?.parts;
+      const scope = target?.ownsGaps && !target.section ? undefined : target?.parts;
       const prior = this.state.paneSelections?.[index] ?? this.state.selection;
       // A pen tap still uses the normal selection path. A second touch
       // can replace a live marquee with a pinch before selection commits.

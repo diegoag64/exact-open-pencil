@@ -5330,6 +5330,31 @@ test("FIG guide identities stay distinct after transfer", () => {
   await refused(() => controller.cut(options()), "UNSUPPORTED_FLAVOR");
   equal(clipboard, previousClipboard);
   equal(order(), [leaf.id]);
+
+  const mixed = graph.createNode("FRAME", page.id, { name: "Mixed vector frame" });
+  const vector = graph.createNode("VECTOR", mixed.id, { name: "Curve", width: 30, height: 24 });
+  send(canvas, select(vector.id));
+  equal(canvas.snapshot().selection, [vector.id]);
+  const background = graph.createNode("RECTANGLE", mixed.id, { width: 24, height: 24 });
+  const inset = graph.createNode("FRAME", mixed.id, { width: 16, height: 16 });
+  const children = () => graph.getChildren(mixed.id).map(node => node.id);
+  send(canvas, select());
+  send(canvas, select(vector.id));
+  equal(canvas.snapshot().selection, [vector.id]);
+  graph.updateNode(mixed.id, { locked: true });
+  await refused(() => controller.cut(options()), "UNSUPPORTED_FLAVOR");
+  equal(clipboard, previousClipboard);
+  equal(children(), [vector.id, background.id, inset.id]);
+  graph.updateNode(mixed.id, { locked: false });
+  await controller.cut(options());
+  equal(canvas.snapshot().undo, "Cut");
+  equal(children(), [background.id, inset.id]);
+  send(canvas, undo);
+  equal(children(), [vector.id, background.id, inset.id]);
+  equal(canvas.snapshot().selection, [vector.id]);
+  send(canvas, redo);
+  equal(children(), [background.id, inset.id]);
+  equal((await controller.cut(options())).copied, []);
   session.close();
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
