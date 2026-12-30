@@ -12820,7 +12820,8 @@ class Workspace {
         ? coordinate(hit, position.axis, position.value) : NaN;
       const focused = this.host.shadowRoot.activeElement;
       const commitsOnBlur = focused === this.canvasSpacingEditor?.input ||
-        focused === this.linkInput || this.variableValueGroup.contains(focused) || this.variableCollectionGroup.contains(focused) ||
+        focused === this.linkInput || focused === this.variableName ||
+        this.variableValueGroup.contains(focused) || this.variableCollectionGroup.contains(focused) ||
         (this.gridTrackDraft && focused === this.gridTrackDraft.input) ||
         this.layoutFields.some(entry => entry.input === focused) || position?.ids.length > 1;
       c.focus();

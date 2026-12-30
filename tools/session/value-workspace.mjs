@@ -1244,6 +1244,22 @@ try {
   await tab.evaluate(() => workspace.resolveClose("cancel"));
   console.log("Save Copy and Close Tab committed the focused variable name");
 
+  await select("Child");
+  const label = await layer("Label");
+  const labelPoint = await tab.evaluate(({ x, y, width, height }) => {
+    const pane = workspace.panes[workspace.state.activePane ?? 0];
+    const rect = pane.canvas.getBoundingClientRect();
+    return { x: rect.left + pane.left + (x + width / 2) * pane.scale,
+      y: rect.top + pane.top + (y + height / 2) * pane.scale };
+  }, label);
+  await renameField.fill("Canvas draft");
+  await tab.mouse.click(labelPoint.x, labelPoint.y);
+  await settled();
+  const canvasRename = await tokenState();
+  assert.equal(canvasRename.browsedVariable.name, "Canvas draft", "canvas click commits the focused rename");
+  assert.deepEqual(canvasRename.selection, [label.id], "canvas click selects the layer after the rename");
+  console.log("Canvas click committed the focused variable name and selected the clicked layer");
+
   await tab.evaluate(async () => workspace.open(new File([await (await fetch("/values.fig")).arrayBuffer()], "Original.fig")));
   await select("Child");
   const labels = await tab.locator(".variable-values span").allTextContents();
