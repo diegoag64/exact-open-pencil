@@ -86,7 +86,7 @@ export function documentDrafts({
           const first = seen === undefined;
           if (next === seen) return;
           seen = next;
-          if (!first || state().dirty) void ready.then(async () => {
+          if (!first || state().dirty) return ready.then(async () => {
             if (first && doc.draft !== null) return;
             controller?.notifyEdit();
             if (closed || state().dirty) return;

@@ -3567,7 +3567,12 @@ class Workspace {
       let done = false;
       try { done = localStorage.getItem(welcomeKey) === "done"; } catch {}
       // The demo address opens the tour alone; drafts wait for the app itself.
-      if (!demo) this.recoverDrafts().catch(error => { if (!this.closed) this.notice(new DocumentFailure("read", error), true); });
+      if (!demo) {
+        const recovery = this.recoverDrafts().catch(error => {
+          if (!this.closed) this.notice(new DocumentFailure("read", error), true);
+        });
+        this.updates?.defer(recovery);
+      }
       if (!done) this.events.emit("welcome", demo ? "demo" : "home");
       if (demo) this.command("tour");
       else if (done && document.activeElement === document.body) this.focusHome();
@@ -3594,6 +3599,8 @@ class Workspace {
     if (this.closed || this.early || this.busy || this.drag || this.resizing || this.pendingInput() ||
         this.pendingEdits.length || this.pendingClose || this.inspectorBlocksNavigation() ||
         this.find(overlay) || document.querySelector(overlay)) return false;
+    if (!confirm && (this.drops.length || this.textSelection || this.penDraft ||
+        this.host.shadowRoot.activeElement?.matches("input, textarea, [contenteditable]"))) return false;
     // A dismissed composer keeps its drafts in memory, even on other tabs.
     // Check them before Save Copy or Discard could close the owning tab.
     if ([...this.tabs.values()].some(tab => tab.room?.drafts.size)) {
@@ -3601,6 +3608,7 @@ class Workspace {
       return false;
     }
     for (const [id, tab] of this.tabs) {
+      if (!confirm && tab.automationRefresh) return false;
       if (tab.state?.dirty) {
         if (confirm && !tab.automationRefresh) this.closeTab(id, false, false, true);
         return false;
@@ -4805,6 +4813,7 @@ class Workspace {
     if (followUp && !this.closed) this.command(...followUp);
     this.openDrops(failure);
     if (!failure) this.redrawFonts();
+    this.updates?.background();
   }
   // Open dropped files in order, each in a new tab, once other work is done.
   // Opening them must not hide why that work failed.
@@ -7313,7 +7322,8 @@ class Workspace {
       state: () => ({ name: tab.filename, revision: tab.state.revision, dirty: tab.state.dirty }),
       snapshot: async () => (await this.ask(tab.worker, { op: "snapshot" })).data,
     });
-    tab.draft.changed();
+    const pending = tab.draft.changed();
+    this.updates?.defer(pending);
   }
   closeTab(id, fromMenu = false, middle = false, reload = false) {
     const tab = this.tabs.get(id);
@@ -7364,6 +7374,7 @@ class Workspace {
       this.notice(new DocumentFailure("write", error), true);
       return false;
     });
+    this.updates?.defer(tab.discarded);
     this.release(tab);
     this.previews.removed(id);
     this.tabs.delete(id);

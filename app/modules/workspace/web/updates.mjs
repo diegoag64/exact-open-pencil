@@ -15,6 +15,7 @@ export function watchUpdates(root, prepareReload) {
   root.append(prompt);
   let labels = updateLabels.en;
   let waiting, taking, activated = false;
+  let pendingDrafts = 0;
   let messageIndex = 0;
 
   function showMessage(index) {
@@ -30,18 +31,33 @@ export function watchUpdates(root, prepareReload) {
   function offer() {
     prompt.hidden = false;
   }
-  function take() {
-    if (taking || (!waiting && !activated) || !prepareReload(true)) return;
-    if (activated) return location.reload();
-    taking = waiting;
+  function take(confirm = true) {
+    if (signal.aborted || taking || (!waiting && !activated) || !prepareReload(confirm)) return;
+    if (activated) {
+      activated = false;
+      return location.reload();
+    }
+    taking = { worker: waiting, confirm };
     reload.disabled = true;
     waiting.postMessage({ type: "SKIP_WAITING" });
   }
-  reload.onclick = take;
+  function background() {
+    if (document.hidden && !pendingDrafts) take(false);
+  }
+  // A clean tab can still be clearing its recovery copy after Save or Undo.
+  function defer(promise) {
+    if (!promise) return;
+    pendingDrafts++;
+    promise.finally(() => {
+      pendingDrafts--;
+      background();
+    });
+  }
+  reload.onclick = () => take();
   dismiss.onclick = () => { prompt.hidden = true; };
 
   navigator.serviceWorker.addEventListener("message", event => {
-    if (!taking || event.source !== taking || event.data?.type !== "OTHER_EDITORS") return;
+    if (!taking || event.source !== taking.worker || event.data?.type !== "OTHER_EDITORS") return;
     taking = null;
     reload.disabled = false;
     showMessage(3);
@@ -56,21 +72,24 @@ export function watchUpdates(root, prepareReload) {
           waiting = worker;
           showMessage(0);
           offer();
+          background();
         }
         if (worker.state !== "activated" && worker.state !== "redundant") return;
         worker.removeEventListener("statechange", changed);
-        const requested = taking === worker;
+        const requested = taking?.worker === worker;
+        const confirmed = requested && taking.confirm;
         if (requested) {
           taking = null;
           reload.disabled = false;
         }
-        if (waiting !== worker) return;
+        if (waiting !== worker) return background();
         waiting = null;
         activated = worker.state === "activated";
         prompt.hidden = !activated;
-        // Edits and overlays can arrive during activation. Only the page
-        // that requested this update can reload, and only if still safe.
-        if (requested && activated && prepareReload(false)) location.reload();
+        // A return to the foreground cancels automatic reload. Recheck
+        // edits and overlays even after an explicit request.
+        if (confirmed) take(false);
+        else background();
       }
       worker.addEventListener("statechange", changed, { signal });
       changed();
@@ -82,10 +101,19 @@ export function watchUpdates(root, prepareReload) {
     const timer = setInterval(check, 60 * 60 * 1000);
     signal.addEventListener("abort", () => clearInterval(timer));
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden) return;
+      if (document.hidden) return background();
       if (waiting || activated) offer();
       check();
     }, { signal });
+    // Dialogs and popovers can close in either the shell or the editor.
+    for (const scope of [document, root]) {
+      scope.addEventListener("close", background, { capture: true, signal });
+      scope.addEventListener("toggle", background, { capture: true, signal });
+    }
+    root.addEventListener("focusout", () => {
+      // Let focus transfer and any blur commit finish first.
+      if (document.hidden && (waiting || activated)) setTimeout(background, 0);
+    }, { signal });
   });
-  return { translate, take, unsentComments: () => showMessage(4), destroy: () => lifetime.abort() };
+  return { translate, take, background, defer, unsentComments: () => showMessage(4), destroy: () => lifetime.abort() };
 }
