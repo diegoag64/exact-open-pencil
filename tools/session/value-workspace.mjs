@@ -14,6 +14,7 @@ const { values } = parseArgs({ args, options: {
   "write-mode-visual": { type: "string" },
   "write-add-mode-visual": { type: "string" },
   "write-duplicate-mode-visual": { type: "string" },
+  "write-default-mode-visual": { type: "string" },
 } });
 const { chromium } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const mime = { ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm",
@@ -128,13 +129,18 @@ try {
   const addMode = name => tab.getByRole("button", { name: "Add mode: " + name, exact: true });
   const duplicateMode = (collection, mode) =>
     tab.getByRole("button", { name: `Duplicate mode: ${collection} / ${mode}`, exact: true });
+  const setDefault = (collection, mode) =>
+    tab.getByRole("button", { name: `Set as default: ${collection} / ${mode}`, exact: true });
+  assert.equal(await setDefault("Theme", "Night").count(), 1, "Set as default without a layer selection");
+  assert.equal(await setDefault("Theme", "Day").count(), 0, "no action on the current default");
   assert.equal(await duplicateMode("Theme", "Night").count(), 1, "Duplicate mode without a layer selection");
   assert.ok(await duplicateMode("Library", "Default").isDisabled());
   assert.equal(await addMode("Theme").count(), 1, "Add mode without a layer selection");
   assert.ok(await addMode("Library").isDisabled());
   assert.equal(await theme.count(), 1, "local collection name without a layer selection");
   assert.ok(await collection("Library").isDisabled());
-  for (const kind of ["variableCollectionRename", "variableCollectionModeAdd", "variableCollectionModeDuplicate"]) {
+  for (const kind of ["variableCollectionRename", "variableCollectionModeAdd", "variableCollectionModeDuplicate",
+    "variableCollectionModeDefault"]) {
     await assert.rejects(tab.evaluate(kind => {
       const { workspace } = window;
       return workspace.ask(workspace.worker, {
@@ -401,6 +407,64 @@ try {
   await select("Child");
   await checkDuplicate(0, null, null, copyId, true);
   console.log("Duplicate mode preserved Night values, bindings and aliases through history, independent edits and FIG reopen");
+  await tab.evaluate(async () => workspace.open(new File([await (await fetch("/defaults.fig")).arrayBuffer()], "Defaults.fig")));
+  assert.ok(await setDefault("Library", "Alternate").isDisabled());
+  async function checkDefault(first, revision, undo, redo) {
+    const nightFirst = first === "Night";
+    const other = nightFirst ? "Day" : "Night";
+    const order = nightFirst ? ["910:3", "910:2"] : ["910:2", "910:3"];
+    const current = tab.locator(".collection-mode").filter({ has: modeName("Theme", first) });
+    assert.ok(await current.getByText("Default", { exact: true }).isVisible(), `${first} has the Default badge`);
+    assert.equal(await modeName("Theme", first).getAttribute("aria-description"), "Default");
+    assert.equal(await setDefault("Theme", first).count(), 0);
+    assert.ok(await setDefault("Theme", other).isEnabled());
+    await select("Parent");
+    assert.equal(await themePicker.inputValue(), "910:2", "explicit Day stays on Parent");
+    await select("Label");
+    assert.equal(await themePicker.inputValue(), "", "Label follows the collection");
+    const label = await tab.evaluate(async () => {
+      const { selection, variableModes, revision, visit } = workspace.state;
+      const mode = variableModes.find(mode => mode.collectionId === "910:1");
+      const { text } = await workspace.ask(workspace.worker, { op: "selectText", id: selection[0], revision, visit });
+      return [mode.effectiveModeId, text];
+    });
+    assert.deepEqual(label, [order[0], nightFirst ? "Go" : "Hi"]);
+    await select("Child");
+    const state = await childCollection();
+    assert.deepEqual(state.mode.modes.map(mode => mode.id), order);
+    assert.deepEqual([state.mode.explicitModeId, state.mode.effectiveModeId], [null, "910:2"]);
+    assert.deepEqual(state.aliases, order.map(id => [id, "910:4"]));
+    assert.deepEqual([state.dirty, state.undo, state.redo], [!!undo, undo, redo]);
+    const picture = await snapshot();
+    assert.deepEqual([picture.revision, picture.child, picture.childWidth], [revision, "255,0,0", 24]);
+  }
+  const defaultStep = "Set default mode";
+  await checkDefault("Day", 0, null, null);
+  await setDefault("Theme", "Night").press("Enter");
+  await settled();
+  assert.ok(await tab.evaluate(() => workspace.activeCanvas().matches(":focus")));
+  await checkDefault("Night", 1, defaultStep, null);
+  await tab.keyboard.press("Control+z");
+  await settled();
+  await checkDefault("Day", 2, null, defaultStep);
+  await tab.keyboard.press("Control+Shift+z");
+  await settled();
+  await checkDefault("Night", 3, defaultStep, null);
+  await reopenFig(10);
+  await checkDefault("Night", 0, null, null);
+  await reopenFig(11);
+  await checkDefault("Night", 0, null, null);
+  if (values["write-default-mode-visual"]) {
+    await setDefault("Theme", "Day").evaluate(button => button.scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-default-mode-visual"] });
+  }
+  await modeName("Theme", "Day").fill("Sunrise");
+  await setDefault("Theme", "Day").click();
+  await settled();
+  assert.equal(await modeName("Theme", "Sunrise").count(), 1, "commit the rename before changing default");
+  assert.ok(await setDefault("Theme", "Night").isEnabled());
+  assert.equal((await snapshot()).revision, 2);
+  console.log("Set as default changed Label and kept explicit and inherited Day through history and two FIG reopens");
   await tab.evaluate(async () => workspace.open(new File([await (await fetch("/values.fig")).arrayBuffer()], "Original.fig")));
   await select("Child");
   const labels = await tab.locator(".variable-values span").allTextContents();
