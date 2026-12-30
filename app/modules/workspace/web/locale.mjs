@@ -2124,6 +2124,21 @@ export const roomDeleteLabels = {
   "zh-CN": ["删除", "删除评论？", "这会为所有人删除该评论及其全部回复。", "评论已删除", "无法删除评论。请重试。"],
 };
 
+export const roomDeleteReplyLabels = {
+  "en": ["Delete reply", "Could not delete the reply. Try again."],
+  "ar": ["حذف الرد", "تعذّر حذف الرد. حاول مرة أخرى."],
+  "de": ["Antwort löschen", "Antwort konnte nicht gelöscht werden. Versuche es erneut."],
+  "es": ["Eliminar respuesta", "No se pudo eliminar la respuesta. Vuelve a intentarlo."],
+  "fr": ["Supprimer la réponse", "Impossible de supprimer la réponse. Réessayez."],
+  "it": ["Elimina risposta", "Impossibile eliminare la risposta. Riprova."],
+  "ja": ["返信を削除", "返信を削除できませんでした。もう一度お試しください。"],
+  "ko": ["답글 삭제", "답글을 삭제할 수 없습니다. 다시 시도하세요."],
+  "pl": ["Usuń odpowiedź", "Nie udało się usunąć odpowiedzi. Spróbuj ponownie."],
+  "pt-BR": ["Excluir resposta", "Não foi possível excluir a resposta. Tente novamente."],
+  "ru": ["Удалить ответ", "Не удалось удалить ответ. Повторите попытку."],
+  "zh-CN": ["删除回复", "无法删除回复。请重试。"],
+};
+
 export const roomHideLabels = {
   "en": "Hide comments",
   "ar": "إخفاء التعليقات",

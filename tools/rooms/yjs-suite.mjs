@@ -506,6 +506,36 @@ test("guest comment actions sync, survive replay, and persist in a copy", () => 
   console.log("Comment proof:", JSON.stringify({ replies, deleted: true }));
 }));
 
+test("reply deletion survives concurrent replies and duplicate replay", () => converge(async f => {
+  const source = sourceGraph(), pageId = source.getPages()[0].id;
+  const host = f.exact("host", source), guest = f.exact("guest");
+  const room = host.join({ seed: true }), remote = guest.join();
+  await f.relay.settle();
+  const id = room.addComment({ pageId, text: "Keep the thread" });
+  assert.throws(() => room.deleteReply(id, "missing"), /Reply changed/);
+  const removed = room.replyToComment(id, "Remove just this reply");
+  await f.relay.settle();
+
+  f.relay.disconnect("host");
+  remote.deleteReply(id, removed);
+  const revision = guest.view.snapshot().revision;
+  assert.throws(() => remote.deleteReply(id, removed), /Reply changed/);
+  assert.equal(guest.view.snapshot().revision, revision);
+  const added = room.replyToComment(id, "Concurrent reply");
+  room.resolveComment(id);
+  f.relay.reconnect("host");
+  await f.relay.settle({ reverse: true, duplicate: true });
+
+  for (const peer of [room, remote]) {
+    const [thread] = peer.getComments({ includeResolved: true });
+    assert.equal(thread.id, id);
+    assert.equal(thread.resolved, true);
+    assert.ok(!thread.deleted);
+    assert.deepEqual(new Map(thread.replies.map(reply => [reply.id, !!reply.deleted])),
+      new Map([[removed, true], [added, false]]));
+  }
+}));
+
 const deferred = () => {
   let resolve;
   const promise = new Promise(done => { resolve = done; });

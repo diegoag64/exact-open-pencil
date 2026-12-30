@@ -66,6 +66,12 @@ export const style = `
 .thread-card header bdi {flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--surface)}
 .thread-card header button {color:var(--primary)}
 .thread-card .thread-messages {overflow:auto; min-height:4lh; margin:8px 0}
+.thread-card article {display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center}
+.thread-card article p {grid-column:1/-1}
+.thread-card article button {
+  display:grid; place-items:center; inline-size:24px; block-size:1lh; padding:0; color:var(--error); opacity:0
+}
+.thread-card article:is(:hover,:focus-within) button {opacity:1}
 .thread-card > form {border-top:1px solid var(--border); padding-top:10px}
 .thread-card textarea {resize:none}
 .comment-delete h2 {font-size:1rem; margin:0 0 8px}

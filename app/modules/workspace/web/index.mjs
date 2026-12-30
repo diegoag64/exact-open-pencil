@@ -1,7 +1,7 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomCopyTextLabels, roomDeleteLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideAddLabels, slideDeleteLabels, slideDestinationLabels, slideDuplicateLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomCopyTextLabels, roomDeleteLabels, roomDeleteReplyLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideAddLabels, slideDeleteLabels, slideDestinationLabels, slideDuplicateLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
-import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, threadLabel, trackPinDrag } from "./comment-pins.mjs";
+import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, renderThreadReplies, threadLabel, trackPinDrag } from "./comment-pins.mjs";
 import { roomClusterLabels } from "./locale.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
@@ -7024,10 +7024,31 @@ class Workspace {
     resolve.textContent = labels[this.language][0];
     resolve.onclick = () => this.toggleRoomResolution(room, thread, card);
     const messages = card.querySelector(".thread-messages");
-    const [, body] = commentEntry(thread);
-    messages.replaceChildren(body);
-    appendReplies(messages, thread);
+    const focused = this.host.shadowRoot.activeElement;
+    const focusedReply = messages.contains(focused) && focused.dataset.action === "delete-reply";
+    const open = this.openPin, pane = open.index;
+    const visit = this.state.paneVisits?.[pane] ?? this.state.visit;
+    renderThreadReplies(messages, thread, roomDeleteReplyLabels[this.language][0],
+      replyId => this.deletePinReply(room, open, { pane, visit, pageId: thread.pageId, threadId: thread.id, replyId }));
+    if (focusedReply && this.host.shadowRoot.activeElement !== focused) {
+      const target = focused.isConnected ? focused : messages.querySelector('[data-action="delete-reply"]') ?? card.querySelector("textarea");
+      target.focus({ preventScroll: true });
+    }
     this.renderRoomDraft(room, thread);
+  }
+  deletePinReply(room, open, target) {
+    const tab = this.tabs.get(this.active);
+    if (this.closed || this.openPin !== open || tab?.room !== room || !room.hasDocument) return;
+    const failure = () => this.roomError(this.threadCard, roomDeleteReplyLabels[this.language][1]);
+    if (this.busy) return failure();
+    return this.run(async () => {
+      this.threadCard.querySelector(".room-error").hidden = true;
+      try {
+        await this.ask(tab.worker, { op: "roomDeleteReply", roomId: room.id, ...target });
+      } catch {
+        if (!this.closed && this.openPin === open && this.tabs.get(this.active)?.room === room) failure();
+      }
+    }, false, true, true);
   }
   async activateCommentMark(pane, index, page, { members, listedThread }) {
     if (this.drag || this.resizing || this.inspectorBlocksNavigation()) return;

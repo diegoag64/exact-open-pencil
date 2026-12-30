@@ -77,6 +77,39 @@ export function appendReplies(container, thread) {
   }
 }
 
+export function renderThreadReplies(container, thread, label, remove) {
+  const body = container.firstElementChild ?? container.appendChild(document.createElement("p"));
+  body.dir = "auto";
+  if (body.textContent !== thread.text) body.textContent = thread.text;
+  const rows = new Map([...container.querySelectorAll("article")].map(row => [row.dataset.reply, row]));
+  const liveIds = new Set(thread.replies.map(reply => reply.id));
+  for (const [id, row] of rows) if (!liveIds.has(id)) row.remove();
+  let previous = body;
+  for (const reply of thread.replies) {
+    let row = rows.get(reply.id);
+    if (!row) {
+      row = document.createElement("article");
+      row.dataset.reply = reply.id;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.action = "delete-reply";
+      button.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path
+        d="M3 6h18M19 6v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6m3 0V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m-6 4v7m4-7v7"/></svg>`;
+      const [name, text] = commentEntry(reply);
+      row.append(name, button, text);
+    }
+    const [name, button, text] = row.children;
+    if (name.textContent !== reply.author) name.textContent = reply.author;
+    if (text.textContent !== reply.text) text.textContent = reply.text;
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.onclick = () => remove(reply.id);
+    if (previous.nextElementSibling !== row) previous.after(row);
+    previous = row;
+  }
+}
+
 // Keep the captured button in place in the DOM. Rebuilding the cluster
 // list mid-drag can detach it just as it crosses another pin.
 export function trackPinDrag(press, pane, thread, scale, card, finish) {
