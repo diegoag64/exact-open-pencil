@@ -84,7 +84,9 @@ Step 32 adds four slide size presets to the web DECK inspector. A preset resizes
 
 Step 33 adds a web DECK filmstrip grouped in editor row order, including skipped slides. Clicking or using Up, Down, Home or End changes the inspector pick without editing the document or changing the presenter order. Empty DECKs retain **Add first slide**.
 
-Next (Step 34): render slide thumbnails in the filmstrip. Drag reorder, section folding and single-slide stage mode remain open. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie and the separate speaker window remain open.
+Step 34 draws live thumbnails for the editable DECK filmstrip, including skipped slides. Thumbnails show authored content without advancing motion or editing the document, and discard stale replies when the revision, page or tab changes.
+
+Next (Step 35): add drag reorder to the web filmstrip. Section folding and single-slide stage mode remain open. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie and the separate speaker window remain open.
 
 ## Verification
 
@@ -124,3 +126,4 @@ Next (Step 34): render slide thumbnails in the filmstrip. Drag reorder, section 
 - [Step 31: packaged DECK slide resize verification](../evidence/0303.md#step-31-packaged-deck-slide-resize-verification)
 - [Step 32: slide size presets](../evidence/0303.md#step-32-slide-size-presets)
 - [Step 33: Browse and pick DECK slides in the filmstrip](../evidence/0303.md#step-33-browse-and-pick-deck-slides-in-the-filmstrip)
+- [Step 34: Live DECK filmstrip thumbnails](../evidence/0303.md#step-34-live-deck-filmstrip-thumbnails)
