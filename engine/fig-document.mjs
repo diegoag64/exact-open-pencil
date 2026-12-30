@@ -948,7 +948,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       const enclosing = root ?? n;
       const supportedChild = c => !c.isMask && !c.internalOnly && (frameShape(c) ||
         (c.type === "FRAME" && vectorArtworkChildren(graph, c)) ||
-        (sectionDepth && c.type === "TEXT" && !c.skew) ||
+        (c.type === "TEXT" && !c.skew && (sectionDepth || (!row.nested && simpleFrame(n)))) ||
         (simpleFrame(c) && (sectionDepth ? sectionDepth < 3 :
           c.visible && c.layoutMode === "NONE" &&
           ((!row.nested && c.clipsContent) || containedFrame(graph, c, 2 - frameDepth, enclosing, ox + c.x, oy + c.y)))));
