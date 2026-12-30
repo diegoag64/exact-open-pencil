@@ -2,7 +2,7 @@ import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
 import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomCopyTextLabels, roomDeleteLabels, roomDeleteReplyLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideAddLabels, slideDeleteLabels, slideDestinationLabels, slideDuplicateLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, renderThreadReplies, threadLabel, trackPinDrag } from "./comment-pins.mjs";
-import { roomClusterLabels, slideAddFirstLabels, slideResizeLabels, slideSizePresetLabels } from "./locale.mjs";
+import { roomClusterLabels, slideAddFirstLabels, slideFilmstripLabels, slideResizeLabels, slideSizePresetLabels } from "./locale.mjs";
 import { computeSelectionBounds, resolveObjectPixelSnap } from "./snap.mjs";
 import { minimapToWorld, panToCenter, viewportBounds, minimapWorld, minimapSize, fitMinimap, boundsOnMinimap } from "./minimap.mjs";
 import { hitsShape, nodeCornerRadii, polygonVertices, traceSmoothRect, svgPathSink, strokeReach, LAYER_HIT_PAD } from "./hits.mjs";
@@ -1678,6 +1678,7 @@ class Workspace {
             </div>
           </div>
           <button type="button" class="slide-add-first" hidden></button>
+          <div class="slide-filmstrip" role="listbox" hidden></div>
           <div class="slide-notes-editor" hidden>
             <label><span aria-live="polite"></span><select></select></label>
             <label><span></span><textarea rows="3" dir="auto"></textarea></label>
@@ -10343,6 +10344,7 @@ class Workspace {
     this.presentationPlay = this.presentationBar.querySelector(".presentation-play");
     this.presentationRange = this.presentationBar.querySelector("input");
     this.presentationNotes = this.presentationBar.querySelector(".presentation-notes");
+    this.slideFilmstrip = this.find(".slide-filmstrip");
     this.slideNotesEditor = this.find(".slide-notes-editor");
     this.slideNotesPicker = this.find(".slide-notes-editor select");
     this.slideNotesField = this.find(".slide-notes-editor textarea");
@@ -10508,6 +10510,78 @@ class Workspace {
       event.stopPropagation();
     };
   }
+  syncSlideFilmstrip(slides, picked) {
+    const strip = this.slideFilmstrip;
+    strip.hidden = !slides.length;
+    if (strip.hidden) {
+      if (this.slideFilmstripItems) strip.replaceChildren();
+      this.slideFilmstripOptions = this.slideFilmstripItems = null;
+      return;
+    }
+    const language = this.language ?? "en";
+    const options = JSON.stringify([language, slides.map(({ id, name, rowNumber, skipped }) => [id, name, rowNumber, skipped])]);
+    if (this.slideFilmstripOptions !== options) {
+      const [title, skippedLabel] = slideFilmstripLabels[language] ?? slideFilmstripLabels.en;
+      const [rowLabel] = slideRowLabels[language] ?? slideRowLabels.en;
+      const { slideLabel } = speakerNotesLabels(language);
+      const groups = new Map();
+      const items = slides.map(({ id, name, rowNumber, skipped }, index) => {
+        if (!groups.has(rowNumber)) {
+          const group = document.createElement("div");
+          const header = document.createElement("span");
+          const label = `${rowLabel} ${rowNumber.toLocaleString(language)}`;
+          group.setAttribute("role", "group");
+          group.setAttribute("aria-label", label);
+          header.setAttribute("aria-hidden", "true");
+          header.textContent = label;
+          group.append(header);
+          groups.set(rowNumber, group);
+        }
+        const item = document.createElement("button");
+        item.type = "button";
+        item.dataset.slideId = id;
+        item.setAttribute("role", "option");
+        const label = document.createElement("bdi");
+        label.textContent = name || `${slideLabel} ${(index + 1).toLocaleString(language)}`;
+        item.append(label);
+        if (skipped) {
+          const mark = document.createElement("span");
+          mark.className = "slide-filmstrip-skipped";
+          mark.textContent = skippedLabel;
+          item.append(mark);
+        }
+        item.onclick = async () => {
+          if (strip.hidden || this.slideFilmstripItems?.[index] !== item ||
+              (this.busy && !this.slideNotesCommit)) return;
+          const tab = this.active, { page, visit } = this.state;
+          item.focus();
+          if (this.slideNotesCommit) await this.slideNotesCommit;
+          if (this.closed || this.busy || strip.hidden || this.slideFilmstripItems?.[index] !== item ||
+              tab !== this.active || page !== this.state?.page || visit !== this.state.visit) return;
+          this.syncSlideNotesEditor(id);
+        };
+        item.onkeydown = event => {
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          const target = { ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: slides.length - 1 }[event.key];
+          if (!Number.isInteger(target)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (this.slideFilmstripItems?.[index] === item) this.slideFilmstripItems[target]?.onclick();
+        };
+        groups.get(rowNumber).append(item);
+        return item;
+      });
+      strip.setAttribute("aria-label", title);
+      strip.replaceChildren(...groups.values());
+      this.slideFilmstripOptions = options;
+      this.slideFilmstripItems = items;
+    }
+    for (const item of this.slideFilmstripItems) {
+      const selected = item.dataset.slideId === picked;
+      item.setAttribute("aria-selected", String(selected));
+      item.tabIndex = selected ? 0 : -1;
+    }
+  }
   syncSlideNotesEditor(picked) {
     const state = this.state;
     const addFirst = this.slideAddFirst;
@@ -10520,6 +10594,7 @@ class Workspace {
     const editor = this.slideNotesEditor, picker = this.slideNotesPicker, field = this.slideNotesField;
     editor.hidden = !slides.length;
     if (editor.hidden) {
+      this.syncSlideFilmstrip([]);
       this.slideNotesTarget = null;
       this.slideResizeEditor.hidden = true;
       this.slideSizePreset.disabled = true;
@@ -10536,6 +10611,7 @@ class Workspace {
     const samePage = previous?.tab === this.active && previous?.page === state.page && previous?.visit === state.visit;
     const preferred = picked ?? (samePage && previous.selected === selected ? previous.id : selected);
     const slide = slides.find(slide => slide.id === preferred) ?? slides[0];
+    this.syncSlideFilmstrip(deck ?? [], slide.id);
     const label = this.find(".slide-notes-editor label:first-child span");
     const [rowLabel, previousRow, nextRow, newRow, placement, atEnd, beforeRow] =
       slideRowLabels[this.language] ?? slideRowLabels.en;
