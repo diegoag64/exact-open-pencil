@@ -49,6 +49,21 @@ function paintWithHue(color, hue) {
 // stored components before clipping, as in the pinned picker.
 const pickerCSS = color => colorToProfileCSS(color, "display-p3", "srgb");
 
+const roomMoreActionsLabels = {
+  "en": "More actions",
+  "ar": "مزيد من الإجراءات",
+  "de": "Weitere Aktionen",
+  "es": "Más acciones",
+  "fr": "Plus d’actions",
+  "it": "Altre azioni",
+  "ja": "その他の操作",
+  "ko": "추가 작업",
+  "pl": "Więcej działań",
+  "pt-BR": "Mais ações",
+  "ru": "Другие действия",
+  "zh-CN": "更多操作",
+};
+
 async function copyCommentText(text, root) {
   try {
     await navigator.clipboard.writeText(text);
@@ -1550,17 +1565,18 @@ class Workspace {
               </div>
             </div>
           </div>
-          <div class="comment-menu" role="menu" popover="hint">
+          <div id="comment-actions-menu" class="comment-menu" role="menu" popover="hint">
             <button type="button" role="menuitem" data-action="resolve"></button>
             <button type="button" role="menuitem" data-action="copy"></button>
             <hr role="separator">
             <button type="button" role="menuitem" data-action="delete"></button>
-            <hr role="separator">
+            <hr role="separator" data-before="hide">
             <button type="button" role="menuitem" data-action="hide"></button>
           </div>
           <div class="room-panel thread-card" data-slot="comment-thread" popover="auto" role="dialog">
             <header>
               <bdi></bdi>
+              <button type="button" data-action="more" popovertarget="comment-actions-menu" aria-haspopup="menu" aria-expanded="false" aria-controls="comment-actions-menu">…</button>
               <button type="button" data-action="resolve"></button>
               <button type="button" data-action="close">×</button>
             </header>
@@ -2028,7 +2044,10 @@ class Workspace {
     // Chromium does not always light-dismiss a popover on secondary press.
     this.dismissMapMenu = e => {
       const menu = this.find(".map-menu:popover-open, .vectorize-menu:popover-open, .comment-menu:popover-open");
-      if (menu && !e.composedPath().includes(menu)) menu.hidePopover();
+      const path = e.composedPath();
+      if (menu && !path.includes(menu) &&
+          !(this.commentMenu?.card && path.includes(this.threadCard.querySelector('[data-action="more"]'))))
+        menu.hidePopover();
     };
     document.addEventListener("pointerdown", this.dismissMapMenu, true);
     this.mobileHistory = [...root.querySelectorAll(".mobile-history > button[data-action]")];
@@ -5344,6 +5363,9 @@ class Workspace {
     this.find('.comment-delete [type="button"]').textContent = closeLabels[code].split("|")[3];
     this.find('.comment-delete [type="submit"]').textContent = removeComment;
     this.find('.comment-menu [data-action="hide"]').textContent = roomHideLabels[code];
+    const more = this.find('.thread-card [data-action="more"]');
+    more.title = roomMoreActionsLabels[code];
+    more.setAttribute("aria-label", more.title);
     const room = this.tabs.get(this.active)?.room;
     if (room) this.renderRoomComments(room);
     this.labelFind();
@@ -6676,8 +6698,10 @@ class Workspace {
     };
     const card = this.threadCard = this.find(".thread-card");
     const menu = this.find(".comment-menu");
+    const more = card.querySelector('[data-action="more"]');
     menu.onbeforetoggle = event => {
       if (event.newState !== "closed") return;
+      more.setAttribute("aria-expanded", "false");
       this.commentMenu = null;
       menu.onkeydown = null;
       for (const item of menu.querySelectorAll("button")) item.onclick = null;
@@ -6700,6 +6724,10 @@ class Workspace {
     this.bindCommentForm(card.querySelector("form"));
     card.onbeforetoggle = event => {
       if (event.newState === "closed") this.clearOpenPin();
+    };
+    more.onclick = event => {
+      const open = this.openPin;
+      if (open) this.openCommentMenu(event, open.pane, open.index, more, open.thread, open);
     };
     card.querySelector('[data-action="close"]').onclick = () => this.closePinThread();
     card.onkeydown = event => {
@@ -7009,6 +7037,8 @@ class Workspace {
     const open = this.openPin;
     if (!open) return;
     this.openPin = null;
+    if (this.commentMenu?.card === open) this.dismissCommentMenu();
+    if (this.commentDelete?.card === open) this.closeCommentDelete();
     const room = this.tabs.get(this.active)?.room;
     if (room && open.pane.section.isConnected)
       this.renderCommentPins(open.pane, open.index, room.comments);
@@ -7140,6 +7170,11 @@ class Workspace {
     menu.hidePopover();
     if (focused) this.focusCommentCanvas(open.pane.section.isConnected ? open.pane.canvas : this.activeCanvas());
   }
+  focusCommentMenuSource(open) {
+    if (open.card && open.card === this.openPin)
+      this.threadCard.querySelector('[data-action="more"]').focus({ preventScroll: true });
+    else this.focusCommentMark(open.pane, open.thread.id);
+  }
   closeCommentDelete(restorePin = false) {
     const open = this.commentDelete;
     if (!open) return;
@@ -7147,7 +7182,7 @@ class Workspace {
     const dialog = this.find(".comment-delete");
     dialog.close();
     if (dialog.parentElement === this.threadCard) this.threadCard.after(dialog);
-    if (restorePin) this.focusCommentMark(open.pane, open.thread.id);
+    if (restorePin) this.focusCommentMenuSource(open);
     else this.focusCommentCanvas(open.pane.section.isConnected ? open.pane.canvas : this.activeCanvas());
     return open;
   }
@@ -7184,27 +7219,33 @@ class Workspace {
     resolve.textContent = labels[this.language][0];
     resolve.onclick = () => {
       menu.hidePopover();
-      this.focusCommentMark(open.pane, thread.id);
+      this.focusCommentMenuSource(open);
       this.toggleRoomResolution(open.room, thread, undefined, open.index);
     };
   }
-  openCommentMenu(event, pane, index, pin, thread) {
+  openCommentMenu(event, pane, index, source, thread, card) {
     event.preventDefault();
     event.stopPropagation();
     const room = this.tabs.get(this.active)?.room;
     if (this.drag || this.resizing || !room?.hasDocument) return;
     const menu = this.find(".comment-menu");
+    const previous = this.commentMenu;
+    if (previous) {
+      menu.hidePopover();
+      if (card && previous.card === card) return this.focusCommentMenuSource(previous);
+    }
     const copy = menu.querySelector('[data-action="copy"]');
     const hide = menu.querySelector('[data-action="hide"]');
+    hide.hidden = menu.querySelector('[data-before="hide"]').hidden = !!card;
     const visit = this.state.paneVisits?.[index] ?? this.state.visit;
-    const open = this.commentMenu = { room, pane, index, thread, visit };
+    const open = this.commentMenu = { room, pane, index, thread, visit, card };
     this.renderCommentMenu(thread);
     menu.onkeydown = e => {
       if (e.key === "Escape" || e.key === "Tab") {
         e.preventDefault();
         e.stopPropagation();
         menu.hidePopover();
-        this.focusCommentMark(pane, thread.id);
+        this.focusCommentMenuSource(open);
       } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
         e.preventDefault();
         const items = [...menu.querySelectorAll('button[role="menuitem"]')]
@@ -7219,9 +7260,9 @@ class Workspace {
       }
     };
     copy.onclick = () => {
-      const { id, text } = open.thread;
+      const { text } = open.thread;
       menu.hidePopover();
-      this.focusCommentMark(pane, id);
+      this.focusCommentMenuSource(open);
       return copyCommentText(text, this.host.shadowRoot);
     };
     menu.querySelector('[data-action="delete"]').onclick = () => {
@@ -7236,10 +7277,19 @@ class Workspace {
       pane.canvas.focus({ preventScroll: true });
       if (!this.hideComments.checked) this.hideComments.click();
     };
-    menu.showPopover({ source: this.openPin ? this.threadCard : pin });
-    menu.style.left = Math.max(4, Math.min(event.clientX, innerWidth - menu.offsetWidth - 4)) + "px";
-    menu.style.top = Math.max(4, Math.min(event.clientY, innerHeight - menu.offsetHeight - 4)) + "px";
-    hide.focus({ preventScroll: true });
+    menu.showPopover({ source: card ? source : this.openPin ? this.threadCard : source });
+    let { clientX: x, clientY: y } = event;
+    if (card) {
+      source.setAttribute("aria-expanded", "true");
+      const { left, right, top, bottom } = source.getBoundingClientRect();
+      x = getComputedStyle(source).direction === "rtl" ? left : right - menu.offsetWidth;
+      y = bottom + 4;
+      const above = top - menu.offsetHeight - 4;
+      if (y + menu.offsetHeight > innerHeight - 4 && above >= 4) y = above;
+    }
+    menu.style.left = Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4)) + "px";
+    menu.style.top = Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4)) + "px";
+    (card ? menu.querySelector('[data-action="resolve"]') : hide).focus({ preventScroll: true });
   }
   startPinDrag(press, pane, index, thread, scale, suppressClick) {
     const tab = this.tabs.get(this.active);
@@ -7397,9 +7447,12 @@ class Workspace {
       if (current && index === (this.state.activePane ?? 0)) this.renderPinThread(current);
       else {
         const menu = this.commentMenu;
-        const menuFocused = menu && this.find(".comment-menu").contains(this.host.shadowRoot.activeElement);
+        const focused = this.host.shadowRoot.activeElement;
+        const moreFocused = focused === this.threadCard.querySelector('[data-action="more"]');
+        const menuFocused = menu && this.find(".comment-menu").contains(focused);
         this.threadCard.hidePopover();
-        if (menuFocused && this.commentMenu !== menu)
+        if (moreFocused) this.focusCommentCanvas(this.activeCanvas());
+        else if (menuFocused && this.commentMenu !== menu)
           this.focusCommentCanvas(menu.pane.section.isConnected ? menu.pane.canvas : this.activeCanvas());
       }
     }
