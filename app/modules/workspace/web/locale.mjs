@@ -534,6 +534,21 @@ export const variableCollectionLabels = {
   "zh-CN": ["集合", "重命名模式", "添加模式", "复制模式", "设为默认", "默认", "移除模式", "此模式包含某个变量的唯一值。移除前，请先复制此模式。", "移除集合", "添加集合"],
 };
 
+export const variableAddLabels = {
+  "en": ["Add variable", "Variable type", "Color", "Number", "Text", "Boolean", "Easing", "Timing"],
+  "ar": ["إضافة متغير", "نوع المتغير", "لون", "رقم", "نص", "قيمة منطقية", "تسارع", "توقيت"],
+  "de": ["Variable hinzufügen", "Variablentyp", "Farbe", "Zahl", "Text", "Wahrheitswert", "Beschleunigung", "Dauer"],
+  "es": ["Añadir variable", "Tipo de variable", "Color", "Número", "Texto", "Booleano", "Aceleración", "Duración"],
+  "fr": ["Ajouter une variable", "Type de variable", "Couleur", "Nombre", "Texte", "Booléen", "Accélération", "Durée"],
+  "it": ["Aggiungi variabile", "Tipo di variabile", "Colore", "Numero", "Testo", "Booleano", "Interpolazione", "Durata"],
+  "ja": ["変数を追加", "変数の種類", "色", "数値", "テキスト", "真偽値", "イージング", "時間"],
+  "ko": ["변수 추가", "변수 유형", "색상", "숫자", "텍스트", "불리언", "이징", "시간"],
+  "pl": ["Dodaj zmienną", "Typ zmiennej", "Kolor", "Liczba", "Tekst", "Wartość logiczna", "Krzywa animacji", "Czas trwania"],
+  "pt-BR": ["Adicionar variável", "Tipo de variável", "Cor", "Número", "Texto", "Booleano", "Atenuação", "Duração"],
+  "ru": ["Добавить переменную", "Тип переменной", "Цвет", "Число", "Текст", "Логическое значение", "Плавность", "Длительность"],
+  "zh-CN": ["添加变量", "变量类型", "颜色", "数字", "文本", "布尔值", "缓动", "时长"],
+};
+
 export const variableModeLabels = {
   "en": ["Variable mode", "Inherit", "Unavailable mode"],
   "ar": ["وضع المتغير", "وراثة", "وضع غير متاح"],

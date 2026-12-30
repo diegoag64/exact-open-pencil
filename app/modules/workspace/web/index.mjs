@@ -14,7 +14,7 @@ import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterP
 import { tabPreviews } from "./previews.mjs";
 import { watchUpdates } from "./updates.mjs";
 import { Statuses } from "./statuses.mjs";
-import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, maxWidthLabels, minHeightLabels, maxHeightLabels, currentSizeLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableCollectionLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
+import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, maxWidthLabels, minHeightLabels, maxHeightLabels, currentSizeLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAddLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableCollectionLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
 import { styleBindingLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
@@ -3268,6 +3268,7 @@ class Workspace {
       this.activeCanvas().focus({ preventScroll: true });
     };
     this.variableCollectionGroup.onchange = ({ target }) => {
+      if (!target.matches("input")) return;
       const { collectionId, modeId } = target.dataset;
       const name = target.value.trim();
       target.value = target.defaultValue;
@@ -4869,7 +4870,7 @@ class Workspace {
       for (const menu of this.limitMenus) menu.disabled = true;
       for (const control of this.gridTracks.querySelectorAll("button, input, select")) control.disabled = true;
       this.addVariableCollection.disabled = true;
-      for (const field of this.variableCollectionGroup.querySelectorAll("input, button")) field.disabled = true;
+      for (const field of this.variableCollectionGroup.querySelectorAll("input, button, select")) field.disabled = true;
       this.paddingToggle.disabled = true;
       for (const button of this.flexAlignButtons) button.disabled = true;
       this.autoGap.disabled = true;
@@ -8064,7 +8065,10 @@ class Workspace {
     }
     const mark = state.findMark;
     delete state.findMark;
+    const addedVariable = intent?.kind === "variableAdd" && state.browsedVariable;
+    if (addedVariable) tab.variableQuery = "";
     this.update(state);
+    if (addedVariable) this.variableValueGroup.scrollIntoView({ block: "nearest" });
     if (state.pickedSlide) this.syncSlideNotesEditor(state.pickedSlide);
     if (decodeError) throw decodeError;
     return mark;
@@ -9154,6 +9158,7 @@ class Workspace {
     const collections = this.state?.variableCollections ?? [];
     const [title, renameMode, addMode, duplicateMode, setDefault, defaultMode, removeMode, , removeCollection, addCollection] =
       variableCollectionLabels[this.language] ?? variableCollectionLabels.en;
+    const [addVariable, variableType, ...types] = variableAddLabels[this.language] ?? variableAddLabels.en;
     const locked = this.state?.access !== "edit" || !!this.textSelection || (this.busy && !this.editing);
     this.addVariableCollection.hidden = !this.state?.variableCollections;
     this.addVariableCollection.disabled = locked;
@@ -9177,10 +9182,19 @@ class Workspace {
       const disabled = readOnly || locked;
       const heading = section.firstElementChild;
       this.updateCollectionField(heading, title, addMode, name, name, disabled);
-      const remove = heading.lastElementChild;
+      const [, , remove, typeLabel, create] = heading.children;
       remove.disabled = disabled;
       remove.textContent = removeCollection;
       remove.setAttribute("aria-label", `${removeCollection}: ${name}`);
+      const [caption, picker] = typeLabel.children;
+      caption.textContent = variableType;
+      picker.setAttribute("aria-label", `${variableType}: ${name}`);
+      for (const [i, option] of [...picker.options].entries()) {
+        if (option.textContent !== types[i]) option.textContent = types[i];
+      }
+      create.textContent = addVariable;
+      create.setAttribute("aria-label", `${addVariable}: ${name}`);
+      create.disabled = picker.disabled = disabled || !modes.length;
       reconcileVariableRows(section, [...section.children].slice(1), modes.map(mode => mode.id),
         row => row.querySelector("input").dataset.modeId, i => this.collectionField(id, modes[i].id),
         () => this.cancelVariableRowFocus());
@@ -9217,14 +9231,20 @@ class Workspace {
       button.type = "button";
       button.onclick = () => {
         this.activeCanvas().focus({ preventScroll: true });
-        this.editVariableCollection(intent);
+        this.editVariableCollection(typeof intent === "function" ? intent() : intent);
       };
       return button;
     };
     if (modeId === undefined) {
       field.classList.add("collection-heading");
+      const typeLabel = document.createElement("label");
+      const picker = document.createElement("select");
+      for (const type of ["COLOR", "FLOAT", "STRING", "BOOLEAN", "EASING", "TIMING"])
+        picker.add(new Option("", type));
+      typeLabel.append(document.createElement("span"), picker);
       field.append(label, action({ kind: "variableCollectionModeAdd", collectionId }),
-        action({ kind: "variableCollectionRemove", collectionId }));
+        action({ kind: "variableCollectionRemove", collectionId }), typeLabel,
+        action(() => ({ kind: "variableAdd", collectionId, type: picker.value })));
     } else {
       field.classList.add("collection-mode");
       field.append(label, action({ kind: "variableCollectionModeDuplicate", collectionId, modeId }),

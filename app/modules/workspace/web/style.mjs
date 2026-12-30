@@ -428,8 +428,9 @@ input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums
 .collection-name button {max-width:50%;overflow-wrap:anywhere;text-align:center}
 .collection-heading,.collection-mode {display:grid;grid-template-columns:1fr 1fr;align-items:stretch;row-gap:5px}
 .collection-heading label,.collection-mode label {grid-column:1/-1}
+.collection-heading select {display:block;max-inline-size:100%;margin-top:4px}
 .collection-heading button,.collection-mode button {max-width:100%;padding-inline:4px}
-.collection-mode button:last-child {grid-column:1/-1}
+.collection-heading button:last-child,.collection-mode button:last-child {grid-column:1/-1}
 .collection-mode > span {place-self:center;padding:3px 8px;border-radius:6px;background:var(--selected);color:var(--surface);overflow-wrap:anywhere}
 .variable-browser {margin-block:12px}
 .variable-browser label,.variable-browser select {display:block}

@@ -18,6 +18,7 @@ const { values } = parseArgs({ args, options: {
   "write-remove-mode-visual": { type: "string" },
   "write-remove-collection-visual": { type: "string" },
   "write-add-collection-visual": { type: "string" },
+  "write-add-variable-visual": { type: "string" },
 } });
 const { chromium, webkit } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const useWebKit = process.env.PORT_VALUES_BROWSER === "webkit";
@@ -962,6 +963,128 @@ try {
     assert.equal(await tab.evaluate(() => workspace.state.revision), 2);
   }
   console.log("Add collection matched Core through keyboard history and two FIG reopens; empty, library, read-only, text and surviving drafts checked");
+
+  const coreTokens = JSON.parse(await readFile(join(work, "add-variables.json"), "utf8"));
+  const tokenCollection = coreTokens.collection;
+  const addVariable = name => tab.getByRole("button", { name: "Add variable: " + name, exact: true });
+  const variableType = name => tab.getByRole("combobox", { name: "Variable type: " + name, exact: true });
+  const tokenCatalog = () => tab.evaluate(name => workspace.state.variableCatalog
+    .filter(row => row.collectionName === name), tokenCollection);
+  const tokenState = () => tab.evaluate(() => {
+    const { selection, revision, undo, redo, browsedVariable } = workspace.state;
+    return { selection, revision, undo, redo, browsedVariable };
+  });
+  const checkToken = async (expected, id) => {
+    const { browsedVariable } = await tokenState();
+    const { name, type, collectionName, readOnly, modes } = browsedVariable;
+    assert.deepEqual({ name, type, valuesByMode: Object.fromEntries(modes.map(mode => [mode.id, mode.value])) },
+      expected, "created variable matches pinned Core type, name and every mode default");
+    assert.equal(collectionName, tokenCollection);
+    assert.equal(readOnly, false);
+    assert.equal(await documentPicker.inputValue(), browsedVariable.id);
+    if (id) assert.equal(browsedVariable.id, id);
+    return browsedVariable.id;
+  };
+  const refuseToken = (collectionId, reason) => assert.rejects(tab.evaluate(collectionId => {
+    const { visit, revision } = workspace.state;
+    return workspace.ask(workspace.worker, { op: "apply", visit, revision, requestId: crypto.randomUUID(),
+      intent: { kind: "variableAdd", collectionId, type: "COLOR" } });
+  }, collectionId), reason);
+
+  await openAddFixture("add-variables.fig");
+  const createToken = addVariable(tokenCollection);
+  const tokenType = variableType(tokenCollection);
+  assert.equal(await createToken.count(), 1, "Add variable in an empty local collection");
+  assert.deepEqual(await tokenCatalog(), []);
+  assert.deepEqual(await tokenType.locator("option").evaluateAll(options =>
+    options.map(option => [option.value, option.textContent])), coreTokens.types);
+  assert.equal(await tokenType.inputValue(), "COLOR");
+  const libraryId = (await collections()).find(row => row.name === "Library").id;
+  assert.ok(await addVariable("Library").isDisabled());
+  assert.ok(await variableType("Library").isDisabled());
+  await refuseToken(libraryId, /read-only/);
+  await tab.evaluate(async () => {
+    await workspace.ask(workspace.worker, { op: "widgetMode", mode: "read" });
+    await workspace.apply({ kind: "select", ids: [] });
+  });
+  assert.ok(await createToken.isDisabled(), "read-only view cannot add a variable");
+  assert.ok(await tokenType.isDisabled());
+  await refuseToken((await collections()).find(row => row.name === tokenCollection).id, /forbidden/);
+  assert.equal((await tokenState()).revision, 0);
+  assert.deepEqual(await tokenCatalog(), []);
+
+  await openAddFixture("add-variables.fig");
+  await select("Label");
+  await tab.evaluate(() => workspace.activeCanvas().focus());
+  await tab.keyboard.press("Enter");
+  await tab.waitForFunction(() => !!workspace.textSelection && !workspace.busy);
+  assert.ok(await createToken.isDisabled(), "active text editing cannot add a variable");
+  assert.ok(await tokenType.isDisabled());
+  await tab.keyboard.press("Escape");
+  await settled();
+  await select("Child");
+  const tokenSelection = (await tokenState()).selection;
+  const filter = tab.locator(".variable-browser input");
+  await filter.fill("no matching variable");
+  const tokenIds = [];
+  for (const [i, expected] of coreTokens.tokens.entries()) {
+    if (i) await tokenType.selectOption(expected.type);
+    if (i === 0) await createToken.press("Enter");
+    else await createToken.click();
+    await settled();
+    tokenIds.push(await checkToken(expected));
+    const { selection, revision, undo, redo } = await tokenState();
+    assert.deepEqual({ selection, revision, undo, redo },
+      { selection: tokenSelection, revision: i + 1, undo: "Add variable", redo: null });
+    assert.equal(await filter.inputValue(), "");
+  }
+  assert.equal(new Set(tokenIds).size, coreTokens.tokens.length);
+  assert.deepEqual((await tokenCatalog()).map(row => row.id), tokenIds);
+  const timingInput = tab.locator(`.variable-values .variable-timing[data-variable-id="${tokenIds.at(-1)}"]`).first();
+  assert.ok(await timingInput.isEditable());
+  assert.equal(await timingInput.inputValue(), "0");
+  assert.ok(await tab.evaluate(() => workspace.activeCanvas().matches(":focus")));
+  if (values["write-add-variable-visual"]) {
+    await timingInput.evaluate(input => input.scrollIntoView({ block: "end" }));
+    await tab.screenshot({ path: values["write-add-variable-visual"] });
+  }
+  await tab.keyboard.press("Control+z");
+  await settled();
+  assert.deepEqual((await tokenCatalog()).map(row => row.id), tokenIds.slice(0, -1));
+  assert.equal((await tokenState()).redo, "Add variable");
+  assert.equal((await tokenState()).browsedVariable, null);
+  await tab.keyboard.press("Control+Shift+z");
+  await settled();
+  assert.deepEqual((await tokenCatalog()).map(row => row.id), tokenIds);
+  assert.equal((await tokenState()).revision, 8);
+  assert.deepEqual((await tokenState()).selection, tokenSelection);
+  for (const copy of [18, 19]) {
+    await reopenFig(copy);
+    assert.deepEqual((await tokenCatalog()).map(row => row.id), tokenIds);
+    for (const [i, expected] of coreTokens.tokens.entries()) {
+      await documentPicker.selectOption(tokenIds[i]);
+      await settled();
+      await checkToken(expected, tokenIds[i]);
+    }
+  }
+  await timingInput.fill("150");
+  await timingInput.press("Enter");
+  await settled();
+  assert.equal((await tokenState()).browsedVariable.modes[0].value, 0.15);
+  await openAddFixture("add-variables.fig");
+  await tab.evaluate(() => {
+    workspace.worker.draftReply = new Promise(resolve => { window.releaseTokenDraft = resolve; });
+  });
+  const tokenRename = modeName(tokenCollection, "Light");
+  await tokenRename.fill("Daylight");
+  await tokenRename.press("Enter");
+  await createToken.click();
+  await tab.evaluate(() => window.releaseTokenDraft());
+  await settled();
+  await checkToken(coreTokens.tokens[0]);
+  assert.equal(await modeName(tokenCollection, "Daylight").inputValue(), "Daylight");
+  assert.equal((await tokenState()).revision, 2, "queued add follows the draft as a separate edit");
+  console.log("Add variable matched pinned Core for all six types through keyboard history and two FIG reopens; guards and queued draft checked");
 
   await tab.evaluate(async () => workspace.open(new File([await (await fetch("/values.fig")).arrayBuffer()], "Original.fig")));
   await select("Child");
