@@ -115,9 +115,9 @@ extension Board {
     let second: Snapshot = try await peer.request(["op": "nextPage", "revision": original.revision, "visit": original.visit])
     guard original.page != second.page else { throw Failure("Peer could not visit the second page") }
     let target = PaneCamera(x: 130, y: 110, zoom: 2)
-    func publish(_ zoom: CGFloat, cursor: Any = NSNull()) async throws {
-      let _: Bool = try await peer.request(["op": "roomPresence", "roomId": local.id, "pageId": second.page,
-        "viewport": ["x": target.x, "y": target.y, "zoom": zoom], "cursor": cursor])
+    func publish(_ zoom: CGFloat, cursor: Any = NSNull(), from sender: Engine? = nil) async throws {
+      let _: Bool = try await (sender ?? peer).request(["op": "roomPresence", "roomId": local.id,
+        "pageId": second.page, "viewport": ["x": target.x, "y": target.y, "zoom": zoom], "cursor": cursor])
     }
     try await publish(target.zoom)
     try await untilRoom("Remote second-page viewport did not arrive") {
@@ -169,17 +169,24 @@ extension Board {
 
     let stale: Bool? = try await native.request(["op": "roomPresence", "roomId": "stale", "pageId": second.page])
     guard stale == nil else { throw Failure("Stale room presence request was accepted") }
-    peer.room = try await peer.request(["op": "roomAttach", "roomId": local.link, "seed": false])
-    try await untilRoom("Peer could not rejoin before native leave") { room?.peers.count == 1 }
-    try await publish(3, cursor: ["x": target.x, "y": target.y])
-    try await untilRoom("Peer did not publish presence again") { room?.peers.first?.presence.cursor != nil }
+    let observer = Engine()
+    defer { observer.close() }
+    try await observer.start()
+    let _: Snapshot = try await observer.request(["op": "new", "name": "Observer.fig"])
+    observer.room = try await observer.request(["op": "roomAttach", "roomId": local.link, "seed": false])
+    try await untilRoom("Observer could not join before native leave") {
+      let status: RoomStatus? = try await observer.request(["op": "roomStatus"])
+      return status?.hasDocument == true && status?.peers.count == 1 && room?.peers.count == 1
+    }
+    try await publish(3, cursor: ["x": target.x, "y": target.y], from: observer)
+    try await untilRoom("Observer did not publish presence") { room?.peers.first?.presence.cursor != nil }
     guard state?.revision == baseline.revision, state?.dirty == baseline.dirty,
           state?.undo == baseline.undo, state?.redo == baseline.redo else {
       throw Failure("Presence changed document revision, dirty state or history")
     }
     try button("room-leave").performClick(nil)
     try await untilRoom("Leave did not clear presence on both sides") {
-      let status: RoomStatus? = try await peer.request(["op": "roomStatus"])
+      let status: RoomStatus? = try await observer.request(["op": "roomStatus"])
       return !busy && room == nil && guest.isHiddenOrHasHiddenAncestor && status?.peers.isEmpty == true
     }
     Self.roomSaveName = "native-presence-copy.fig"

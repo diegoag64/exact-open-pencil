@@ -36,9 +36,9 @@
 | `0402/browser-pin-card-menu` | The web pin card has localized More actions before Resolve/Reopen and Close. It offers Resolve/Reopen, Copy text and confirmed Delete, but not Hide comments. Dismissal preserves focus and the unsent reply; peer changes cannot turn a held press into the opposite action, and deleted threads have tombstones in both saved FIGs. (Step 27) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-split-pane-focus` | Resolving a pin in an inactive pane returns focus to that canvas. If an incoming room edit makes activation stale, focus stays there and activation retries against the newer snapshot. Zoom In changes only that pane. (Step 28) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/webkit-room-convergence` | Separate headless WebKit profiles discover a room through a loopback relay and exchange edits over WebRTC. After a partition with zero peers, both peers reconnect on new WebRTC connections and save both offline edits in their FIGs without external requests. (Step 29) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
-| `0402/native-rooms` | The native workspace shares and copies an edit link, joins a room in a new tab without changing the original file, exchanges live edits including an instance swap, and saves the detached copy as a scoped FIG without applying later peer edits. (Step 30) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms` | holds |
+| `0402/native-rooms` | The native workspace shares and copies an edit link, joins a room in a new tab without changing the original file, exchanges live edits including an instance swap, and saves the detached copy as a scoped FIG without applying later peer edits. (Step 30) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms` | fails |
 | `0402/native-browser-rooms` | Native macOS and browser peers share and join each other's room links in both directions, exchange live edits, survive a WebRTC partition with concurrent offline edits, reconnect on a new WebRTC connection and converge, and save matching detached FIG copies isolated from later peer edits. (Step 31) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
-| `0402/native-room-presence` | Native room peers exchange guest names, cursors and page/viewport presence; following tracks the peer until unfollow, local navigation or disconnect. Presence never enters the FIG or undo history. (Step 32) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-presence` | unmeasured |
+| `0402/native-room-presence` | Native room peers exchange guest names, cursors and page/viewport presence; following tracks the peer until unfollow, local navigation or disconnect. Presence never enters the FIG or undo history. (Step 32) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-presence` | holds |
 
 ## Implementation
 
@@ -298,7 +298,8 @@ Cloud and S3 remain deferred to LLP 0403.
 
 [Step 32 evidence](../evidence/0402.md#step-32-native-room-presence) records
 native guest names, the live peer list and cursor rendering, and following a
-peer's page and viewport. The background AppKit witness is designed to show
-that blocking outbound awareness fails the peer-name check after joining,
-and to compare the detached scoped FIG with the original. Native proof is
-required before taking up native comments or voice controls.
+peer's page and viewport. The background AppKit witness compared the detached
+scoped FIG with the original. Blocking outbound awareness after join failed
+the peer-name check as expected. The existing native room regression check
+still fails on its second join; resolve that regression before qualifying
+native room comments. Cloud and S3 remain deferred to LLP 0403.
