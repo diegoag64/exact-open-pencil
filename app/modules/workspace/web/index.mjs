@@ -8734,7 +8734,7 @@ class Workspace {
   inspectVariableCollections() {
     const group = this.variableCollectionGroup;
     const collections = this.state?.variableCollections ?? [];
-    const [title, renameMode, addMode] = variableCollectionLabels[this.language] ?? variableCollectionLabels.en;
+    const [title, renameMode, addMode, duplicateMode] = variableCollectionLabels[this.language] ?? variableCollectionLabels.en;
     group.hidden = !collections.length;
     const key = JSON.stringify([this.active, collections.map(collection => collection.id)]);
     if (group.dataset.key !== key) {
@@ -8742,52 +8742,54 @@ class Workspace {
       group.replaceChildren(...collections.map(({ id }) => {
         const section = document.createElement("div");
         section.className = "fields";
-        const header = document.createElement("div");
-        header.className = "collection-name";
-        const button = document.createElement("button");
-        button.type = "button";
-        button.onclick = () => {
-          this.activeCanvas().focus({ preventScroll: true });
-          this.editVariableCollection({ kind: "variableCollectionModeAdd", collectionId: id });
-        };
-        header.append(this.collectionField(id), button);
-        section.append(header);
+        section.append(this.collectionField(id));
         return section;
       }));
     }
     collections.forEach(({ id, name, readOnly, modes }, index) => {
       const section = group.children[index];
-      const [label, button] = section.firstElementChild.children;
       const disabled = readOnly || !!this.textSelection || (this.busy && !this.editing);
-      button.textContent = addMode;
-      button.setAttribute("aria-label", `${addMode}: ${name}`);
-      button.disabled = disabled;
-      this.updateCollectionField(label, title, name, name, disabled);
+      this.updateCollectionField(section.firstElementChild, title, addMode, name, name, disabled);
       // Keep existing drafts focused when a mode is appended or undone.
       while (section.children.length > modes.length + 1) section.lastElementChild.remove();
       modes.forEach((mode, i) => {
         let field = section.children[i + 1];
-        if (field?.lastElementChild.dataset.modeId !== mode.id) {
+        if (field?.querySelector("input").dataset.modeId !== mode.id) {
           const next = this.collectionField(id, mode.id);
           if (field) field.replaceWith(next);
           else section.append(next);
           field = next;
         }
-        this.updateCollectionField(field, renameMode, mode.name, `${name} / ${mode.name}`, disabled);
+        this.updateCollectionField(field, renameMode, duplicateMode, mode.name, `${name} / ${mode.name}`, disabled);
       });
     });
   }
-  collectionField(id, modeId) {
+  collectionField(collectionId, modeId) {
+    const field = document.createElement("div");
+    field.className = "collection-name";
     const label = document.createElement("label"), input = document.createElement("input");
-    input.dataset.collectionId = id;
+    input.dataset.collectionId = collectionId;
     if (modeId !== undefined) input.dataset.modeId = modeId;
     input.dir = "auto";
     input.autocomplete = "off";
     label.append(document.createElement("span"), input);
-    return label;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.onclick = () => {
+      this.activeCanvas().focus({ preventScroll: true });
+      this.editVariableCollection(modeId === undefined
+        ? { kind: "variableCollectionModeAdd", collectionId }
+        : { kind: "variableCollectionModeDuplicate", collectionId, modeId });
+    };
+    field.append(label, button);
+    return field;
   }
-  updateCollectionField(field, title, name, description, disabled) {
-    const [caption, input] = field.children;
+  updateCollectionField(field, title, action, name, description, disabled) {
+    const [label, button] = field.children;
+    const [caption, input] = label.children;
+    button.textContent = action;
+    button.setAttribute("aria-label", `${action}: ${description}`);
+    button.disabled = disabled;
     caption.textContent = title;
     input.setAttribute("aria-label", `${title}: ${description}`);
     if (input.defaultValue !== name || !input.matches(":focus")) input.value = name;
