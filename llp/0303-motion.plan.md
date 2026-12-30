@@ -72,7 +72,9 @@ Step 26 adds **Add slide after** to the web DECK inspector. It inserts one blank
 
 Step 27 adds **Duplicate slide** to the web DECK inspector. It clones the picked slide and its descendants with fresh IDs, inserts the copy after its source and picks it. It uses the same Core clone primitive as `duplicateSlides`, but preserves imported titles and uses Step 26's manual layout and raster guards. Undo picks the source; Redo picks the same copy again.
 
-Next open step: delete one picked slide, restoring its tree and pick on Undo, and verify presenter order and section placement through reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
+Step 28 adds **Delete slide** to the web DECK inspector. It removes the picked slide and its descendants, drops its row if empty and picks the next slide, or the previous slide at the end. It can leave the deck empty. Undo restores the tree and picks the restored slide; Redo repeats the deletion. Imported titles stay intact.
+
+Next open step: add the first slide to an empty DECK without requiring a picked slide. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -106,3 +108,4 @@ Next open step: delete one picked slide, restoring its tree and pick on Undo, an
 - [Step 25: moving beside a chosen DECK slide](../evidence/0303.md#step-25-moving-beside-a-chosen-deck-slide)
 - [Step 26: inserting a blank DECK slide](../evidence/0303.md#step-26-inserting-a-blank-deck-slide)
 - [Step 27: duplicating the picked DECK slide](../evidence/0303.md#step-27-duplicating-the-picked-deck-slide)
+- [Step 28: deleting the picked DECK slide](../evidence/0303.md#step-28-deleting-the-picked-deck-slide)

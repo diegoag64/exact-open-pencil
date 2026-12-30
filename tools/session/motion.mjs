@@ -107,6 +107,85 @@ function rowDocument(ids) {
 }
 
 export function motionCases(test, equal, ids, send) {
+  test("DECK deletes one slide with Core's layout and history, including the last slide", () => {
+    function deck(generateId = ids()) {
+      const graph = new SceneGraph(generateId);
+      graph.documentKind = "slides";
+      const [page] = graph.getPages();
+      const grid = createSlideGrid(graph, page.id);
+      const row = createSlideRow(graph, grid.id);
+      const a = createSlide(graph, row.id);
+      const b = createSlide(graph, row.id);
+      const closing = createSlideRow(graph, grid.id);
+      const c = createSlide(graph, closing.id);
+      graph.updateNode(b.id, { name: "Imported title", slide: { ...defaultSlideSettings(), skipped: true } });
+      graph.updateNode(c.id, { slide: { ...defaultSlideSettings(), notes: "Closing cue" } });
+      const frame = graph.createNode("FRAME", c.id, { x: 10, y: 20, width: 160, height: 90 });
+      const rect = graph.createNode("RECTANGLE", frame.id, { width: 20, height: 40,
+        animation: defaultLayerAnimation(0), keyframeTracks: { opacity: linear(0, 1) } });
+      computeAllLayouts(graph);
+      return { graph, page, grid, row, a, b, c, closing, rect };
+    }
+    const { graph, page, grid, row, a, b, c, closing, rect } = deck();
+    const core = createEditor({ graph: deck().graph });
+    const session = bindDocument("slide-delete", graph);
+    const writer = session.attach("writer");
+    const del = { kind: "slideDelete", id: a.id };
+    const refuse = (view, intent) => view.apply(view.request(intent)).reason;
+    equal(refuse(session.attach("reader", "read"), del), "forbidden");
+    equal(refuse(session.attach("mover", "move"), del), "forbidden");
+    equal(refuse(writer, { kind: del.kind }), "invalid");
+    equal(refuse(writer, { ...del, id: row.id }), "unknown-layer");
+    for (const node of [a, row, grid]) {
+      graph.updateNode(node.id, { locked: true });
+      equal(refuse(writer, del), "locked");
+      graph.updateNode(node.id, { locked: false });
+    }
+    const tree = scene => scene.flattenTree(page.id).map(({ node }) =>
+      [node.id, node.parentId, node.childIds, node.x, node.y, node.width, node.height,
+        node.fills, node.slide, node.animation, node.keyframeTracks]);
+    function compare() {
+      equal(tree(graph), tree(core.graph));
+      equal(writer.presentationSlides().slides.map(slide => slide.id), presentedSlides(core.graph, page.id));
+    }
+    const stale = writer.request(del);
+    for (const [target, next] of [[a, b], [c, b], [b, undefined]]) {
+      const request = writer.request({ ...del, id: target.id });
+      equal(writer.apply(request).pickedSlide, next?.id);
+      equal(writer.apply(request).pickedSlide, next?.id);
+      core.select([target.id]);
+      core.deleteSlides([target.id]);
+      equal([...core.state.selectedIds], next ? [next.id] : []);
+      compare();
+      if (target === c) {
+        equal(graph.getNode(closing.id), undefined);
+        equal(graph.getNode(rect.id), undefined);
+      }
+      if (target !== b) equal(graph.getNode(b.id).name, "Imported title");
+      equal(send(writer, { kind: "undo" }).pickedSlide, target.id);
+      core.undo.undo();
+      compare();
+      equal(graph.getNode(b.id).name, "Imported title");
+      equal(send(writer, { kind: "redo" }).pickedSlide, next?.id);
+      core.undo.redo();
+      compare();
+    }
+    equal(writer.apply(stale).reason, "stale");
+    equal(refuse(writer, del), "unknown-layer");
+    equal(graph.getNode(grid.id).childIds, []);
+    send(writer, { kind: "undo" });
+    const added = send(writer, { kind: "slideAdd", id: b.id }).created;
+    send(writer, { kind: "slideDelete", id: added });
+    let generateId = ids();
+    const fresh = deck(() => generateId());
+    generateId = ids(5272);
+    const replayed = replay("slide-delete-replay", session.log(), ids(5272), fresh.graph);
+    equal(tree(fresh.graph), tree(graph));
+    replayed.session.close();
+    core.dispose();
+    session.close();
+  });
+
   test("DECK duplicates the picked slide tree with Core's order, layout and one-step history", () => {
     function deck(seed) {
       const graph = new SceneGraph(seed);

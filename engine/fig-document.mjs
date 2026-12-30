@@ -2538,7 +2538,7 @@ async function transfer(message, state, native, rasterizer) {
       await controller[action](options);
       if (action === "copy") return {};
     } else if (action === "paste") {
-      await controller.paste(options);
+      await controller.paste({ ...options, pasteInPlace: native ? native.pasteInPlace : message.pasteInPlace === true });
     } else if (action === "cropImage" || action === "replaceImage") {
       const { nodeId, crop, bytes, mimeType, resetCrop } = message;
       const undoGroupId = action === "cropImage"
@@ -3291,7 +3291,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     (!variableEdits.has(intent.kind) && !componentEdits.has(intent.kind) && !libraryEdits.has(intent.kind) &&
       !boardEdits.has(intent.kind) && !statusEdits.has(intent.kind) && !asyncSpecEdits.has(intent.kind) &&
       !(intent.kind === "delete" && current.documentKind === "board") && intent.kind !== "specCreate" &&
-      !["formatText", "editText", "replaceText", "replaceFindMatches", "create", "duplicate", "move", "positionSelection", "resize", "reparent", "select", "slideNotes", "slideSkip", "slideAdd", "slideDuplicate", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
+      !["formatText", "editText", "replaceText", "replaceFindMatches", "create", "duplicate", "move", "positionSelection", "resize", "reparent", "select", "slideNotes", "slideSkip", "slideAdd", "slideDuplicate", "slideDelete", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
     (intent.kind === "duplicate" && !canvasDuplicate(graph.getNode(intent.id), current.page)) ||
     (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)) &&
       !movableNestedFrame(graph, graph.getNode(intent.id), current.page))

@@ -189,7 +189,7 @@ export class WorkspaceTransferController {
     return replaceImageAsset({ ...options, ...this.#scope(options.doc, options.signal) });
   }
 
-  async paste({ doc, pageId, pasteInPlace, focusTarget, signal, clipboardData }) {
+  async paste({ doc, pageId, pasteInPlace = false, focusTarget, signal, clipboardData }) {
     if (shouldBypassCanvasTransfer(focusTarget)) return { bypassed: true, inserted: [] };
     const provider = clipboardData ? this.provider.withClipboardData?.(clipboardData) : this.provider;
     const operation = this.#operation(doc, signal, provider);
@@ -219,22 +219,28 @@ export class WorkspaceTransferController {
 
 export function bindWebWorkspace({ target, getActiveState, controller, onResult, onError }) {
   const listeners = new Map();
-  for (const action of ["copy", "cut", "paste", "dragover", "drop"]) {
+  for (const type of ["copy", "cut", "paste", "dragover", "drop", "keydown"]) {
     const listener = async event => {
       if (event.defaultPrevented || shouldBypassCanvasTransfer(event.target) ||
           event.composedPath?.().some(shouldBypassCanvasTransfer)) return;
+      const pasteInPlace = type === "keydown";
+      if (pasteInPlace && (event.isComposing || !event.shiftKey || event.altKey ||
+          !!event.metaKey === !!event.ctrlKey || event.key?.toLowerCase() !== "v")) return;
+      const action = pasteInPlace ? "paste" : type;
       if ((action === "dragover" || action === "drop") && !event.dataTransfer?.types.includes("Files")) return;
       try {
         const state = getActiveState(event, action);
         if (!state?.doc || ((action === "copy" || action === "cut") && !state.selectionIds?.size &&
           !state.selectionIds?.length)) return;
         event.preventDefault();
+        if (pasteInPlace && event.repeat) return;
         if (action === "dragover") {
           event.dataTransfer.dropEffect = "copy";
           return;
         }
         const result = await controller[action]({
           ...state, focusTarget: event.target, clipboardData: event.clipboardData, dataTransfer: event.dataTransfer,
+          pasteInPlace,
         });
         onResult?.(result, action);
       } catch (error) {
@@ -242,8 +248,8 @@ export function bindWebWorkspace({ target, getActiveState, controller, onResult,
         else throw error;
       }
     };
-    listeners.set(action, listener);
-    target.addEventListener(action, listener);
+    listeners.set(type, listener);
+    target.addEventListener(type, listener);
   }
   return {
     dispose() {

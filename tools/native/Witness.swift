@@ -9487,6 +9487,31 @@ extension Board {
             restored.map(\.parentId) == rows.map(\.parentId),
             state?.revision == before.revision + 3 else { throw Failure("Paste Redo on " + name) }
       print("Paste Undo Redo", name, positions)
+      if name == "Far" {
+        guard let ordinary = state, shortcut("V", code: 9, flags: [.command, .shift]) else {
+          throw Failure("Paste in Place shortcut")
+        }
+        try await settle()
+        guard let inserted = state?.selection, inserted.count == 2,
+              Set(inserted).isDisjoint(with: rows.map(\.id)) else { throw Failure("Paste in Place IDs") }
+        func checkInPlace(_ revision: Int) throws {
+          guard let current = state, current.page == ordinary.page, current.revision == revision,
+                current.undo == "Paste", current.selection == inserted,
+                current.rows.map(\.id) == ordinary.rows.map(\.id) + inserted,
+                current.rows.suffix(2).map(\.name) == ["Blue", "Orange"],
+                current.rows.suffix(2).map({ $0.box.origin }) == [CGPoint(x: 12, y: 30), CGPoint(x: 152, y: 50)]
+          else { throw Failure("Offscreen Paste in Place: \(notice.stringValue)") }
+        }
+        try checkInPlace(ordinary.revision + 1)
+        guard shortcut() else { throw Failure("Paste in Place Undo") }
+        try await settle()
+        guard state?.rows.map(\.id) == ordinary.rows.map(\.id), state?.selection == ordinary.selection,
+              state?.redo == "Paste", state?.revision == ordinary.revision + 2,
+              shortcut(flags: [.command, .shift]) else { throw Failure("Paste in Place Redo") }
+        try await settle()
+        try checkInPlace(ordinary.revision + 3)
+        print("Passed offscreen Paste in Place, Undo and stable Redo IDs")
+      }
       if name == "Offset" {
         let change = board.changeCount
         guard shortcut("c", code: 8) else { throw Failure("Copy from Board") }

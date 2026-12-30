@@ -18,6 +18,7 @@ import { SceneGraph } from "@open-pencil/scene-graph";
 import { collectionAssetKey, variableAssetKey } from "@open-pencil/scene-graph/asset-keys";
 import { convertColor } from "@open-pencil/scene-graph/color";
 import { BLACK } from "@open-pencil/scene-graph/constants";
+import { getAxisAlignedWorldBounds } from "@open-pencil/scene-graph/coordinate";
 import { computeImageHash, coverImageTransform, imageHeader } from "@open-pencil/scene-graph/images";
 import { instanceLayerId, overridePathKey, overrideTarget, parseInstanceLayerId, parseOverridePathKey,
   setLayerOverride } from "@open-pencil/scene-graph/instances";
@@ -254,8 +255,31 @@ async function checkClipboardExpansion(binary, maxBytes, signal) {
 // The decoder resolves a live parent; the transaction never uses raw clipboard IDs as parents.
 const destinationFrame = Symbol("destinationFrame");
 
-function placeFragment({ graph, rootIds }, viewport, frame, sources = [], returning = false) {
+function placeFragment({ graph, rootIds }, viewport, frame, sources = [], returning = false, pasteInPlace = false) {
   if (!rootIds.length) return;
+  if (frame) {
+    if (!Array.isArray(sources) || (sources.length && sources.length !== rootIds.length)) throw bad();
+    for (const source of sources) {
+      if (source !== null && (typeof source?.id !== "string" ||
+          ![source.box?.x, source.box?.y].every(Number.isFinite)))
+        throw bad();
+    }
+  }
+  if (pasteInPlace) {
+    if (!frame || !rootIds.every(id => {
+      const { x, y, width, height } = getAxisAlignedWorldBounds(graph.getNode(id), graph);
+      const right = frame.x + frame.width, bottom = frame.y + frame.height;
+      const xTolerance = Math.max(1e-3, Math.max(Math.abs(frame.x), Math.abs(right), frame.width) * 2 ** -24);
+      const yTolerance = Math.max(1e-3, Math.max(Math.abs(frame.y), Math.abs(bottom), frame.height) * 2 ** -24);
+      return x >= frame.x - xTolerance && y >= frame.y - yTolerance &&
+        x + width <= right + xTolerance && y + height <= bottom + yTolerance;
+    })) return;
+    for (const id of rootIds) {
+      const { x, y } = graph.getNode(id);
+      graph.updateNode(id, { x: x - frame.x, y: y - frame.y });
+    }
+    return frame.id;
+  }
   const { x, y, width, height } = viewport ?? { x: 0, y: 0 };
   const visible = [x, y, width, height].every(Number.isFinite) && width > 0 && height > 0;
   const page = graph.getNode(rootIds[0]).parentId;
@@ -266,12 +290,6 @@ function placeFragment({ graph, rootIds }, viewport, frame, sources = [], return
   if (!frame) {
     placement.placePasted(rootIds, { sources: [] }, page);
     return;
-  }
-  if (!Array.isArray(sources) || (sources.length && sources.length !== rootIds.length)) throw bad();
-  for (const source of sources) {
-    if (source !== null && (typeof source?.id !== "string" ||
-        ![source.box?.x, source.box?.y].every(Number.isFinite)))
-      throw bad();
   }
   const target = graph.createNode("FRAME", page, {
     x: frame.x, y: frame.y, width: frame.width, height: frame.height,
@@ -291,7 +309,7 @@ function placeFragment({ graph, rootIds }, viewport, frame, sources = [], return
   return frame.id;
 }
 
-async function decodeClipboard({ meta, binary }, { maxBytes, signal }, destination, state, viewport) {
+async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlace = false }, destination, state, viewport) {
   const kiwi = figFileKind(binary) === "design";
   if (!kiwi && meta.dataType !== "scene") throw unsupported();
   if (typeof meta.fileKey !== "string" || !meta.fileKey || !Number.isSafeInteger(meta.pasteID) ||
@@ -352,7 +370,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }, destinati
     const frame = target?.parentId === state.page && plainFrame(target) &&
         getNodeEditCapability(destination, targetId).editable &&
         rootIds.every(id => ["RECTANGLE", "FRAME", "TEXT"].includes(graph.getNode(id).type)) ? target : undefined;
-    frameId = placeFragment(fragment, viewport, frame, sources, returningTo === targetId);
+    frameId = placeFragment(fragment, viewport, frame, sources, returningTo === targetId, pasteInPlace);
   }
   const nodes = [], seen = new Set();
   const pending = rootIds.map(id => [id, sourcePageId]).reverse();

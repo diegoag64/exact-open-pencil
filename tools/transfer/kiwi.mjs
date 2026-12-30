@@ -505,8 +505,8 @@ async function withClipboard(source, target, run, validatePage, isWholeLayer) {
         });
         return written.figmaHtml;
       },
-      paste: (html, viewport) => owner.paste({
-        doc: doc(target, targetView, viewport), pageId: targetView.snapshot().page, clipboardData: event(html),
+      paste: (html, viewport, pasteInPlace) => owner.paste({
+        doc: doc(target, targetView, viewport), pageId: targetView.snapshot().page, clipboardData: event(html), pasteInPlace,
       }),
     });
   } finally {
@@ -734,6 +734,122 @@ async function reopen(archive, verify) {
 
 const archiveOf = async (graph = new SceneGraph()) => openArchive((await figFormat.writeDocument(graph)).data);
 
+async function offscreenPasteModes() {
+  const seed = new SceneGraph();
+  const [page] = seed.getPages();
+  [40, 180].forEach(x => seed.createNode("RECTANGLE", page.id, { x, y: 60, width: 60, height: 30 }));
+  const archive = await archiveOf(seed);
+  const { graph } = archive;
+  const viewport = { x: 1000, y: 2000, width: 800, height: 600 };
+  const positions = (scene, ids) => ids.map(id => {
+    const { parentId, x, y } = scene.getNode(id);
+    return [parentId, x, y];
+  });
+  const [livePage] = graph.getPages();
+  const sourceIds = [...livePage.childIds];
+  const original = positions(graph, sourceIds);
+  const reference = createEditor({
+    graph: seed, getViewportSize: () => ({ width: viewport.width, height: viewport.height }),
+  });
+  try {
+    reference.select(page.childIds);
+    const { snapshot } = await reference.prepareCopy();
+    reference.select([]);
+    Object.assign(reference.state, { zoom: 1, panX: -viewport.x, panY: -viewport.y });
+    await reference.pasteSnapshot(snapshot);
+    const centered = positions(seed, [...reference.state.selectedIds]).map(([, x, y]) => [livePage.id, x, y]);
+    assert.notDeepEqual(centered, original);
+    await withClipboard(graph, graph, async ({ copy, paste, view }) => {
+      const html = await copy(sourceIds.map(id => graph.getNode(id)));
+      const allIds = [...sourceIds], expectedAll = [...original];
+      for (const [inPlace, expected] of [[false, centered], [true, original]]) {
+        const selected = view.snapshot().selection;
+        await paste(html, viewport, inPlace);
+        const ids = view.snapshot().selection;
+        const mode = inPlace ? "Paste in Place" : "ordinary Paste";
+        const check = () => {
+          assert.deepEqual(view.snapshot().selection, ids);
+          assert.deepEqual(livePage.childIds, [...allIds, ...ids]);
+          assert.deepEqual(positions(graph, ids), expected, mode);
+        };
+        check();
+        assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+        assert.deepEqual(view.snapshot().selection, selected);
+        assert.deepEqual(livePage.childIds, allIds);
+        assert.equal(view.apply(view.request({ kind: "redo" })).reason, undefined);
+        check();
+        allIds.push(...ids);
+        expectedAll.push(...expected);
+        console.log("PASS Kiwi offscreen", mode, expected.map(([, x, y]) => [x, y]));
+      }
+      await reopen(archive, reopened => {
+        assert.deepEqual(reopened.getPages()[0].childIds, allIds);
+        assert.deepEqual(positions(reopened, allIds), expectedAll);
+      });
+    });
+  } finally {
+    reference.dispose();
+    archive.close();
+  }
+}
+
+async function pasteInPlaceOutsideFrame() {
+  const graph = new SceneGraph();
+  const [page] = graph.getPages();
+  const frame = graph.createNode("FRAME", page.id, {
+    x: 10000, y: 200, width: 400, height: 300, clipsContent: false,
+  });
+  const child = graph.createNode("RECTANGLE", frame.id, { x: 40, y: 60, width: 60, height: 30 });
+  await withClipboard(graph, graph, async ({ copy, paste, view }) => {
+    const apply = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
+    const placement = () => view.snapshot().selection.map(id => {
+      const { parentId, x, y } = graph.getNode(id);
+      return [parentId, x, y];
+    });
+    const html = await copy([child]);
+    const viewport = { x: 0, y: 0, width: 800, height: 600 };
+    apply({ kind: "select", ids: [frame.id] });
+    await paste(html, undefined, true);
+    assert.deepEqual(placement(), [[frame.id, 40, 60]], "copy inside a frame stays in that frame");
+    apply({ kind: "undo" });
+    graph.updateNode(frame.id, { x: 0 });
+    for (const selected of [[frame.id], []]) {
+      apply({ kind: "select", ids: selected });
+      await paste(html, viewport, true);
+      assert.deepEqual(placement(), [[page.id, 10040, 260]], "copy outside a distant frame stays on the page");
+      const inserted = view.snapshot().selection;
+      apply({ kind: "undo" });
+      assert.deepEqual(view.snapshot().selection, selected);
+      apply({ kind: "redo" });
+      assert.deepEqual(view.snapshot().selection, inserted);
+      assert.deepEqual(placement(), [[page.id, 10040, 260]]);
+      apply({ kind: "undo" });
+    }
+    await paste(html, viewport);
+    assert.deepEqual(placement(), [[page.id, 370, 285]], "ordinary return still centers on the page");
+  });
+  console.log("PASS Kiwi Paste in Place keeps contained copies in a frame and distant copies on the page");
+}
+
+async function pasteInPlaceAtFrameEdge() {
+  const graph = new SceneGraph();
+  const [page] = graph.getPages();
+  const frame = graph.createNode("FRAME", page.id, { x: 10000.2, y: 200, width: 400, height: 300 });
+  const child = graph.createNode("RECTANGLE", frame.id, { x: 340, y: 270, width: 60, height: 30 });
+  await withClipboard(graph, graph, async ({ copy, paste, view }) => {
+    const html = await copy([child]);
+    assert.equal(view.apply(view.request({ kind: "select", ids: [frame.id] })).reason, undefined);
+    await paste(html, undefined, true);
+    const [id] = view.snapshot().selection;
+    const { parentId, x, y } = graph.getNode(id);
+    const copiedX = Math.fround(frame.x + child.x);
+    assert.ok(copiedX + child.width > frame.x + frame.width);
+    assert.equal(parentId, frame.id);
+    assert.deepEqual([frame.x + x, frame.y + y], [copiedX, frame.y + child.y]);
+  });
+  console.log("PASS Kiwi Paste in Place keeps a flush layer inside its frame after rounding");
+}
+
 async function sameDocumentVariables() {
   const seed = new SceneGraph();
   const theme = seed.createCollection("Theme");
@@ -893,6 +1009,9 @@ await existingPageOrder();
 await flippedSourceFrame();
 await repeatPair();
 await pasteAfterClearing();
+await offscreenPasteModes();
+await pasteInPlaceOutsideFrame();
+await pasteInPlaceAtFrameEdge();
 await pastePageContainers();
 
 const errors = [];

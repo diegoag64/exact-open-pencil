@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomCopyTextLabels, roomDeleteLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideAddLabels, slideDestinationLabels, slideDuplicateLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomCopyTextLabels, roomDeleteLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideAddLabels, slideDeleteLabels, slideDestinationLabels, slideDuplicateLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, threadLabel, trackPinDrag } from "./comment-pins.mjs";
 import { roomClusterLabels } from "./locale.mjs";
@@ -25,7 +25,7 @@ import { easingControls, easingEdit, showEasing } from "./variable-easing.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 import { documentDrafts } from "./drafts.mjs";
 import { createRoomId, createRoomLink, generateGuestName, listCommentThreads, nameForGuest, parseRoomLink, ROOM_LINK_DISCLOSURE } from "./room-info.mjs";
-import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, fetchStockPhotoBytes, iconPreviewUrl, reportStockPhotoUse, searchIcons, searchStockPhotos, writeWebSelection } from "./transfer.mjs";
+import { bindWebWorkspace, captureWebTransfer, DEFAULT_MAX_PAYLOAD_BYTES, fetchStockPhotoBytes, iconPreviewUrl, readWebTransfer, reportStockPhotoUse, searchIcons, searchStockPhotos, writeWebSelection } from "./transfer.mjs";
 
 const replacementImageTypes = ["image/png", "image/jpeg", "image/webp"];
 const imageCropFields = ["x", "y", "width", "height"];
@@ -1660,6 +1660,7 @@ class Workspace {
             <label><span></span><textarea rows="3" dir="auto"></textarea></label>
             <button type="button" class="slide-add" hidden></button>
             <button type="button" class="slide-duplicate" hidden></button>
+            <button type="button" class="slide-delete" hidden></button>
             <button type="button" class="slide-skip" hidden></button>
             <div class="slide-moves" hidden>
               <button type="button" class="slide-earlier"></button>
@@ -4818,7 +4819,7 @@ class Workspace {
     this.inspectPropertyControls();
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
-      this.slideDuplicate.disabled = this.slideAdd.disabled = this.slideSkipButton.disabled = this.slideNotesField.disabled = this.slideNotesPicker.disabled = true;
+      this.slideDelete.disabled = this.slideDuplicate.disabled = this.slideAdd.disabled = this.slideSkipButton.disabled = this.slideNotesField.disabled = this.slideNotesPicker.disabled = true;
       this.slideEarlier.disabled = this.slideLater.disabled = true;
       this.slidePreviousRow.disabled = this.slideNextRow.disabled = this.slideNewRow.disabled = true;
       this.slideRowPosition.disabled = true;
@@ -5219,7 +5220,7 @@ class Workspace {
     this.imageCropForm.hidden = true;
     this.cropImageButton.setAttribute("aria-expanded", "false");
   }
-  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point, nodeId, crop, bytes, mimeType, resetCrop, name, onCommit }) {
+  canvasTransfer(action, { doc: tab, clipboardData, dataTransfer, point, nodeId, crop, bytes, mimeType, resetCrop, name, onCommit, pasteInPlace = false }) {
     const input = captureWebTransfer(clipboardData ?? dataTransfer);
     const channel = action === "copy" || action === "cut" ? new MessageChannel() : null;
     const contents = channel && Promise.withResolvers();
@@ -5251,7 +5252,9 @@ class Workspace {
           x: -left / scale, y: -top / scale,
           width: canvas.clientWidth / scale, height: canvas.clientHeight / scale,
         } : undefined;
-        await this.applyOnce(null, { op: "transfer", action, input, point, transferPort: channel?.port2,
+        const contents = pasteInPlace ? await readWebTransfer() : input;
+        if (this.closed || tab.worker.transferAbort.signal.aborted || this.tabs.get(this.active) !== tab) return;
+        await this.applyOnce(null, { op: "transfer", action, input: contents, pasteInPlace, point, transferPort: channel?.port2,
           nodeId, crop, bytes, mimeType, resetCrop, name, viewport,
           revision: this.state.revision, pane: this.state.activePane });
         onCommit?.();
@@ -10162,6 +10165,7 @@ class Workspace {
     this.slideNotesField = this.find(".slide-notes-editor textarea");
     this.slideAdd = this.find(".slide-add");
     this.slideDuplicate = this.find(".slide-duplicate");
+    this.slideDelete = this.find(".slide-delete");
     this.slideSkipButton = this.find(".slide-skip");
     this.slideMoves = this.find(".slide-moves");
     this.slideEarlier = this.find(".slide-earlier");
@@ -10196,6 +10200,7 @@ class Workspace {
       if (typeof target.skipped !== "boolean" || this.presentation || this.busy || button.disabled) return;
       if (field === "add") return this.apply({ kind: "slideAdd", id: target.id });
       if (field === "duplicate") return this.apply({ kind: "slideDuplicate", id: target.id });
+      if (field === "delete") return this.apply({ kind: "slideDelete", id: target.id });
       if (field === "besideId")
         return this.apply({ kind: "slideMoveRow", id: target.id, besideId: target.besideId, side });
       if (field === "beforeId") return this.apply({ kind: "slideNewRow", id: target.id,
@@ -10207,6 +10212,7 @@ class Workspace {
     };
     this.slideAdd.onclick = () => editSlide(this.slideAdd, "add");
     this.slideDuplicate.onclick = () => editSlide(this.slideDuplicate, "duplicate");
+    this.slideDelete.onclick = () => editSlide(this.slideDelete, "delete");
     this.slideSkipButton.onclick = () => editSlide(this.slideSkipButton, "skipped");
     this.slideEarlier.onclick = () => editSlide(this.slideEarlier, "earlierId");
     this.slideLater.onclick = () => editSlide(this.slideLater, "laterId");
@@ -10317,8 +10323,8 @@ class Workspace {
     if (!samePage || previous.id !== slide.id || previous.notes !== notes) field.value = notes;
     const { skipped, earlierId, laterId, previousRowEndId, nextRowEndId, canMoveToNewRow } = slide;
     const skip = this.slideSkipButton;
-    this.slideDuplicate.hidden = this.slideAdd.hidden = this.slideMoves.hidden = skip.hidden = typeof skipped !== "boolean";
-    this.slideDuplicate.disabled = this.slideAdd.disabled = !slide.canInsertRow || !!this.busy;
+    this.slideDelete.hidden = this.slideDuplicate.hidden = this.slideAdd.hidden = this.slideMoves.hidden = skip.hidden = typeof skipped !== "boolean";
+    this.slideDelete.disabled = this.slideDuplicate.disabled = this.slideAdd.disabled = !slide.canInsertRow || !!this.busy;
     skip.disabled = skip.hidden || !!this.busy;
     this.slideEarlier.disabled = !earlierId || !!this.busy;
     this.slideLater.disabled = !laterId || !!this.busy;
@@ -10343,6 +10349,7 @@ class Workspace {
     if (!skip.hidden) {
       this.slideAdd.textContent = slideAddLabels[this.language] ?? slideAddLabels.en;
       this.slideDuplicate.textContent = slideDuplicateLabels[this.language] ?? slideDuplicateLabels.en;
+      this.slideDelete.textContent = slideDeleteLabels[this.language] ?? slideDeleteLabels.en;
       const labels = slideSkipLabels[this.language] ?? slideSkipLabels.en;
       skip.textContent = labels[Number(skipped)];
       [this.slideEarlier.textContent, this.slideLater.textContent] = slideMoveLabels[this.language] ?? slideMoveLabels.en;

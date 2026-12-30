@@ -218,7 +218,7 @@ export class TransferSession {
     });
   }
 
-  async #payload(flavor, offers, signal, targetDoc) {
+  async #payload(flavor, offers, signal, targetDoc, pasteInPlace) {
     // The host returns raw HTML/SVG/text, image {bytes, mimeType, name}, file arrays,
     // or a normalized {sourcePageId, nodes} batch (binary assets live on each node).
     const data = await this.provider.readFlavor(flavor, { offers, signal });
@@ -228,7 +228,7 @@ export class TransferSession {
         const envelope = decodeFigmaHtmlPayload(data, this);
         if (typeof this.provider.decodeFigma !== "function") throw new TransferError("UNSUPPORTED_FLAVOR");
         return this.provider.decodeFigma(envelope, {
-          signal, maxBytes: this.maxBytes, decodeForeignFigma: targetDoc.decodeClipboard,
+          signal, maxBytes: this.maxBytes, pasteInPlace, decodeForeignFigma: targetDoc.decodeClipboard,
         });
       }
       case "svg": return { nodes: [{ id: "svg", x: 0, y: 0, kind: "svg", svg: validateSafeSvg(data, this) }] };
@@ -263,14 +263,14 @@ export class TransferSession {
     if (!flavor) throw new TransferError("UNSUPPORTED_FLAVOR");
     let payload;
     try {
-      payload = await this.#payload(flavor, offers, signal, targetDoc);
+      payload = await this.#payload(flavor, offers, signal, targetDoc, pasteInPlace);
     } catch (error) {
       if (flavor !== "figma-html" || !(error instanceof TransferError) || error.code !== "UNSUPPORTED_FLAVOR") throw error;
       ensureActive();
       const otherOffers = offers.filter(offer => negotiateClipboardFlavor([offer], platform) !== "figma-html");
       flavor = negotiateClipboardFlavor(otherOffers, platform);
       if (!flavor) throw error;
-      payload = await this.#payload(flavor, otherOffers, signal, targetDoc);
+      payload = await this.#payload(flavor, otherOffers, signal, targetDoc, pasteInPlace);
     }
     ensureActive();
     if (flavor === "files") {

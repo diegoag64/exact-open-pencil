@@ -10,7 +10,7 @@ import {
   shouldBypassCanvasTransfer, validateSafeSvg,
 } from "../../engine/transfer.mjs";
 import {
-  BrowserTransferProvider, MacOSTransferProvider, captureWebTransfer, restoreWebTransfer,
+  BrowserTransferProvider, MacOSTransferProvider, captureWebTransfer, readWebTransfer, restoreWebTransfer,
   decodeTransferDocument, encodeTransferDocument,
 } from "../../engine/transfer-providers.mjs";
 import { createNamedMacOSPasteboard } from "../../engine/transfer-pasteboard.mjs";
@@ -1248,10 +1248,10 @@ test("web workspace routes canvas transfers, bypasses native fields and removes 
   };
   const binding = bindWebWorkspace({ target, getActiveState: () => state, controller,
     onResult: (_, action) => results.push(action), onError: (cause, action) => errors.push([cause.code, action]) });
-  const dispatch = (type, tagName, { dataTransfer = { types: ["Files"] }, clipboardData, shadow } = {}) => {
+  const dispatch = (type, tagName, { dataTransfer = { types: ["Files"] }, clipboardData, shadow, ...keys } = {}) => {
     const event = new Event(type, { cancelable: true });
     Object.defineProperty(event, "target", { value: { tagName } });
-    Object.assign(event, { dataTransfer, clipboardData });
+    Object.assign(event, { dataTransfer, clipboardData, ...keys });
     if (shadow) event.composedPath = () => [{ tagName: shadow }, event.target];
     target.dispatchEvent(event);
     return event;
@@ -1265,13 +1265,54 @@ test("web workspace routes canvas transfers, bypasses native fields and removes 
   assert.equal(dispatch("dragover", "CANVAS").dataTransfer.dropEffect, "copy");
   assert.equal(dispatch("drop", "CANVAS").defaultPrevented, true);
   assert.equal(dispatch("drop", "CANVAS", { dataTransfer: { types: ["text/plain"] } }).defaultPrevented, false);
+  const inPlace = { key: "V", shiftKey: true, metaKey: true };
+  assert.equal(dispatch("keydown", "CANVAS", inPlace).defaultPrevented, true);
+  assert.equal(dispatch("keydown", "CANVAS", { ...inPlace, metaKey: false, ctrlKey: true }).defaultPrevented, true);
+  assert.equal(dispatch("keydown", "CANVAS", { ...inPlace, repeat: true }).defaultPrevented, true);
+  assert.equal(dispatch("keydown", "CANVAS", { ...inPlace, shiftKey: false }).defaultPrevented, false);
+  assert.equal(dispatch("keydown", "WORKSPACE", { ...inPlace, shadow: "INPUT" }).defaultPrevented, false);
   await Promise.resolve();
-  assert.deepEqual(results, ["copy", "cut", "paste"]);
+  assert.deepEqual(results, ["copy", "cut", "paste", "paste", "paste"]);
   assert.deepEqual(errors, [["UNSAFE_MARKUP", "drop"]]);
   assert.equal(routed[2][1].clipboardData, clipboardData);
+  assert.equal(routed[2][1].pasteInPlace, false);
   assert.equal(routed[3][1].doc, state.doc);
+  assert.deepEqual(routed.slice(4).map(([action, { pasteInPlace }]) => [action, pasteInPlace]),
+    [["paste", true], ["paste", true]]);
   binding.dispose();
   assert.equal(dispatch("paste", "CANVAS").defaultPrevented, false);
+  assert.equal(dispatch("keydown", "CANVAS", inPlace).defaultPrevented, false);
+});
+
+test("offscreen paste mode reaches the Figma decoder and suppresses the collision offset", async () => {
+  const pageId = destination;
+  const nodes = [node("blue", 6000, 4000, { parentId: pageId }), node("orange", 6140, 4020, { parentId: pageId })];
+  const viewport = { width: 800, height: 600 };
+  const clipboard = { read: async () => [{
+    types: [htmlType], getType: async () => new Blob([figma], { type: htmlType }),
+  }] };
+  const data = restoreWebTransfer(await readWebTransfer(clipboard));
+  const host = new BrowserTransferProvider({ clipboardData: data });
+  const controller = new WorkspaceTransferController({ provider: host });
+  const doc = workspaceDocument("same-document", nodes, controller);
+  doc.decodeClipboard = (_, { pasteInPlace }) => ({
+    sourceDocId: doc.id, sourcePageId: pageId,
+    nodes: pasteInPlace ? nodes : nodes.map(({ x, y, ...rest }) => ({
+      ...rest, x: x - 6000 + viewport.width / 2 - 70, y: y - 4000 + viewport.height / 2 - 10,
+    })),
+  });
+  const original = doc.snapshot();
+  for (const [pasteInPlace, expected] of [[false, [[330, 290], [470, 310]]], [true, [[6000, 4000], [6140, 4020]]]]) {
+    const { inserted } = await controller.paste({ doc, pageId, pasteInPlace });
+    assert.deepEqual(inserted.map(({ x, y }) => [x, y]), expected);
+    assert.ok(inserted.every((layer, i) => layer.id !== nodes[i].id && layer.parentId === pageId));
+    doc.undo();
+    assert.deepEqual(doc.snapshot(), original);
+  }
+  assert.deepEqual(await readWebTransfer({ read: async () => [] }), { text: {}, files: [] });
+  await assert.rejects(readWebTransfer({ read: async () => { throw new DOMException("Denied", "NotAllowedError"); } }),
+    error("PERMISSION_DENIED"));
+  controller.dispose();
 });
 
 if (process.platform === "darwin") {

@@ -103,6 +103,10 @@ for (const page of destinations) {
   editor.undo.redo();
   checkPaste();
   console.log("Core Paste, Undo, Redo", page.name, positions());
+  if (page.name === "Far") {
+    for (const { name, x, y, width, height } of graph.getChildren(source.id))
+      graph.createNode("RECTANGLE", page.id, { name, x, y, width, height });
+  }
   // Inset receives the same two layers copied out of Offset's Board.
   if (page.name === "Offset") snapshot = (await editor.prepareCopy()).snapshot;
 }
