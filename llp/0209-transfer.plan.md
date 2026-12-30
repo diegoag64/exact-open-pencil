@@ -159,8 +159,17 @@ keeps overlapping coordinates even at an occupied position. One Undo
 removes both roots and Redo restores their IDs and selection. Pinned
 OpenPencil reads the saved FIG on all three pages.
 
-Next, compare Paste into a selected destination frame across pages
-with pinned OpenPencil, including offsets and parentage after Redo.
+[Step 22 selected-frame Paste](../evidence/0209.md#step-22) places
+cross-page copies under a single selected, editable top-level plain
+frame. Pinned Core fits the group on each axis and preserves offsets
+when copying out of another frame. Undo restores the frame selection.
+Redo restores both children, and the FIG reader compares all six pages.
+Copy carries the canvas transform from flipped sources. Paste checks
+the destination raster before committing and keeps existing rectangles
+selectable alongside pasted text.
+
+Next, compare same-page Paste into a different selected frame, including
+repeated Paste at occupied coordinates and Undo through FIG reopen.
 Verify live search, placement and reporting on both hosts when service
 keys are available.
 Selecting and editing vectors inside frames, vector layers in the clipboard
