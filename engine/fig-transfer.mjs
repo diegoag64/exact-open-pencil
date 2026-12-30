@@ -790,7 +790,10 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       if (!node || graph.pageOf(id) !== page || node.locked) throw unsupported();
       const parent = graph.getNode(node.parentId);
       if (!selected.has(parent?.id)) {
-        if (parent?.id !== page && !containers.has(parent?.type)) throw unsupported();
+        if (parent?.id !== page && !containers.has(parent?.type) &&
+            !(node.type === "GROUP" && parent?.type === "GROUP" &&
+              !graph.closest(parent.id, ancestor => ancestor.locked || ancestor.internalOnly ||
+                ancestor.isMask || ancestor.type === "INSTANCE"))) throw unsupported();
         roots.push(id);
       }
     }

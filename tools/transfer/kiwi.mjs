@@ -1879,6 +1879,31 @@ async function groupTransfer() {
   } finally {
     archive.close();
   }
+  const artwork = new SceneGraph();
+  const [artworkPage] = artwork.getPages();
+  const outer = artwork.createNode("GROUP", artworkPage.id, { name: "Outer", width: 40, height: 40 });
+  const inner = artwork.createNode("GROUP", outer.id, { name: "Inner", width: 20, height: 20 });
+  const label = artwork.createNode("TEXT", inner.id, { name: "Inner label", text: "Label", width: 20, height: 20 });
+  await withClipboard(artwork, artwork, async ({ copy, cut, view }) => {
+    select(view, [inner.id]);
+    const html = await copy([inner]);
+    assert.deepEqual(view.snapshot().selection, [inner.id]);
+    artwork.updateNode(outer.id, { locked: true });
+    await assert.rejects(cut([inner]), { code: "UNSUPPORTED_FLAVOR" });
+    assert.equal(written.figmaHtml, html);
+    assert.deepEqual(artwork.getChildren(outer.id).map(node => node.id), [inner.id]);
+    artwork.updateNode(outer.id, { locked: false });
+    const cutHtml = await cut([inner]);
+    assert.deepEqual((await parseFigmaClipboard(cutHtml)).nodes, (await parseFigmaClipboard(html)).nodes);
+    assert.equal(artwork.getNode(inner.id), undefined);
+    assert.deepEqual(artwork.getChildren(outer.id), []);
+    assert.equal(view.snapshot().undo, "Cut");
+    history(view, "undo");
+    assert.deepEqual(artwork.getChildren(outer.id).map(node => node.id), [inner.id]);
+    assert.deepEqual(artwork.getChildren(inner.id).map(node => node.id), [label.id]);
+    history(view, "redo");
+    assert.deepEqual(artwork.getChildren(outer.id), []);
+  });
   console.log("PASS group Kiwi exchange, nested groups and empty group, Boolean and instance trees, frame placement, Cut/Paste history, FIG reopen and atomic refusals");
 }
 
