@@ -11,6 +11,7 @@ const { values } = parseArgs({ args, options: {
   "write-document-variable-visual": { type: "string" },
   "write-easing-visual": { type: "string" },
   "write-collection-visual": { type: "string" },
+  "write-mode-visual": { type: "string" },
 } });
 const { chromium } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const mime = { ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm",
@@ -119,6 +120,8 @@ try {
 
   assert.equal(await tab.locator(".variable-values").isVisible(), false, "no selection");
   const collection = name => tab.getByRole("textbox", { name: "Collection: " + name, exact: true });
+  const modeName = (collection, mode) =>
+    tab.getByRole("textbox", { name: `Rename mode: ${collection} / ${mode}`, exact: true });
   const theme = collection("Theme");
   assert.equal(await theme.count(), 1, "local collection name without a layer selection");
   assert.ok(await collection("Library").isDisabled());
@@ -136,27 +139,38 @@ try {
     await settled();
     assert.equal(await theme.inputValue(), "Theme");
   }
+  const nightField = modeName("Theme", "Night");
+  assert.equal(await nightField.count(), 1, "local mode name without a layer selection");
+  assert.ok(await modeName("Library", "Default").isDisabled());
+  for (const draft of ["  ", " Night ", "Cancelled"]) {
+    await nightField.fill(draft);
+    await nightField.press(draft === "Cancelled" ? "Escape" : "Enter");
+    await settled();
+    assert.equal(await nightField.inputValue(), "Night");
+  }
   await select("Child");
-  async function checkCollection(name, revision, undo, redo) {
+  async function checkCollection(name, revision, undo, redo, nightName = "Night") {
     const state = await tab.evaluate(() => {
       const { selection, variableModes, variableBindings, variableValues, dirty, undo, redo } = workspace.state;
       const accent = variableValues.find(variable => variable.name === "Accent");
       return { selection, mode: variableModes.find(mode => mode.collectionId === "910:1"),
         bound: Object.fromEntries(variableBindings.filter(binding => binding.boundVariableId)
           .map(binding => [binding.field, binding.boundVariableId])),
-        aliases: accent.modes.map(mode => mode.alias.id), dirty, undo, redo };
+        aliases: accent.modes.map(mode => [mode.id, mode.alias.id]), dirty, undo, redo };
     });
     assert.deepEqual(state.selection, [(await layer("Child")).id]);
     assert.deepEqual(state.mode, { collectionId: "910:1", collectionName: name,
-      modes: [{ id: "910:2", name: "Day" }, { id: "910:3", name: "Night" }],
+      modes: [{ id: "910:2", name: "Day" }, { id: "910:3", name: nightName }],
       explicitModeId: null, effectiveModeId: "910:3" });
     assert.deepEqual(state.bound, { "fills/0/color": "910:5", width: "910:6", visible: "910:7" });
-    assert.deepEqual(state.aliases, ["910:4", "910:4"]);
+    assert.deepEqual(state.aliases, [["910:2", "910:4"], ["910:3", "910:4"]]);
     assert.deepEqual([state.dirty, state.undo, state.redo], [!!undo, undo, redo]);
     const picture = await snapshot();
     assert.deepEqual([picture.revision, picture.child, picture.childWidth], [revision, "0,0,255", 32]);
     assert.equal(await collection(name).inputValue(), name);
-    assert.equal(await (await field("Accent", "Night", "select")).locator("option:checked").textContent(), name + " / Brand");
+    assert.equal(await modeName(name, nightName).inputValue(), nightName);
+    const alias = tab.getByRole("combobox", { name: `Retarget alias: ${name} / Accent / ${nightName}` });
+    assert.equal(await alias.locator("option:checked").textContent(), name + " / Brand");
     assert.equal(await tab.locator('.variable-browser option[value="910:5"]').textContent(), name + " / Accent");
   }
   const renamed = "Product colors", step = "Rename collection";
@@ -172,7 +186,7 @@ try {
   await tab.keyboard.press("Control+Shift+z");
   await settled();
   await checkCollection(renamed, 3, step, null);
-  for (let copy = 1; copy <= 2; copy++) {
+  async function reopenCollection(copy, nightName) {
     await tab.evaluate(async copy => {
       const { workspace } = window;
       const { data } = await workspace.ask(workspace.worker,
@@ -180,18 +194,50 @@ try {
       await workspace.open(new File([data], "Collection " + copy + ".fig"));
     }, copy);
     await select("Parent");
-    assert.equal(await tab.getByRole("combobox", { name: "Variable mode: " + renamed }).inputValue(), "910:3");
+    const picker = tab.getByRole("combobox", { name: "Variable mode: " + renamed });
+    assert.equal(await picker.inputValue(), "910:3");
+    assert.equal(await picker.locator("option:checked").textContent(), nightName);
     await select("Child");
-    await checkCollection(renamed, 0, null, null);
+    await checkCollection(renamed, 0, null, null, nightName);
   }
+  await reopenCollection(1, "Night");
+  await reopenCollection(2, "Night");
   if (values["write-collection-visual"]) {
     await collection(renamed).evaluate(input => input.scrollIntoView({ block: "center" }));
     await tab.screenshot({ path: values["write-collection-visual"] });
   }
+  const modeStep = "Rename mode";
+  const input = modeName(renamed, "Night");
+  await input.click();
+  await input.fill("  Midnight  ");
+  await input.press("Enter");
+  await settled();
+  await checkCollection(renamed, 1, modeStep, null, "Midnight");
+  await tab.keyboard.press("Control+z");
+  await settled();
+  await checkCollection(renamed, 2, null, modeStep);
+  await tab.keyboard.press("Control+Shift+z");
+  await settled();
+  await checkCollection(renamed, 3, modeStep, null, "Midnight");
+  await reopenCollection(3, "Midnight");
+  await reopenCollection(4, "Midnight");
+  if (values["write-mode-visual"]) {
+    await tab.locator(".variable-bindings select").first().evaluate(input => input.scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-mode-visual"] });
+  }
+  console.log("Mode rename kept explicit and inherited modes, bindings and aliases through history and two FIG reopens");
   await tab.getByRole("combobox", { name: "Variable mode: " + renamed }).selectOption("910:2");
   await settled();
   const switched = await snapshot();
   assert.deepEqual([switched.child, switched.childWidth], ["255,0,0", 24]);
+  const dayField = modeName(renamed, "Day");
+  await dayField.fill("Sunrise");
+  await dayField.press("Tab");
+  await settled();
+  const explicit = tab.getByRole("combobox", { name: "Variable mode: " + renamed });
+  assert.equal(await explicit.inputValue(), "910:2");
+  assert.equal(await explicit.locator("option:checked").textContent(), "Sunrise");
+  assert.deepEqual(await snapshot(), { ...switched, revision: switched.revision + 1 });
   await collection(renamed).fill("  Updated  ");
   const canvas = await tab.locator("canvas").first().boundingBox();
   await tab.mouse.click(canvas.x + canvas.width / 4, canvas.y + canvas.height / 4);
@@ -208,6 +254,7 @@ try {
     await workspace.open(await getCopy((await keys()).at(-1)));
   });
   assert.equal(await collection("Saved").count(), 1, "saved copy contains the focused rename");
+  assert.equal(await modeName("Saved", "Sunrise").count(), 1, "saved copy contains the renamed default mode");
   console.log("Collection rename kept modes, bindings and aliases through undo, redo and two FIG reopens");
   await tab.evaluate(async () => workspace.open(new File([await (await fetch("/values.fig")).arrayBuffer()], "Original.fig")));
   await select("Child");

@@ -300,6 +300,17 @@
       "result": "matched"
     },
     {
+      "id": "authoring.alt-duplicate.macos",
+      "host": "macos",
+      "mode": "native",
+      "selector": "packages/vue/tests/shared/input/select/shift.test.ts::with Alt, a drag duplicates it along one axis",
+      "owner": "0204",
+      "expected": "Option-Shift drag appends one selected copy on the dominant axis, keeps the original in place and survives undo, redo and FIG reopen.",
+      "evidence": "evidence/0204.md#duplicate-with-option-drag-in-appkit",
+      "target": "python3 tools/native.py --alt-duplicate",
+      "result": "matched"
+    },
+    {
       "id": "viewport.depth.plain",
       "host": "web",
       "mode": "browser",
