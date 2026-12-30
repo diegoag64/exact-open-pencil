@@ -68,6 +68,38 @@ graph.bindVariable(text.id, "text", "910:8");
 const { data } = await figFormat.writeDocument(graph);
 await Bun.write(join(work, "values.fig"), data);
 
+// Pin Parent to the old default so Child must still inherit Day after the switch.
+const { graph: defaults } = await figFormat.readDocument({ name: "Values.fig", data });
+defaults.addMode("920:1", "920:7", "Alternate");
+defaults.updateNode(text.id, { text: "Hi" });
+const defaultEditor = createEditor({ graph: defaults });
+defaultEditor.updateNodeWithUndo(frame.id, { variableModes: { [theme]: day } }, "Set mode");
+await Bun.write(join(work, "defaults.fig"), (await figFormat.writeDocument(defaults)).data);
+const originalValues = structuredClone(defaults.variables);
+function checkDefault(scene, first) {
+  const collection = scene.variableCollections.get(theme);
+  assert.equal(collection.defaultModeId, first);
+  assert.deepEqual(collection.modes.map(mode => mode.modeId), first === day ? [day, night] : [night, day]);
+  assert.equal(scene.getNode(frame.id).variableModes[theme], day);
+  assert.equal(scene.getNode(child.id).variableModes[theme], undefined);
+  assert.equal(scene.getNodeVariableModeId(child.id, theme), day);
+  assert.equal(scene.resolveVariableForNode(child.id, "910:6"), 24);
+  assert.deepEqual(scene.resolveVariableForNode(child.id, "910:5"), red);
+  assert.equal(scene.getNodeVariableModeId(text.id, theme), first);
+  assert.equal(scene.resolveVariableForNode(text.id, "910:8"), first === day ? "Hi" : "Go");
+  if (scene === defaults) assert.deepEqual(scene.variables, originalValues);
+}
+checkDefault(defaults, day);
+defaultEditor.setDefaultMode(theme, night);
+checkDefault(defaults, night);
+defaultEditor.undo.undo();
+checkDefault(defaults, day);
+defaultEditor.undo.redo();
+checkDefault(defaults, night);
+const saved = await figFormat.writeDocument(defaults);
+checkDefault((await figFormat.readDocument({ name: "Defaults.fig", data: saved.data })).graph, night);
+console.log("Core Set as default reordered modes, switched Label and kept explicit and inherited Day through history and FIG reopen");
+
 // Compare the complete collection and variable map through Core history.
 const editor = createEditor({ graph });
 const original = structuredClone(graph.variableCollections.get(theme));
@@ -125,10 +157,10 @@ console.log("Core Duplicate mode copied Midnight values and aliases and preserve
 // A shader effect over a layer whose corner radius and visibility are bound.
 const effects = new SceneGraph();
 effects.addCollection({ id: theme, name: "Theme", defaultModeId: day,
-  modes: [{ modeId: day, name: "Day" }], variableIds: [] });
+  modes: [{ modeId: day, name: "Day" }, { modeId: night, name: "Night" }], variableIds: [] });
 for (const [id, name, type, value] of [["910:9", "Radius", "FLOAT", 0], ["910:7", "Shown", "BOOLEAN", true]])
   effects.addVariable({ id, name, type, collectionId: theme, description: "", hiddenFromPublishing: false,
-    valuesByMode: { [day]: value } });
+    valuesByMode: { [day]: value, [night]: value } });
 const shaded = effects.createNode("FRAME", effects.getPages()[0].id, { name: "Shaded", width: 100, height: 100,
   fills: solid(white) });
 const corner = effects.createNode("RECTANGLE", shaded.id, { name: "Corner", width: 40, height: 40, fills: solid(gray) });

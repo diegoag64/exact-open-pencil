@@ -1181,6 +1181,7 @@ async function projection(index = chapter, prepared) {
     state.libraries = projectLibraries(graph);
     state.variableCollections = graph.getLiveCollections().map(collection => ({
       id: collection.id, name: collection.name, readOnly: isLibraryCollection(collection),
+      defaultModeId: collection.defaultModeId,
       modes: collection.modes.map(({ modeId, name }) => ({ id: modeId, name })),
     }));
     state.variableModes = single ? state.variableCollections

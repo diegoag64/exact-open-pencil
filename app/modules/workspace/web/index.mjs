@@ -1341,6 +1341,20 @@ class DocumentFailure extends Error {
   }
 }
 
+// A default switch reorders both mode names and values. Move siblings around
+// the active row so the browser neither drops nor commits a draft on removal.
+function reorderAroundFocus(rows, keys, keyFor) {
+  if (rows.length !== keys.length || rows.every((row, i) => keyFor(row) === keys[i])) return;
+  const focused = rows.find(row => row.matches(":focus-within"));
+  if (!focused) return;
+  const byKey = new Map(rows.map(row => [keyFor(row), row]));
+  const ordered = keys.map(key => byKey.get(key));
+  if (ordered.some(row => !row)) return;
+  const index = ordered.indexOf(focused);
+  focused.before(...ordered.slice(0, index));
+  focused.after(...ordered.slice(index + 1));
+}
+
 function variableInputText(type, value) {
   if (type === "TIMING") return String(Number((value * 1000).toFixed(2)));
   if (type === "FLOAT") return String(Number(value.toPrecision(7)));
@@ -6353,7 +6367,8 @@ class Workspace {
       worker.onerror = () => reject(Error("Document worker failed"));
       if (navigator.gpu && (pageSwitch || ["open", "draftCanvasGap", "draftCanvasPadding", "draftSizeLimit"].includes(message.op) ||
           (message.op === "transfer" && ["cropImage", "replaceImage"].includes(message.action)) ||
-          (message.op === "apply" && ["formatText", "editText", "replaceText", "replaceFindMatches", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding", "styleApply", "styleApplyRange", "styleBinding", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
+          (message.op === "apply" && ["formatText", "editText", "replaceText", "replaceFindMatches", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding",
+            "variableCollectionModeDefault", "styleApply", "styleApplyRange", "styleBinding", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
     });
@@ -8736,7 +8751,8 @@ class Workspace {
   inspectVariableCollections() {
     const group = this.variableCollectionGroup;
     const collections = this.state?.variableCollections ?? [];
-    const [title, renameMode, addMode, duplicateMode] = variableCollectionLabels[this.language] ?? variableCollectionLabels.en;
+    const [title, renameMode, addMode, duplicateMode, setDefault, defaultMode] =
+      variableCollectionLabels[this.language] ?? variableCollectionLabels.en;
     group.hidden = !collections.length;
     const key = JSON.stringify([this.active, collections.map(collection => collection.id)]);
     if (group.dataset.key !== key) {
@@ -8748,10 +8764,13 @@ class Workspace {
         return section;
       }));
     }
-    collections.forEach(({ id, name, readOnly, modes }, index) => {
+    collections.forEach(({ id, name, readOnly, modes, defaultModeId }, index) => {
       const section = group.children[index];
       const disabled = readOnly || !!this.textSelection || (this.busy && !this.editing);
       this.updateCollectionField(section.firstElementChild, title, addMode, name, name, disabled);
+      if (section.matches(":focus-within"))
+        reorderAroundFocus([...section.children].slice(1), modes.map(mode => mode.id),
+          row => row.querySelector("input").dataset.modeId);
       // Keep existing drafts focused when a mode is appended or undone.
       while (section.children.length > modes.length + 1) section.lastElementChild.remove();
       modes.forEach((mode, i) => {
@@ -8762,7 +8781,17 @@ class Workspace {
           else section.append(next);
           field = next;
         }
-        this.updateCollectionField(field, renameMode, duplicateMode, mode.name, `${name} / ${mode.name}`, disabled);
+        const description = `${name} / ${mode.name}`;
+        this.updateCollectionField(field, renameMode, duplicateMode, mode.name, description, disabled);
+        const current = mode.id === defaultModeId;
+        const [, , button, badge] = field.children;
+        button.hidden = current;
+        button.disabled = disabled || current;
+        button.textContent = setDefault;
+        button.setAttribute("aria-label", `${setDefault}: ${description}`);
+        badge.hidden = !current;
+        badge.textContent = defaultMode;
+        field.querySelector("input").ariaDescription = current ? defaultMode : null;
       });
     });
   }
@@ -8775,15 +8804,22 @@ class Workspace {
     input.dir = "auto";
     input.autocomplete = "off";
     label.append(document.createElement("span"), input);
-    const button = document.createElement("button");
-    button.type = "button";
-    button.onclick = () => {
-      this.activeCanvas().focus({ preventScroll: true });
-      this.editVariableCollection(modeId === undefined
-        ? { kind: "variableCollectionModeAdd", collectionId }
-        : { kind: "variableCollectionModeDuplicate", collectionId, modeId });
+    const action = intent => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.onclick = () => {
+        this.activeCanvas().focus({ preventScroll: true });
+        this.editVariableCollection(intent);
+      };
+      return button;
     };
-    field.append(label, button);
+    if (modeId === undefined) {
+      field.append(label, action({ kind: "variableCollectionModeAdd", collectionId }));
+    } else {
+      field.classList.add("collection-mode");
+      field.append(label, action({ kind: "variableCollectionModeDuplicate", collectionId, modeId }),
+        action({ kind: "variableCollectionModeDefault", collectionId, modeId }), document.createElement("span"));
+    }
     return field;
   }
   updateCollectionField(field, title, action, name, description, disabled) {
@@ -8993,6 +9029,8 @@ class Workspace {
     const choices = (browsed ? [browsed] : this.state?.variableValues ?? []).flatMap(variable =>
       variable.modes.map(mode => ({ variable, mode, key: JSON.stringify([variable.id, mode.id, variable.type, !!mode.alias]) })));
     group.hidden = !choices.length;
+    if (group.matches(":focus-within"))
+      reorderAroundFocus([...group.children], choices.map(choice => choice.key), row => row.dataset.key);
     if (group.children.length !== choices.length ||
         choices.some(({ key }, index) => group.children[index].dataset.key !== key)) {
       group.replaceChildren(...choices.map(({ variable, mode, key }) => {
