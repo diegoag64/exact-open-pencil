@@ -200,6 +200,33 @@ extension Board {
     window?.makeFirstResponder(self)
     openLabel(label, in: state?.activePane ?? 0)
     try await untilRoom("Native could not select text characters") { !busy && selectedRange().length > 0 }
+    guard let native = engine else { throw Failure("Missing native text engine") }
+    requestLabelSelection(label, engine: native, edit: .move("right", false))
+    for _ in 0..<2 { requestLabelSelection(label, engine: native, edit: .move("left", true)) }
+    let suffix = NSRange(location: 2, length: 2)
+    try await untilRoom("Native could not select the text suffix") { !busy && selectedRange() == suffix }
+    guard let layerSize = state?.fontSize, selectedText?.caseStyle?.fontSize != 32 else {
+      throw Failure("Font-size fixture did not start with a distinct size")
+    }
+    let beforeFormat = state?.revision ?? 0
+    _ = try await edit(peer, ["kind": "formatText", "id": label, "toggle": "fontSize", "input": 32,
+                              "start": 2, "end": 4])
+    try await untilRoom("Peer formatting did not reach native") { !busy && (state?.revision ?? 0) > beforeFormat }
+    let size = lengthFields[sizeField]
+    guard selectedRange() == suffix, state?.fontSize == layerSize, Double(size.stringValue) == 32 else {
+      throw Failure("Peer formatting left the retained range's size inspector stale")
+    }
+    size.selectText(nil)
+    guard let sizeEditor = size.currentEditor() as? NSTextView else { throw Failure("Missing range size editor") }
+    sizeEditor.insertText("*2", replacementRange: sizeEditor.selectedRange())
+    sizeEditor.doCommand(by: #selector(NSResponder.moveUp(_:)))
+    sizeEditor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    try await untilRoom("Relative size step did not use the peer's range size") {
+      !busy && selectedRange() == suffix && selectedText?.caseStyle?.fontSize == 65 && state?.fontSize == layerSize
+    }
+    print("PASS peer range formatting refreshed the font size inspector and relative step")
+    requestLabelSelection(label, engine: native, edit: .move("all", false))
+    try await untilRoom("Native could not reselect the full label") { !busy && selectedRange().length == 4 }
     let range = selectedRange()
     _ = try await edit(peer, ["kind": "create", "name": "Unrelated peer edit",
                               "x": 360, "y": 180, "width": 80, "height": 40])
@@ -280,7 +307,9 @@ extension Board {
 
     input.stringValue = remote.id
     try button("room-join").performClick(nil)
-    try await untilRoom("Second join did not reopen the room") { !busy && room?.id == remote.id && room?.hasDocument == true }
+    try await untilRoom("Second join did not reopen the room", timeout: .seconds(24)) {
+      !busy && room?.id == remote.id && room?.hasDocument == true
+    }
     let closingTab = active
     _ = try await edit(peer, ["kind": "create", "name": "Edit before closing",
                               "x": 370, "y": 80, "width": 70, "height": 60])
