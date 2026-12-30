@@ -3369,7 +3369,7 @@ class Workspace {
     window.addEventListener("drop", this.dropFiles);
     this.pendingEdits = [];
     for (const entry of this.layoutFields) {
-      const liveLimit = entry.field === "minWidth" || sizeLimits.get(entry.field)?.axis === "height";
+      const liveLimit = sizeLimits.has(entry.field);
       entry.input.onfocus = () => {
         entry.draft = { tab: this.active, id: this.selected()?.id };
       };
