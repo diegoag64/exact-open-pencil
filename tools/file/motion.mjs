@@ -468,6 +468,7 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
   await save(name + "-insert-resaved", "deck", 0, page);
   console.log("PASS", name, "insert before Closing, picked slide, history, presenter and clean reopen");
   // The inserted section wraps the third 200-wide slide onto a second line.
+  await picker.selectOption({ label: "Blue" });
   for (const number of ["3", "4"]) {
     await add.click();
     await expect(picker.locator("option:checked")).toHaveText(number);
