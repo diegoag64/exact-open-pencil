@@ -668,7 +668,8 @@ await run("variable-override-precedence", () => {}, ({ graph, both, cycle }) => 
     const node = graph.getNode(layer.id);
     return { modes, variableIds, variables: [...graph.variables.values()].map(
       ({ id, name, type, collectionId, deleted, valuesByMode }) =>
-        ({ id, name, type, collectionId, deleted: !!deleted, valuesByMode })),
+        ({ id, name, type, collectionId, deleted: !!deleted, valuesByMode }))
+      .sort(({ id: a }, { id: b }) => (a < b ? -1 : 1)),
       layer: [node.width, node.variableModes, node.boundVariables] };
   };
   const before = project(port.graph);
@@ -746,6 +747,23 @@ await run("variable-override-precedence", () => {}, ({ graph, both, cycle }) => 
     compare("redo rename");
     await reopenTwice("rename redone");
     console.log("Variable rename FIG: name, IDs, values and bound width match Core through undo, redo and two reopens per state");
+    send(view, { kind: "variableRemove", variableId: width });
+    source.removeVariable(width);
+    equal(port.graph.variables.get(width)?.deleted, true, "retained deleted record");
+    compare("removed bound variable");
+    equal(port.graph.variableCollections.get(collection.id).variableIds, created.filter(id => id !== width),
+      "removed only from the live order");
+    equal(port.graph.getNode(layer.id).boundVariables, { width }, "retained width binding");
+    await reopenTwice("removed");
+    send(view, { kind: "undo" });
+    source.undo.undo();
+    compare("undo removal");
+    await reopenTwice("removal undone");
+    send(view, { kind: "redo" });
+    source.undo.redo();
+    compare("redo removal");
+    await reopenTwice("removal redone");
+    console.log("Variable removal FIG: tombstone, live order, mode and binding match Core through undo, redo and two reopens per state");
   } finally {
     session.close();
     port.close();

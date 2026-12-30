@@ -204,6 +204,7 @@ export function losesPathLettering(graph, intent, page) {
   try {
     editor.state.currentPageId = page;
     if (intent.kind === "variableValue") setValue(editor, intent);
+    else if (intent.kind === "variableRemove") editor.removeVariable(intent.variableId);
     else if (intent.kind === "designTokensImport") editor.importDesignTokens(intent.plan);
     else setMode(editor, editor.undo, intent);
     editor.flushComponentSync();
@@ -481,13 +482,17 @@ export const collectionEdits = new Set([
 
 const validName = name => typeof name === "string" && name.trim().length > 0 && text(name);
 
-export function variableRenameError(graph, { variableId, name }) {
+export function variableTargetError(graph, variableId) {
   const variable = graph.variables.get(variableId);
   if (!variable || variable.deleted) return "unknown-variable";
   const collection = graph.variableCollections.get(variable.collectionId);
   if (collection?.deleted) return "unknown-variable";
   if (variable.key && collection && isLibraryCollection(collection)) return "read-only";
-  return validName(name) ? null : "invalid";
+  return null;
+}
+
+export function variableRenameError(graph, { variableId, name }) {
+  return variableTargetError(graph, variableId) ?? (validName(name) ? null : "invalid");
 }
 
 const variableNames = {

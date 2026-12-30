@@ -3860,6 +3860,93 @@ test("variable rename journal remaps a newly added variable ID", () => {
   doc.close();
 });
 
+test("remove variable matches Core records, layout and history", () => {
+  const port = variables(), reference = variables();
+  for (const { graph, leaf, page, variable } of [port, reference]) {
+    variable("double", "FLOAT", "primitives", { base: { expression: "FORMULA", type: "FLOAT",
+      value: { operator: "multiply", operands: [{ aliasId: "space" }, 2] } } });
+    graph.variables.get("size").valuesByMode.light = { aliasId: "double" };
+    graph.updateNode(leaf, { width: 17, boundVariables: { width: "size" } });
+    graph.createNode("TEXT", page, { text: "Autosized", textAutoResize: "WIDTH_AND_HEIGHT" });
+  }
+  const source = createEditor({ graph: reference.graph });
+  const doc = bindDocument("remove variable", port.graph);
+  const view = doc.attach("writer");
+  send(view, select(port.leaf));
+  const intent = { kind: "variableRemove", variableId: "space" };
+  const order = [...port.graph.variableCollections.get("primitives").variableIds];
+  const check = (deleted) => {
+    equal([...port.graph.variables], [...reference.graph.variables]);
+    equal(port.graph.variableCollections.get("primitives"), reference.graph.variableCollections.get("primitives"));
+    equal(port.graph.variableCollections.get("primitives").variableIds,
+      deleted ? order.filter(id => id !== "space") : order);
+    equal(!!port.graph.variables.get("space").deleted, deleted);
+    const { undo, redo, selection } = view.snapshot();
+    equal([undo, redo, selection], [source.undo.undoLabel, source.undo.redoLabel, [port.leaf]]);
+    const node = port.graph.getNode(port.leaf);
+    equal(node.width, reference.graph.getNode(reference.leaf).width);
+    equal([node.boundVariables, view.resolveVariable(port.leaf, "size").value], [{ width: "size" }, 16]);
+  };
+  const apply = (intent, core) => withTextMeasurer(node => ({ width: node.width, height: node.height }), () => {
+    send(view, intent);
+    core();
+  });
+  reject(view, intent, "unmeasured-text");
+  apply(intent, () => source.removeVariable("space"));
+  equal(view.snapshot().undo, "Remove variable");
+  equal(port.graph.getNode(port.leaf).width, 16);
+  check(true);
+  apply(undo, () => source.undo.undo());
+  check(false);
+  apply(redo, () => source.undo.redo());
+  check(true);
+  doc.close();
+});
+
+test("remove variable refuses unavailable or locked targets without changing history", () => {
+  const { graph, variable } = variables();
+  graph.variableCollections.get("theme").key = "library";
+  graph.variables.get("size").key = "library-size";
+  variable("deleted", "FLOAT", "primitives", { base: 0 }, { deleted: true });
+  graph.addCollection({ id: "removed", deleted: true, variableIds: [], modes: [], defaultModeId: "" });
+  variable("hidden", "FLOAT", "removed", {});
+  const doc = bindDocument("remove variable refusals", graph);
+  const view = doc.attach("writer");
+  const restricted = ["read", "move"].map(access => doc.attach(access, access));
+  const intent = { kind: "variableRemove", variableId: "accent" };
+  const before = view.snapshot(), journal = doc.log(), records = structuredClone([...graph.variables]);
+  for (const restrictedView of restricted) reject(restrictedView, intent, "forbidden");
+  for (const variableId of [undefined, "missing", "deleted", "hidden"])
+    reject(view, { ...intent, variableId }, "unknown-variable");
+  reject(view, { ...intent, variableId: "size" }, "read-only");
+  equal(view.snapshot(), before);
+  equal([...graph.variables], records);
+  equal(doc.log(), journal);
+  send(view, intent);
+  equal(graph.variables.get("accent").deleted, true);
+  const removed = view.snapshot(), removedLog = doc.log();
+  reject(view, intent, "unknown-variable");
+  equal(view.snapshot(), removed);
+  equal(doc.log(), removedLog);
+  doc.close();
+});
+
+test("variable remove journal remaps a newly added variable ID", () => {
+  const { graph } = variables(ids(4800));
+  const doc = bindDocument("remove created variable", graph);
+  const view = doc.attach("writer");
+  const { created: variableId } = send(view, { kind: "variableAdd", collectionId: "primitives", type: "FLOAT" });
+  send(view, { kind: "variableRemove", variableId });
+  const copy = variables(ids(4900)).graph;
+  const playback = replay("replay removed variable", doc.log(), undefined, copy);
+  const removed = [...copy.variables.values()].filter(variable => variable.deleted);
+  equal(removed.length, 1);
+  equal(removed[0].id === variableId, false);
+  equal(copy.variableCollections.get("primitives").variableIds.includes(removed[0].id), false);
+  playback.session.close();
+  doc.close();
+});
+
 const setBinding = (id, field, variableId) => ({ kind: "variableBinding", id, field, variableId });
 const bindRange = (id, start, end, field, variableId) => ({ ...setBinding(id, field, variableId), start, end });
 const shadow = { type: "DROP_SHADOW", visible: true, color: { r: 0, g: 0, b: 0, a: 0.25 },
@@ -4028,6 +4115,25 @@ test("variable values and modes cannot erase pre-bound path lettering", () => {
   }
   equal(results.map(({ kind, reason, actual }) => ({ kind, reason, ...actual })),
     results.map(({ kind, expected }) => ({ kind, reason: "invalid", ...expected })));
+});
+
+test("variable removal refuses a layout refresh that would erase baked path lettering", () => {
+  const { graph, page } = variables();
+  const id = graph.createNode("TEXT", page, {
+    text: "Arc", fontSize: 39, textAutoResize: "NONE", boundVariables: { fontSize: "size" },
+  }).id;
+  graph.updateNode(id, {
+    textPathData: { vectorNetwork: { vertices: [], segments: [], regions: [] }, start: 0, forward: true },
+    derivedTextGlyphs: [{ commandsBlob: new Uint8Array(), x: 0, y: 0, fontSize: 39 }],
+  });
+  const doc = bindDocument("remove variable with baked lettering", graph);
+  const view = doc.attach("writer");
+  const before = view.snapshot(), node = structuredClone(graph.getNode(id));
+  measured(() => reject(view, { kind: "variableRemove", variableId: "size" }, "invalid"));
+  equal(view.snapshot(), before);
+  equal(graph.getNode(id), node);
+  equal(!!graph.variables.get("size").deleted, false);
+  doc.close();
 });
 
 test("unaffected variable values and modes still apply with path lettering present", () => {
@@ -5186,7 +5292,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 136 : 135;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 140 : 139;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
@@ -5197,7 +5303,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 209 : 192;
+const expected = typeof WorkerGlobalScope === "undefined" ? 213 : 196;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");

@@ -39,7 +39,7 @@ import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { bindingError, collectionEdits, collectionError, editCollection, importedTokenIds, losesPathLettering, modeError, needsTextMeasurer,
   onPage, planDesignTokens, remapVariableValue, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, validDesignTokenFiles,
-  variableDefinition, variableRenameError } from "./variables.mjs";
+  variableDefinition, variableTargetError, variableRenameError } from "./variables.mjs";
 import { editStyle, styleEdits, styleError, unchangedStyle } from "./styles.mjs";
 import { editStatus, projectStatuses, statusEdits, statusError, statusReview, unchangedStatus } from "./statuses.mjs";
 import {
@@ -300,7 +300,7 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "variableRename", "designTokensImport", ...collectionEdits, ...styleEdits]);
+export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "variableRename", "variableRemove", "designTokensImport", ...collectionEdits, ...styleEdits]);
 const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "slideAddFirst", "slideAdd", "slideDuplicate", "slideDelete", "slideResize", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
@@ -1393,6 +1393,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return variableDefinition(graph, intent).reason ?? null;
       case "variableRename":
         return variableRenameError(graph, intent);
+      case "variableRemove":
+        return variableTargetError(graph, intent.variableId);
       case "variableBinding":
         return bindingError(graph, page, intent);
       case "designTokensImport":
@@ -1793,7 +1795,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (statusEdits.has(kind) ? unchangedStatus(graph, intent)
         : styleEdits.has(kind) ? unchangedStyle(graph, intent) : unchangedVariable(graph, intent)) return metadata(view);
     const importsTokens = kind === "designTokensImport";
-    const mayReshapePath = kind === "variableValue" || kind === "variableMode" || importsTokens;
+    const mayReshapePath = kind === "variableValue" || kind === "variableMode" || kind === "variableRemove" || importsTokens;
     if (kind === "styleBinding" || kind === "styleRemove" || kind === "componentPropertyDelete" || kind === "slotRemove" || kind === "statusWorkflow" || mayReshapePath) {
       try {
         let populated = populateAllFigPages(graph);
@@ -2211,6 +2213,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         break;
       case "variableRename":
         editor.renameVariable(intent.variableId, intent.name.trim());
+        break;
+      case "variableRemove":
+        editor.removeVariable(intent.variableId);
         break;
       case "variableBinding":
         setBinding(editor, history, page, intent);
