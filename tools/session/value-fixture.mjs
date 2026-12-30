@@ -79,6 +79,12 @@ const renamedVariable = renameGraph.variables.get(renamedId);
 assert.equal(renamedVariable.name, renamedName);
 await Bun.write(join(work, "rename-variables.json"), JSON.stringify(renamedVariable));
 
+const { graph: duplicateGraph } = await figFormat.readDocument({ name: "Duplicate.fig", data });
+const duplicateId = createEditor({ graph: duplicateGraph }).duplicateVariable("910:6", "CardWidth copy");
+assert.ok(duplicateId);
+const { name: copiedName, type: copiedType, valuesByMode: copiedValues } = duplicateGraph.variables.get(duplicateId);
+await Bun.write(join(work, "duplicate-variable.json"), JSON.stringify({ name: copiedName, type: copiedType, valuesByMode: copiedValues }));
+
 const { graph: removalGraph } = await figFormat.readDocument({ name: "Remove.fig", data });
 const removalEditor = createEditor({ graph: removalGraph });
 const removeId = "910:6";

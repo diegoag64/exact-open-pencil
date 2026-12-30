@@ -3511,7 +3511,8 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
             : laysVariables ? await applyVariableOrStyleEdit(request) : view.apply(request);
     if (result.reason) throw Error(result.reason);
     pickedSlide = result.pickedSlide;
-    if (intent.kind === "variableAdd" && result.created) browsedVariableId = result.created;
+    if ((intent.kind === "variableAdd" || intent.kind === "variableDuplicate") && result.created)
+      browsedVariableId = result.created;
   } finally {
     if (release) release();
   }

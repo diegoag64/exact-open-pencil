@@ -14,7 +14,7 @@ import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterP
 import { tabPreviews } from "./previews.mjs";
 import { watchUpdates } from "./updates.mjs";
 import { Statuses } from "./statuses.mjs";
-import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, maxWidthLabels, minHeightLabels, maxHeightLabels, currentSizeLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAddLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableCollectionLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
+import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, maxWidthLabels, minHeightLabels, maxHeightLabels, currentSizeLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAddLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableCollectionLabels, variableDuplicateLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
 import { styleBindingLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
@@ -1834,6 +1834,7 @@ class Workspace {
             <label><span></span><input type="search" dir="auto" autocomplete="off" spellcheck="false"></label>
             <label><span></span><select dir="auto"></select></label>
             <label class="variable-name" hidden><span></span><input dir="auto" autocomplete="off" disabled></label>
+            <button type="button" class="variable-duplicate" hidden disabled></button>
             <button type="button" class="variable-remove" hidden disabled></button>
             <small role="status"></small>
           </div>
@@ -3382,6 +3383,15 @@ class Workspace {
       if (this.editing) this.pendingEdits.push({ variableRename: intent });
       else if (!this.busy) this.apply(intent);
     };
+    this.variableDuplicate = this.find(".variable-duplicate");
+    this.variableDuplicate.onclick = () => {
+      const variable = this.state?.browsedVariable;
+      if (this.variableDuplicate.disabled || !variable) return;
+      const [, copyName] = variableDuplicateLabels[this.language] ?? variableDuplicateLabels.en;
+      this.activeCanvas().focus({ preventScroll: true });
+      if (this.editing) this.pendingEdits.push({ variableDuplicate: { variableId: variable.id, copyName } });
+      else if (!this.busy) this.apply(this.duplicateVariableIntent(variable, copyName));
+    };
     this.variableRemove = this.find(".variable-remove");
     this.variableRemove.onclick = () => {
       const variable = this.state?.browsedVariable;
@@ -4914,6 +4924,7 @@ class Workspace {
       for (const menu of this.limitMenus) menu.disabled = true;
       for (const control of this.gridTracks.querySelectorAll("button, input, select")) control.disabled = true;
       this.addVariableCollection.disabled = true;
+      this.variableDuplicate.disabled = true;
       this.variableRemove.disabled = true;
       for (const field of this.variableCollectionGroup.querySelectorAll("input, button, select")) field.disabled = true;
       this.paddingToggle.disabled = true;
@@ -7943,6 +7954,12 @@ class Workspace {
             await this.applyOnce(intent);
           continue;
         }
+        if (edit.variableDuplicate) {
+          const { variableId, copyName } = edit.variableDuplicate;
+          const variable = this.state.variableCatalog.find(({ id }) => id === variableId);
+          if (variable) await this.applyOnce(this.duplicateVariableIntent(variable, copyName));
+          continue;
+        }
         if (browseVariable) {
           await this.applyOnce(null, { op: "browseVariable", id: browseVariable.id, revision: this.state.revision });
           continue;
@@ -8124,10 +8141,11 @@ class Workspace {
       tab.collapsedLayers?.delete(intent.parentId);
     if (intent?.kind === "variableCollectionRemove" || intent?.kind === "variableRemove") {
       const live = new Set(state.variableCatalog.map(variable => variable.id));
-      this.pendingEdits = this.pendingEdits.filter(({ collectionEdit, variableValue, variableRename, variableRemove, browseVariable }) =>
+      this.pendingEdits = this.pendingEdits.filter(({ collectionEdit, variableValue, variableRename, variableDuplicate, variableRemove, browseVariable }) =>
         (intent.kind !== "variableCollectionRemove" || collectionEdit?.collectionId !== intent.collectionId) &&
         (!variableValue || live.has(variableValue.id)) &&
         (!variableRename || live.has(variableRename.variableId)) &&
+        (!variableDuplicate || live.has(variableDuplicate.variableId)) &&
         (!variableRemove || live.has(variableRemove.variableId)) &&
         (browseVariable?.id == null || live.has(browseVariable.id)));
     } else if (intent?.kind === "variableCollectionModeRemove") {
@@ -8139,11 +8157,11 @@ class Workspace {
     }
     const mark = state.findMark;
     delete state.findMark;
-    const addedVariable = intent?.kind === "variableAdd" && state.browsedVariable;
-    if (addedVariable) tab.variableQuery = "";
+    const createdVariable = (intent?.kind === "variableAdd" || intent?.kind === "variableDuplicate") && state.browsedVariable;
+    if (createdVariable) tab.variableQuery = "";
     if (request?.op === "fonts") this.slideFilmstripPreviews = null;
     this.update(state);
-    if (addedVariable) this.variableValueGroup.scrollIntoView({ block: "nearest" });
+    if (createdVariable) this.variableValueGroup.scrollIntoView({ block: "nearest" });
     if (state.pickedSlide) this.syncSlideNotesEditor(state.pickedSlide);
     if (decodeError) throw decodeError;
     return mark;
@@ -9493,6 +9511,9 @@ class Workspace {
     this.pendingEdits.push({ variableValue: intent, detachAlias: !readValue,
       easingEdit: target.closest(".variable-easing") ? readValue : undefined });
   }
+  duplicateVariableIntent(variable, copyName) {
+    return { kind: "variableDuplicate", variableId: variable.id, name: copyName.replace("{name}", () => variable.name) };
+  }
   inspectVariableBrowser() {
     const [search, picker, layer, empty, name, remove] = variableBrowserLabels[this.language] ?? variableBrowserLabels.en;
     const catalog = this.state?.variableCatalog ?? [];
@@ -9514,6 +9535,9 @@ class Workspace {
     const current = this.pendingEdits.findLast(edit => edit.browseVariable)?.browseVariable;
     this.variableRemove.disabled = input.disabled || (!!current && current.id !== variableId);
     this.variableRemove.textContent = remove;
+    this.variableDuplicate.hidden = !browsed;
+    this.variableDuplicate.disabled = this.variableRemove.disabled || !!browsed?.libraryCollection;
+    this.variableDuplicate.textContent = (variableDuplicateLabels[this.language] ?? variableDuplicateLabels.en)[0];
     if (!catalog.length) return;
     this.variableSearch.previousElementSibling.textContent = search;
     this.variablePicker.previousElementSibling.textContent = picker;

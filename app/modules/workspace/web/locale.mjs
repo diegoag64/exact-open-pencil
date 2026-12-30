@@ -645,6 +645,21 @@ export const variableBrowserLabels = {
   "zh-CN": ["查找文档变量", "文档变量", "所选图层的变量", "没有匹配的变量", "变量名称", "移除变量"],
 };
 
+export const variableDuplicateLabels = {
+  "en": ["Duplicate", "{name} copy"],
+  "ar": ["تكرار", "نسخة من {name}"],
+  "de": ["Duplizieren", "{name} Kopie"],
+  "es": ["Duplicar", "{name} copia"],
+  "fr": ["Dupliquer", "{name} copie"],
+  "it": ["Duplica", "{name} copia"],
+  "ja": ["複製", "{name} のコピー"],
+  "ko": ["복제", "{name} 사본"],
+  "pl": ["Duplikuj", "{name} kopia"],
+  "pt-BR": ["Duplicar", "Cópia de {name}"],
+  "ru": ["Дублировать", "{name} копия"],
+  "zh-CN": ["复制", "{name} 副本"],
+};
+
 export const variableFormulaLabels = {
   "en": ["Formula", "Edit formula", "The formula could not be applied."],
   "ar": ["الصيغة", "تحرير الصيغة", "تعذر تطبيق الصيغة."],

@@ -21,6 +21,7 @@ const { values } = parseArgs({ args, options: {
   "write-add-variable-visual": { type: "string" },
   "write-variable-rename-visual": { type: "string" },
   "write-variable-remove-visual": { type: "string" },
+  "write-variable-duplicate-visual": { type: "string" },
 } });
 const { chromium, webkit } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const useWebKit = process.env.PORT_VALUES_BROWSER === "webkit";
@@ -59,6 +60,7 @@ try {
     window.collectionDraftRequests = [];
     window.variableRenameRequests = [];
     window.variableRemoveRequests = [];
+    window.variableDuplicateRequests = [];
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (message, ...rest) {
       if (message?.intent?.kind === "variableValue") window.effectRequests.push(message.effectInput === true);
@@ -80,6 +82,7 @@ try {
       if (message?.intent?.kind === "variableRename") window.variableRenameRequests.push(message.intent);
       if (message?.intent?.kind === "variableRemove")
         window.variableRemoveRequests.push({ intent: message.intent, effectInput: message.effectInput });
+      if (message?.intent?.kind === "variableDuplicate") window.variableDuplicateRequests.push(message.intent);
       return post.call(this, message, ...rest);
     };
   });
@@ -981,12 +984,12 @@ try {
     const { selection, revision, undo, redo, browsedVariable } = workspace.state;
     return { selection, revision, undo, redo, browsedVariable };
   });
-  const checkToken = async (expected, id) => {
+  const checkToken = async (expected, id, collection = tokenCollection) => {
     const { browsedVariable } = await tokenState();
     const { name, type, collectionName, readOnly, modes } = browsedVariable;
     assert.deepEqual({ name, type, valuesByMode: Object.fromEntries(modes.map(mode => [mode.id, mode.value])) },
       expected, "created variable matches pinned Core type, name and every mode default");
-    assert.equal(collectionName, tokenCollection);
+    assert.equal(collectionName, collection);
     assert.equal(readOnly, false);
     assert.equal(await documentPicker.inputValue(), browsedVariable.id);
     if (id) assert.equal(browsedVariable.id, id);
@@ -1309,6 +1312,99 @@ try {
   assert.equal(await documentPicker.locator('option[value="920:3"]').count(), 1);
   assert.deepEqual(await tokenState(), { browsedVariable: null, revision: 1, undo: removeStep, redo: null, selection: [] });
   console.log("Remove variable matched pinned Core through keyboard history and two FIG reopens; library, read-only and queued edits checked");
+
+  const duplicateVariable = tab.getByRole("button", { name: "Duplicate", exact: true });
+  const duplicateRequests = () => tab.evaluate(() => window.variableDuplicateRequests);
+  const coreDuplicate = JSON.parse(await readFile(join(work, "duplicate-variable.json"), "utf8"));
+  await openAddFixture("rename-variables.fig");
+  assert.equal(await duplicateVariable.count(), 0, "no duplication action without an opened variable");
+  await browseForRename(widthId);
+  assert.equal(await duplicateVariable.count(), 1, "Duplicate for an opened local variable without a layer selection");
+  assert.ok(await duplicateVariable.isEnabled());
+  await browseForRename("920:3");
+  assert.ok(await duplicateVariable.isDisabled(), "library-owned variable cannot be duplicated");
+  await duplicateVariable.evaluate(button => button.click());
+  await browseForRename("920:7");
+  assert.ok(await removeVariable.isEnabled(), "the file owns the variable but not its library collection");
+  assert.ok(await duplicateVariable.isDisabled(), "file-owned variable in a library collection cannot be duplicated");
+  await duplicateVariable.evaluate(button => button.click());
+  await browseForRename(widthId);
+  await tab.evaluate(async () => {
+    await workspace.ask(workspace.worker, { op: "widgetMode", mode: "read" });
+    await workspace.apply({ kind: "select", ids: [] });
+  });
+  assert.ok(await duplicateVariable.isDisabled(), "read-only view cannot duplicate local variables");
+  await duplicateVariable.evaluate(button => button.click());
+  assert.deepEqual(await duplicateRequests(), []);
+
+  await openAddFixture("rename-variables.fig");
+  await select("Child");
+  await browseForRename(widthId);
+  const duplicationSelection = (await tokenState()).selection;
+  const duplicationPicture = await snapshot();
+  const sourceBinding = await widthBinding.getAttribute("value");
+  await duplicateVariable.press("Enter");
+  await settled();
+  assert.deepEqual(await duplicateRequests(), [{ kind: "variableDuplicate", variableId: widthId, name: coreDuplicate.name }]);
+  const { browsedVariable: copiedVariable, ...duplicationHistory } = await tokenState();
+  const duplicateId = copiedVariable?.id;
+  assert.ok(duplicateId && duplicateId !== widthId, "the newly created duplicate opens automatically");
+  await checkToken(coreDuplicate, duplicateId, "Theme");
+  const duplicateStep = "Duplicate variable";
+  const duplicateOption = documentPicker.getByRole("option", { name: "Theme / " + coreDuplicate.name, exact: true });
+  assert.deepEqual(duplicationHistory, {
+    revision: 1, undo: duplicateStep, redo: null, selection: duplicationSelection,
+  });
+  assert.equal(await widthBinding.getAttribute("value"), sourceBinding);
+  assert.deepEqual(await snapshot(), { ...duplicationPicture, revision: 1 });
+  if (values["write-variable-duplicate-visual"]) {
+    await duplicateVariable.evaluate(button => button.scrollIntoView({ block: "center" }));
+    await duplicateVariable.focus();
+    await tab.screenshot({ path: values["write-variable-duplicate-visual"] });
+    await tab.evaluate(() => workspace.activeCanvas().focus());
+  }
+  await tab.keyboard.press("Control+z");
+  await settled();
+  assert.equal(await duplicateOption.count(), 0);
+  assert.deepEqual(await tokenState(), {
+    browsedVariable: null, revision: 2, undo: null, redo: duplicateStep, selection: duplicationSelection,
+  });
+  await tab.keyboard.press("Control+Shift+z");
+  await settled();
+  assert.equal(await duplicateOption.getAttribute("value"), duplicateId);
+  assert.deepEqual(await tokenState(), {
+    browsedVariable: null, revision: 3, undo: duplicateStep, redo: null, selection: duplicationSelection,
+  });
+  await browseForRename(duplicateId);
+  await checkToken(coreDuplicate, duplicateId, "Theme");
+  assert.equal(await widthBinding.getAttribute("value"), sourceBinding);
+  assert.deepEqual(await snapshot(), { ...duplicationPicture, revision: 3 });
+  for (let copy = 1; copy <= 2; copy++) {
+    await reopenFig(copy);
+    await select("Child");
+    await browseForRename(await duplicateOption.getAttribute("value"));
+    await checkToken(coreDuplicate, undefined, "Theme");
+    assert.equal(await widthBinding.getAttribute("value"), sourceBinding);
+    assert.deepEqual(await snapshot(), { ...duplicationPicture, revision: 0 });
+  }
+  await openAddFixture("rename-variables.fig");
+  await browseForRename(widthId);
+  await tab.evaluate(() => workspace.publishLanguage("ar"));
+  await tab.getByRole("button", { name: "تكرار", exact: true }).click();
+  await settled();
+  assert.equal((await tokenState()).browsedVariable?.name, "نسخة من CardWidth");
+  await tab.evaluate(() => workspace.publishLanguage("en"));
+  await openAddFixture("rename-variables.fig");
+  await browseForRename(widthId);
+  await delayRenameNeighbour();
+  await removeVariable.click();
+  await duplicateVariable.press("Enter");
+  assert.deepEqual(await tab.evaluate(() => workspace.pendingEdits.map(edit => edit.variableDuplicate?.variableId)),
+    [widthId]);
+  const existingDuplicates = await duplicateRequests();
+  await releaseRenameNeighbour();
+  assert.deepEqual(await duplicateRequests(), existingDuplicates, "a deleted variable's queued duplication is not sent");
+  console.log("Duplicate opened the new record with pinned Core mode values; layer, binding and pixels stayed unchanged through history and two FIG reopens; library, read-only, Arabic and queued deletion checked");
 
   await openAddFixture("rename-variables.fig");
   await browseForRename(coreRename.id);
