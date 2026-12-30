@@ -115,6 +115,8 @@ Step 40 exposes **Remove variable** for the opened local variable in the web Des
 
 Step 41 adds the session command `variableDuplicate` for a live variable in a local collection. One **Duplicate variable** edit puts a copy with a fresh ID and the supplied name immediately after the source without changing any bindings or layout. See [the comparison, controls and limits](../evidence/0300.md#duplicate-a-local-variable-in-the-document-session).
 
-Next in implementation item 1, expose duplication for a local variable in the web Design inspector. LLP 0207 is still active.
+Step 42 exposes **Duplicate** for the opened local variable in the web Design inspector. It uses the localized copy name, opens the new variable without changing the layer selection, and refuses all variables in library collections. See [the comparison, controls and limits](../evidence/0300.md#duplicate-a-local-variable-in-the-web-design-inspector).
+
+Next in implementation item 1, compare reordering local variables within a collection in the document session with pinned Core. LLP 0207 is still active.
 
 As in Core, every style in a file counts as local, so a library copy is not refused. Style updates check for path text on materialized pages; text-style binding and removal also check previously unopened pages. Styles refuse shader paints and effects, except applying a file's Figma shader: Core takes none into a style from a layer, and applying copies no preset. Applying or detaching a style follows the reference picker: a layer keeps its own variable bindings and does not take the style's, although updating the style then binds its users as the plugin API does. The web workspace sends layer mode, variable binding and literal variable value edits, text style commands need their faces loaded first, and the session delta does not report paint changes. A saved file gives a new style a different ID, so a host must read style IDs again after reopening.
