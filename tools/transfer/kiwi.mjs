@@ -793,6 +793,44 @@ async function offscreenPasteModes() {
   }
 }
 
+async function pasteInPlaceOutsideFrame() {
+  const graph = new SceneGraph();
+  const [page] = graph.getPages();
+  const frame = graph.createNode("FRAME", page.id, {
+    x: 10000, y: 200, width: 400, height: 300, clipsContent: false,
+  });
+  const child = graph.createNode("RECTANGLE", frame.id, { x: 40, y: 60, width: 60, height: 30 });
+  await withClipboard(graph, graph, async ({ copy, paste, view }) => {
+    const apply = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
+    const placement = () => view.snapshot().selection.map(id => {
+      const { parentId, x, y } = graph.getNode(id);
+      return [parentId, x, y];
+    });
+    const html = await copy([child]);
+    const viewport = { x: 0, y: 0, width: 800, height: 600 };
+    apply({ kind: "select", ids: [frame.id] });
+    await paste(html, undefined, true);
+    assert.deepEqual(placement(), [[frame.id, 40, 60]], "copy inside a frame stays in that frame");
+    apply({ kind: "undo" });
+    graph.updateNode(frame.id, { x: 0 });
+    for (const selected of [[frame.id], []]) {
+      apply({ kind: "select", ids: selected });
+      await paste(html, viewport, true);
+      assert.deepEqual(placement(), [[page.id, 10040, 260]], "copy outside a distant frame stays on the page");
+      const inserted = view.snapshot().selection;
+      apply({ kind: "undo" });
+      assert.deepEqual(view.snapshot().selection, selected);
+      apply({ kind: "redo" });
+      assert.deepEqual(view.snapshot().selection, inserted);
+      assert.deepEqual(placement(), [[page.id, 10040, 260]]);
+      apply({ kind: "undo" });
+    }
+    await paste(html, viewport);
+    assert.deepEqual(placement(), [[page.id, 370, 285]], "ordinary return still centers on the page");
+  });
+  console.log("PASS Kiwi Paste in Place keeps contained copies in a frame and distant copies on the page");
+}
+
 async function sameDocumentVariables() {
   const seed = new SceneGraph();
   const theme = seed.createCollection("Theme");
@@ -953,6 +991,7 @@ await flippedSourceFrame();
 await repeatPair();
 await pasteAfterClearing();
 await offscreenPasteModes();
+await pasteInPlaceOutsideFrame();
 await pastePageContainers();
 
 const errors = [];

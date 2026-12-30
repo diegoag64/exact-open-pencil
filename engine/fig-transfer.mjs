@@ -18,6 +18,7 @@ import { SceneGraph } from "@open-pencil/scene-graph";
 import { collectionAssetKey, variableAssetKey } from "@open-pencil/scene-graph/asset-keys";
 import { convertColor } from "@open-pencil/scene-graph/color";
 import { BLACK } from "@open-pencil/scene-graph/constants";
+import { getAxisAlignedWorldBounds } from "@open-pencil/scene-graph/coordinate";
 import { computeImageHash, coverImageTransform, imageHeader } from "@open-pencil/scene-graph/images";
 import { instanceLayerId, overridePathKey, overrideTarget, parseInstanceLayerId, parseOverridePathKey,
   setLayerOverride } from "@open-pencil/scene-graph/instances";
@@ -265,11 +266,16 @@ function placeFragment({ graph, rootIds }, viewport, frame, sources = [], return
     }
   }
   if (pasteInPlace) {
-    if (frame) for (const id of rootIds) {
+    if (!frame || !rootIds.every(id => {
+      const { x, y, width, height } = getAxisAlignedWorldBounds(graph.getNode(id), graph);
+      return x >= frame.x && y >= frame.y &&
+        x + width <= frame.x + frame.width && y + height <= frame.y + frame.height;
+    })) return;
+    for (const id of rootIds) {
       const { x, y } = graph.getNode(id);
       graph.updateNode(id, { x: x - frame.x, y: y - frame.y });
     }
-    return frame?.id;
+    return frame.id;
   }
   const { x, y, width, height } = viewport ?? { x: 0, y: 0 };
   const visible = [x, y, width, height].every(Number.isFinite) && width > 0 && height > 0;
