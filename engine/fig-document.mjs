@@ -1179,16 +1179,16 @@ async function projection(index = chapter, prepared) {
         .map(({ id, name }) => ({ id, name }));
     }
     state.libraries = projectLibraries(graph);
-    const collections = graph.getLiveCollections();
-    state.variableCollections = collections.map(collection => ({
+    state.variableCollections = graph.getLiveCollections().map(collection => ({
       id: collection.id, name: collection.name, readOnly: isLibraryCollection(collection),
+      modes: collection.modes.map(({ modeId, name }) => ({ id: modeId, name })),
     }));
-    state.variableModes = single ? collections
+    state.variableModes = single ? state.variableCollections
       .filter(collection => collection.modes.length)
       .map(({ id, name, modes }) => ({
         collectionId: id,
         collectionName: name,
-        modes: modes.map(({ modeId, name }) => ({ id: modeId, name })),
+        modes,
         explicitModeId: single.variableModes[id] ?? null,
         effectiveModeId: graph.getNodeVariableModeId(single.id, id),
       })) : [];

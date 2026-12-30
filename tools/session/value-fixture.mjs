@@ -68,13 +68,14 @@ graph.bindVariable(text.id, "text", "910:8");
 const { data } = await figFormat.writeDocument(graph);
 await Bun.write(join(work, "values.fig"), data);
 
-// Pinned Core renames only the collection, including through history.
+// Pinned Core changes only the targeted name, including through history.
 const editor = createEditor({ graph });
 const original = structuredClone(graph.variableCollections.get(theme));
 const variables = structuredClone(graph.variables);
 const bindings = structuredClone(child.boundVariables);
-function checkRename(name) {
-  assert.deepEqual(graph.variableCollections.get(theme), { ...original, name });
+function checkRename(name, nightName = "Night") {
+  const modes = original.modes.map(mode => mode.modeId === night ? { ...mode, name: nightName } : mode);
+  assert.deepEqual(graph.variableCollections.get(theme), { ...original, name, modes });
   assert.deepEqual(graph.variables, variables);
   assert.deepEqual(graph.getNode(child.id).boundVariables, bindings);
   assert.equal(graph.getNode(frame.id).variableModes[theme], night);
@@ -87,6 +88,13 @@ checkRename("Theme");
 editor.undo.redo();
 checkRename("Product colors");
 console.log("Core collection rename, undo and redo preserved variables, bindings and inherited Night");
+editor.renameMode(theme, night, "Midnight");
+checkRename("Product colors", "Midnight");
+editor.undo.undo();
+checkRename("Product colors");
+editor.undo.redo();
+checkRename("Product colors", "Midnight");
+console.log("Core mode rename, undo and redo preserved variables, bindings and mode IDs");
 
 // A shader effect over a layer whose corner radius and visibility are bound.
 const effects = new SceneGraph();

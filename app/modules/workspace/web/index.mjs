@@ -3153,11 +3153,13 @@ class Workspace {
       this.activeCanvas().focus({ preventScroll: true });
     };
     this.variableCollectionGroup.onchange = ({ target }) => {
-      const { collectionId } = target.dataset;
+      const { collectionId, modeId } = target.dataset;
       const name = target.value.trim();
       target.value = target.defaultValue;
       if (target.disabled || !name || name === target.defaultValue) return;
-      const intent = { kind: "variableCollectionRename", collectionId, name };
+      const intent = modeId === undefined
+        ? { kind: "variableCollectionRename", collectionId, name }
+        : { kind: "variableCollectionModeRename", collectionId, modeId, name };
       if (this.editing) this.pendingEdits.push({ collectionRename: intent });
       else if (!this.busy) this.apply(intent);
     };
@@ -8695,24 +8697,31 @@ class Workspace {
   inspectVariableCollections() {
     const group = this.variableCollectionGroup;
     const collections = this.state?.variableCollections ?? [];
-    const title = variableCollectionLabels[this.language] ?? variableCollectionLabels.en;
+    const [title, renameMode] = variableCollectionLabels[this.language] ?? variableCollectionLabels.en;
+    const fields = collections.flatMap(({ id, name, readOnly, modes }) => [
+      { id, name, readOnly, label: title, description: name },
+      ...modes.map(mode => ({ id, modeId: mode.id, name: mode.name, readOnly,
+        label: renameMode, description: `${name} / ${mode.name}` })),
+    ]);
     group.hidden = !collections.length;
-    const key = JSON.stringify([this.active, collections.map(collection => collection.id)]);
+    const key = JSON.stringify([this.active, fields.map(({ id, modeId }) => [id, modeId])]);
     if (group.dataset.key !== key) {
       group.dataset.key = key;
-      group.replaceChildren(...collections.map(({ id }) => {
+      group.replaceChildren(...fields.map(({ id, modeId }) => {
         const label = document.createElement("label"), input = document.createElement("input");
         input.dataset.collectionId = id;
+        if (modeId !== undefined) input.dataset.modeId = modeId;
+        else label.className = "collection-name";
         input.dir = "auto";
         input.autocomplete = "off";
         label.append(document.createElement("span"), input);
         return label;
       }));
     }
-    collections.forEach(({ name, readOnly }, index) => {
-      const [label, input] = group.children[index].children;
-      label.textContent = title;
-      input.setAttribute("aria-label", `${title}: ${name}`);
+    fields.forEach(({ name, readOnly, label, description }, index) => {
+      const [caption, input] = group.children[index].children;
+      caption.textContent = label;
+      input.setAttribute("aria-label", `${label}: ${description}`);
       if (input.defaultValue !== name || !input.matches(":focus")) input.value = name;
       input.defaultValue = name;
       input.disabled = readOnly || !!this.textSelection || (this.busy && !this.editing);

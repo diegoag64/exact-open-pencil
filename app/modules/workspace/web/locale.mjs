@@ -520,9 +520,18 @@ export const gapLabels = {
 };
 
 export const variableCollectionLabels = {
-  "en": "Collection", "ar": "المجموعة", "de": "Sammlung", "es": "Colección",
-  "fr": "Collection", "it": "Raccolta", "ja": "コレクション", "ko": "컬렉션",
-  "pl": "Kolekcja", "pt-BR": "Coleção", "ru": "Коллекция", "zh-CN": "集合",
+  "en": ["Collection", "Rename mode"],
+  "ar": ["المجموعة", "إعادة تسمية الوضع"],
+  "de": ["Sammlung", "Modus umbenennen"],
+  "es": ["Colección", "Renombrar modo"],
+  "fr": ["Collection", "Renommer le mode"],
+  "it": ["Raccolta", "Rinomina modalità"],
+  "ja": ["コレクション", "モード名を変更"],
+  "ko": ["컬렉션", "모드 이름 바꾸기"],
+  "pl": ["Kolekcja", "Zmień nazwę trybu"],
+  "pt-BR": ["Coleção", "Renomear modo"],
+  "ru": ["Коллекция", "Переименовать режим"],
+  "zh-CN": ["集合", "重命名模式"],
 };
 
 export const variableModeLabels = {
