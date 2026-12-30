@@ -220,6 +220,62 @@ async function checkSlideOrder(browser, save) {
   console.log("PASS DECK row boundaries, pointer and keyboard moves, Undo/Redo, presenter and reopened order");
 }
 
+async function checkSlideResize(browser, save, name, screenshot) {
+  const { page, open, errors } = await openWorkspace(browser);
+  await open("resize-slide", "deck");
+  const board = page.locator("[data-page][data-revision]");
+  const picker = page.locator(".slide-notes-editor select").first();
+  const fields = page.locator(".slide-resize-editor");
+  const width = fields.getByRole("spinbutton", { name: "Width", exact: true });
+  const height = fields.getByRole("spinbutton", { name: "Height", exact: true });
+  const resize = fields.getByRole("button", { name: "Resize slide", exact: true });
+  async function checkSize(slide, w, h) {
+    await expect(picker.locator("option:checked")).toHaveText(slide);
+    await expect(width).toHaveValue(w);
+    await expect(height).toHaveValue(h);
+    await expect(resize).toBeDisabled();
+    await expect(board).toHaveAttribute("aria-busy", "false");
+  }
+  async function captureSize(stage) {
+    if (!screenshot) return;
+    await fields.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: screenshot + ".resize-" + stage + ".png" });
+  }
+  await picker.selectOption({ label: "Green" });
+  await checkSize("Green", "200", "100");
+  await picker.selectOption({ label: "Blue" });
+  await checkSize("Blue", "200", "100");
+  await expect(fields.getByRole("checkbox", { name: "Scale content" })).toBeChecked();
+  await captureSize("before");
+  await width.fill("0");
+  await expect(resize).toBeDisabled();
+  await width.fill("160");
+  await height.fill("140");
+  if (name === "deck-resize") await resize.press("Enter");
+  else await resize.click();
+  await checkSize("Blue", "160", "140");
+  await save(name, "deck", 1, page);
+  await picker.selectOption({ label: "Green" });
+  await checkSize("Green", "200", "100");
+  await page.getByTestId("undo").click();
+  await checkSize("Blue", "200", "100");
+  await expect(board).toHaveAttribute("data-dirty", "true");
+  await save(name + "-undo", "deck", 2, page);
+  await page.getByTestId("redo").click();
+  await checkSize("Blue", "160", "140");
+  await captureSize("after");
+  await save(name + "-redo", "deck", 3, page);
+  await open(name + "-redo", "deck");
+  await checkSize("Blue", "160", "140");
+  await expect(board).toHaveAttribute("data-revision", "0");
+  await picker.selectOption({ label: "Green" });
+  await checkSize("Green", "200", "100");
+  await save(name + "-resaved", "deck", 0, page);
+  assert.deepEqual(errors, []);
+  await page.close();
+  console.log("PASS", name, "picked slide resize, unchanged neighbor, Undo/Redo and clean reopen");
+}
+
 async function checkSlideRowMove(browser, save, name, screenshot) {
   const { page, open, errors } = await openWorkspace(browser);
   await open("deck", "deck");
@@ -1154,6 +1210,7 @@ try {
   console.log("PASS DECK inspector skip/unskip, Undo/Redo, presenter order and saved flags after reopening");
   await checkSlideOrder(browser, save);
   await checkSlideRowMove(browser, save, "deck-rows", process.env.PRESENTATION_ROWS_SCREENSHOT);
+  await checkSlideResize(browser, save, "deck-resize", process.env.PRESENTATION_ROWS_SCREENSHOT);
 
   assert.deepEqual(errors, []);
   console.log("PASS scrub is transient and selection changes dismiss it", browser.version());
@@ -1175,6 +1232,7 @@ try {
   const profile = await webkit.launchPersistentContext("", { viewport: { width: 1440, height: 900 }, locale: "en-US" });
   try {
     await checkSlideRowMove(profile, save, "deck-rows-webkit");
+    await checkSlideResize(profile, save, "deck-resize-webkit");
   } finally {
     await profile.close();
   }

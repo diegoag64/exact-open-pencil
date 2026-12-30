@@ -68,7 +68,8 @@ export function deckSlideEditorRows(graph, page, editable = () => true) {
       if (!node) return [];
       const neighbor = other => other && !node.locked && !other.locked ? other.id : null;
       const locked = grid.locked || graph.getNode(node.parentId)?.locked;
-      return [{ id: node.id, name: node.name, skipped: node.slide?.skipped === true, notes: speakerNotes(node),
+      return [{ id: node.id, name: node.name, width: node.width, height: node.height,
+        skipped: node.slide?.skipped === true, notes: speakerNotes(node), canResize: !locked && !node.locked,
         rowNumber: rowIndex + 1, previousRowEndId: locked ? null : neighbor(rowEnd(-1)),
         nextRowEndId: locked ? null : neighbor(rowEnd(1)),
         onlySlide: entries.length === 1, canInsertRow: !locked && !node.locked,

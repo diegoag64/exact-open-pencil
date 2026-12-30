@@ -299,7 +299,7 @@ function decorationFills(node, offset, input) {
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
-const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "slideAddFirst", "slideAdd", "slideDuplicate", "slideDelete", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
+const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "slideAddFirst", "slideAdd", "slideDuplicate", "slideDelete", "slideResize", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "CIRCLE_FILLED", "DIAMOND_FILLED"]);
@@ -1269,6 +1269,15 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (!deckSlideTarget(graph, page, id)) return "unknown-layer";
         if (graph.closest(id, node => node.id !== page && node.locked)) return "locked";
         return getNodeEditCapability(graph, id).reason ?? null;
+      case "slideResize": {
+        const { width, height, fit } = intent;
+        if (!key(id) || !finite(width, height) || width < 1 || height < 1 ||
+            (fit !== "scale" && fit !== "constraints")) return "invalid";
+        const slide = deckSlideTarget(graph, page, id);
+        if (!slide) return "unknown-layer";
+        if (graph.closest(id, node => node.id !== page && node.locked)) return "locked";
+        return getNodeEditCapability(graph, id).reason ?? null;
+      }
       case "slideNewRow": {
         const { beforeId } = intent;
         if (!key(id) || (beforeId != null && !key(beforeId))) return "invalid";
@@ -1765,6 +1774,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       if (node.x === x && node.y === y && node.width === intent.width && node.height === intent.height)
         return metadata(view);
     }
+    if (kind === "slideResize") {
+      const { width, height } = graph.getNode(id);
+      if (width === intent.width && height === intent.height) return metadata(view);
+    }
     if (kind === "reparent") {
       const node = graph.getNode(id);
       const siblings = graph.getNode(intent.parentId).childIds;
@@ -2126,6 +2139,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         pickedSlide = created;
         break;
       }
+      case "slideResize": {
+        const { width, height, fit } = intent;
+        editor.setSlideSize([id], { width, height }, fit);
+        pickedSlide = id;
+        break;
+      }
       case "slideDelete": {
         const row = graph.getNode(graph.getNode(id).parentId);
         const grid = graph.getNode(row.parentId);
@@ -2237,6 +2256,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       if (kind === "slideAdd" || kind === "slideDuplicate") slidePicks.set(step, { undo: id, redo: created });
       if (kind === "slideAddFirst") slidePicks.set(step, { redo: created });
       if (kind === "slideDelete") slidePicks.set(step, { undo: id, redo: pickedSlide });
+      if (kind === "slideResize") slidePicks.set(step, { undo: id, redo: id });
       if ((kind === "move" || kind === "batch") && step &&
           (!gesturedMove || step.coalesceKey === moveGesture.key)) {
         moveOwners.set(step, view.token);
@@ -2792,7 +2812,7 @@ function* replaySteps(session, log, graph) {
     ids = new Map(),
     views = new Map();
   function remap(intent, handle) {
-    if (["slideAdd", "slideDuplicate", "slideDelete", "slideNotes", "slideSkip", "slideReorder", "slideNewRow", "slideMoveRow"].includes(intent.kind)) {
+    if (["slideAdd", "slideDuplicate", "slideDelete", "slideNotes", "slideSkip", "slideResize", "slideReorder", "slideNewRow", "slideMoveRow"].includes(intent.kind)) {
       const next = { ...intent };
       for (const field of ["id", "beforeId", "besideId", "afterId"]) {
         if (ids.has(next[field])) next[field] = ids.get(next[field]);

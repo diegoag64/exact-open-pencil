@@ -71,6 +71,23 @@ if (process.argv.includes("compare")) {
   assert.deepEqual(await savedDeck("timed-deck-before"), await savedDeck("timed-deck"));
   assert.deepEqual(await savedDeck("timed-deck-after"), await savedDeck("timed-deck"));
   console.log("PASS saved DECK hierarchy, order, skip flags, paints, builds, timeline and transition are unchanged");
+  const resizeBefore = await savedDeck("resize-slide");
+  const resizeExpected = structuredClone(resizeBefore);
+  const resizeTarget = resizeExpected.layers.find(node => node.type === "SLIDE" && node.name === "Blue");
+  resizeTarget.width = 160;
+  resizeTarget.height = 140;
+  for (const node of resizeExpected.layers.filter(node => node.parentId === resizeTarget.id)) {
+    node.x *= 0.8;
+    node.y = node.y * 0.8 + 30;
+    node.width *= 0.8;
+    node.height *= 0.8;
+  }
+  for (const name of ["deck-resize", "deck-resize-webkit"]) {
+    assert.deepEqual(await savedDeck(name + "-undo"), resizeBefore);
+    for (const suffix of ["", "-redo", "-resaved"])
+      assert.deepEqual(await savedDeck(name + suffix), resizeExpected);
+    console.log("PASS Core reopens", name, "with only the picked slide and its scaled content changed");
+  }
   const editedDeck = await savedDeck("deck");
   editedDeck.layers.find(layer => layer.type === "SLIDE" && layer.name === "Blue").slide.notes = "Edited speaker cue\n第二行";
   assert.deepEqual(await savedDeck("deck-notes"), editedDeck);
@@ -353,6 +370,7 @@ if (process.argv.includes("compare")) {
   orderGraph.updateNode(blueId, { x: 20 });
   orderGraph.updateNode(remaining.childIds[0], { x: 520 });
   orderGraph.updateNode(greenId, { x: 520 });
+  await Bun.write(fig("resize-slide", "deck"), (await figFormat.writeDocument(orderGraph)).data);
   await Bun.write(fig("new-row", "deck"), (await figFormat.writeDocument(orderGraph)).data);
   orderGraph.updateNode(remaining.id, { y: 8050 });
   await Bun.write(fig("tall-deck", "deck"), (await figFormat.writeDocument(orderGraph)).data);

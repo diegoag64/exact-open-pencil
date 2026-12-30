@@ -32,11 +32,13 @@ const mutations = {
   "add-first-slide": ['this.apply({ kind: "slideAddFirst" })', 'this.apply({ kind: "slideAdd" })'],
   "duplicate-slide": ['kind: "slideDuplicate", id: target.id', 'kind: "slideDuplicate", id: target.earlierId'],
   "delete-slide": ['kind: "slideDelete", id: target.id', 'kind: "slideDelete", id: target.earlierId'],
+  "resize-slide": ['kind: "slideResize", id: target.id', 'kind: "slideResize", id: "blue"'],
   "beside-side": ['this.slideBefore, "besideId", "before"', 'this.slideBefore, "besideId", "after"'],
 };
 assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
 const workspaceURL = new URL("../../app/modules/workspace/web/index.mjs", import.meta.url);
 const source = readFileSync(workspaceURL, "utf8");
+assert(source.includes('class="slide-resize"'), "missing Resize slide button");
 const generated = new Set(["snap", "minimap", "hits", "cursors", "zoom", "wheel", "palette", "text-input", "drafts", "room-info", "transfer", "easing-data"]);
 const imports = new Map();
 const dependencies = ["./paint-channels.mjs", "./comment-pins.mjs", "./variable-easing.mjs"]
@@ -110,9 +112,14 @@ const els = new Map([".presentation-control", "#presentation-bar", ".shell", ".r
   ".slide-notes-editor label:nth-child(2) span", ".slide-skip", ".slide-moves", ".slide-earlier", ".slide-later",
   ".slide-previous-row", ".slide-next-row", ".slide-new-row", ".slide-row-position",
   ".slide-destination", ".slide-before", ".slide-after", ".slide-add-first", ".slide-add", ".slide-duplicate", ".slide-delete",
+  ".slide-resize-editor", ".slide-width", ".slide-height", ".slide-scale-content input", ".slide-resize",
+  ".slide-size label:first-child span", ".slide-size label:nth-child(2) span", ".slide-scale-content span",
   ".room-share", ".room-details"]
   .map(key => [key, element()]));
 const find = key => els.get(key);
+for (const key of [".slide-width", ".slide-height"])
+  Object.defineProperty(find(key), "valueAsNumber", { get() { return this.value === "" ? NaN : Number(this.value); } });
+find(".slide-scale-content input").checked = true;
 const notes = find(".presentation-notes");
 notes.hidden = true;
 find(".mode-tools").replaceChildren = noOp;
@@ -899,6 +906,7 @@ assert(source.includes('class="slide-add"'), "missing Add slide button");
 assert.equal(addSlide.hidden, true, "non-DECK notes editor has no Add slide action");
 assert.equal(find(".slide-moves").hidden, true, "non-DECK notes editor has no reorder buttons");
 assert.equal(skip.hidden, true, "non-DECK notes editor has no skip button");
+assert.equal(find(".slide-resize-editor").hidden, true, "non-DECK notes editor has no resize action");
 const deckRows = [{ ...editableSlides[0], rowNumber: 1, skipped: false, laterId: "green" },
   { ...editableSlides[1], rowNumber: 1, skipped: true, earlierId: "blue" }];
 const deckProjection = (rows, revision = 9) => ({
@@ -1040,3 +1048,62 @@ assert.deepEqual(edits.at(-1), { kind: "slideAddFirst" }, "empty DECK sends an a
 ws.update(choices);
 assert.equal(firstSlide.hidden, true);
 console.log("PASS only an eligible empty DECK can send Add first slide without an anchor");
+const resizeRows = deckRows.map(slide => ({ ...slide, width: 320, height: 180, canResize: true }));
+const resize = find(".slide-resize"), width = find(".slide-width"), height = find(".slide-height");
+const scale = find(".slide-scale-content input");
+ws.update(deckProjection(resizeRows));
+picker.value = "green";
+picker.onchange();
+assert.equal(find(".slide-resize-editor").hidden, false);
+assert.equal(resize.textContent, "Resize slide");
+assert.deepEqual([+width.value, +height.value, scale.checked, resize.disabled], [320, 180, true, true]);
+const beforeResize = edits.length;
+for (const invalid of ["", 0.5, Infinity]) {
+  width.value = invalid;
+  width.oninput();
+  assert.equal(resize.disabled, true);
+  await resize.onclick();
+}
+width.value = 244.5;
+width.oninput();
+assert.equal(resize.disabled, false);
+let finishNotes;
+ws.slideNotesCommit = new Promise(resolve => { finishNotes = resolve; });
+const staleResize = resize.onclick();
+picker.value = "blue";
+picker.onchange();
+finishNotes();
+await staleResize;
+ws.slideNotesCommit = null;
+assert.equal(edits.length, beforeResize, "invalid drafts and stale picks must not resize");
+picker.value = "green";
+picker.onchange();
+ws.applyOnce = async intent => {
+  edits.push(intent);
+  ws.update({ ...deckProjection(resizeRows.map(slide => slide.id === intent.id
+    ? { ...slide, width: intent.width, height: intent.height } : slide), 20 + edits.length), pickedSlide: intent.id });
+};
+width.value = 244.5;
+width.oninput();
+await resize.onclick();
+assert.deepEqual(edits.at(-1), { kind: "slideResize", id: "green", width: 244.5, height: 180, fit: "scale" },
+  "resize targets the picked skipped slide");
+assert.equal(picker.value, "green");
+assert.equal(resize.disabled, true);
+height.value = 200;
+height.oninput();
+scale.checked = false;
+await resize.onclick();
+assert.deepEqual(edits.at(-1), { kind: "slideResize", id: "green", width: 244.5, height: 200, fit: "constraints" });
+ws.busy = true;
+ws.syncSlideNotesEditor();
+assert.equal(resize.disabled && width.disabled && height.disabled && scale.disabled, true);
+ws.busy = false;
+toggle.onclick();
+assert.equal(find(".slide-resize-editor").hidden, true, "presenting hides resize");
+toggle.onclick();
+ws.update(deckProjection(resizeRows.map(slide => ({ ...slide, canResize: false }))));
+assert.equal(resize.disabled && width.disabled && height.disabled && scale.disabled, true);
+ws.update(deckProjection([]));
+assert.equal(find(".slide-resize-editor").hidden, true, "empty decks have no resize action");
+console.log("PASS resize keeps the picked slide, supports both fit modes and rejects invalid, stale and protected edits");

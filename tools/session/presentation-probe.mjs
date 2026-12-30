@@ -28,7 +28,7 @@ const deckNodes = {
   rowTwo: { id: "rowTwo", type: "SLIDE_ROW", childIds: ["right", "skipped", "loose", "left"] },
   rowOne: { id: "rowOne", type: "SLIDE_ROW", childIds: ["earlier"] },
   right: { id: "right", type: "SLIDE", x: 300, y: 200 },
-  skipped: { id: "skipped", type: "SLIDE", slide: { skipped: true } },
+  skipped: { id: "skipped", type: "SLIDE", parentId: "rowTwo", width: 320, height: 240, slide: { skipped: true } },
   left: { id: "left", type: "SLIDE", x: 10, y: 200 },
   earlier: { id: "earlier", type: "SLIDE", x: 0, y: 0, visible: false },
 };
@@ -66,6 +66,13 @@ if (negative === "--negative-control=skip-target") {
 }
 assert.deepEqual(deckSlideEditorRows(deck, "page").map(({ id, skipped }) => [id, skipped]),
   [["right", false], ["skipped", true], ["left", false], ["earlier", false]]);
+const picked = graph => deckSlideEditorRows(graph, "page").find(row => row.id === "skipped");
+assert.deepEqual([picked(deck).width, picked(deck).height, picked(deck).canResize], [320, 240, true]);
+for (const id of ["skipped", "rowTwo", "grid"]) {
+  assert.equal(picked({ ...deck, getNode: key => key === id ? { ...deckNodes[key], locked: true } : deckNodes[key] }).canResize, false);
+}
+assert.ok(!deckSlideEditorRows(deck, "page", id => id !== "skipped").some(row => row.id === "skipped"));
+console.log("PASS skipped slide keeps its resize dimensions and edit eligibility follows its locks and capability");
 assert.deepEqual(deckSlideEditorRows(deck, "page").map(({ earlierId, laterId }) => [earlierId, laterId]),
   [[null, "skipped"], ["right", "left"], ["skipped", null], [null, null]],
   "moves include skipped slides and stop at row boundaries");

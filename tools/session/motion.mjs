@@ -107,6 +107,98 @@ function rowDocument(ids) {
 }
 
 export function motionCases(test, equal, ids, send) {
+  test("DECK resizes only the picked slide, matching Core fit, layout and history", () => {
+    function deck(automatic, generateId = ids()) {
+      const graph = new SceneGraph(generateId);
+      graph.documentKind = "slides";
+      const [page] = graph.getPages();
+      const grid = createSlideGrid(graph, page.id);
+      const row = createSlideRow(graph, grid.id);
+      const nextRow = createSlideRow(graph, grid.id);
+      const slide = createSlide(graph, row.id);
+      const neighbor = createSlide(graph, row.id);
+      const next = createSlide(graph, nextRow.id);
+      for (const node of [slide, neighbor, next]) graph.updateNode(node.id, { width: 320, height: 240 });
+      graph.updateNode(slide.id, { slide: { ...defaultSlideSettings(), skipped: true, notes: "Keep this cue" } });
+      const child = graph.createNode("RECTANGLE", slide.id, { x: 110, y: 70, width: 100, height: 100,
+        horizontalConstraint: "CENTER", verticalConstraint: "CENTER" });
+      computeAllLayouts(graph);
+      if (!automatic) for (const node of [grid, row, nextRow]) graph.updateNode(node.id, { layoutMode: "NONE" });
+      return { graph, page, grid, row, nextRow, slide, neighbor, child };
+    }
+    for (const [fit, automatic] of [["scale", true], ["constraints", true], ["scale", false], ["constraints", false]]) {
+      const { graph, page, grid, row, nextRow, slide, neighbor, child } = deck(automatic);
+      const core = createEditor({ graph: deck(automatic).graph });
+      const session = bindDocument("slide-resize", graph);
+      const writer = session.attach("writer");
+      const resize = { kind: "slideResize", id: slide.id, width: 240, height: 300, fit };
+      const refuse = (intent = resize, view = writer) => view.apply(view.request(intent)).reason;
+      const rect = (scene, id) => {
+        const { x, y, width, height } = scene.getNode(id);
+        return [x, y, width, height];
+      };
+      const tree = scene => scene.flattenTree(page.id).map(({ node }) =>
+        [node.id, node.parentId, [...node.childIds], rect(scene, node.id), node.slide]);
+      const before = tree(graph);
+      const neighborBefore = rect(graph, neighbor.id);
+      const nextRowBefore = rect(graph, nextRow.id);
+      equal(refuse(resize, session.attach("reader", "read")), "forbidden");
+      equal(refuse(resize, session.attach("mover", "move")), "forbidden");
+      for (const invalid of [{ id: undefined }, { width: 0.5 }, { height: 0 }, { width: NaN },
+        { height: Infinity }, { height: "300" }, { fit: "stretch" }])
+        equal(refuse({ ...resize, ...invalid }), "invalid");
+      const beforeNoop = session.log();
+      equal(send(writer, { ...resize, width: 320, height: 240 }).revision, 0);
+      equal(session.log(), beforeNoop);
+      equal(refuse({ ...resize, id: row.id }), "unknown-layer");
+      equal(refuse({ ...resize, id: "missing" }), "unknown-layer");
+      graph.documentKind = "design";
+      equal(refuse(), "unknown-layer");
+      graph.documentKind = "slides";
+      for (const node of [slide, row, grid]) {
+        graph.updateNode(node.id, { locked: true });
+        equal(refuse(), "locked");
+        graph.updateNode(node.id, { locked: false });
+      }
+      graph.updateNode(slide.id, { librarySource: { readOnly: true, sourceNodeId: "source",
+        identity: { libraryId: "library", assetKey: "slide", revisionId: "v1" } } });
+      equal(refuse(), "library-definition");
+      graph.updateNode(slide.id, { librarySource: null });
+      equal(tree(graph), before);
+      equal(writer.snapshot().revision, 0);
+      equal(send(writer, resize).pickedSlide, slide.id);
+      core.setSlideSize([slide.id], { width: 240, height: 300 }, fit);
+      const after = tree(graph);
+      equal(after, tree(core.graph));
+      equal(rect(graph, child.id), fit === "scale" ? [82.5, 112.5, 75, 75] : [70, 100, 100, 100]);
+      equal(rect(graph, neighbor.id), automatic
+        ? [neighborBefore[0] - 80, ...neighborBefore.slice(1)] : neighborBefore);
+      equal(rect(graph, nextRow.id)[1], nextRowBefore[1] + (automatic ? 60 : 0));
+      equal(graph.getNode(slide.id).slide.skipped, true);
+      equal(send(writer, { kind: "undo" }).pickedSlide, slide.id);
+      core.undo.undo();
+      equal(tree(graph), before);
+      equal(tree(graph), tree(core.graph));
+      equal(send(writer, { kind: "redo" }).pickedSlide, slide.id);
+      core.undo.redo();
+      equal(tree(graph), after);
+      equal(tree(graph), tree(core.graph));
+      const added = send(writer, { kind: "slideAdd", id: neighbor.id }).created;
+      send(writer, { ...resize, id: added, width: 260.5, height: 200 });
+      let nextId = ids();
+      const fresh = deck(automatic, () => nextId());
+      nextId = ids(5272);
+      const replayed = replay("resize-replay", session.log(), ids(5272), fresh.graph);
+      const copy = fresh.graph.getChildren(fresh.row.id).at(-1);
+      equal(copy.id === added, false);
+      equal([copy.width, copy.height], [260.5, 200]);
+      equal([fresh.graph.getNode(fresh.slide.id).width, fresh.graph.getNode(fresh.slide.id).height], [240, 300]);
+      replayed.session.close();
+      core.dispose();
+      session.close();
+    }
+  });
+
   test("DECK creates the first slide after deleting the last, with Core history and defaults", () => {
     function deck(generateId = ids()) {
       const graph = new SceneGraph(generateId);
