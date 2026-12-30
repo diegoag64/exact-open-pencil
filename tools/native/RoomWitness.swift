@@ -11,7 +11,7 @@ extension Board {
   func reportEditorStatus() { print("editor-status", notice.stringValue) }
   func testSave() { saveCopy() }
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
-    if Self.roomSaveName == "native-room-live.fig" { Self.roomSavePanel = completion }
+    if Self.roomSaveName != "native-room-copy.fig" { Self.roomSavePanel = completion }
     else { completion(folder.appendingPathComponent(Self.roomSaveName)) }
   }
   private func holdDialogSave() async throws {}
@@ -240,5 +240,28 @@ extension Board {
       !busy && state?.dirty == false && FileManager.default.fileExists(atPath: url.path)
     }
     print("PASS native leave retained the swapped component while the peer reverted; scoped save acknowledged")
+
+    input.stringValue = remote.id
+    try button("room-join").performClick(nil)
+    try await untilRoom("Second join did not reopen the room") { !busy && room?.id == remote.id && room?.hasDocument == true }
+    let closingTab = active
+    _ = try await edit(peer, ["kind": "create", "name": "Edit before closing",
+                              "x": 370, "y": 80, "width": 70, "height": 60])
+    try await untilRoom("Peer edit did not dirty the new tab") { !busy && state?.dirty == true }
+    Self.roomSaveName = "native-room-close.fig"
+    saveCopy(closeAfter: true)
+    guard let closeAccept = Self.roomSavePanel else { throw Failure("Missing Save and Close panel") }
+    Self.roomSavePanel = nil
+    _ = try await edit(peer, ["kind": "create", "name": "Edit during Save and Close",
+                              "x": 450, "y": 80, "width": 70, "height": 60])
+    try await untilRoom("Peer edit did not arrive while Save and Close was open") {
+      !busy && state?.rows.contains { $0.name == "Edit during Save and Close" } == true
+    }
+    let closeCopy = folder.appendingPathComponent(Self.roomSaveName)
+    closeAccept(closeCopy)
+    try await untilRoom("Save and Close lost its destination or did not close the tab") {
+      !busy && !order.contains(closingTab) && FileManager.default.fileExists(atPath: closeCopy.path)
+    }
+    print("PASS room Save and Close wrote the copy after a peer edit and closed the tab")
   }
 }

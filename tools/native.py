@@ -613,6 +613,7 @@ def verify_rooms(product, folder, bun, negative, visual_out):
         raise SystemExit("Negative control: blocked Yjs update left the native instance linked to the original component")
     assert "PASS native leave retained the swapped component while the peer reverted; scoped save acknowledged" in output, output
     assert "PASS room Save Copy retained the destination after a peer edit" in output, output
+    assert "PASS room Save and Close wrote the copy after a peer edit and closed the tab" in output, output
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { parseFigFile } from "@open-pencil/core/io/formats/fig";
@@ -622,7 +623,9 @@ def verify_rooms(product, folder, bun, negative, visual_out):
       }
       const nodes = await page(process.argv[1]);
       const live = await page(process.argv[2]);
+      const closing = await page(process.argv[3]);
       assert.ok(live.some(node => node.name === "Edit during Save Copy" && node.x === 260));
+      assert.ok(closing.some(node => node.name === "Edit during Save and Close" && node.x === 450));
       const component = nodes.find(node => node.type === "COMPONENT" && node.name === "Alternate badge");
       const instance = nodes.find(node => node.type === "INSTANCE");
       assert.ok(component && instance);
@@ -630,7 +633,8 @@ def verify_rooms(product, folder, bun, negative, visual_out):
       assert.equal(instance.x, 140);
       assert.ok(nodes.some(node => node.name === "Native room edit" && node.x === 16));
       console.log("PASS decoded FIG: saved native edit and instance linked to Alternate badge");
-    """, folder / "native-room-copy.fig", folder / "native-room-live.fig"], cwd=SOURCE, check=True)
+    """, folder / "native-room-copy.fig", folder / "native-room-live.fig",
+         folder / "native-room-close.fig"], cwd=SOURCE, check=True)
     png = (folder / "native-rooms.png").read_bytes()
     assert png.startswith(b"\x89PNG\r\n\x1a\n")
     if visual_out:

@@ -5191,18 +5191,22 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard let pending, active == pending.owner, !busy, !closed, start == nil,
           let index = order.firstIndex(of: pending.id) else { return }
     let target = pending.id == active ? state : tabs[pending.id]?.state
-    guard target?.revision == pending.revision, target?.dirty == true else { return }
-    if choice == "discard", let engine = pending.id == active ? engine : tabs[pending.id]?.engine {
+    let targetEngine = pending.id == active ? engine : tabs[pending.id]?.engine
+    guard target?.dirty == true else { return }
+    if choice == "discard", target?.revision == pending.revision, let engine = targetEngine {
       run(onSuccess: { [weak self] in self?.removeTab(at: index) }) {
         let _: Bool = try await engine.request(["op": "scopedDiscard"])
       }
     }
-    if choice == "save" { saveCopy(closeAfter: true, target: pending.id) }
+    if choice == "save", target?.revision == pending.revision || targetEngine?.room != nil {
+      saveCopy(closeAfter: true, target: pending.id)
+    }
   }
 
   // Exact schedules endSheet after the dialog action. AppKit can silently drop
   // a new file panel if the palette or close prompt is still attached.
-  private func presentFilePanel(_ present: @escaping @MainActor (Board, NSWindow) -> Void) {
+  private func presentFilePanel(acceptsNewRevision: Bool = false,
+                                _ present: @escaping @MainActor (Board, NSWindow) -> Void) {
     guard !closed, !busy, let window else { return }
     guard let outgoing = window.attachedSheet else {
       present(self, window)
@@ -5212,12 +5216,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let revision = state?.revision
     Task { @MainActor [weak self, weak window, weak outgoing] in
       guard let window else { return }
-      while let outgoing, window.attachedSheet === outgoing {
+      while (outgoing != nil && window.attachedSheet === outgoing) || (acceptsNewRevision && self?.busy == true) {
         guard self?.closed == false, window.isVisible else { return }
         try? await Task.sleep(nanoseconds: 20_000_000)
       }
       guard let self, !self.closed, !self.busy, self.window === window, window.isVisible,
-            window.attachedSheet == nil, self.active == id, self.state?.revision == revision else { return }
+            window.attachedSheet == nil, self.active == id,
+            acceptsNewRevision || self.state?.revision == revision else { return }
       present(self, window)
     }
   }
@@ -5618,21 +5623,22 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let id = target ?? active
     let owner = active
     guard let snapshot = id == owner ? state : tabs[id]?.state, !snapshot.tour else { return }
-    let roomID = closeAfter ? nil : engine?.room?.id
+    let targetEngine = id == owner ? engine : tabs[id]?.engine
+    let roomID = targetEngine?.room?.id
     let name = id == owner ? filename : tabs[id]?.filename ?? ""
-    presentFilePanel { board, window in
+    presentFilePanel(acceptsNewRevision: roomID != nil) { board, window in
       guard !closeAfter || snapshot.dirty else { return }
-      board.chooseSaveURL(window, name: name, fileExtension: snapshot.fileExtension) { [weak board] url in
+      board.chooseSaveURL(window, name: name, fileExtension: snapshot.fileExtension) { [weak board, weak targetEngine] url in
         guard let board, let url, board.active == owner else { return }
-        if let roomID, let engine = board.engine {
-          Task { @MainActor [weak board, weak engine] in
-            while let board, !board.closed, board.active == owner, board.engine === engine,
-                  engine?.room?.id == roomID, board.busy {
+        if let roomID {
+          Task { @MainActor [weak board, weak targetEngine] in
+            while let board, !board.closed, board.active == owner, board.busy {
               try? await Task.sleep(for: .milliseconds(30))
             }
-            guard let board, let engine, !board.closed, board.active == owner,
-                  board.engine === engine, engine.room?.id == roomID else { return }
-            board.save(to: url, target: id, roomID: roomID)
+            guard let board, let targetEngine, !board.closed, board.active == owner,
+                  (id == owner ? board.engine : board.tabs[id]?.engine) === targetEngine,
+                  targetEngine.room?.id == roomID else { return }
+            board.save(to: url, closeAfter: closeAfter, target: id, roomID: roomID)
           }
           return
         }
@@ -5879,11 +5885,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       showNotice(label.replacingOccurrences(of: ".fig", with: "." + state.fileExtension), key: "suffix")
       return
     }
+    var savedRevision: Int?
     run(onSuccess: { [weak self] in
       guard closeAfter, let self else { return }
       if background {
         if let state = self.state { self.showRevision(state) } else { self.showNotice("") }
-      } else if self.active == id, self.state?.revision == state.revision, self.state?.dirty == false {
+      } else if self.active == id, self.state?.revision == savedRevision, self.state?.dirty == false {
         self.closeTab()
       }
     }) { [self] in
@@ -5895,11 +5902,16 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if let roomID { request["roomId"] = roomID }
       let ack: Snapshot = try await engine.request(request)
       guard !closed else { return }
+      savedRevision = ack.revision
       if background {
-        guard ack.revision == state.revision, !ack.dirty else {
+        guard (roomID != nil || ack.revision == state.revision), !ack.dirty else {
           throw Failure("Copy not acknowledged")
         }
-        if let index = order.firstIndex(of: id) { removeTab(at: index) }
+        if roomID != nil, automationRefreshes.contains(id), var tab = tabs[id] {
+          try cacheRasters(ack, pictures: &tab.pictures, checks: &tab.checks)
+          tab.state = ack
+          tabs[id] = tab
+        } else if let index = order.firstIndex(of: id) { removeTab(at: index) }
       } else {
         try show(ack)
       }
