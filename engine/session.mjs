@@ -61,7 +61,7 @@ const finite = (...values) => values.every(Number.isFinite);
 const key = (value) => typeof value === "string" && value.length > 0;
 const local = new Set(["select", "camera", "page"]);
 export const frameTypes = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE"]);
-const selectableFrameShapes = new Set(["BOOLEAN_OPERATION", "ELLIPSE", "LINE", "POLYGON", "STAR"]);
+const selectableFrameShapes = new Set(["BOOLEAN_OPERATION", "ELLIPSE", "GROUP", "LINE", "POLYGON", "STAR"]);
 
 export function plainFrame(frame) {
   return frame?.type === "FRAME" && frame.visible && !frame.locked &&

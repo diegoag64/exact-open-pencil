@@ -2239,10 +2239,11 @@ test("deeper frame selection follows ancestry without granting paint or structur
   equal(send(a, select(inner.id)).selection, [inner.id]);
   equal(send(b, select(leaf.id)).selection, [leaf.id]);
   equal(send(a, select(leaf.id, inner.id)).selection, [inner.id]);
-  for (const id of [hidden.id, privateLeaf.id, grouped.id, group.id]) {
+  equal(send(a, select(group.id)).selection, [group.id]);
+  for (const id of [hidden.id, privateLeaf.id, grouped.id]) {
     reject(a, select(id), "unknown-layer");
   }
-  for (const id of [inner.id, leaf.id]) {
+  for (const id of [inner.id, leaf.id, group.id]) {
     if (id === leaf.id) reject(a, move(id, 10), "unknown-layer");
     reject(a, pick(id, 0.5), "unknown-layer");
     reject(a, { kind: "delete", id }, "unknown-layer");

@@ -57,7 +57,7 @@ struct Layer: Decodable {
   let p3Blend: String?
   let guides: [CanvasGuide]?
   let id, name: String
-  let parentId: String?
+  let parentId, type: String?
   let componentId: String?
   let hidden, unpainted, locked, textBox, editableText: Bool?
   let boxHit: Bool?
@@ -82,7 +82,7 @@ struct Layer: Decodable {
   let circleStart: CGFloat?
   let savedCircle: [[CGFloat]]?
   // Selected frames in a closed section have no part of their own.
-  let parts, contents, coverage, picked: [Layer]?
+  let parts, contents, coverage, frameCoverage, picked: [Layer]?
   let boundTextContents: Bool?
   let selectionParent: String?
   var opened: Bool { parts != nil || contents != nil || picked != nil }
@@ -277,6 +277,15 @@ struct Layer: Decodable {
   func hit(at point: CGPoint, scale: CGFloat, secondary: Bool = false, guide: Bool = false,
            deep: Bool = false, drill: Bool = false, selected: [String] = []) -> Layer? {
     guard hidden != true, secondary || locked != true, unpainted != true else { return nil }
+    if type == "GROUP", let coverage {
+      return coverage.contains { $0.hit(at: point, scale: scale, secondary: secondary, guide: guide) != nil } ? self : nil
+    }
+    if let frameCoverage {
+      let inside = containsPoint(point)
+      guard inside || clip != true else { return nil }
+      if inside && hasPaint == true { return self }
+      return frameCoverage.contains { $0.hit(at: point, scale: scale, secondary: secondary, guide: guide) != nil } ? self : nil
+    }
     if !guide, !(secondary && boundTextContents == true), nested != true, let contents {
       let pad = clip == true ? 0 : 3.5 / scale
       if (clip != true && childrenInside != true) ||

@@ -11600,6 +11600,13 @@ class Workspace {
     const pad = guide ? 0 : LAYER_HIT_PAD / pane.scale;
     const hits = r => {
       if (r.hidden || (!includeLocked && r.locked)) return false;
+      if (r.type === "GROUP" && r.coverage) return r.coverage.some(hits);
+      if (r.frameCoverage) {
+        const local = { x: x - r.x, y: y - r.y };
+        const point = r.axes ? new DOMMatrix(r.axes).inverse().transformPoint(local) : local;
+        const inside = point.x >= 0 && point.x <= r.width && point.y >= 0 && point.y <= r.height;
+        return (inside || !r.clip) && ((inside && r.hasPaint) || r.frameCoverage.some(hits));
+      }
       if (r.connector) {
         if (skipConnectors) return false;
         const { path, weight, label } = r.connector;

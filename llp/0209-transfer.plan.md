@@ -218,6 +218,13 @@ geometry and strokes, including as Boolean operands and when pasted into
 a selected plain page frame. Invalid geometry is refused before the
 source or destination changes.
 
+[Step 30 group clipboard](../evidence/0209.md#step-30)
+preserves editable `GROUP` trees through Kiwi, including empty and nested
+groups, Boolean operands, and groups inherited from an instance's
+component. A same-document paste can place a group in a selected plain
+page frame. Unsupported contents and malformed group records are
+refused before the source or destination changes.
+
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
 keys are available.
