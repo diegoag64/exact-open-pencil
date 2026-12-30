@@ -20,3 +20,5 @@ with tempfile.TemporaryDirectory(dir=WORK) as path:
     subprocess.run(["node", ROOT / "tools/file/offline.mjs", SOURCE, work, SOURCE / FIXTURE], check=True)
     if "PENCIL_OFFLINE_PNG" in os.environ:
         shutil.copyfile(work / "chromium.png", os.environ["PENCIL_OFFLINE_PNG"])
+    if "PENCIL_BACKGROUND_PNG" in os.environ:
+        shutil.copyfile(work / "chromium-background.png", os.environ["PENCIL_BACKGROUND_PNG"])
