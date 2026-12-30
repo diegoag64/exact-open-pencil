@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Source:** `packages/scene-graph/src/behaviours`, `packages/scene-graph/src/motion`, `packages/scene-graph/src/slides`, `packages/fig/src/node-change/slides`, `packages/core/src/editor/slides`, `packages/core/tests/editor/slides.test.ts`, `packages/core/src/present`, `src/views/PresenterView.vue`, `tests/e2e/components/behaviours.spec.ts`, `tests/e2e/motion`, `tests/e2e/slides`
+**Source:** `packages/scene-graph/src/behaviours`, `packages/scene-graph/src/motion`, `packages/scene-graph/src/slides`, `packages/fig/src/node-change/slides`, `packages/core/src/editor/slides`, `packages/core/tests/editor/slides.test.ts`, `packages/core/src/present`, `src/components/slides/SlidesPanel.vue`, `src/views/PresenterView.vue`, `tests/e2e/components/behaviours.spec.ts`, `tests/e2e/motion`, `tests/e2e/slides`
 **Related:** LLP 0301, LLP 0205
 **Governs:** `engine/motion.mjs`, `engine/presentation.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `tools/session/suite.mjs`, `tools/session/motion.mjs`, `tools/session/motion-variants-fixture.mjs`, `tools/session/motion-variants-probe.mjs`, `tools/session/slide-build-probe.mjs`, `tools/session/presentation-probe.mjs`, `tools/session/web-presentation-probe.mjs`, `tools/file.py`, `tools/file/motion-fixture.mjs`, `tools/file/motion.mjs`
 
@@ -82,7 +82,9 @@ Step 31 verifies the picked-slide resize in packaged Chromium and WebKit, includ
 
 Step 32 adds four slide size presets to the web DECK inspector. A preset resizes only the picked slide, using the current **Scale content** setting. Exact matches show the preset; other dimensions show **Custom** and can still be edited directly.
 
-Next: continue DECK authoring with the filmstrip. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring and the separate speaker window remain open.
+Step 33 adds a web DECK filmstrip grouped in editor row order, including skipped slides. Clicking or using Up, Down, Home or End changes the inspector pick without editing the document or changing the presenter order. Empty DECKs retain **Add first slide**.
+
+Next (Step 34): render slide thumbnails in the filmstrip. Drag reorder, section folding and single-slide stage mode remain open. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie and the separate speaker window remain open.
 
 ## Verification
 
@@ -121,3 +123,4 @@ Next: continue DECK authoring with the filmstrip. Native presenter keyboard pari
 - [Step 30: resizing the picked DECK slide](../evidence/0303.md#step-30-resizing-the-picked-deck-slide)
 - [Step 31: packaged DECK slide resize verification](../evidence/0303.md#step-31-packaged-deck-slide-resize-verification)
 - [Step 32: slide size presets](../evidence/0303.md#step-32-slide-size-presets)
+- [Step 33: Browse and pick DECK slides in the filmstrip](../evidence/0303.md#step-33-browse-and-pick-deck-slides-in-the-filmstrip)

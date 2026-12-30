@@ -2003,6 +2003,21 @@ export const slideRowLabels = {
   "zh-CN": ["行", "移至上一行", "移至下一行", "移至新行", "新行位置", "末尾", "在此行之前："],
 };
 
+export const slideFilmstripLabels = {
+  en: ["Slides", "Skipped"],
+  ar: ["الشرائح", "تم التخطي"],
+  de: ["Folien", "Übersprungen"],
+  es: ["Diapositivas", "Omitida"],
+  fr: ["Diapositives", "Ignorée"],
+  it: ["Diapositive", "Saltata"],
+  ja: ["スライド", "スキップ済み"],
+  ko: ["슬라이드", "건너뜀"],
+  pl: ["Slajdy", "Pominięty"],
+  "pt-BR": ["Slides", "Ignorado"],
+  ru: ["Слайды", "Пропущен"],
+  "zh-CN": ["幻灯片", "已跳过"],
+};
+
 export const slideSkipLabels = {
   en: ["Skip slide", "Unskip slide"],
   ar: ["تخطي الشريحة", "إظهار الشريحة في العرض"],

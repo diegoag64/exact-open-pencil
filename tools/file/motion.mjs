@@ -301,6 +301,63 @@ async function checkSlideResize(browser, save, name, screenshot) {
   console.log("PASS", name, "square slide preset, Undo/Redo and clean reopen");
 }
 
+async function checkSlideFilmstrip(browser, name, screenshot) {
+  const { page, open, errors } = await openWorkspace(browser);
+  await open("deck", "deck");
+  const board = page.locator("[data-page][data-revision]");
+  const strip = page.getByRole("listbox", { name: "Slides", exact: true });
+  const slides = strip.getByRole("option");
+  const picker = page.getByRole("combobox", { name: "Slide", exact: true });
+  const notes = page.locator(".slide-notes-editor textarea");
+  const bar = page.locator("#presentation-bar");
+  const { expectNotes, blueNotes, greenNotes } = presentationNotes(bar);
+  await expect(board).toHaveAttribute("aria-busy", "false");
+  await expect(board).toHaveAttribute("data-revision", "0");
+  await expect(board).toHaveAttribute("data-dirty", "false");
+  await expect(strip.getByRole("group", { name: "Row 1" }).locator("bdi")).toHaveText(["Blue", "Skipped", "Green"]);
+  await expect(strip.getByRole("group", { name: "Row 2" }).locator("bdi")).toHaveText(["Red"]);
+  await expect(strip.locator(".slide-filmstrip-skipped")).toHaveText(["Skipped"]);
+  const before = await workspaceState(board);
+  const picked = async (index, slideName, cue = "") => {
+    await expect(slides.nth(index)).toBeFocused();
+    await expect(slides.nth(index)).toHaveAttribute("aria-selected", "true");
+    await expect(slides.nth(index)).toHaveAttribute("tabindex", "0");
+    await expect(strip.locator('[aria-selected="true"]')).toHaveCount(1);
+    await expect(picker.locator("option:checked")).toHaveText(slideName);
+    await expect(notes).toHaveValue(cue);
+  };
+  await slides.nth(1).click();
+  await picked(1, "Skipped");
+  await expect(page.getByRole("button", { name: "Unskip slide", exact: true })).toBeEnabled();
+  await page.keyboard.press("ArrowDown");
+  await picked(2, "Green", greenNotes);
+  await page.keyboard.press("End");
+  await picked(3, "Red");
+  await page.keyboard.press("Home");
+  await picked(0, "Blue", blueNotes);
+  await page.keyboard.press("ArrowDown");
+  await picked(1, "Skipped");
+  assert.deepEqual(await workspaceState(board), before);
+  if (screenshot) {
+    await strip.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: screenshot + ".filmstrip.png" });
+  }
+  await page.getByRole("button", { name: "Present", exact: true }).click();
+  await expect(strip).toBeHidden();
+  for (const [index, cue] of [blueNotes, greenNotes, ""].entries()) {
+    if (index) await page.keyboard.press("ArrowRight");
+    await expect(bar.getByRole("status")).toHaveText(`Slide ${index + 1} / 3`);
+    await expectNotes(cue);
+    await expect(bar).toHaveAttribute("data-slide", String(index + 1));
+    await expect(bar).not.toHaveAttribute("data-transition-time", /.+/);
+  }
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await workspaceState(board), before);
+  assert.deepEqual(errors, []);
+  await page.close();
+  console.log("PASS", name, "DECK filmstrip row order, skipped marker, pointer and keyboard picks, unchanged revision and presenter order");
+}
+
 async function checkSlideRowMove(browser, save, name, screenshot) {
   const { page, open, errors } = await openWorkspace(browser);
   await open("deck", "deck");
@@ -1236,6 +1293,7 @@ try {
   await checkSlideOrder(browser, save);
   await checkSlideRowMove(browser, save, "deck-rows", process.env.PRESENTATION_ROWS_SCREENSHOT);
   await checkSlideResize(browser, save, "deck-resize", process.env.PRESENTATION_ROWS_SCREENSHOT);
+  await checkSlideFilmstrip(browser, `Chromium ${browser.version()}`, process.env.PRESENTATION_ROWS_SCREENSHOT);
 
   assert.deepEqual(errors, []);
   console.log("PASS scrub is transient and selection changes dismiss it", browser.version());
@@ -1258,6 +1316,7 @@ try {
   try {
     await checkSlideRowMove(profile, save, "deck-rows-webkit");
     await checkSlideResize(profile, save, "deck-resize-webkit");
+    await checkSlideFilmstrip(profile, `WebKit ${browser.version()}`);
   } finally {
     await profile.close();
   }

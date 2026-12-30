@@ -34,6 +34,8 @@ const mutations = {
   "delete-slide": ['kind: "slideDelete", id: target.id', 'kind: "slideDelete", id: target.earlierId'],
   "resize-slide": ['kind: "slideResize", id: target.id', 'kind: "slideResize", id: "blue"'],
   "resize-preset": ['width: preset.width, height: preset.height, fit', 'width: preset.width + 1, height: preset.height, fit'],
+  "filmstrip-presenter-order": ['this.syncSlideFilmstrip(deck ?? [], slide.id);',
+    'this.syncSlideFilmstrip(deck?.length ? state.presentationSlides.slides.map(({ id }) => deck.find(slide => slide.id === id)) : [], slide.id);'],
   "beside-side": ['this.slideBefore, "besideId", "before"', 'this.slideBefore, "besideId", "after"'],
 };
 assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
@@ -41,6 +43,7 @@ const workspaceURL = new URL("../../app/modules/workspace/web/index.mjs", import
 const source = readFileSync(workspaceURL, "utf8");
 assert(source.includes('class="slide-resize"'), "missing Resize slide button");
 assert(source.includes('class="slide-size-preset"'), "missing slide size preset select");
+assert(source.includes('class="slide-filmstrip"'), "missing DECK filmstrip");
 const generated = new Set(["snap", "minimap", "hits", "cursors", "zoom", "wheel", "palette", "text-input", "drafts", "room-info", "transfer", "easing-data"]);
 const imports = new Map();
 const dependencies = ["./paint-channels.mjs", "./comment-pins.mjs", "./variable-easing.mjs"]
@@ -100,6 +103,7 @@ const clock = {
 };
 function element() {
   return { dataset: {}, attrs: {}, textContent: "", children: [], classList: { toggle: noOp, remove: noOp },
+    append(...children) { this.children.push(...children); },
     replaceChildren(...children) { this.children = children; },
     setAttribute(name, value) { this.attrs[name] = value; }, querySelector: () => null, focus() { focused = this; } };
 }
@@ -109,7 +113,7 @@ globalThis.Option = class {
 const els = new Map([".presentation-control", "#presentation-bar", ".shell", ".restore-panels bdi", ".inspector",
   "#page", ".layers", "toggle", ".presentation-prev", ".presentation-next", ".presentation-slide",
   ".presentation-play", ".presentation-notes", "label span", "input", ".mode-tools", ".spec-source", ".spec-source form",
-  ".slide-notes-editor", ".slide-notes-editor select", ".slide-notes-editor textarea",
+  ".slide-filmstrip", ".slide-notes-editor", ".slide-notes-editor select", ".slide-notes-editor textarea",
   ".slide-notes-editor label:first-child", ".slide-notes-editor label:first-child span",
   ".slide-notes-editor label:nth-child(2) span", ".slide-skip", ".slide-moves", ".slide-earlier", ".slide-later",
   ".slide-previous-row", ".slide-next-row", ".slide-new-row", ".slide-row-position",
@@ -430,7 +434,7 @@ const deckWorkspace = Object.assign(Object.create(Object.getPrototypeOf(ws)), {
     return projection(presentationSlides({ getNode: id => deckNodes[id] }, "page"));
   },
 });
-globalThis.document = { baseURI: "https://workspace.invalid/" };
+globalThis.document = { baseURI: "https://workspace.invalid/", createElement: element };
 globalThis.Worker = class { constructor() { return deckWorker; } };
 await deckWorkspace.open(dropped.deferredDocuments[0]);
 assert.deepEqual(openRequests, [{ op: "open", name: "Roadmap.DECK", data: new ArrayBuffer(1) }]);
@@ -914,6 +918,54 @@ const deckRows = [{ ...editableSlides[0], rowNumber: 1, skipped: false, laterId:
 const deckProjection = (rows, revision = 9) => ({
   ...projection(rows.filter(slide => !slide.skipped)), revision, deckSlideEditorRows: rows,
 });
+const filmstrip = find(".slide-filmstrip");
+assert.equal(filmstrip.hidden, true, "not a DECK");
+const filmstripDeck = deckProjection([...deckRows, { ...deckRows[0], id: "red", name: "Red", rowNumber: 2 }]);
+const requestsBeforeFilmstrip = requests.length;
+ws.update(filmstripDeck);
+assert.equal(filmstrip.hidden, false);
+assert.deepEqual(filmstrip.children.map(group => group.attrs["aria-label"]), ["Row 1", "Row 2"]);
+const [blueOption, greenOption, redOption] = filmstrip.children.flatMap(group => group.children.slice(1));
+assert.deepEqual([blueOption?.dataset.slideId, greenOption?.dataset.slideId, redOption?.dataset.slideId],
+  ["blue", "green", "red"], "filmstrip retains skipped slides in editor row order");
+assert.equal(greenOption.children[1].textContent, "Skipped");
+assert.equal(blueOption.children.length, 1);
+function filmstripPick(option) {
+  assert.equal(focused, option);
+  assert.equal(option.attrs["aria-selected"], "true");
+  assert.equal(option.tabIndex, 0);
+  assert.equal(picker.value, option.dataset.slideId);
+}
+greenOption.onclick();
+filmstripPick(greenOption);
+assert.equal(blueOption.tabIndex, -1);
+assert.equal(skip.textContent, "Unskip slide");
+function filmstripKey(from, key, to) {
+  let prevented = false;
+  from.onkeydown({ key, preventDefault() { prevented = true; }, stopPropagation: noOp });
+  assert(prevented);
+  filmstripPick(to);
+}
+filmstripKey(greenOption, "ArrowDown", redOption);
+filmstripKey(redOption, "Home", blueOption);
+filmstripKey(blueOption, "End", redOption);
+filmstripKey(redOption, "ArrowUp", greenOption);
+assert.equal(ws.state.revision, 9);
+assert.equal(ws.state.dirty, false);
+assert.deepEqual(ws.state.presentationSlides.slides.map(({ id }) => id), ["blue", "red"]);
+assert.equal(requests.length, requestsBeforeFilmstrip, "picking is local to the inspector");
+ws.update({ ...deckProjection([filmstripDeck.deckSlideEditorRows[2]]), page: "other", visit: 3 });
+assert.equal(picker.value, "red");
+greenOption.onclick();
+assert.equal(picker.value, "red", "detached option cannot change a different page's pick");
+ws.activate("two", true);
+assert.equal(filmstrip.hidden, true);
+ws.activate("one", true);
+ws.update({ ...projection([]), page: "empty", visit: 4, canAddFirstSlide: true, deckSlideEditorRows: [] });
+assert.equal(filmstrip.hidden, true);
+assert.equal(filmstrip.children.length, 0);
+assert.equal(find(".slide-add-first").hidden, false);
+console.log("PASS DECK filmstrip uses editor row order, marks skipped slides, picks locally and clears on empty, page and tab changes");
 ws.update(deckProjection(deckRows));
 assert.deepEqual(picker.children.map(option => option.value), ["blue", "green"]);
 picker.value = "green";
