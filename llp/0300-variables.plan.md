@@ -91,6 +91,8 @@ On macOS 26.6.2 arm64, `DEVELOPER_DIR=/Applications/Xcode-27.0-RC.app/Contents/D
 
 Step 31 adds **Set as default** to other local modes in the web Design inspector through `variableCollectionModeDefault`. Run `python3 tools/parity/scratch.py run python3 tools/variable-worker.py --values`. The base lacked the action. Chromium and WebKit matched Core when Night moved first and changed the unpinned label from Hi to Go. Parent kept explicit Day and Child inherited Day through undo, redo and two FIG reopens. See [the comparison, negative controls, visual, Exact checks and limits](../evidence/0300.md#set-a-local-variable-mode-as-default-in-the-web-design-inspector).
 
+Review caught a missing shader redraw and lost draft focus when modes reordered. The same values probe now checks a redraw when the default restores visibility, cancellation of a pending rename and commitment of a pending width edit in both browsers.
+
 On macOS 26.6.2 arm64, `DEVELOPER_DIR=/Applications/Xcode-27.0-RC.app/Contents/Developer python3 tools/parity/scratch.py run python3 tools/native.py` built with Swift 6.4. The background recent menu probe again missed `press:file-actions-0` after Home. Capture the active tab and mounted recent controls before the press.
 
 Next in implementation item 1, expose `variableCollectionModeRemove` and compare fallback for a removed default and explicit overrides with Core through history and FIG reopen. Guard the last mode. LLP 0207 is still active.
