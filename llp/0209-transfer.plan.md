@@ -168,8 +168,17 @@ Copy carries the canvas transform from flipped sources. Paste checks
 the destination raster before committing and keeps existing rectangles
 selectable alongside pasted text.
 
-Next, compare same-page Paste into a different selected frame, including
-repeated Paste at occupied coordinates and Undo through FIG reopen.
+[Step 23 repeated Paste](../evidence/0209.md#step-23) resolves the
+destination from the selection on each same-page Kiwi Paste. A single
+pasted rectangle selects a child of the destination frame, so the next
+copy keeps the same local offset even over existing artwork. Two selected
+children send the next copy to the page. Core placement runs once.
+Batches containing section, component or instance roots stay together
+on the page because those roots lose selection inside ordinary frames.
+
+Next, compare Paste with the selection cleared after Copy. Check return
+to the original frame and the page fallback after that frame is removed,
+including Undo and FIG reopen.
 Verify live search, placement and reporting on both hosts when service
 keys are available.
 Selecting and editing vectors inside frames, vector layers in the clipboard
