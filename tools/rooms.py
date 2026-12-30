@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
     shutil.copytree(ROOT / "app/modules/workspace/web", workspace)
     bundle_web_helpers(workspace)
     bundle(work, dist / "engine", False, "fig-worker.mjs", "worker.js")
-    for name in ("browser.mjs", "mqtt-relay.mjs"):
+    for name in ("browser.mjs", "mqtt-relay.mjs", "stun-server.mjs"):
         shutil.copyfile(ROOT / "tools/rooms" / name, work / name)
     browser = subprocess.run(["node", "browser.mjs", *args], cwd=work).returncode
     code = code or browser

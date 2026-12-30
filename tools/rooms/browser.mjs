@@ -3,11 +3,12 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { resolve, sep } from "node:path";
-import { chromium, expect } from "@playwright/test";
+import { chromium, expect, webkit } from "@playwright/test";
 import { figFormat } from "@open-pencil/core/io";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { readComments, writeComments } from "@open-pencil/scene-graph/comments";
 import { attachMqttRelay } from "./mqtt-relay.mjs";
+import { startStunServer } from "./stun-server.mjs";
 
 const negativeControl = process.argv.includes("--negative-control");
 const html = `<!doctype html><style>html,body,#mount { margin:0; height:100% }</style>
@@ -20,7 +21,7 @@ const html = `<!doctype html><style>html,body,#mount { margin:0; height:100% }</
 </script>`;
 const site = resolve("site");
 const types = { js: "text/javascript", mjs: "text/javascript", wasm: "application/wasm" };
-const server = createServer(async (req, res) => {
+async function serveWorkspace(req, res) {
   const path = new URL(req.url, "http://localhost").pathname;
   if (path === "/") return res.writeHead(200, { "Content-Type": "text/html" }).end(html);
   try {
@@ -31,7 +32,8 @@ const server = createServer(async (req, res) => {
   } catch {
     res.writeHead(404).end();
   }
-});
+}
+const server = createServer(serveWorkspace);
 const relay = attachMqttRelay(server);
 const browser = await chromium.launch();
 let networkRequests = 0;
@@ -2383,6 +2385,174 @@ async function checkTrystero(origin) {
   }
 }
 
+async function checkWebKitRoom() {
+  const timeout = 20000;
+  const stun = await startStunServer();
+  const server = createServer(serveWorkspace);
+  const relay = attachMqttRelay(server);
+  const contexts = [], pages = [], errors = [];
+  const panel = page => page.getByRole("dialog", { name: "Share room" });
+  const button = (parent, name) => parent.getByRole("button", { name, exact: true });
+  const create = (page, name, y) => page.evaluate(([name, y]) =>
+    workspace.apply({ kind: "create", name, x: 20, y, width: 80, height: 60 }), [name, y]);
+  try {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const origin = "http://127.0.0.1:" + server.address().port;
+    const relayUrl = origin.replace(/^http:/, "ws:") + "/mqtt";
+    for (const role of ["host", "guest"]) {
+      const context = await webkit.launchPersistentContext(resolve("webkit-" + role), {
+        headless: true, locale: "en", viewport: { width: 1100, height: 700 }, serviceWorkers: "block",
+      });
+      contexts.push(context);
+      await context.route("**/*", route => routeWorkspace(route, origin));
+      await context.routeWebSocket(url => url.href !== relayUrl, blockWebSocket);
+      await context.addInitScript(({ relayUrl, stunUrl }) => {
+        window.roomTransportOptions = { relayUrls: [relayUrl], rtcConfig: { iceServers: [{ urls: stunUrl }] } };
+        const links = window.roomLinks = new Map();
+        window.RTCPeerConnection = class extends RTCPeerConnection {
+          constructor(config) {
+            super(config);
+            const urls = this.getConfiguration().iceServers.flatMap(server => server.urls);
+            if (urls.length !== 1 || urls[0] !== stunUrl) throw Error("expected only the loopback STUN server");
+            this.addEventListener("icecandidate", ({ candidate }) => {
+              if (candidate?.type === "srflx") window.sawRoomCandidate = true;
+            });
+            this.addEventListener("datachannel", ({ channel }) => links.set(this, channel));
+          }
+          createDataChannel(...args) {
+            const channel = super.createDataChannel(...args);
+            links.set(this, channel);
+            return channel;
+          }
+        };
+        window.connectedRoomLink = () => [...links].find(([pc, channel]) =>
+          pc.connectionState === "connected" && channel.readyState === "open");
+      }, { relayUrl, stunUrl: stun.url });
+      const page = context.pages()[0];
+      pages.push(page);
+      page.on("pageerror", error => errors.push(error.message));
+      page.setDefaultTimeout(timeout);
+      await page.goto(origin);
+      await page.waitForFunction(() => window.workspace?.language);
+      await page.evaluate(() => workspace.open());
+    }
+
+    const [host, guest] = pages;
+    const name = "WebKit room witness";
+    await create(host, name, 30);
+    const id = await host.evaluate(name => workspace.state.rows.find(row => row.name === name).id, name);
+    const waitX = (page, x, ms = timeout) => page.waitForFunction(
+      ([id, x]) => workspace.state.rows.find(row => row.id === id)?.x === x, [id, x], { timeout: ms });
+    const move = (page, x) => page.evaluate(([id, x]) => workspace.apply({ kind: "move", id, x, y: 30 }), [id, x]);
+    await button(host, "Share").click();
+    const link = await panel(host).getByRole("textbox", { name: "Room link" }).inputValue();
+    await namePeer(host, "WebKit host");
+    await button(guest, "Join").click();
+    const join = guest.getByRole("dialog", { name: "Join room" });
+    await join.getByRole("textbox", { name: "Room link or ID" }).fill(link);
+    await button(join, "Join room").click();
+    await waitX(guest, 20);
+    await namePeer(guest, "WebKit guest");
+    const waitPeers = () => Promise.all([
+      panel(host).getByRole("list", { name: "Peers" }).getByText("WebKit guest", { exact: true }).waitFor(),
+      panel(guest).getByRole("list", { name: "Peers" }).getByText("WebKit host", { exact: true }).waitFor(),
+      ...pages.map(page => page.waitForFunction(() => !!window.connectedRoomLink() && window.sawRoomCandidate)),
+    ]);
+    await waitPeers();
+    assert.equal(relay.stats.connects, 2);
+    assert.ok(relay.stats.deliveries > 0, "expected cross-profile MQTT discovery");
+    assert.ok(stun.stats.responses >= 2, "expected loopback STUN replies to both peers");
+    await move(host, 40);
+    await waitX(guest, 40);
+    if (negativeControl) await guest.evaluate(() => {
+      const send = RTCDataChannel.prototype.send;
+      const decoder = new TextDecoder();
+      RTCDataChannel.prototype.send = function (data) {
+        // Trystero 0.26.0 wraps each action in a versioned room-token envelope.
+        const action = data instanceof Uint8Array && data[0] === 1 ?
+          data.subarray(3 + new DataView(data.buffer, data.byteOffset, data.byteLength).getUint16(1)) : null;
+        if (action?.[0] === 2 && (action[1] & 0x0f) === 0 &&
+            decoder.decode(action.subarray(2, 13)) === "yjs-update\0") {
+          window.droppedWebKitUpdates = (window.droppedWebKitUpdates ?? 0) + 1;
+          return;
+        }
+        return send.call(this, data);
+      };
+    });
+    await move(guest, 60);
+    await waitX(guest, 60);
+    if (negativeControl) {
+      await guest.waitForFunction(() => window.droppedWebKitUpdates > 0);
+      await assert.rejects(waitX(host, 60, 1000), { name: "TimeoutError" });
+      await waitX(host, 40);
+      console.error("FAIL WebKit room divergence: guest X=60, host X=40 after dropped WebRTC Yjs update");
+      process.exitCode = 1;
+    } else {
+      await waitX(host, 60);
+      relay.paused = true;
+      await Promise.all(pages.map(page => page.evaluate(() => {
+        window.interruptedRoomPeer = window.connectedRoomLink()[0];
+      })));
+      await host.evaluate(() => window.roomLinks.get(window.interruptedRoomPeer).close());
+      await Promise.all(pages.flatMap(page => [
+        page.waitForFunction(() => window.interruptedRoomPeer.connectionState === "closed" &&
+          !window.connectedRoomLink()),
+        panel(page).getByText("0 peers", { exact: true }).waitFor(),
+      ]));
+      const offline = ["Host offline layer", "Guest offline layer"];
+      const hasLayer = (page, name) => page.evaluate(name => workspace.state.rows.some(row => row.name === name), name);
+      const waitLayer = (page, name) => page.waitForFunction(
+        name => workspace.state.rows.some(row => row.name === name), name);
+      for (const [index, page] of pages.entries()) {
+        await create(page, offline[index], 110 + 80 * index);
+        await waitLayer(page, offline[index]);
+      }
+      assert.equal(await hasLayer(host, offline[1]), false);
+      assert.equal(await hasLayer(guest, offline[0]), false);
+      const deliveries = relay.stats.deliveries, responses = stun.stats.responses;
+      relay.paused = false;
+      await waitPeers();
+      await Promise.all([waitLayer(host, offline[1]), waitLayer(guest, offline[0])]);
+      for (const page of pages) {
+        await page.waitForFunction(() => window.connectedRoomLink()?.[0] !== window.interruptedRoomPeer &&
+          !!window.connectedRoomLink());
+        const { graph } = await figFormat.readDocument({ name: "Room.fig", data: await savedBytes(page) });
+        const layers = graph.getChildren(graph.getPages()[0].id).map(({ name, x, y }) => [name, x, y]).sort();
+        assert.deepEqual(layers, [[offline[1], 20, 190], [offline[0], 20, 110], [name, 60, 30]]);
+      }
+      assert.equal(relay.stats.connects, 2, "the MQTT sockets should survive the WebRTC interruption");
+      assert.ok(relay.stats.deliveries > deliveries, "expected fresh MQTT signaling for reconnect");
+      assert.ok(stun.stats.responses > responses, "expected fresh STUN replies for reconnect");
+      if (process.env.ROOM_WEBKIT_CAPTURE) {
+        await host.evaluate(() => workspace.navigate(0, { x: 72, y: 125, zoom: 1.5 }));
+        await host.waitForFunction(() => !workspace.busy && workspace.state.camera?.zoom === 1.5);
+        await host.screenshot({ path: process.env.ROOM_WEBKIT_CAPTURE });
+      }
+    }
+    assert.deepEqual(errors, []);
+    assert.deepEqual(relay.errors, []);
+    assert.deepEqual(stun.errors, []);
+    assert.equal(networkRequests, 0);
+    if (!negativeControl) console.log("PASS WebKit Share/Join, bidirectional edits, offline convergence and both saved FIGs");
+    const webkitVersion = await host.evaluate(() => navigator.userAgent.match(/Version\/([\d.]+)/)?.[1]);
+    console.log(JSON.stringify({ webkit: webkitVersion, mqtt: relay.stats, stun: stun.stats, networkRequests,
+      negativeControl }));
+  } catch (error) {
+    const links = await Promise.allSettled(pages.map(page => page.evaluate(() => ({
+      candidate: !!window.sawRoomCandidate,
+      states: [...window.roomLinks].map(([pc, channel]) => [pc.connectionState, pc.iceConnectionState, channel.readyState]),
+    }))));
+    console.error(JSON.stringify({ mqtt: relay.stats, stun: stun.stats, links, errors,
+      relayErrors: relay.errors, stunErrors: stun.errors, networkRequests }));
+    throw error;
+  } finally {
+    relay.close();
+    await Promise.all([...contexts.map(context => context.close()), stun.close(),
+      new Promise(resolve => server.close(resolve))]);
+  }
+}
+
 function routeWorkspace(route, origin) {
   if (new URL(route.request().url()).origin === origin) return route.continue();
   networkRequests++;
@@ -2528,6 +2698,7 @@ try {
   assert.deepEqual(errors, []);
   assert.equal(networkRequests, 0);
   await checkTrystero(origin);
+  await checkWebKitRoom();
   assert.equal(networkRequests, 0);
   console.log(JSON.stringify({ browser: browser.version(), networkRequests, negativeControl }));
 } finally {

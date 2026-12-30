@@ -35,6 +35,7 @@
 | `0402/browser-pin-reply-delete` | Either account-free peer can immediately delete an individual reply from the open pin card. Both peers keep the thread, other replies and drafts; focus stays in the card. Both saved FIGs retain the reply tombstone. A stale visit or missing target cannot delete. (Step 26) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-pin-card-menu` | The web pin card has localized More actions before Resolve/Reopen and Close. It offers Resolve/Reopen, Copy text and confirmed Delete, but not Hide comments. Dismissal preserves focus and the unsent reply; peer changes cannot turn a held press into the opposite action, and deleted threads have tombstones in both saved FIGs. (Step 27) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-split-pane-focus` | Resolving a pin in an inactive pane returns focus to that canvas. If an incoming room edit makes activation stale, focus stays there and activation retries against the newer snapshot. Zoom In changes only that pane. (Step 28) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/webkit-room-convergence` | Separate headless WebKit profiles discover a room through a loopback relay and exchange edits over WebRTC. After a partition with zero peers, both peers reconnect on new WebRTC connections and save both offline edits in their FIGs without external requests. (Step 29) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 
 ## Implementation
 
@@ -262,3 +263,12 @@ Both the dropped-update control and the scratch-only retry removal
 failed. Next, check Safari room discovery and convergence through the
 controlled local relay; native room controls remain open with LLP 0202
 and LLP 0301. Cloud and S3 remain deferred to LLP 0403.
+
+[Step 29 evidence](../evidence/0402.md#step-29-webkit-room-discovery-and-convergence)
+covers real Share and Join controls in isolated headless WebKit 27.2
+profiles using loopback MQTT and STUN. Both offline edits survived in both
+decoded FIGs after the peers reconnected on new WebRTC connections.
+Dropping a guest update after discovery left the guest at X=60 and the
+host at X=40. Next, qualify native room controls with LLP 0202 and
+LLP 0301. Shipping Safari, public discovery and cross-network WebRTC
+remain unverified. Cloud and S3 remain deferred to LLP 0403.
