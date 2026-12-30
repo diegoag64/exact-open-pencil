@@ -924,6 +924,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       const children = graph.getChildren(n.id);
       if (children.length && (auto ? supportedCardChildren(children, true, true) : children.every(c =>
         frameShape(c) || (plainFrame(n) && clipboardPageShape(c)) ||
+        (plainFrame(n) && c.type === "TEXT" && !c.skew && !c.isMask && !c.internalOnly) ||
         (c.type === "FRAME" && vectorArtworkChildren(graph, c))))) {
         row.clip = clipsChildren(n);
         row.ownsGaps = auto;
