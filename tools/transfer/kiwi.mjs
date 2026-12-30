@@ -64,7 +64,8 @@ function project(graph, id) {
   return [node.type, node.name, node.x, node.y, node.text,
     hash ? sha256(graph.images.get(hash)) : null, node.childIds.map(id => project(graph, id))];
 }
-const event = html => ({ types: ["text/html"], files: [], getData: () => html });
+const event = (html, text) => ({ types: text ? ["text/html", "text/plain"] : ["text/html"], files: [],
+  getData: type => type === "text/plain" ? text : html });
 let written;
 const provider = new BrowserTransferProvider();
 provider.writeTransfer = async data => { written = data; };
@@ -378,7 +379,7 @@ try {
   const oversized = Uint8Array.from(Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAEAEAAAABCAAAAACUiF+eAAAAGklEQVR4nO3BAQ0AAADCoPdPbQ8HFAAAAPBvEAIAAXV6XuIAAAAASUVORK5CYII=", "base64",
   ));
-  const original = { type: "IMAGE", imageHash: computeImageHash(oversized), imageScaleMode: "FILL",
+  const original = { type: "IMAGE", imageHash: computeImageHash(oversized), imageScaleMode: "TILE", scale: 0.5,
     color, opacity: 1, visible: true };
   const solid = { type: "SOLID", color, opacity: 1, visible: true };
   graph.createNode("RECTANGLE", page.id, {
@@ -432,6 +433,19 @@ try {
     assert.equal(store.stats().totalBytes, 0);
 
     const cropOptions = { doc: doc(), nodeId, crop };
+    const tiled = fill();
+    try {
+      for (const scale of [0, -1, Infinity, NaN]) {
+        tiled.scale = scale;
+        await assert.rejects(controller.applyImageCrop(cropOptions), { code: "MALFORMED_PAYLOAD" });
+        assert.equal(fill().imageScaleMode, "TILE");
+        assert.equal(fill().scale, scale);
+        assert.deepEqual(view.snapshot(), before);
+        assert.deepEqual([...archive.graph.images], imagesBefore);
+      }
+    } finally {
+      tiled.scale = original.scale;
+    }
     assert.ok(await controller.applyImageCrop(cropOptions));
     assert.equal(view.snapshot().undo, "Crop image");
     assert.equal(view.snapshot().revision, before.revision + 1);
@@ -463,6 +477,7 @@ try {
     const restored = reopened.graph.getChildren(reopened.graph.getPages()[0].id)[0].fills[2];
     assert.equal(restored.imageHash, nextHash);
     assert.equal(restored.imageScaleMode, "CROP");
+    assert.equal(restored.scale, original.scale);
     assert.deepEqual(restored.imageTransform, matrix);
     assert.deepEqual(reopened.graph.images.get(nextHash), replacement);
     await replace({ resetCrop: true });
@@ -472,6 +487,7 @@ try {
     assert.deepEqual(fill(), { ...cropped, imageHash: nextHash });
     console.log("PASS FIG media: crop a 4097px embedded image; reject importing it; one-step undo/redo and FIG reopen");
     console.log("PASS FIG media: crop and replacement skip a hidden first image fill");
+    console.log("PASS FIG media: scaled TILE crop keeps its scale through FIG reopen and rejects invalid scales atomically");
   } finally {
     controller.dispose();
     session.close();
@@ -514,8 +530,8 @@ async function withClipboard(source, target, run, validatePage, isWholeLayer) {
         });
         return written.figmaHtml;
       },
-      paste: (html, viewport, pasteInPlace) => owner.paste({
-        doc: doc(target, targetView, viewport), pageId: targetView.snapshot().page, clipboardData: event(html), pasteInPlace,
+      paste: (html, viewport, pasteInPlace, text) => owner.paste({
+        doc: doc(target, targetView, viewport), pageId: targetView.snapshot().page, clipboardData: event(html, text), pasteInPlace,
       }),
     });
   } finally {
@@ -1188,7 +1204,7 @@ async function vectorAndIconClipboard() {
       verifyCurve(children.find(node => node.name === "Curve"));
     });
 
-    // 4. Negative controls: unknown pluginData alongside icon, malformed icon JSON, gradient stroke, out-of-range segment index.
+    // 4. Negative controls: unknown pluginData alongside icon, malformed icon JSON, malformed gradient stroke, out-of-range segment index.
     const badScene = new SceneGraph();
     const [badPage] = badScene.getPages();
     const unknownPluginIcon = placeIcon(badScene, badPage.id, {
@@ -1220,13 +1236,190 @@ async function vectorAndIconClipboard() {
     await withClipboard(badScene, badScene, async ({ copy }) => {
       await assert.rejects(copy([unknownPluginIcon]), { code: "UNSUPPORTED_FLAVOR" });
       await assert.rejects(copy([malformedIcon]), { code: "MALFORMED_PAYLOAD" });
-      await assert.rejects(copy([gradientStroke]), { code: "UNSUPPORTED_FLAVOR" });
+      await assert.rejects(copy([gradientStroke]), { code: "MALFORMED_PAYLOAD" });
       await assert.rejects(copy([badNetwork]), { code: "MALFORMED_PAYLOAD" });
     });
   } finally {
     archive.close();
   }
   console.log("PASS placed icons and VECTOR layers round-trip through port/Core Kiwi, Cut/Paste, Undo/Redo, FIG reopen and negative controls");
+}
+
+async function paintedStrokeClipboard() {
+  const source = new SceneGraph();
+  source.documentColorSpace = "display-p3";
+  const [sourcePage] = source.getPages();
+  const geometry = { weight: 6, align: "INSIDE", cap: "ROUND", join: "BEVEL", dashPattern: [8, 4] };
+  const gradientTransform = { m00: 0.75, m01: 0.125, m02: 0.25, m10: -0.25, m11: 1, m12: 0 };
+  const gradientStops = [
+    { position: 0, color: { r: 1, g: 0.25, b: 0, a: 1 } },
+    { position: 0.75, color: { r: 0, g: 0.5, b: 1, a: 0.5 } },
+    { position: 1, color: { r: 0.25, g: 0, b: 0.5, a: 1 } },
+  ];
+  const imageTransform = { m00: 0.5, m01: 0, m02: 0.125, m10: 0, m11: 0.75, m12: 0.25 };
+  const image = { type: "IMAGE", color: BLACK, visible: true, opacity: 0.75,
+    imageHash, imageScaleMode: "CROP", imageTransform };
+  const fitImage = { ...image, imageScaleMode: "FIT", imageTransform: undefined };
+  const tileImage = { ...fitImage, imageScaleMode: "TILE", scale: 0.5 };
+  const tileFill = { ...tileImage, scale: 1.25 };
+  const gradients = ["GRADIENT_LINEAR", "GRADIENT_RADIAL", "GRADIENT_ANGULAR", "GRADIENT_DIAMOND"];
+  const roots = gradients.map((type, index) => {
+    const paint = { type, color: BLACK, visible: true, opacity: 0.625, gradientStops, gradientTransform };
+    return source.createNode("RECTANGLE", sourcePage.id, { name: type, x: index * 100,
+      width: 80, height: 70, fills: index ? [] : [paint], strokes: [{ ...paint, ...geometry }] });
+  });
+  const imageStroke = source.createNode("RECTANGLE", sourcePage.id, { name: "Image stroke", x: 400,
+    width: 80, height: 70, fills: [], strokes: [{ ...image, ...geometry }] });
+  const sharedImage = source.createNode("RECTANGLE", sourcePage.id, { name: "Shared image", x: 500,
+    width: 80, height: 70, fills: [image], strokes: [{ ...fitImage, ...geometry }] });
+  const tiledImage = source.createNode("RECTANGLE", sourcePage.id, { name: "Tiled image", x: 600,
+    width: 80, height: 70, fills: [tileFill], strokes: [{ ...tileImage, ...geometry }] });
+  roots.push(imageStroke, sharedImage, tiledImage);
+  source.images.set(imageHash, png);
+
+  function verify(graph, nodes, expectedStops) {
+    assert.deepEqual(nodes.map(node => node.name), roots.map(node => node.name));
+    nodes.forEach((node, index) => {
+      const [stroke] = node.strokes;
+      assert.equal(node.strokes.length, 1);
+      for (const [key, value] of Object.entries(geometry)) assert.deepEqual(stroke[key], value);
+      if (index < gradients.length) {
+        for (const paint of [stroke, ...node.fills]) {
+          assert.equal(paint.type, gradients[index]);
+          assert.equal(paint.opacity, 0.625);
+          assert.equal(paint.visible, true);
+          assert.deepEqual(paint.gradientTransform, gradientTransform);
+          assert.deepEqual(paint.gradientStops.map(stop => stop.position), gradientStops.map(stop => stop.position));
+          for (const [i, stop] of paint.gradientStops.entries())
+            for (const channel of ["r", "g", "b", "a"])
+              assert.ok(Math.abs(stop.color[channel] - expectedStops[i][channel]) < 0.00001,
+                `${paint.type} stop ${i} ${channel}: ${stop.color[channel]} != ${expectedStops[i][channel]}`);
+        }
+        assert.equal(node.fills.length, index ? 0 : 1);
+      } else {
+        for (const paint of [stroke, ...node.fills]) {
+          const expected = node.name === tiledImage.name ? (paint === stroke ? tileImage : tileFill) :
+            paint === stroke && node.name === sharedImage.name ? fitImage : image;
+          for (const [key, value] of Object.entries(expected)) assert.deepEqual(paint[key], value);
+          assert.deepEqual(graph.images.get(paint.imageHash), png);
+        }
+        assert.equal(node.fills.length, node.name === imageStroke.name ? 0 : 1);
+      }
+    });
+    assert.deepEqual([...graph.images.keys()], [imageHash]);
+  }
+
+  const archive = await archiveOf();
+  const target = archive.graph;
+  const [page] = target.getPages();
+  const initialColors = gradientStops.map(stop => stop.color);
+  const toSrgb = initialColors.map(color => convertColor(color, "display-p3", "srgb", "map"));
+  const layers = () => target.getChildren(page.id);
+  try {
+    await withClipboard(source, target, async ({ copy, cut, paste, view }) => {
+      const parsed = await parseFigmaClipboard(await copy(roots));
+      const images = new Map(), indexes = [];
+      forEachImageReference(parsed.nodes, ({ hash, dataBlob }) => {
+        indexes.push(dataBlob);
+        images.set(Buffer.from(hash).toString("hex"), parsed.blobs[dataBlob]);
+      });
+      assert.equal(indexes.length, 5);
+      assert.ok(Number.isInteger(indexes[0]));
+      assert.equal(new Set(indexes).size, 1);
+      const core = materializeFigFragment(parsed.nodes, parsed.blobs, { images });
+      assert.equal(core.graph.documentColorSpace, "display-p3");
+      verify(core.graph, core.rootIds.map(id => core.graph.getNode(id)), initialColors);
+
+      const external = await buildFigmaClipboardHTML(roots, source);
+      const { meta, binary } = decodeFigmaHtmlPayload(external);
+      const [schema, data] = parseFigKiwiChunks(binary);
+      const codec = compileSchemaTables(decodeBinarySchema(inflateSync(schema)), undefined, { preserveUnknownEnums: true });
+      const definition = codec.definition("Message");
+      const message = codec.decode(definition, new ByteBuffer(decompressFigKiwiData(data)));
+      const encode = value => {
+        const buffer = new ByteBuffer();
+        codec.encode(definition, value, buffer);
+        return wrapFigmaClipboardHtml({ meta, binary: buildFigKiwi(schema, buffer.toUint8Array()) });
+      };
+      const retagged = structuredClone(message);
+      retagged.nodeChanges.find(node => node.name === imageStroke.name).strokePaints[0].image.hash =
+        new Uint8Array(20).fill(17);
+      await paste(encode(retagged));
+      verify(target, layers(), toSrgb);
+      assert.deepEqual(view.snapshot().selection, layers().map(node => node.id));
+      assert.equal(view.snapshot().undo, "Paste");
+
+      const before = view.snapshot(), beforeNodes = structuredClone([...target.nodes]);
+      const beforeImages = structuredClone([...target.images]);
+      for (const field of ["strokePaints", "fillPaints"]) {
+        for (const scale of [0, -1, Infinity, NaN]) {
+          const invalid = structuredClone(message);
+          invalid.nodeChanges.find(node => node.name === tiledImage.name)[field][0].scale = scale;
+          await assert.rejects(paste(encode(invalid)), { code: "MALFORMED_PAYLOAD" }, `${field}: ${scale}`);
+          assert.deepEqual(view.snapshot(), before);
+          assert.deepEqual([...target.nodes], beforeNodes);
+          assert.deepEqual([...target.images], beforeImages);
+        }
+      }
+      for (const [name, mutate, code] of [
+        [gradients[0], paint => { paint.stops[0].position = Infinity; }, "MALFORMED_PAYLOAD"],
+        [gradients[1], paint => { paint.stops[0].color.r = NaN; }, "MALFORMED_PAYLOAD"],
+        [gradients[2], paint => { delete paint.transform; }, "MALFORMED_PAYLOAD"],
+        [gradients[3], paint => { paint.transform.m12 = Infinity; }, "MALFORMED_PAYLOAD"],
+        [gradients[3], paint => { paint.stops = []; }, "MALFORMED_PAYLOAD"],
+        [imageStroke.name, paint => { delete paint.image.dataBlob; }, "MALFORMED_PAYLOAD"],
+        [imageStroke.name, paint => { paint.image.dataBlob = message.blobs.length; }, "MALFORMED_PAYLOAD"],
+        [imageStroke.name, (paint, value) => {
+          paint.image.dataBlob = value.blobs.length;
+          value.blobs.push({ bytes: new Uint8Array([0, 1, 2]) });
+        }, "MALFORMED_PAYLOAD"],
+        [imageStroke.name, paint => { paint.imageScaleMode = 127; }, "MALFORMED_PAYLOAD"],
+        [imageStroke.name, paint => { paint.transform.m00 = NaN; }, "MALFORMED_PAYLOAD"],
+        [imageStroke.name, paint => { paint.rotation = 90; }, "UNSUPPORTED_FLAVOR"],
+      ]) {
+        const invalid = structuredClone(message);
+        mutate(invalid.nodeChanges.find(node => node.name === name).strokePaints[0], invalid);
+        const fallback = code === "MALFORMED_PAYLOAD" ? "Must not replace invalid content" : undefined;
+        await assert.rejects(paste(encode(invalid), undefined, false, fallback), { code }, `${name}: ${mutate}`);
+        assert.deepEqual(view.snapshot(), before);
+        assert.deepEqual([...target.nodes], beforeNodes);
+        assert.deepEqual([...target.images], beforeImages);
+      }
+
+      const clipboard = written;
+      tiledImage.strokes[0].scale = Number.MIN_VALUE;
+      await assert.rejects(copy(roots), { code: "MALFORMED_PAYLOAD" });
+      await assert.rejects(cut(roots), { code: "MALFORMED_PAYLOAD" });
+      assert.deepEqual(source.getChildren(sourcePage.id).map(node => node.id), roots.map(node => node.id));
+      assert.equal(written, clipboard);
+      tiledImage.strokes[0].scale = tileImage.scale;
+      source.images.delete(imageHash);
+      await assert.rejects(cut(roots), { code: "MALFORMED_PAYLOAD" });
+      assert.deepEqual(source.getChildren(sourcePage.id), roots);
+      assert.equal(written, clipboard);
+      source.images.set(imageHash, png);
+      await paste(await cut(roots));
+      assert.deepEqual(source.getChildren(sourcePage.id), []);
+      verify(target, layers().slice(roots.length), toSrgb);
+      for (const kind of ["undo", "redo"]) {
+        assert.equal(view.apply(view.request({ kind })).reason, undefined);
+        assert.equal(layers().length, roots.length * (kind === "undo" ? 1 : 2));
+      }
+      verify(target, layers().slice(roots.length), toSrgb);
+    });
+    await reopen(archive, graph => verify(graph, graph.getChildren(graph.getPages()[0].id).slice(roots.length), toSrgb));
+
+    const p3 = new SceneGraph();
+    p3.documentColorSpace = "display-p3";
+    await withClipboard(target, p3, async ({ copy, paste }) => {
+      await paste(await copy(layers().slice(0, roots.length)));
+      verify(p3, p3.getChildren(p3.getPages()[0].id),
+        toSrgb.map(color => convertColor(color, "srgb", "display-p3", "map")));
+    });
+  } finally {
+    archive.close();
+  }
+  console.log("PASS painted strokes: four gradients, scaled TILE fills and strokes, shared assets, two color profiles, Cut/Paste, Undo/Redo, FIG reopen and atomic refusals");
 }
 
 async function booleanClipboard() {
@@ -1414,6 +1607,7 @@ await offscreenPasteModes();
 await pasteInPlaceOutsideFrame();
 await pasteInPlaceAtFrameEdge();
 await pastePageContainers();
+await paintedStrokeClipboard();
 await vectorAndIconClipboard();
 await booleanClipboard();
 

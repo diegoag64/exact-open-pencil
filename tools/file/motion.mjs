@@ -226,6 +226,7 @@ async function checkSlideResize(browser, save, name, screenshot) {
   const board = page.locator("[data-page][data-revision]");
   const picker = page.locator(".slide-notes-editor select").first();
   const fields = page.locator(".slide-resize-editor");
+  const preset = fields.getByRole("combobox", { name: "Slide size preset", exact: true });
   const width = fields.getByRole("spinbutton", { name: "Width", exact: true });
   const height = fields.getByRole("spinbutton", { name: "Height", exact: true });
   const resize = fields.getByRole("button", { name: "Resize slide", exact: true });
@@ -271,9 +272,33 @@ async function checkSlideResize(browser, save, name, screenshot) {
   await picker.selectOption({ label: "Green" });
   await checkSize("Green", "200", "100");
   await save(name + "-resaved", "deck", 0, page);
+  await picker.selectOption({ label: "Blue" });
+  await expect(preset).toHaveValue("");
+  await preset.selectOption({ label: "Square · 1080×1080" });
+  await checkSize("Blue", "1080", "1080");
+  await expect(preset).toHaveValue("square");
+  await save(name + "-preset", "deck", 1, page);
+  await picker.selectOption({ label: "Green" });
+  await checkSize("Green", "200", "100");
+  await expect(preset).toHaveValue("");
+  await page.getByTestId("undo").click();
+  await checkSize("Blue", "160", "140");
+  await expect(preset).toHaveValue("");
+  await save(name + "-preset-undo", "deck", 2, page);
+  await page.getByTestId("redo").click();
+  await checkSize("Blue", "1080", "1080");
+  await expect(preset).toHaveValue("square");
+  await captureSize("preset");
+  await save(name + "-preset-redo", "deck", 3, page);
+  await open(name + "-preset-redo", "deck");
+  await checkSize("Blue", "1080", "1080");
+  await expect(preset).toHaveValue("square");
+  await expect(board).toHaveAttribute("data-revision", "0");
+  await save(name + "-preset-resaved", "deck", 0, page);
   assert.deepEqual(errors, []);
   await page.close();
   console.log("PASS", name, "picked slide resize, unchanged neighbor, Undo/Redo and clean reopen");
+  console.log("PASS", name, "square slide preset, Undo/Redo and clean reopen");
 }
 
 async function checkSlideRowMove(browser, save, name, screenshot) {

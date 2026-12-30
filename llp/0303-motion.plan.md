@@ -80,7 +80,9 @@ Step 30 adds editable width and height for the picked DECK slide, including skip
 
 Step 31 verifies the picked-slide resize in packaged Chromium and WebKit, including Undo, Redo and reopening the saved DECK in Core. The Exact check and test commands and background AppKit workspace scenario passed; hostless `exact verify` still reports failures and incomplete coverage. `tools/file/motion.mjs` now accepts an extensionless `PRESENTATION_ROWS_SCREENSHOT` prefix.
 
-Next: add slide size presets to the web DECK inspector. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
+Step 32 adds four slide size presets to the web DECK inspector. A preset resizes only the picked slide, using the current **Scale content** setting. Exact matches show the preset; other dimensions show **Custom** and can still be edited directly.
+
+Next: continue DECK authoring with the filmstrip. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring and the separate speaker window remain open.
 
 ## Verification
 
@@ -118,3 +120,4 @@ Next: add slide size presets to the web DECK inspector. Native presenter keyboar
 - [Step 29: adding the first slide to an empty DECK](../evidence/0303.md#step-29-adding-the-first-slide-to-an-empty-deck)
 - [Step 30: resizing the picked DECK slide](../evidence/0303.md#step-30-resizing-the-picked-deck-slide)
 - [Step 31: packaged DECK slide resize verification](../evidence/0303.md#step-31-packaged-deck-slide-resize-verification)
+- [Step 32: slide size presets](../evidence/0303.md#step-32-slide-size-presets)

@@ -204,10 +204,16 @@ The batch keeps its operand order and rejects invalid operations before
 recording Paste. A same-document paste can place Boolean roots in a
 selected plain page frame without losing their selection.
 
+[Step 28 painted stroke clipboard](../evidence/0209.md#step-28)
+extends Kiwi transfer to linear, radial, angular, and diamond gradients
+and image strokes. Gradient stops follow the destination color profile;
+image strokes share their embedded bytes with image fills. The transfer
+rejects malformed paints and missing stroke assets before recording the
+batch.
+
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
 keys are available.
-Without service keys, extend Kiwi transfer to gradient/image strokes.
 Selecting and editing ordinary vectors inside frames and verification
 against live Figma remain open.
 Broader instance features and packaged media workflows remain open;

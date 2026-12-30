@@ -47,6 +47,8 @@ const strokeAligns = new Set(["INSIDE", "CENTER", "OUTSIDE"]);
 const strokeCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
   "TRIANGLE_FILLED", "DIAMOND_FILLED", "CIRCLE_FILLED"]);
 const strokeJoins = new Set(["MITER", "BEVEL", "ROUND"]);
+const gradients = new Set(["GRADIENT_LINEAR", "GRADIENT_RADIAL", "GRADIENT_ANGULAR", "GRADIENT_DIAMOND"]);
+const imageScaleModes = new Set(["FILL", "FIT", "CROP", "TILE"]);
 const handleMirrorings = new Set(["NONE", "ANGLE", "ANGLE_AND_LENGTH"]);
 const windingRules = new Set(["NONZERO", "EVENODD"]);
 const constraints = new Set(["MIN", "CENTER", "MAX", "STRETCH", "SCALE"]);
@@ -88,29 +90,63 @@ const recordOf = accepts => value => value && typeof value === "object" && !Arra
   Object.values(value).every(accepts);
 const referenceRecord = recordOf(value => typeof value === "string" && !!value);
 const bindingFields = ["boundVariables", "variableModes", "variableBindingScales"];
+const wirePaintKeys = new Set(["type", "color", "opacity", "visible", "blendMode", "colorVar"]);
+const wireImageKeys = new Set(["image", "imageScaleMode", "transform", "scale", "originalImageWidth",
+  "originalImageHeight", "imageShouldColorManage"]);
+
+const finiteFloat = value => typeof value === "number" && Number.isFinite(Math.fround(value));
+
+function validateImageScale(scale) {
+  if (scale === undefined) return;
+  if (!finiteFloat(scale) || Math.fround(scale) <= 0) throw bad();
+}
+
+function paintRecord(value, keys) {
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      !keys.every(key => finiteFloat(value[key]))) throw bad();
+  if (Object.keys(value).some(key => !keys.includes(key))) throw unsupported();
+  return fields(value, keys, finiteFloat);
+}
+
+function gradientFields(stops, transform) {
+  if (!Array.isArray(stops) || !stops.length) throw bad();
+  return {
+    gradientStops: Array.from(stops, stop => {
+      if (!stop || typeof stop !== "object" || !finiteFloat(stop.position)) throw bad();
+      if (Object.keys(stop).some(key => key !== "position" && key !== "color")) throw unsupported();
+      return { position: stop.position, color: paintRecord(stop.color, colorKeys) };
+    }),
+    gradientTransform: paintRecord(transform, matrixKeys),
+  };
+}
+
+function imagePaints(props) {
+  return [...props.fills, ...(props.strokes ?? [])].filter(item => item.type === "IMAGE");
+}
 
 function paint(fill) {
-  if (!fill || !["SOLID", "IMAGE"].includes(fill.type)) throw unsupported();
+  if (!fill || !(fill.type === "SOLID" || fill.type === "IMAGE" || gradients.has(fill.type))) throw unsupported();
   if (!fill.color || !colorKeys.every(key => Number.isFinite(fill.color[key]))) throw bad();
   const result = { type: fill.type, color: fields(fill.color, colorKeys, Number.isFinite),
     ...fields(fill, ["opacity"], Number.isFinite), ...fields(fill, ["visible"], x => typeof x === "boolean") };
+  if (gradients.has(fill.type)) Object.assign(result, gradientFields(fill.gradientStops, fill.gradientTransform));
   if (fill.type === "IMAGE") {
-    if (typeof fill.imageHash !== "string") throw bad();
-    Object.assign(result, fields(fill, ["imageHash"], x => typeof x === "string"));
+    if (typeof fill.imageHash !== "string" || !fill.imageHash) throw bad();
+    result.imageHash = fill.imageHash;
     if (fill.imageScaleMode !== undefined) {
-      if (!["FILL", "FIT", "CROP", "TILE"].includes(fill.imageScaleMode)) throw unsupported();
+      if (!imageScaleModes.has(fill.imageScaleMode)) throw bad();
       result.imageScaleMode = fill.imageScaleMode;
     }
+    validateImageScale(fill.scale);
+    if (fill.scale !== undefined) result.scale = fill.scale;
     if (fill.imageTransform != null) {
-      if (!matrixKeys.every(key => Number.isFinite(fill.imageTransform[key]))) throw bad();
-      result.imageTransform = fields(fill.imageTransform, matrixKeys, Number.isFinite);
+      result.imageTransform = paintRecord(fill.imageTransform, matrixKeys);
     }
   }
   return result;
 }
 
 function stroke(item) {
-  if (!item || item.type !== "SOLID") throw unsupported();
   const result = paint(item);
   if (!Number.isFinite(item.weight) || item.weight < 0 || !strokeAligns.has(item.align)) throw bad();
   result.weight = item.weight;
@@ -127,6 +163,7 @@ function stroke(item) {
     if (!Array.isArray(item.dashPattern) || !item.dashPattern.every(n => Number.isFinite(n) && n >= 0)) throw bad();
     result.dashPattern = [...item.dashPattern];
   }
+  if (result.imageTransform && result.imageScaleMode !== "CROP") throw unsupported();
   return result;
 }
 
@@ -202,9 +239,11 @@ function geometryPaths(paths) {
   });
 }
 
-function convertSolidPaints(paints, from, to) {
+function convertPaintColors(paints, from, to) {
   for (const item of paints ?? []) {
     if (item.type === "SOLID") item.color = convertColor(item.color, from, to, "map");
+    if (gradients.has(item.type)) for (const stop of item.gradientStops)
+      stop.color = convertColor(stop.color, from, to, "map");
   }
 }
 
@@ -313,11 +352,12 @@ function capture(node, graph) {
   if (node.strokes.some((item, index) => Object.entries(item).some(([key, value]) =>
       value != null && !(key === "blendMode" && value === "NORMAL") &&
       !isEqual(value, props.strokes[index][key])))) throw unsupported();
-  const assets = [...new Set(props.fills.filter(fill => fill.type === "IMAGE").map(fill => fill.imageHash))]
+  const strokes = new Set((props.strokes ?? []).filter(item => item.type === "IMAGE").map(item => item.imageHash));
+  const assets = [...new Set(imagePaints(props).map(item => item.imageHash))]
     .map(name => {
       const bytes = graph.images.get(name);
       const header = bytes && imageHeader(bytes);
-      if (!header || !fits(header.width, header.height)) throw unsupported();
+      if (!header || !fits(header.width, header.height)) throw strokes.has(name) ? bad() : unsupported();
       return { name, bytes, mimeType: header.type };
     });
   return { kind: "layer", type: node.type, props, assets, claims: claims && [...claims.keys()] };
@@ -483,6 +523,25 @@ function placeFragment({ graph, rootIds }, viewport, frame, sources = [], return
   return frame.id;
 }
 
+function validateWirePaint(item, isStroke, blobs) {
+  const gradient = gradients.has(item.type);
+  if (item.type === "IMAGE") validateImageScale(item.scale);
+  if (!gradient && !(isStroke && item.type === "IMAGE")) return;
+  if (Object.keys(item).some(key => !wirePaintKeys.has(key) &&
+      !(gradient ? key === "stops" || key === "transform" : wireImageKeys.has(key)))) throw unsupported();
+  if (gradient) {
+    gradientFields(item.stops, item.transform);
+  } else {
+    if (Object.hasOwn(item, "imageScaleMode") && item.imageScaleMode !== "STRETCH" &&
+        !imageScaleModes.has(item.imageScaleMode)) throw bad();
+    if (item.transform !== undefined) paintRecord(item.transform, matrixKeys);
+    if (!(item.image?.hash instanceof Uint8Array) || !item.image.hash.length) throw bad();
+    const bytes = blobs[item.image.dataBlob];
+    const header = bytes instanceof Uint8Array && imageHeader(bytes);
+    if (!header || !fits(header.width, header.height)) throw bad();
+  }
+}
+
 async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlace = false }, destination, state, viewport) {
   const kiwi = figFileKind(binary) === "design";
   if (!kiwi && meta.dataType !== "scene") throw unsupported();
@@ -500,11 +559,14 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     if (buffer.offset !== buffer.length || message.type !== "NODE_CHANGES" ||
         !Array.isArray(message.nodeChanges)) throw bad();
     if (message.pasteAssetType != null && message.pasteAssetType !== "UNKNOWN") throw unsupported();
+    const blobs = (message.blobs ?? []).map(blob => blob.bytes);
     for (const change of message.nodeChanges) {
       if ((change.type === "COMPONENT" || !types.has(change.type)) &&
           !variableTypes.has(change.type) && !["SYMBOL", "DOCUMENT", "CANVAS"].includes(change.type))
         throw unsupported();
       if (change.type === "INSTANCE" && !change.symbolData?.symbolID) throw bad();
+      for (const item of change.fillPaints ?? []) validateWirePaint(item, false, blobs);
+      for (const item of change.strokePaints ?? []) validateWirePaint(item, true, blobs);
       // Core maps unknown operations to UNION, so validate the wire value first.
       if (change.type === "BOOLEAN_OPERATION") {
         if (Object.hasOwn(change, "booleanOperation") && change.booleanOperation !== "XOR" &&
@@ -512,7 +574,6 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
         if (change.vectorData?.vectorNetworkBlob !== undefined) throw unsupported();
       }
     }
-    const blobs = (message.blobs ?? []).map(blob => blob.bytes);
     const images = new Map();
     forEachImageReference(message.nodeChanges, ({ hash, dataBlob }) => {
       if (dataBlob === undefined) return;
@@ -581,10 +642,10 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     if (!node) throw bad();
     const { x, y, childIds, name, text } = node;
     const captured = capture(node, graph);
-    convertSolidPaints(captured.props.fills, graph.documentColorSpace, destination.documentColorSpace);
-    convertSolidPaints(captured.props.strokes, graph.documentColorSpace, destination.documentColorSpace);
+    convertPaintColors(captured.props.fills, graph.documentColorSpace, destination.documentColorSpace);
+    convertPaintColors(captured.props.strokes, graph.documentColorSpace, destination.documentColorSpace);
     for (const region of captured.props.vectorNetwork?.regions ?? [])
-      convertSolidPaints(region.fills, graph.documentColorSpace, destination.documentColorSpace);
+      convertPaintColors(region.fills, graph.documentColorSpace, destination.documentColorSpace);
     const dependencyIds = node.componentId ? [node.componentId] : undefined;
     nodes.push({ id, parentId, x, y, childIds, name, text, dependencyIds, ...captured });
     for (let i = childIds.length - 1; i >= 0; i--) pending.push([childIds[i], id]);
@@ -683,8 +744,10 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       scene.documentColorSpace = graph.documentColorSpace;
       const [canvas] = scene.getPages();
       const selected = new Set(nodes.map(node => node.id));
+      const strokeImages = new Set();
       let imageBytes = 0;
       const add = ({ id, x, y, type, props, assets, claims }, parent) => {
+        for (const item of props.strokes ?? []) if (item.type === "IMAGE") strokeImages.add(item.imageHash);
         if (assets) for (const { name, bytes } of assets) {
           if (scene.images.has(name)) continue;
           checkSize(imageBytes += bytes.length, maxBytes);
@@ -716,6 +779,16 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
           pending.push(add({ id: node.id, x: node.x, y: node.y, ...capture(node, graph) }, parent));
           for (const child of graph.getChildren(node.id).reverse()) subtree.push([child, node.id]);
         }
+      }
+      if (decodeImage) for (const hash of strokeImages) {
+        const bytes = scene.images.get(hash);
+        try {
+          await decodeImage(bytes, imageHeader(bytes).type);
+        } catch {
+          ensureActive();
+          throw bad();
+        }
+        ensureActive();
       }
       copyTransferVariables(graph, scene, scene.getAllNodes());
       const { sources, transforms } = clipboardPlacement(graph, roots.map(root => graph.getNode(root.id)));
@@ -900,9 +973,9 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
             if (node.dependencyIds?.length !== 1) throw bad();
             [props.componentId] = node.dependencyIds;
           }
-          for (const fill of props.fills) if (fill.type === "IMAGE") {
-            fill.imageHash = imageHashes.get(fill.imageHash);
-            if (!fill.imageHash) throw bad();
+          for (const item of imagePaints(props)) {
+            item.imageHash = imageHashes.get(item.imageHash);
+            if (!item.imageHash) throw bad();
           }
         } else if (node.kind === "text" && typeof node.text === "string") {
           type = "TEXT";
