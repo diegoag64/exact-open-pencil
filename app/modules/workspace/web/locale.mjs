@@ -2064,6 +2064,21 @@ export const roomCommentLabels = {
   "zh-CN": ["评论列表", "添加评论", "发表评论", "无法发表评论。请重试。"],
 };
 
+export const roomHideLabels = {
+  "en": "Hide comments",
+  "ar": "إخفاء التعليقات",
+  "de": "Kommentare ausblenden",
+  "es": "Ocultar comentarios",
+  "fr": "Masquer les commentaires",
+  "it": "Nascondi commenti",
+  "ja": "コメントを非表示",
+  "ko": "댓글 숨기기",
+  "pl": "Ukryj komentarze",
+  "pt-BR": "Ocultar comentários",
+  "ru": "Скрыть комментарии",
+  "zh-CN": "隐藏评论",
+};
+
 export const roomSortLabels = {
   "en": ["Filter and sort", "Newest first", "Oldest first"],
   "ar": ["تصفية وفرز", "الأحدث أولًا", "الأقدم أولًا"],
