@@ -301,6 +301,15 @@ export function motionCases(test, equal, ids, send) {
     equal(writer.apply(writer.request(add)).reason, "locked");
     equal(geometry(), [200, 200, 320, 420]);
     equal([writer.snapshot().revision, row.childIds.length], [3, 2]);
+    // A section beyond the shifted rows' reach must not block insertion.
+    graph.updateNode(lowerRight.id, { locked: false });
+    graph.updateNode(grid.id, { height: 800 });
+    const distant = graph.createNode("SLIDE_ROW", grid.id, {
+      x: 400, y: 700, width: 200, height: 100, locked: true,
+    });
+    graph.createNode("SLIDE", distant.id, { width: 200, height: 100 });
+    send(writer, add);
+    equal([lowerRight.y, distant.y, grid.height], [420, 700, 800]);
     session.close();
   });
 

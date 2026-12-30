@@ -726,53 +726,68 @@ function sectionBounds(graph, row) {
   return computeBounds([row, ...children]);
 }
 
-// A new section spans the grid. For a wrapping row, follow the affected
-// columns down the canvas. A displaced wider row can reach another column.
-function manualSectionSpace(graph, grid, row, anchorY, growing) {
+class LockedSection extends Error {}
+
+// Carry a wrap's displacement through the sections it reaches, in canvas
+// order. Each section stops affecting its neighbors at its own new bottom.
+function fitWrappedSection(graph, grid, row) {
+  const sections = graph.getChildren(grid.id)
+    .filter(node => node.id !== row.id && node.y >= row.y)
+    .map(node => ({ node, bounds: sectionBounds(graph, node) }))
+    .sort((a, b) => a.bounds.y - b.bounds.y);
+  const growing = sectionBounds(graph, row);
+  const bottom = growing.y + growing.height;
+  const clearance = bottom + Math.max(0, grid.itemSpacing);
+  let height = Math.max(grid.height, bottom);
+  let active = [{ ...growing, bottom: clearance }];
+  let shift = 0;
+  for (const { node, bounds } of sections) {
+    active = active.filter(box => box.bottom > bounds.y);
+    if (!active.length) break;
+    if (!active.some(box => box.x < bounds.x + bounds.width && bounds.x < box.x + box.width)) continue;
+    if (node.locked || !getNodeEditCapability(graph, node.id).editable) throw new LockedSection();
+    // Preserve spacing between the displaced sections as a group.
+    if (!shift) shift = clearance - bounds.y;
+    graph.updateNode(node.id, { y: node.y + shift });
+    const shiftedBottom = bounds.y + bounds.height + shift;
+    active.push({ ...bounds, bottom: shiftedBottom });
+    height = Math.max(height, shiftedBottom);
+  }
+  graph.updateNode(grid.id, { height });
+}
+
+// In a manual grid sibling order need not match vertical order. Use the gap
+// above the anchor, making room below it only for the missing height.
+function placeManualSection(graph, grid, row, slide, beforeId) {
+  const anchorY = beforeId ? graph.getNode(beforeId).y : Infinity;
+  const gap = Math.max(0, grid.itemSpacing);
   let bottom = -Infinity, top = Infinity, end = -Infinity;
   const following = [];
-  const sections = graph.getChildren(grid.id).filter(node => node.id !== row.id)
-    .map(node => ({ node, bounds: sectionBounds(graph, node) }));
-  if (growing) sections.sort((a, b) => a.bounds.y - b.bounds.y);
-  for (const { node, bounds } of sections) {
-    const maxY = bounds.y + bounds.height;
-    if (node.y < anchorY) bottom = Math.max(bottom, maxY);
+  for (const sibling of graph.getChildren(grid.id)) {
+    if (sibling.id === row.id) continue;
+    let minY = sibling.y, maxY = sibling.y + sibling.height;
+    for (const child of graph.getChildren(sibling.id)) {
+      const bounds = getNodeWorldBounds(child);
+      minY = Math.min(minY, sibling.y + bounds.y);
+      maxY = Math.max(maxY, sibling.y + bounds.y + bounds.height);
+    }
+    if (sibling.y < anchorY) bottom = Math.max(bottom, maxY);
     else {
-      if (growing) {
-        if (bounds.x + bounds.width <= growing.x || bounds.x >= growing.x + growing.width) continue;
-        growing = computeBounds([growing, bounds]);
-      }
-      following.push(node);
-      top = Math.min(top, bounds.y);
+      following.push(sibling);
+      top = Math.min(top, minY);
       end = Math.max(end, maxY);
     }
   }
-  return { bottom, top, end, following };
-}
-
-class LockedSection extends Error {}
-
-// Consume the available gap before shifting the lower sections together.
-function fitManualSection(graph, grid, row, { top, end, following }) {
-  const bottom = row.y + row.height;
-  const shift = Math.max(0, bottom + Math.max(0, grid.itemSpacing) - top);
+  const y = beforeId ? Math.max(0, bottom + gap, top - slide.height - gap) : Math.max(0, bottom) + gap;
+  const shift = Math.max(0, y + slide.height + gap - top);
   if (shift) {
-    if (following.some(node => node.locked || !getNodeEditCapability(graph, node.id).editable))
-      throw new LockedSection();
     for (const sibling of following) graph.updateNode(sibling.id, { y: sibling.y + shift });
   }
-  graph.updateNode(grid.id, { width: Math.max(grid.width, row.width), height: Math.max(grid.height, bottom, end + shift) });
-}
-
-function placeManualSection(graph, grid, row, slide, beforeId) {
-  const space = manualSectionSpace(graph, grid, row, beforeId ? graph.getNode(beforeId).y : Infinity);
-  const gap = Math.max(0, grid.itemSpacing);
-  const y = beforeId ? Math.max(0, space.bottom + gap, space.top - slide.height - gap) : Math.max(0, space.bottom) + gap;
   // Stretch across the available width as in Core's vertical grid, so the
   // next slide placed here can sit beside the first one.
   const width = Math.max(grid.width, slide.width);
   graph.updateNode(row.id, { y, width, height: slide.height });
-  fitManualSection(graph, grid, row, space);
+  graph.updateNode(grid.id, { width, height: Math.max(grid.height, y + slide.height, end + shift) });
 }
 
 function row({ id, parentId, name, x, y, width, height, opacity, locked, type, childIds, guides }) {
@@ -2072,10 +2087,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
             avoidSlideOverlap(graph, slide, row);
           }
           editor.runLayoutForNode(grid.id);
-          if (grid.layoutMode === "NONE" && row.height > previousHeight) {
-            const space = manualSectionSpace(graph, grid, row, row.y, sectionBounds(graph, row));
-            fitManualSection(graph, grid, row, space);
-          }
+          if (grid.layoutMode === "NONE" && row.height > previousHeight) fitWrappedSection(graph, grid, row);
         }
         try {
           editor.recordEdit({ label: "New slide", selection: "keep" }, insertBlank);
