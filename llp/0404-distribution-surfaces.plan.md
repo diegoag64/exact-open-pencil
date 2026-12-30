@@ -78,7 +78,9 @@ combobox, occluded control and unknown termination on base and head.
 the hidden editor that stayed on the old version after Commands closed.
 Chromium and WebKit reloaded offline once, waited for unsaved edits and
 reopened the saved rectangle at X = 24. Removing the dirty check or
-ignoring a foreground return failed the replay. The capture shows the
+ignoring a foreground return failed the replay. Both browsers also kept
+the editor open after failed draft cleanup and required Reload before
+opening another FIG across an engine switch. The capture shows the
 reopened copy. Exact Contract, web, macOS and test passed. Hostless
 verification retained the same three findings as Step 4.
 
