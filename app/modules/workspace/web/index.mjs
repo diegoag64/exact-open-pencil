@@ -7059,6 +7059,11 @@ class Workspace {
       let dragged;
       pin.onpointerdown = event => {
         event.stopPropagation();
+        // macOS sends Control-click as a primary press before contextmenu.
+        if (members.length === 1 && event.ctrlKey && event.button === 0 && /Mac/.test(navigator.platform)) {
+          dragged = true;
+          return;
+        }
         const canvasGesture = event.button === 1 || this.hand || (event.button === 0 && this.zoomKey);
         dragged = !event.isPrimary || event.button !== 0 || !!canvasGesture;
         if (canvasGesture) return pane.canvas.onpointerdown(event);

@@ -145,6 +145,7 @@ async function checkTiedThreads(host, guest) {
 async function checkCrossPageThread(host, guest) {
   const share = host.getByRole("button", { name: "Share", exact: true });
   const draft = host.getByRole("textbox", { name: "Add a comment" });
+  await host.waitForFunction(() => !workspace.busy);
   await host.evaluate(() => workspace.command("selectAll"));
   const { revision, visit } = await host.evaluate(() => ({
     revision: workspace.state.revision, visit: workspace.state.visit,
@@ -922,6 +923,12 @@ async function checkClusters(host, guest) {
   await expect(hide).toBeFocused();
   await hide.press("Escape");
   await expect(pin).toBeFocused();
+  if (await host.evaluate(() => /Mac/.test(navigator.platform))) {
+    await pin.click({ modifiers: ["Control"] });
+    await expect(hide).toBeFocused();
+    await hide.press("Escape");
+    await expect(pin).toBeFocused();
+  }
   await pin.click({ button: "right" });
   if (process.env.ROOM_HIDE_MENU) await host.screenshot({ path: process.env.ROOM_HIDE_MENU });
   await hide.click();
