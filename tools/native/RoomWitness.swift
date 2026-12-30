@@ -172,6 +172,25 @@ extension Board {
     }
     try png.write(to: folder.appendingPathComponent("native-rooms.png"))
 
+    let text = try await edit(peer, ["kind": "create", "shape": "TEXT", "name": "Room text",
+                                     "x": 260, "y": 180, "width": 100, "height": 40])
+    guard let label = text.selection.first else { throw Failure("Peer could not create text") }
+    try await untilRoom("Room text layer did not reach native") { !busy && state?.rows.contains { $0.id == label } == true }
+    let beforeSeed = state?.revision ?? 0
+    _ = try await edit(peer, ["kind": "replaceText", "id": label, "start": 0, "end": 0, "text": "ABCD"])
+    try await untilRoom("Room text did not reach native") { !busy && (state?.revision ?? 0) > beforeSeed }
+    apply(["kind": "select", "ids": [label]])
+    try await untilRoom("Native could not select room text") { !busy && state?.labelTarget == label }
+    window?.makeFirstResponder(self)
+    openLabel(label, in: state?.activePane ?? 0)
+    try await untilRoom("Native could not select text characters") { !busy && selectedRange().length > 0 }
+    let beforePrefix = state?.revision ?? 0
+    _ = try await edit(peer, ["kind": "replaceText", "id": label, "start": 0, "end": 0, "text": "peer "])
+    try await untilRoom("Peer text refresh retained stale character offsets") {
+      !busy && (state?.revision ?? 0) > beforePrefix && selectedRange().location == NSNotFound
+    }
+    print("PASS native peer text refresh discarded stale character offsets")
+
     saveCopy()
     guard let accept = Self.roomSavePanel else { throw Failure("Missing live room Save Copy panel") }
     Self.roomSavePanel = nil
