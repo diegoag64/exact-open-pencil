@@ -346,10 +346,16 @@ test("account-free links round-trip and disclose edit access", () => {
   const link = new URL(createRoomLink("https://design.example/editor?lang=fr#tab", id));
   assert.equal(link.searchParams.get("lang"), "fr");
   assert.equal(link.hash, "#tab");
-  for (const value of [id, link.href, "?room=" + id, "#room=" + id])
+  for (const value of [id, link.href, "?room=" + id, "#room=" + id,
+    "https://app.openpencil.dev/rooms/" + id, "https://app.openpencil.dev/rooms/" + id + "/",
+    "openpencil://join?room=" + id])
     assert.equal(parseRoomLink(value), id);
   for (const value of ["", "short", "file:///editor?room=" + id, "https://user@design.example/?room=" + id,
-    "https://design.example/?room=" + id + "#room=" + id])
+    "https://design.example/?room=" + id + "#room=" + id,
+    "https://app.openpencil.dev/rooms/" + id + "?room=" + id,
+    "https://app.openpencil.dev/rooms/" + id + "#room=" + id,
+    "https://user@app.openpencil.dev/rooms/" + id,
+    "openpencil://other?room=" + id, "openpencil://join/extra?room=" + id])
     assert.equal(parseRoomLink(value), null);
   assert.throws(() => createRoomLink("https://design.example/", "bad id"), /invalid room id/);
   assert.match(ROOM_LINK_DISCLOSURE, /Anyone holding this link can edit/);

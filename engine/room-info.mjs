@@ -32,8 +32,20 @@ export function parseRoomLink(value) {
   if (isRoomId(value)) return value;
   if (typeof value !== "string") return null;
   try {
-    const url = webUrl(/^[?#]/.test(value) ? "https://room.invalid/" + value : value);
-    const ids = [...url.searchParams.getAll("room"), ...new URLSearchParams(url.hash.slice(1)).getAll("room")];
+    const url = new URL(/^[?#]/.test(value) ? "https://room.invalid/" + value : value);
+    if (url.username || url.password) return null;
+    const query = url.searchParams.getAll("room");
+    const hash = new URLSearchParams(url.hash.slice(1)).getAll("room");
+    if (url.protocol === "openpencil:") {
+      return url.host === "join" && !url.pathname && query.length === 1 && !hash.length && isRoomId(query[0]) ?
+        query[0] : null;
+    }
+    if (!["https:", "http:"].includes(url.protocol)) return null;
+    const path = /^\/rooms\/([^/]+)\/?$/.exec(url.pathname);
+    if (path) {
+      return !query.length && !hash.length && isRoomId(path[1]) ? path[1] : null;
+    }
+    const ids = [...query, ...hash];
     return ids.length === 1 && isRoomId(ids[0]) ? ids[0] : null;
   } catch {
     return null;

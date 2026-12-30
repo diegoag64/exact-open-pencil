@@ -11,15 +11,22 @@ extension Board {
   func reportEditorStatus() { print("editor-status", notice.stringValue) }
   func testSave() { saveCopy() }
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
-    if Self.roomSaveName != "native-room-copy.fig" { Self.roomSavePanel = completion }
-    else { completion(folder.appendingPathComponent(Self.roomSaveName)) }
+    if Self.roomSaveName != "native-room-copy.fig" && Self.roomSaveName != "native-interop-copy.fig" {
+      Self.roomSavePanel = completion
+    } else {
+      completion(folder.appendingPathComponent(Self.roomSaveName))
+    }
   }
   private func holdDialogSave() async throws {}
 
   func testOpen() {
     Task { @MainActor in
-      do { try await testRooms() }
-      catch { print("FAIL native rooms:", error.localizedDescription) }
+      do {
+        if trial.hasPrefix("native-rooms-interop") { try await testRoomsInterop() }
+        else { try await testRooms() }
+      } catch {
+        print("FAIL native rooms:", error.localizedDescription)
+      }
     }
   }
 
@@ -358,5 +365,143 @@ extension Board {
       !busy && !order.contains(closingTab) && FileManager.default.fileExists(atPath: closeCopy.path)
     }
     print("PASS room Save and Close wrote the copy after a peer edit and closed the tab")
+  }
+
+  private func testRoomsInterop() async throws {
+    try await untilRoom("Missing background workspace") { window != nil && superview is WorkspaceView }
+    guard let content = window?.contentView, let controls = (superview as? WorkspaceView)?.rooms else {
+      throw Failure("Missing native room controls")
+    }
+    func find(_ view: NSView, _ id: String) -> NSView? {
+      if view.identifier?.rawValue == id { return view }
+      return view.subviews.lazy.compactMap { find($0, id) }.first
+    }
+    func button(_ id: String) throws -> NSButton {
+      guard let button = find(controls, id) as? NSButton, button.isEnabled, !button.isHiddenOrHasHiddenAncestor else {
+        throw Failure("Missing enabled native control: " + id)
+      }
+      return button
+    }
+    func writeMarker(_ name: String, _ value: String = "ok") throws {
+      let tmp = folder.appendingPathComponent(name + ".tmp")
+      let dst = folder.appendingPathComponent(name)
+      try value.write(to: tmp, atomically: true, encoding: .utf8)
+      try FileManager.default.moveItem(at: tmp, to: dst)
+    }
+    func waitForMarker(_ name: String, timeout: Duration = .seconds(35)) async throws -> String {
+      let path = folder.appendingPathComponent(name)
+      try await untilRoom("Timed out waiting for marker: " + name, timeout: timeout) {
+        FileManager.default.fileExists(atPath: path.path)
+      }
+      return try String(contentsOf: path, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    newDesign()
+    try await untilRoom("Could not open native tab") { !busy && state != nil }
+    insert()
+    try await untilRoom("Missing initial native layer") {
+      !busy && state?.rows.contains { $0.name == "Port witness" } == true
+    }
+    let originalTab = active
+    try button("room-panel").performClick(nil)
+    try button("room-share").performClick(nil)
+    try await untilRoom("Native Share did not attach the active file") { !busy && room?.hasDocument == true }
+    try button("room-copy").performClick(nil)
+    guard let share = room, roomWitnessPasteboard.string(forType: .string) == share.link,
+          let input = find(controls, "room-input") as? NSTextField else {
+      throw Failure("Missing copied native share link or join input")
+    }
+    try writeMarker("native-link.txt", share.link)
+
+    _ = try await waitForMarker("browser-live.txt")
+    try await untilRoom("Browser live edit did not reach native", timeout: .seconds(25)) {
+      !busy && state?.rows.contains { $0.name == "Browser live edit" && $0.x == 180 } == true
+    }
+    apply(["kind": "create", "name": "Native live edit", "x": 16, "y": 110, "width": 80, "height": 60])
+    try await untilRoom("Native live edit did not commit") {
+      !busy && state?.rows.contains { $0.name == "Native live edit" && $0.x == 16 } == true
+    }
+    try writeMarker("native-live.txt")
+
+    if trial.hasSuffix("negative") {
+      _ = try await waitForMarker("negative-sent.txt")
+      do {
+        try await untilRoom("dropped browser update did not reach native", timeout: .seconds(4)) {
+          !busy && state?.rows.contains { $0.name == "Dropped browser edit" } == true
+        }
+        try writeMarker("negative-done.txt", "unexpected")
+        throw Failure("dropped browser update unexpectedly reached native")
+      } catch let error as Failure where error.localizedDescription == "dropped browser update did not reach native" {
+        try writeMarker("negative-done.txt", "missed")
+        throw error
+      }
+    }
+
+    _ = try await waitForMarker("partitioned.txt")
+    apply(["kind": "create", "name": "Native offline layer", "x": 20, "y": 190, "width": 80, "height": 60])
+    try await untilRoom("Native offline layer did not commit") {
+      !busy && state?.rows.contains { $0.name == "Native offline layer" && $0.x == 20 } == true
+    }
+    guard state?.rows.contains(where: { $0.name == "Browser offline layer" }) == false else {
+      throw Failure("Browser offline layer leaked across partitioned WebRTC link")
+    }
+    try writeMarker("native-offline.txt")
+
+    _ = try await waitForMarker("reconnected.txt")
+    try await untilRoom("Browser offline layer did not converge on native after reconnect", timeout: .seconds(25)) {
+      !busy && state?.rows.contains { $0.name == "Browser offline layer" && $0.x == 120 && $0.y == 190 } == true
+    }
+    guard let link = find(controls, "room-link") as? NSTextField,
+          let disclosure = find(controls, "room-disclosure") as? NSTextField,
+          link.stringValue == share.link, !link.isHiddenOrHasHiddenAncestor,
+          disclosure.stringValue == "Anyone holding this link can edit this document.",
+          !disclosure.isHiddenOrHasHiddenAncestor else {
+      throw Failure("Missing visible room link or edit warning after reconnect")
+    }
+    guard let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
+      throw Failure("Missing native interop room capture")
+    }
+    content.cacheDisplay(in: content.bounds, to: bitmap)
+    guard let png = bitmap.representation(using: .png, properties: [:]) else {
+      throw Failure("Missing native interop room PNG")
+    }
+    try png.write(to: folder.appendingPathComponent("native-browser-rooms.png"))
+
+    try button("room-leave").performClick(nil)
+    try await untilRoom("Native did not leave room") { !busy && room == nil }
+    Self.roomSaveName = "native-interop-copy.fig"
+    saveCopy()
+    let copy = folder.appendingPathComponent(Self.roomSaveName)
+    try await untilRoom("Detached native interop copy did not save") {
+      !busy && state?.dirty == false && FileManager.default.fileExists(atPath: copy.path)
+    }
+    try writeMarker("native-left.txt")
+
+    _ = try await waitForMarker("browser-post-leave.txt")
+    try await Task.sleep(for: .milliseconds(500))
+    guard state?.rows.contains(where: { $0.name == "Post-leave browser edit" }) == false else {
+      throw Failure("Post-leave browser edit leaked into detached native document")
+    }
+    try writeMarker("native-detached-verified.txt")
+
+    let browserLink = try await waitForMarker("browser-link.txt")
+    let previousOrder = order
+    input.stringValue = browserLink
+    try button("room-join").performClick(nil)
+    try await untilRoom("Native did not join browser-hosted room", timeout: .seconds(25)) {
+      !busy && room?.hasDocument == true &&
+        state?.rows.contains { $0.name == "Browser host layer" && $0.x == 40 && $0.y == 80 } == true
+    }
+    guard active != originalTab, order == previousOrder + [active],
+          tabs[originalTab]?.state.rows.contains(where: { $0.name == "Browser offline layer" }) == true else {
+      throw Failure("Joining browser room did not open a new tab preserving the detached native tab")
+    }
+    apply(["kind": "create", "name": "Native guest edit", "x": 160, "y": 80, "width": 80, "height": 60])
+    try await untilRoom("Native guest edit did not commit") {
+      !busy && state?.rows.contains { $0.name == "Native guest edit" && $0.x == 160 } == true
+    }
+    try writeMarker("native-guest.txt")
+    _ = try await waitForMarker("interop-done.txt")
+    print("PASS native-to-browser room interop, reconnect convergence, and reverse join")
   }
 }

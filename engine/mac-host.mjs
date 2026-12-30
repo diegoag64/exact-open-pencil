@@ -15,7 +15,7 @@ import { acquireIcon, fetchStockPhotoBytes, ICONIFY_ORIGIN, iconPreviewUrl, MAX_
   reportStockPhotoUse, searchIcons, searchStockPhotos } from "./transfer-media.mjs";
 import { decodeBase64, DEFAULT_MAX_PAYLOAD_BYTES } from "./transfer-format.mjs";
 import { attachWindowRoomTransport, createPortRoomTransport, createTrysteroRoomTransport } from "./room-browser-transport.mjs";
-import { createRoomId, isRoomId, parseRoomLink } from "./room-info.mjs";
+import { createRoomId, parseRoomLink } from "./room-info.mjs";
 import { openYjsRoom } from "./yjs-room.mjs";
 
 // The private WebKit engine has no worker URL. Run Core’s compressor in this context.
@@ -107,30 +107,10 @@ window.closeRoom = () => {
 
 const nativeShareLink = id => `https://app.openpencil.dev/rooms/${id}`;
 
-function parseNativeRoomLink(value) {
-  if (typeof value !== "string") return null;
-  try {
-    const url = new URL(value);
-    const params = url.searchParams.getAll("room");
-    const fragment = new URLSearchParams(url.hash.slice(1)).has("room");
-    if (url.protocol === "openpencil:") {
-      const [id] = params;
-      return url.host === "join" && !url.pathname && !url.username && !url.password &&
-        params.length === 1 && !fragment && isRoomId(id) ? id : null;
-    }
-    const path = /^\/rooms\/([^/]+)\/?$/.exec(url.pathname);
-    if (path && ["http:", "https:"].includes(url.protocol)) {
-      const id = path[1];
-      return !url.username && !url.password && !params.length && !fragment && isRoomId(id) ? id : null;
-    }
-  } catch {}
-  return parseRoomLink(value);
-}
-
 function attachRoom({ roomId, seed }) {
   const session = automationSession();
   if (!session || room || closingRoom) throw Error("Cannot attach room to this document");
-  const id = seed ? createRoomId() : parseNativeRoomLink(roomId);
+  const id = seed ? createRoomId() : parseRoomLink(roomId);
   if (!id) throw Error("Invalid room link or ID");
   const link = nativeShareLink(id);
   const { port1, port2 } = new MessageChannel();
@@ -304,7 +284,7 @@ function bindPasteboard(message, signal) {
 }
 
 async function exchange(message, signal) {
-  if (message.op === "roomParse") return JSON.stringify(parseNativeRoomLink(message.value));
+  if (message.op === "roomParse") return JSON.stringify(parseRoomLink(message.value));
   if (message.op === "roomAttach") return JSON.stringify(attachRoom(message));
   if (message.op === "roomStatus") return JSON.stringify(room ? {
     id: room.roomId, link: nativeShareLink(room.roomId), hasDocument: room.hasDocument(),
