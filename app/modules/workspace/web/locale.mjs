@@ -1868,6 +1868,21 @@ export const slideMoveLabels = {
   "zh-CN": ["前移", "后移"],
 };
 
+export const slideAddLabels = {
+  en: "Add slide after",
+  ar: "إضافة شريحة بعدها",
+  de: "Folie danach einfügen",
+  es: "Añadir diapositiva después",
+  fr: "Ajouter une diapositive après",
+  it: "Aggiungi diapositiva dopo",
+  ja: "後ろにスライドを追加",
+  ko: "뒤에 슬라이드 추가",
+  pl: "Dodaj slajd po bieżącym",
+  "pt-BR": "Adicionar slide depois",
+  ru: "Добавить слайд после текущего",
+  "zh-CN": "在后面添加幻灯片",
+};
+
 export const slideDestinationLabels = {
   en: ["Choose destination", "Move before", "Move after"],
   ar: ["اختر الوجهة", "نقل إلى ما قبلها", "نقل إلى ما بعدها"],

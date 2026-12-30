@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideDestinationLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideAddLabels, slideDestinationLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, threadLabel, trackPinDrag } from "./comment-pins.mjs";
 import { roomClusterLabels } from "./locale.mjs";
@@ -1602,6 +1602,7 @@ class Workspace {
           <div class="slide-notes-editor" hidden>
             <label><span aria-live="polite"></span><select></select></label>
             <label><span></span><textarea rows="3" dir="auto"></textarea></label>
+            <button type="button" class="slide-add" hidden></button>
             <button type="button" class="slide-skip" hidden></button>
             <div class="slide-moves" hidden>
               <button type="button" class="slide-earlier"></button>
@@ -4758,7 +4759,7 @@ class Workspace {
     this.inspectPropertyControls();
     // Disabling a field during a move breaks Tab navigation and repeated arrow keys.
     if (!editing) {
-      this.slideSkipButton.disabled = this.slideNotesField.disabled = this.slideNotesPicker.disabled = true;
+      this.slideAdd.disabled = this.slideSkipButton.disabled = this.slideNotesField.disabled = this.slideNotesPicker.disabled = true;
       this.slideEarlier.disabled = this.slideLater.disabled = true;
       this.slidePreviousRow.disabled = this.slideNextRow.disabled = this.slideNewRow.disabled = true;
       this.slideRowPosition.disabled = true;
@@ -7732,6 +7733,7 @@ class Workspace {
     const mark = state.findMark;
     delete state.findMark;
     this.update(state);
+    if (state.pickedSlide) this.syncSlideNotesEditor(state.pickedSlide);
     if (decodeError) throw decodeError;
     return mark;
   }
@@ -9910,6 +9912,7 @@ class Workspace {
     this.slideNotesEditor = this.find(".slide-notes-editor");
     this.slideNotesPicker = this.find(".slide-notes-editor select");
     this.slideNotesField = this.find(".slide-notes-editor textarea");
+    this.slideAdd = this.find(".slide-add");
     this.slideSkipButton = this.find(".slide-skip");
     this.slideMoves = this.find(".slide-moves");
     this.slideEarlier = this.find(".slide-earlier");
@@ -9942,6 +9945,7 @@ class Workspace {
       if (!target || target.tab !== current?.tab || target.page !== current.page || target.visit !== current.visit ||
           target.id !== current.id || target[field] !== current[field]) return;
       if (typeof target.skipped !== "boolean" || this.presentation || this.busy || button.disabled) return;
+      if (field === "add") return this.apply({ kind: "slideAdd", id: target.id });
       if (field === "besideId")
         return this.apply({ kind: "slideMoveRow", id: target.id, besideId: target.besideId, side });
       if (field === "beforeId") return this.apply({ kind: "slideNewRow", id: target.id,
@@ -9951,6 +9955,7 @@ class Workspace {
       if (field !== "skipped") return this.apply({ kind: "slideReorder", id: target.id, besideId: target[field] });
       return this.apply({ kind: "slideSkip", id: target.id, skipped: !target.skipped });
     };
+    this.slideAdd.onclick = () => editSlide(this.slideAdd, "add");
     this.slideSkipButton.onclick = () => editSlide(this.slideSkipButton, "skipped");
     this.slideEarlier.onclick = () => editSlide(this.slideEarlier, "earlierId");
     this.slideLater.onclick = () => editSlide(this.slideLater, "laterId");
@@ -10061,7 +10066,8 @@ class Workspace {
     if (!samePage || previous.id !== slide.id || previous.notes !== notes) field.value = notes;
     const { skipped, earlierId, laterId, previousRowEndId, nextRowEndId, canMoveToNewRow } = slide;
     const skip = this.slideSkipButton;
-    this.slideMoves.hidden = skip.hidden = typeof skipped !== "boolean";
+    this.slideAdd.hidden = this.slideMoves.hidden = skip.hidden = typeof skipped !== "boolean";
+    this.slideAdd.disabled = !slide.canInsertRow || !!this.busy;
     skip.disabled = skip.hidden || !!this.busy;
     this.slideEarlier.disabled = !earlierId || !!this.busy;
     this.slideLater.disabled = !laterId || !!this.busy;
@@ -10084,6 +10090,7 @@ class Workspace {
     const beforeId = destination.value;
     this.slideNewRow.disabled = beforeId ? destination.disabled : !canMoveToNewRow || !!this.busy;
     if (!skip.hidden) {
+      this.slideAdd.textContent = slideAddLabels[this.language] ?? slideAddLabels.en;
       const labels = slideSkipLabels[this.language] ?? slideSkipLabels.en;
       skip.textContent = labels[Number(skipped)];
       [this.slideEarlier.textContent, this.slideLater.textContent] = slideMoveLabels[this.language] ?? slideMoveLabels.en;

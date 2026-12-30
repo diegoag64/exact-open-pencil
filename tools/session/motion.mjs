@@ -107,6 +107,89 @@ function rowDocument(ids) {
 }
 
 export function motionCases(test, equal, ids, send) {
+  test("DECK New slide matches Core size, defaults, layout, numbering and one-step history", () => {
+    function deck() {
+      const graph = new SceneGraph(ids());
+      graph.documentKind = "slides";
+      const [page] = graph.getPages();
+      const grid = createSlideGrid(graph, page.id);
+      const row = createSlideRow(graph, grid.id);
+      const anchor = createSlide(graph, row.id);
+      const last = createSlide(graph, row.id);
+      graph.updateNode(anchor.id, { name: "Intro", width: 1440, height: 900,
+        slide: { ...defaultSlideSettings(), notes: "Cue", transition: defaultSlideTransition() } });
+      graph.updateNode(last.id, { name: "12" });
+      computeAllLayouts(graph);
+      return { graph, page, grid, row, anchor, last };
+    }
+    const { graph, page, grid, row, anchor, last } = deck();
+    const core = createEditor({ graph: deck().graph });
+    core.select([anchor.id]);
+    const session = bindDocument("blank", graph);
+    const writer = session.attach("writer");
+    const add = { kind: "slideAdd", id: anchor.id };
+    const refuse = (view, intent) => view.apply(view.request(intent)).reason;
+    equal(refuse(session.attach("reader", "read"), add), "forbidden");
+    equal(refuse(session.attach("mover", "move"), add), "forbidden");
+    equal(refuse(writer, { ...add, id: row.id }), "unknown-layer");
+    for (const node of [anchor, row, grid]) {
+      graph.updateNode(node.id, { locked: true });
+      equal(refuse(writer, add), "locked");
+      graph.updateNode(node.id, { locked: false });
+    }
+    const stale = writer.request(add);
+    const request = writer.request(add);
+    const result = writer.apply(request);
+    const added = core.addSlide(anchor.id);
+    equal(result.created, added);
+    equal(writer.apply(request).created, added);
+    equal(writer.apply(stale).reason, "stale");
+    const layout = scene => scene.flattenTree(page.id).map(({ node }) =>
+      [node.id, node.parentId, node.childIds, node.x, node.y, node.width, node.height]);
+    function check(reply, revision, inserted) {
+      equal([reply.pickedSlide], [...core.state.selectedIds]);
+      equal([writer.snapshot().revision, writer.snapshot().dirty], [revision, inserted]);
+      equal(layout(graph), layout(core.graph));
+      equal([anchor.name, last.name], ["Intro", "12"]);
+      equal(writer.presentationSlides().slides.map(slide => slide.id), presentedSlides(core.graph, page.id));
+      if (inserted) {
+        const blank = graph.getNode(added);
+        const reference = core.graph.getNode(added);
+        equal([blank.name, blank.slide, blank.fills, blank.clipsContent],
+          [reference.name, reference.slide, reference.fills, reference.clipsContent]);
+      }
+    }
+    check(result, 1, true);
+    core.undo.undo();
+    check(send(writer, { kind: "undo" }), 2, false);
+    core.undo.redo();
+    check(send(writer, { kind: "redo" }), 3, true);
+    core.dispose();
+    session.close();
+  });
+
+  test("DECK adds after a skipped slide and replays edits with fresh slide IDs", () => {
+    const { graph, page, first, other, loose } = rowDocument(ids);
+    const session = bindDocument("skipped", graph);
+    const writer = session.attach("writer");
+    const add = id => ({ kind: "slideAdd", id });
+    equal(writer.apply(writer.request(add(loose.id))).reason, "unknown-layer");
+    const foreign = createSlide(graph, createSlideRow(graph, createSlideGrid(graph, page.id).id).id);
+    equal(writer.apply(writer.request(add(foreign.id))).reason, "unknown-layer");
+    const { created } = send(writer, add(other.id));
+    equal(first.childIds.at(-1), created);
+    equal(graph.getNode(created).name, "2");
+    send(writer, { kind: "slideNotes", id: created, notes: "New cue" });
+    const next = send(writer, add(created)).created;
+    send(writer, { kind: "slideReorder", id: created, besideId: next });
+    const copy = rowDocument(ids);
+    const restored = replay("replayed", session.log(), undefined, copy.graph);
+    const inserted = copy.graph.getChildren(copy.first.id).slice(2);
+    equal(inserted.map(node => [node.name, node.slide.notes]), [["3", ""], ["2", "New cue"]]);
+    restored.session.close();
+    session.close();
+  });
+
   function checkSection(position) {
     function deck() {
       const graph = new SceneGraph(ids());
@@ -177,6 +260,58 @@ export function motionCases(test, equal, ids, send) {
     test(`DECK new ${position} section matches Core's row identity, layout and presentation through history`,
       () => checkSection(position));
   }
+
+  test("DECK Add slide makes room for a wrapping section in a manual grid", () => {
+    const graph = new SceneGraph(ids());
+    graph.documentKind = "slides";
+    const grid = graph.createNode("SLIDE_GRID", graph.getPages()[0].id, { width: 600, height: 350 });
+    const row = createSlideRow(graph, grid.id);
+    graph.updateNode(row.id, { x: 200, width: 200, counterAxisSpacing: 0 });
+    const anchor = createSlide(graph, row.id);
+    graph.updateNode(anchor.id, { width: 200, height: 100 });
+    const left = graph.createNode("SLIDE_ROW", grid.id, { width: 200, height: 100 });
+    graph.createNode("SLIDE", left.id, { width: 200, height: 100 });
+    const right = graph.createNode("SLIDE_ROW", grid.id, { x: 400, width: 200, height: 100, locked: true });
+    graph.createNode("SLIDE", right.id, { width: 200, height: 100 });
+    // This wider row would land on the lower right section when pushed.
+    const lowerRight = graph.createNode("SLIDE_ROW", grid.id, { x: 400, y: 250, width: 200, height: 100 });
+    graph.createNode("SLIDE", lowerRight.id, { width: 200, height: 100 });
+    const below = graph.createNode("SLIDE_ROW", grid.id, { x: 200, y: 130, width: 400, height: 100 });
+    graph.createNode("SLIDE", below.id, { width: 400, height: 100 });
+    // Only this section's overhanging slide reaches the growing column.
+    const last = graph.createNode("SLIDE_ROW", grid.id, { y: 250, width: 200, height: 100 });
+    graph.createNode("SLIDE", last.id, { x: 200, width: 200, height: 100 });
+    computeAllLayouts(graph);
+    const session = bindDocument("wrap", graph);
+    const writer = session.attach("writer");
+    const add = { kind: "slideAdd", id: anchor.id };
+    const geometry = () => [row.height, below.y, last.y, grid.height];
+    const { created } = send(writer, add);
+    equal(graph.getNode(created).y, 100);
+    equal([left.y, right.y], [0, 0]);
+    equal(geometry(), [200, 200, 320, 420]);
+    equal(lowerRight.y, 320);
+    send(writer, { kind: "undo" });
+    equal(geometry(), [100, 130, 250, 350]);
+    equal(lowerRight.y, 250);
+    send(writer, { kind: "redo" });
+    equal(geometry(), [200, 200, 320, 420]);
+    equal(lowerRight.y, 320);
+    graph.updateNode(lowerRight.id, { locked: true });
+    equal(writer.apply(writer.request(add)).reason, "locked");
+    equal(geometry(), [200, 200, 320, 420]);
+    equal([writer.snapshot().revision, row.childIds.length], [3, 2]);
+    // A section beyond the shifted rows' reach must not block insertion.
+    graph.updateNode(lowerRight.id, { locked: false });
+    graph.updateNode(grid.id, { height: 800 });
+    const distant = graph.createNode("SLIDE_ROW", grid.id, {
+      x: 400, y: 700, width: 200, height: 100, locked: true,
+    });
+    graph.createNode("SLIDE", distant.id, { width: 200, height: 100 });
+    send(writer, add);
+    equal([lowerRight.y, distant.y, grid.height], [420, 700, 800]);
+    session.close();
+  });
 
   test("DECK insertion reuses space freed by a shrinking wrapped source in a manual grid", () => {
     const graph = new SceneGraph(ids());

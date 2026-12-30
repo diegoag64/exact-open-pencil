@@ -245,12 +245,17 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
     await page.getByRole("button", { name: "Present", exact: true }).click();
     for (const [index, notes] of cues.entries()) {
       if (index) await page.keyboard.press("ArrowRight");
-      await expect(bar.getByRole("status")).toHaveText(`Slide ${index + 1} / 3`);
+      await expect(bar.getByRole("status")).toHaveText(`Slide ${index + 1} / ${cues.length}`);
       await expectNotes(notes);
       // The counter and notes switch on entry. Wait for the incoming
       // slide to finish painting before the next key can interrupt it.
       await expect(bar).toHaveAttribute("data-slide", String(index + 1));
       await expect(bar).not.toHaveAttribute("data-transition-time", /.+/);
+      if (cues.length === 4 && index === 1) {
+        const canvas = page.getByLabel("Drawing", { exact: true });
+        await expect.poll(() => canvas.evaluate(c =>
+          [...c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data])).toEqual([255, 255, 255, 255]);
+      }
     }
     await page.keyboard.press("Escape");
     await expect(editor).toBeVisible();
@@ -355,6 +360,50 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
     await save(copy + "-resaved", "deck", 0, page);
     console.log("PASS", name, "move", side, "chosen slide, history, presenter and clean reopen");
   }
+  const add = editor.getByRole("button", { name: "Add slide after" });
+  const blank = name + "-blank";
+  async function checkBlank() {
+    await expect(picker.locator("option")).toHaveText(["Blue", "Skipped", "2", "Green", "Red"]);
+    await expect(picker.locator("option:checked")).toHaveText("2");
+    await expect(editor.getByText("Row 1 · Slide 3 / 5")).toBeVisible();
+    await expect(editor.getByRole("textbox")).toHaveValue("");
+    await expect(editor.getByRole("button", { name: "Skip slide", exact: true })).toBeEnabled();
+    await expect(board).toHaveAttribute("aria-busy", "false");
+  }
+  await open("new-row", "deck");
+  await checkPosition(1, initial);
+  await picker.selectOption({ label: "Skipped" });
+  await expect(add).toBeEnabled();
+  async function captureBlank(stage) {
+    if (!screenshot) return;
+    await editor.evaluate(element => element.scrollIntoView({ block: "center" }));
+    await page.screenshot({ path: screenshot + ".blank-" + stage + ".png" });
+  }
+  await captureBlank("before");
+  if (name === "deck-rows") await add.press("Enter");
+  else await add.click();
+  await checkBlank();
+  const blankId = await picker.inputValue();
+  await save(blank, "deck", 1, page);
+  await page.getByTestId("undo").click();
+  await expect(picker.locator("option")).toHaveText(initial);
+  await expect(picker.locator("option:checked")).toHaveText("Skipped");
+  await save(blank + "-undo", "deck", 2, page);
+  await page.getByTestId("redo").click();
+  await checkBlank();
+  await expect(picker).toHaveValue(blankId);
+  await expect(board).toHaveAttribute("data-dirty", "true");
+  await captureBlank("after");
+  await checkPresenter([blueNotes, "", greenNotes, ""]);
+  await save(blank + "-redo", "deck", 3, page);
+  await open(blank + "-redo", "deck");
+  await expect(board).toHaveAttribute("data-revision", "0");
+  await picker.selectOption({ label: "2" });
+  await checkBlank();
+  await checkPresenter([blueNotes, "", greenNotes, ""]);
+  await expect(board).toHaveAttribute("data-dirty", "false");
+  await save(blank + "-resaved", "deck", 0, page);
+  console.log("PASS", name, "blank slide after Skipped, history, presenter pixels and clean reopen");
   await open("new-row", "deck");
   const newRow = editor.getByRole("button", { name: "Move to new row" });
   await checkPosition(1, initial);
@@ -418,6 +467,14 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
   await expect(board).toHaveAttribute("data-dirty", "false");
   await save(name + "-insert-resaved", "deck", 0, page);
   console.log("PASS", name, "insert before Closing, picked slide, history, presenter and clean reopen");
+  // The inserted section wraps the third 200-wide slide onto a second line.
+  await picker.selectOption({ label: "Blue" });
+  for (const number of ["3", "4"]) {
+    await add.click();
+    await expect(picker.locator("option:checked")).toHaveText(number);
+    await expect(board).toHaveAttribute("aria-busy", "false");
+  }
+  await save(name + "-wrapped", "deck", 2, page);
   await open("tall-deck", "deck");
   await checkPosition(1, initial);
   await newRow.click();
@@ -445,6 +502,11 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
   console.log("PASS", name, "ignores a removed source row when fitting a new section");
   await open("wide-deck", "deck");
   await checkPosition(1, initial);
+  await add.click();
+  await expect(page.locator("output.error")).toHaveText("This page has unsupported layers.");
+  await checkPosition(1, initial);
+  await expect(board).toHaveAttribute("data-revision", "0");
+  await expect(board).toHaveAttribute("data-dirty", "false");
   await destination.selectOption({ label: "Row 2 · 4 · Red" });
   await before.click();
   await expect(page.locator("output.error")).toHaveText("This page has unsupported layers.");
