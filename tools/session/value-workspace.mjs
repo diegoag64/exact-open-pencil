@@ -16,6 +16,7 @@ const { values } = parseArgs({ args, options: {
   "write-duplicate-mode-visual": { type: "string" },
   "write-default-mode-visual": { type: "string" },
   "write-remove-mode-visual": { type: "string" },
+  "write-remove-collection-visual": { type: "string" },
 } });
 const { chromium, webkit } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const useWebKit = process.env.PORT_VALUES_BROWSER === "webkit";
@@ -51,6 +52,7 @@ try {
     if (!navigator.gpu) Object.defineProperty(navigator, "gpu", { value: {} });
     window.effectRequests = [];
     window.modeValueRequests = [];
+    window.collectionDraftRequests = [];
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (message, ...rest) {
       if (message?.intent?.kind === "variableValue") window.effectRequests.push(message.effectInput === true);
@@ -58,8 +60,17 @@ try {
         window.defaultEffectInput = message.effectInput === true;
       if (message?.intent?.kind === "variableCollectionModeRemove")
         window.removeEffectInput = message.effectInput === true;
+      if (message?.intent?.kind === "variableCollectionRemove")
+        window.removeCollectionEffectInput = message.effectInput === true;
+      if (message?.intent?.kind === "variableMode") {
+        if (message.intent.modeId === null) window.clearModeEffectInput = message.effectInput === true;
+        else window.setModeEffectInput = message.effectInput === true;
+      }
       if (["variableCollectionModeRename", "variableValue"].includes(message?.intent?.kind))
         window.modeValueRequests.push(message.intent.modeId);
+      if (["variableCollectionRename", "variableCollectionModeRename", "variableValue"].includes(message?.intent?.kind))
+        window.collectionDraftRequests.push(message.intent.kind);
+      if (message?.op === "browseVariable") window.collectionDraftRequests.push(message.op);
       return post.call(this, message, ...rest);
     };
   });
@@ -143,6 +154,9 @@ try {
     tab.getByRole("button", { name: `Set as default: ${collection} / ${mode}`, exact: true });
   const removeMode = (collection, mode) =>
     tab.getByRole("button", { name: `Remove mode: ${collection} / ${mode}`, exact: true });
+  const removeCollection = name => tab.getByRole("button", { name: "Remove collection: " + name, exact: true });
+  assert.equal(await removeCollection("Theme").count(), 1, "Remove collection without a layer selection");
+  assert.ok(await removeCollection("Library").isDisabled());
   assert.equal(await removeMode("Theme", "Night").count(), 1, "Remove mode without a layer selection");
   assert.equal(await setDefault("Theme", "Night").count(), 1, "Set as default without a layer selection");
   assert.equal(await setDefault("Theme", "Day").count(), 0, "no action on the current default");
@@ -153,7 +167,7 @@ try {
   assert.equal(await theme.count(), 1, "local collection name without a layer selection");
   assert.ok(await collection("Library").isDisabled());
   for (const kind of ["variableCollectionRename", "variableCollectionModeAdd", "variableCollectionModeDuplicate",
-    "variableCollectionModeDefault"]) {
+    "variableCollectionModeDefault", "variableCollectionRemove"]) {
     await assert.rejects(tab.evaluate(kind => {
       const { workspace } = window;
       return workspace.ask(workspace.worker, {
@@ -656,6 +670,170 @@ try {
   await select("Child");
   await draftDuringRemoval(await field("CardWidth", "Night"), "52", { blur: true, survives: false });
   console.log("Remove mode matched Core for stale overrides, ancestor and default fallback, history and two FIG reopens; kept surviving drafts and dropped removed drafts");
+
+  const coreCollections = JSON.parse(await readFile(join(work, "remove-collections.json"), "utf8"));
+  const openCollections = () => tab.evaluate(async () => {
+    const file = new File([await (await fetch("/remove-collections.fig")).arrayBuffer()], "Remove collections.fig");
+    const active = await workspace.open(file);
+    for (const [id, tab] of workspace.tabs) {
+      if (id === active || !tab.worker) continue;
+      workspace.closeTab(id);
+      await workspace.resolveClose("discard");
+    }
+  });
+  const binding = field => tab.locator(`.variable-bindings select[data-field="${field}"]`);
+  const documentPicker = tab.getByRole("combobox", { name: "Document variable", exact: true });
+  await openCollections();
+  const removeTheme = removeCollection("Theme");
+  await removeTheme.press("Enter");
+  await settled();
+  assert.deepEqual(await tab.evaluate(() => {
+    const { selection, revision, undo } = workspace.state;
+    return [selection, revision, undo, window.removeCollectionEffectInput];
+  }), [[], 1, "Remove collection", true], "keyboard removal without selection requests shader inputs");
+  assert.equal(await removeTheme.count(), 0);
+  await assert.rejects(tab.evaluate(() => {
+    const { visit, revision } = workspace.state;
+    return workspace.ask(workspace.worker, { op: "apply", visit, revision, requestId: crypto.randomUUID(),
+      intent: { kind: "variableCollectionRemove", collectionId: "910:1" } });
+  }), /unknown-collection/);
+  assert.equal(await tab.evaluate(() => workspace.state.revision), 1);
+
+  async function checkCollectionRemoval(expected, revision, undo, redo) {
+    const state = await tab.evaluate(() => {
+      const { variableCollections, variableCatalog, revision, undo, redo } = workspace.state;
+      return { collections: variableCollections.map(({ name }) => name).sort(),
+        theme: variableCatalog.some(({ collectionName }) => collectionName === "Theme"), revision, undo, redo };
+    });
+    assert.deepEqual(state, { collections: expected.collections, theme: !expected.deleted, revision, undo, redo });
+    for (const [name, mode] of Object.entries(expected.layers)) {
+      await select(name);
+      const actual = await tab.evaluate(() => workspace.state.variableModes.find(mode => mode.collectionId === "910:1"));
+      assert.deepEqual([actual.explicitModeId, actual.effectiveModeId], mode, name);
+      assert.equal(await themePicker.inputValue(), mode[0] ?? "");
+      if (expected.deleted) {
+        assert.deepEqual(actual.modes, [], name);
+        if (mode[0] !== null) {
+          const option = themePicker.locator("option:checked");
+          assert.equal(await option.textContent(), "Unavailable mode");
+          assert.equal(await option.isDisabled(), true);
+        }
+      }
+    }
+    const crossAlias = await field("Linked color", "Default", "select");
+    assert.equal(await crossAlias.inputValue(), expected.target);
+    assert.equal(await crossAlias.locator("option:checked").textContent(), expected.deleted ? "Unavailable variable" : "Theme / Brand");
+    assert.equal(await crossAlias.locator("option:checked").isDisabled(), expected.deleted);
+    await select("Child");
+    const stored = await tab.evaluate(() => Object.fromEntries(workspace.state.variableBindings
+      .filter(({ boundVariableId }) => boundVariableId !== null)
+      .map(({ field, boundVariableId }) => [field, boundVariableId])));
+    assert.deepEqual(stored, expected.bindings);
+    const fill = binding("fills/0/color").locator("option:checked");
+    assert.equal(await fill.textContent(), expected.deleted ? "Unavailable variable" : "Theme / Accent");
+    assert.equal(await fill.isDisabled(), expected.deleted);
+    const picture = await snapshot();
+    assert.deepEqual([picture.child, picture.childWidth, picture.sibling],
+      [expected.childColor, expected.childWidth, expected.siblingColor]);
+  }
+  await openCollections();
+  await checkCollectionRemoval(coreCollections.initial, 0, null, null);
+  await removeTheme.click();
+  await settled();
+  await checkCollectionRemoval(coreCollections.removed, 1, "Remove collection", null);
+  if (values["write-remove-collection-visual"]) {
+    await themePicker.evaluate(select => select.scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-remove-collection-visual"] });
+  }
+  for (const [key, expected, revision, undo, redo] of [
+    ["Control+z", coreCollections.initial, 2, null, "Remove collection"],
+    ["Control+Shift+z", coreCollections.removed, 3, "Remove collection", null],
+  ]) {
+    await tab.keyboard.press(key);
+    await settled();
+    await checkCollectionRemoval(expected, revision, undo, redo);
+  }
+  for (const copy of [14, 15]) {
+    await reopenFig(copy);
+    await checkCollectionRemoval(coreCollections.removed, 0, null, null);
+  }
+  await assert.rejects(tab.evaluate(() => {
+    const { visit, revision, selection: [id] } = workspace.state;
+    return workspace.ask(workspace.worker, { op: "apply", visit, revision, requestId: crypto.randomUUID(),
+      intent: { kind: "variableMode", id, collectionId: "910:1", modeId: "910:20" } });
+  }), /unknown-collection/);
+  await tab.evaluate(() => { delete window.clearModeEffectInput; });
+  await themePicker.selectOption("");
+  await settled();
+  assert.equal(await themePicker.inputValue(), "", "clear a retained override");
+  assert.equal(await tab.evaluate(() => window.clearModeEffectInput), true,
+    "clearing a removed collection's override requests shader inputs");
+  assert.equal(await tab.evaluate(() => workspace.state.variableModes
+    .find(mode => mode.collectionId === "910:1").effectiveModeId), "910:20");
+  await binding("fills/0/color").selectOption("");
+  await settled();
+  assert.equal(await binding("fills/0/color").inputValue(), "", "clear an unavailable binding");
+  await select("Fixed");
+  assert.equal(await themePicker.count(), 0, "unrelated layer does not offer a removed collection");
+
+  async function collectionDraft(input, draft, { blur = false, survives = true, selectValue } = {}) {
+    await tab.evaluate(() => {
+      window.collectionDraftRequests.length = 0;
+      workspace.worker.draftReply = new Promise(resolve => { window.releaseCollection = resolve; });
+    });
+    await removeTheme.click();
+    if (selectValue) await input.selectOption(selectValue);
+    else await input.fill(draft);
+    if (blur) await input.blur();
+    await tab.evaluate(() => window.releaseCollection());
+    await settled();
+    assert.deepEqual(await tab.evaluate(() => window.collectionDraftRequests), [], "no follow-up edit for removed draft");
+    assert.equal((await snapshot()).revision, 1);
+    if (survives) {
+      assert.equal(await input.and(tab.locator(":focus")).count(), 1, "surviving draft retains focus");
+      assert.equal(await input.inputValue(), draft);
+    } else if (!selectValue) {
+      assert.equal(await input.count(), 0);
+      assert.ok(await tab.evaluate(blurred =>
+        workspace.valueDraft == null && (blurred || workspace.activeCanvas().matches(":focus")), blur));
+    } else assert.equal(await input.inputValue(), "");
+  }
+  await openCollections();
+  const survivorName = collection("Survivor");
+  await collectionDraft(survivorName, "Surviving");
+  await survivorName.press("Escape");
+  assert.equal(await survivorName.inputValue(), "Survivor");
+  await openCollections();
+  const survivorMode = modeName("Survivor", "Default");
+  await collectionDraft(survivorMode, "Retained");
+  await survivorMode.press("Enter");
+  await settled();
+  assert.equal(await modeName("Survivor", "Retained").count(), 1);
+  await openCollections();
+  await select("Child");
+  const survivorValue = await field("Opacity", "Default", "input");
+  await collectionDraft(survivorValue, "0.5");
+  await survivorValue.blur();
+  await settled();
+  assert.equal(await survivorValue.inputValue(), "0.5");
+  assert.equal((await snapshot()).revision, 2);
+  await openCollections();
+  await collectionDraft(collection("Theme"), "Gone", { survives: false });
+  await openCollections();
+  await select("Child");
+  await collectionDraft(await field("CardWidth", "Night"), "52", { blur: true, survives: false });
+  await openCollections();
+  await collectionDraft(documentPicker, "", { selectValue: "910:4", survives: false });
+  await tab.evaluate(async () => {
+    await workspace.open();
+    await workspace.apply({ kind: "variableCollectionAdd" });
+  });
+  await removeCollection("New collection").click();
+  await settled();
+  assert.equal(await tab.locator(".variable-collections").isVisible(), false, "removing the last collection hides the editor");
+  assert.equal(await tab.evaluate(() => workspace.state.revision), 2);
+  console.log("Remove collection matched Core through keyboard history and two FIG reopens; bindings, modes, aliases and drafts checked");
+
   await tab.evaluate(async () => workspace.open(new File([await (await fetch("/values.fig")).arrayBuffer()], "Original.fig")));
   await select("Child");
   const labels = await tab.locator(".variable-values span").allTextContents();
@@ -1173,6 +1351,7 @@ try {
     });
     try {
       state = await ask("open", { name: "Effects.fig", data: await (await fetch("/effects.fig")).arrayBuffer() });
+      const { id: corner } = state.rows.find(row => row.name === "Shaded").parts.find(row => row.name === "Corner");
       const counts = [];
       for (const intent of [
         { kind: "variableValue", id: "910:9", modeId: "910:2", value: 12 },
@@ -1181,11 +1360,18 @@ try {
         { kind: "variableCollectionModeDefault", collectionId: "910:1", modeId: "910:3" },
         { kind: "undo" },
         { kind: "variableCollectionModeRemove", collectionId: "910:1", modeId: "910:2" },
+        { kind: "variableCollectionRemove", collectionId: "910:1" },
+        { kind: "undo" }, { kind: "undo" },
+        { kind: "variableMode", id: corner, collectionId: "910:1", modeId: "910:3" },
+        { kind: "variableCollectionRemove", collectionId: "910:1" },
+        { kind: "variableMode", id: corner, collectionId: "910:1", modeId: null },
       ]) {
         const before = draws;
-        // Replay the inspector's flags when changing or removing the default reveals Corner.
+        // Replay the inspector's flags for collection and layer mode edits.
         const effectInput = intent.kind === "variableCollectionModeDefault" ? window.defaultEffectInput :
-          intent.kind === "variableCollectionModeRemove" ? window.removeEffectInput : true;
+          intent.kind === "variableCollectionModeRemove" ? window.removeEffectInput :
+            intent.kind === "variableCollectionRemove" ? window.removeCollectionEffectInput :
+              intent.kind === "variableMode" ? (intent.modeId === null ? window.clearModeEffectInput : window.setModeEffectInput) : true;
         state = await ask("apply", { intent, effectInput });
         counts.push(draws - before);
       }
@@ -1194,8 +1380,12 @@ try {
       worker.terminate();
     }
   });
-  assert.deepEqual(redraws, [1, 1, 1, 1, 1, 1, 1], "radius, visibility, default and removal edits redraw the enclosing shader effect");
-  console.log("Radius, undo, redo, visibility, default and removal edits redrew the enclosing shader effect");
+  assert.deepEqual(redraws.slice(0, 7), [1, 1, 1, 1, 1, 1, 1], "radius, visibility, default and removal edits redraw the enclosing shader effect");
+  assert.equal(redraws[7], 0, "soft deletion keeps the bound values, so the shader does not need to redraw");
+  assert.deepEqual(redraws.slice(-3), [1, 0, 1],
+    "setting Night reveals Corner; deleting Theme keeps it visible; clearing the override hides it and redraws");
+  console.log("Radius, undo, redo, visibility, default and mode removal redrew the enclosing shader effect; collection removal kept its input");
+  console.log("Setting a layer mode and clearing a removed collection's override each redrew the enclosing shader effect");
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
   console.log(useWebKit ? "WebKit" : "Chromium", (useWebKit ? browser.browser() : browser).version(),

@@ -73,7 +73,7 @@ export function modeError(graph, page, { id, collectionId, modeId }) {
   const collection = graph.variableCollections.get(collectionId);
   if (modeId === null)
     return Object.hasOwn(graph.getNode(id).variableModes, collectionId) || collection ? null : "unknown-collection";
-  if (!collection) return "unknown-collection";
+  if (!collection || collection.deleted) return "unknown-collection";
   return collection.modes.some(mode => mode.modeId === modeId) ? null : "unknown-mode";
 }
 

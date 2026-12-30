@@ -6428,7 +6428,8 @@ class Workspace {
       if (navigator.gpu && (pageSwitch || ["open", "draftCanvasGap", "draftCanvasPadding", "draftSizeLimit"].includes(message.op) ||
           (message.op === "transfer" && ["cropImage", "replaceImage"].includes(message.action)) ||
           (message.op === "apply" && ["formatText", "editText", "replaceText", "replaceFindMatches", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding",
-            "variableCollectionModeDefault", "variableCollectionModeRemove", "styleApply", "styleApplyRange", "styleBinding", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
+            "variableMode", "variableCollectionModeDefault", "variableCollectionModeRemove", "variableCollectionRemove",
+            "styleApply", "styleApplyRange", "styleBinding", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
     });
@@ -7876,7 +7877,13 @@ class Workspace {
     }
     if (intent?.kind === "reparent" && state.revision !== this.state.revision)
       tab.collapsedLayers?.delete(intent.parentId);
-    if (intent?.kind === "variableCollectionModeRemove") {
+    if (intent?.kind === "variableCollectionRemove") {
+      const live = new Set(state.variableCatalog.map(variable => variable.id));
+      this.pendingEdits = this.pendingEdits.filter(({ collectionEdit, variableValue, browseVariable }) =>
+        collectionEdit?.collectionId !== intent.collectionId &&
+        (!variableValue || live.has(variableValue.id)) &&
+        (browseVariable?.id == null || live.has(browseVariable.id)));
+    } else if (intent?.kind === "variableCollectionModeRemove") {
       const { collectionId, modeId } = intent;
       this.pendingEdits = this.pendingEdits.filter(({ collectionEdit, variableValue }) =>
         !(collectionEdit?.kind === "variableCollectionModeRename" &&
@@ -8973,23 +8980,31 @@ class Workspace {
   inspectVariableCollections() {
     const group = this.variableCollectionGroup;
     const collections = this.state?.variableCollections ?? [];
-    const [title, renameMode, addMode, duplicateMode, setDefault, defaultMode, removeMode] =
+    const [title, renameMode, addMode, duplicateMode, setDefault, defaultMode, removeMode, , removeCollection] =
       variableCollectionLabels[this.language] ?? variableCollectionLabels.en;
-    group.hidden = !collections.length;
-    const key = JSON.stringify([this.active, collections.map(collection => collection.id)]);
-    if (group.dataset.key !== key) {
-      group.dataset.key = key;
-      group.replaceChildren(...collections.map(({ id }) => {
+    if (group.dataset.tab !== this.active) {
+      group.dataset.tab = this.active;
+      group.replaceChildren();
+    }
+    reconcileVariableRows(group, [...group.children], collections.map(({ id }) => id),
+      section => section.dataset.collectionId, index => {
+        const { id } = collections[index];
         const section = document.createElement("div");
         section.className = "fields";
+        section.dataset.collectionId = id;
         section.append(this.collectionField(id));
         return section;
-      }));
-    }
+      }, () => this.cancelVariableRowFocus());
+    group.hidden = !collections.length;
     collections.forEach(({ id, name, readOnly, modes, defaultModeId }, index) => {
       const section = group.children[index];
       const disabled = readOnly || !!this.textSelection || (this.busy && !this.editing);
-      this.updateCollectionField(section.firstElementChild, title, addMode, name, name, disabled);
+      const heading = section.firstElementChild;
+      this.updateCollectionField(heading, title, addMode, name, name, disabled);
+      const remove = heading.lastElementChild;
+      remove.disabled = disabled;
+      remove.textContent = removeCollection;
+      remove.setAttribute("aria-label", `${removeCollection}: ${name}`);
       reconcileVariableRows(section, [...section.children].slice(1), modes.map(mode => mode.id),
         row => row.querySelector("input").dataset.modeId, i => this.collectionField(id, modes[i].id),
         () => this.cancelVariableRowFocus());
@@ -9031,7 +9046,9 @@ class Workspace {
       return button;
     };
     if (modeId === undefined) {
-      field.append(label, action({ kind: "variableCollectionModeAdd", collectionId }));
+      field.classList.add("collection-heading");
+      field.append(label, action({ kind: "variableCollectionModeAdd", collectionId }),
+        action({ kind: "variableCollectionRemove", collectionId }));
     } else {
       field.classList.add("collection-mode");
       field.append(label, action({ kind: "variableCollectionModeDuplicate", collectionId, modeId }),
@@ -9246,7 +9263,6 @@ class Workspace {
     const browsed = this.state?.browsedVariable;
     const choices = (browsed ? [browsed] : this.state?.variableValues ?? []).flatMap(variable =>
       variable.modes.map(mode => ({ variable, mode, key: JSON.stringify([variable.id, mode.id, variable.type, !!mode.alias]) })));
-    group.hidden = !choices.length;
     reconcileVariableRows(group, [...group.children], choices.map(choice => choice.key), row => row.dataset.key,
       index => {
         const { variable, mode, key } = choices[index];
@@ -9297,6 +9313,7 @@ class Workspace {
         label.append(literal, source);
         return label;
       }, () => this.cancelVariableRowFocus());
+    group.hidden = !choices.length;
     const formulaOptions = [new Option(editFormula, "")];
     choices.forEach(({ variable, mode }, index) => {
       const controls = group.children[index].children;

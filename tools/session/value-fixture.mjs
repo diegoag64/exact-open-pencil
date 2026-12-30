@@ -200,6 +200,62 @@ await assert.rejects(figFormat.readDocument({ name: "Empty variable.fig", data: 
   /Unsupported document resource VARIABLE: Missing mode values/);
 console.log("Core saves a variable emptied by mode removal, but its FIG reader rejects the copy");
 
+const { graph: collections } = await figFormat.readDocument({ name: "Collections.fig", data: removeData });
+const survivor = "940:1", survivorMode = "940:2", crossAlias = "940:3", opacity = "940:4";
+collections.addCollection({ id: survivor, name: "Survivor", defaultModeId: survivorMode,
+  modes: [{ modeId: survivorMode, name: "Default" }], variableIds: [] });
+collections.addVariable({ id: crossAlias, name: "Linked color", type: "COLOR", collectionId: survivor,
+  valuesByMode: { [survivorMode]: { aliasId: "910:4" } } });
+collections.addVariable({ id: opacity, name: "Opacity", type: "FLOAT", collectionId: survivor,
+  valuesByMode: { [survivorMode]: 1 } });
+collections.bindVariable(sibling.id, "fills/0/color", crossAlias);
+collections.bindVariable(child.id, "opacity", opacity);
+const collectionData = (await figFormat.writeDocument(collections)).data;
+await Bun.write(join(work, "remove-collections.fig"), collectionData);
+const { graph: collectionGraph } = await figFormat.readDocument({ name: "Collections.fig", data: collectionData });
+const collectionEditor = createEditor({ graph: collectionGraph });
+function collectionRemovalSnapshot(scene) {
+  const collection = scene.variableCollections.get(theme);
+  const tint = scene.resolveVariableForNode(child.id, "910:5");
+  const linked = scene.resolveVariableForNode(sibling.id, crossAlias);
+  const rgb = color => [color.r, color.g, color.b].map(channel => Math.round(channel * 255)).join(",");
+  return {
+    deleted: !!collection.deleted,
+    collections: scene.getLiveCollections().map(({ name }) => name).sort(),
+    variables: [...scene.variables.values()].filter(variable => variable.collectionId === theme)
+      .map(({ id, deleted, valuesByMode }) => [id, !!deleted, valuesByMode]),
+    layers: Object.fromEntries([["Parent", frame.id], ["Child", child.id], ["Sibling", sibling.id]]
+      .map(([name, id]) => [name, modeSnapshot(scene, id)])),
+    bindings: scene.getNode(child.id).boundVariables,
+    target: scene.variables.get(crossAlias).valuesByMode[survivorMode].aliasId,
+    childColor: rgb(tint),
+    childWidth: scene.resolveVariableForNode(child.id, "910:6"),
+    siblingColor: rgb(linked),
+  };
+}
+const initialCollection = collectionRemovalSnapshot(collectionGraph);
+collectionEditor.removeCollection(theme);
+const removedCollection = collectionRemovalSnapshot(collectionGraph);
+assert.deepEqual(removedCollection, {
+  ...initialCollection, deleted: true,
+  collections: initialCollection.collections.filter(name => name !== "Theme"),
+  variables: initialCollection.variables.map(([id, , values]) => [id, true, values]),
+});
+assert.deepEqual(collectionGraph.variableCollections.get(theme).variableIds, []);
+for (const [action, expected] of [["undo", initialCollection], ["redo", removedCollection]]) {
+  collectionEditor.undo[action]();
+  assert.deepEqual(collectionRemovalSnapshot(collectionGraph), expected);
+}
+let reopenedCollection = collectionGraph;
+for (let i = 0; i < 2; i++) {
+  const saved = await figFormat.writeDocument(reopenedCollection);
+  reopenedCollection = (await figFormat.readDocument({ name: "Collections.fig", data: saved.data })).graph;
+  assert.deepEqual(collectionRemovalSnapshot(reopenedCollection), removedCollection);
+}
+await Bun.write(join(work, "remove-collections.json"),
+  JSON.stringify({ initial: initialCollection, removed: removedCollection }));
+console.log("Core collection removal soft-deleted its records but kept values, alias resolution, bindings and overrides through history and two FIG reopens");
+
 // Compare the complete collection and variable map through Core history.
 const editor = createEditor({ graph });
 const original = structuredClone(graph.variableCollections.get(theme));
@@ -270,3 +326,10 @@ const { shader, effect } = createShaderEffect({ components: [{ type: "WaveDistor
 effects.updateNode(shaded.id, { effects: [effect],
   pluginData: withShaderPaints(shaded, shaded.fills, [shader], [effect]) });
 await Bun.write(join(work, "effects.fig"), (await figFormat.writeDocument(effects)).data);
+const effectEditor = createEditor({ graph: effects });
+effectEditor.updateVariableValue("910:7", day, false);
+assert.equal(effects.resolveVariableForNode(corner.id, "910:7"), false);
+effectEditor.removeMode(theme, day);
+assert.equal(effects.resolveVariableForNode(corner.id, "910:7"), true);
+effectEditor.removeCollection(theme);
+assert.equal(effects.resolveVariableForNode(corner.id, "910:7"), true);
