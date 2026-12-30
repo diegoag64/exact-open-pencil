@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideDestinationLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideDestinationLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, threadLabel, trackPinDrag } from "./comment-pins.mjs";
 import { roomClusterLabels } from "./locale.mjs";
@@ -1306,6 +1306,7 @@ const sizes = ["100", "110", "125", "150"];
 const pixelSnapKey = "pencil.snapToPixelGrid";
 const minimapKey = "pencil.showMinimap";
 const showResolvedKey = "pencil.showResolvedComments";
+const hideCommentsKey = "pencil.hideComments";
 const onlyMineKey = "pencil.onlyMyThreads";
 const onlyPageKey = "pencil.onlyCurrentPage";
 const commentSortKey = "pencil.commentSort";
@@ -1339,6 +1340,20 @@ class DocumentFailure extends Error {
     super(cause?.message ?? String(cause ?? ""));
     this.kind = kind;
   }
+}
+
+// A default switch reorders both mode names and values. Move siblings around
+// the active row so the browser neither drops nor commits a draft on removal.
+function reorderAroundFocus(rows, keys, keyFor) {
+  if (rows.length !== keys.length || rows.every((row, i) => keyFor(row) === keys[i])) return;
+  const focused = rows.find(row => row.matches(":focus-within"));
+  if (!focused) return;
+  const byKey = new Map(rows.map(row => [keyFor(row), row]));
+  const ordered = keys.map(key => byKey.get(key));
+  if (ordered.some(row => !row)) return;
+  const index = ordered.indexOf(focused);
+  focused.before(...ordered.slice(0, index));
+  focused.after(...ordered.slice(index + 1));
 }
 
 function variableInputText(type, value) {
@@ -1483,6 +1498,7 @@ class Workspace {
                 <label class="room-filter room-show-resolved"><input type="checkbox"><span></span></label>
                 <label class="room-filter room-only-mine"><input type="checkbox"><span></span></label>
                 <label class="room-filter room-only-page"><input type="checkbox"><span></span></label>
+                <label class="room-filter room-hide-comments"><input type="checkbox"><span></span></label>
                 <p class="room-no-matches" role="status"></p>
                 <ol aria-labelledby="room-comments-title" aria-live="polite"></ol>
                 <form>
@@ -1495,6 +1511,7 @@ class Workspace {
               </div>
             </div>
           </div>
+          <div class="comment-menu" role="menu" popover="auto"><button type="button" role="menuitem"></button></div>
           <div class="room-panel thread-card" data-slot="comment-thread" popover="auto" role="dialog">
             <header>
               <bdi></bdi>
@@ -1941,7 +1958,7 @@ class Workspace {
     this.bindFileMenu();
     // Chromium does not always light-dismiss a popover on secondary press.
     this.dismissMapMenu = e => {
-      const menu = this.find(".map-menu:popover-open, .vectorize-menu:popover-open");
+      const menu = this.find(".map-menu:popover-open, .vectorize-menu:popover-open, .comment-menu:popover-open");
       if (menu && !e.composedPath().includes(menu)) menu.hidePopover();
     };
     document.addEventListener("pointerdown", this.dismissMapMenu, true);
@@ -5228,6 +5245,8 @@ class Workspace {
     this.find(".room-show-resolved span").textContent = roomReopenLabels[code][2];
     this.find(".room-only-mine span").textContent = roomSearchLabels[code][2];
     this.find(".room-only-page span").textContent = roomSearchLabels[code][3];
+    this.find(".room-hide-comments span").textContent = roomHideLabels[code];
+    this.find(".comment-menu button").textContent = roomHideLabels[code];
     const room = this.tabs.get(this.active)?.room;
     if (room) this.renderRoomComments(room);
     this.labelFind();
@@ -6352,7 +6371,8 @@ class Workspace {
       worker.onerror = () => reject(Error("Document worker failed"));
       if (navigator.gpu && (pageSwitch || ["open", "draftCanvasGap", "draftCanvasPadding", "draftSizeLimit"].includes(message.op) ||
           (message.op === "transfer" && ["cropImage", "replaceImage"].includes(message.action)) ||
-          (message.op === "apply" && ["formatText", "editText", "replaceText", "replaceFindMatches", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding", "styleApply", "styleApplyRange", "styleBinding", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
+          (message.op === "apply" && ["formatText", "editText", "replaceText", "replaceFindMatches", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding",
+            "variableCollectionModeDefault", "styleApply", "styleApplyRange", "styleBinding", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
     });
@@ -6530,6 +6550,20 @@ class Workspace {
     bindFilter(this.find(".room-show-resolved input"), showResolvedKey, room => this.renderRoomComments(room));
     bindFilter(onlyMine, onlyMineKey, room => this.renderRoomList(room));
     bindFilter(this.find(".room-only-page input"), onlyPageKey, room => this.renderRoomList(room));
+    this.hideComments = this.find(".room-hide-comments input");
+    bindFilter(this.hideComments, hideCommentsKey, room => {
+      this.renderRoomComments(room);
+      const target = this.hiddenPin;
+      this.hiddenPin = null;
+      if (!this.hideComments.checked && target?.room === room && target.visit === this.state.visit &&
+          target.view === this.state.view && !this.presentation) {
+        // Closing a sibling can change the index of the selected view.
+        const index = this.state.activePane ?? 0;
+        const thread = room.comments.find(item => item.id === target.id && item.pageId === this.state.page);
+        if (thread && (!thread.resolved || this.find(".room-show-resolved input").checked))
+          this.showPinThread(this.panes[index], index, room, thread);
+      }
+    });
     const sort = this.find(".room-sort");
     try { if (localStorage.getItem(commentSortKey) === "oldest") sort.value = "oldest"; } catch {}
     sort.onchange = () => {
@@ -6737,6 +6771,7 @@ class Workspace {
   disposeRoom(tab) {
     const room = tab.room;
     if (!room) return;
+    if (this.hiddenPin?.room === room) this.hiddenPin = null;
     if (this.drag?.pinPane && tab === this.tabs.get(this.active)) this.drag.cancel();
     if (room.listener) tab.worker.removeEventListener("message", room.listener);
     if (room.cursorFrame) cancelAnimationFrame(room.cursorFrame);
@@ -6923,6 +6958,14 @@ class Workspace {
       if (!Number.isFinite(x * zoom) || !Number.isFinite(y * zoom)) return;
       void this.navigate(index, { x, y, zoom });
     }
+    // Like focusThread, center even while hidden. The card needs a visible pin.
+    if (this.hideComments.checked) {
+      this.hiddenPin = { room, id, view: this.state.view, visit: this.state.visit };
+      return;
+    }
+    this.showPinThread(pane, index, room, thread);
+  }
+  showPinThread(pane, index, room, thread) {
     const card = this.threadCard;
     if (this.openPin) card.hidePopover();
     this.openPin = { pane, index, thread };
@@ -6931,6 +6974,35 @@ class Workspace {
     card.showPopover();
     this.renderCommentPins(pane, index, room.comments);
     card.querySelector("textarea").focus({ preventScroll: true });
+  }
+  openCommentMenu(event, pane, pin) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (this.drag || this.resizing) return;
+    const menu = this.find(".comment-menu");
+    const hide = menu.querySelector("button");
+    menu.onbeforetoggle = e => {
+      if (e.newState === "closed") {
+        menu.onkeydown = null;
+        hide.onclick = null;
+      }
+    };
+    menu.onkeydown = e => {
+      if (e.key === "Escape" || e.key === "Tab") {
+        if (e.key === "Escape") e.preventDefault();
+        menu.hidePopover();
+        (pin.isConnected ? pin : pane.canvas).focus({ preventScroll: true });
+      }
+    };
+    hide.onclick = () => {
+      menu.hidePopover();
+      pane.canvas.focus({ preventScroll: true });
+      if (!this.hideComments.checked) this.hideComments.click();
+    };
+    menu.showPopover();
+    menu.style.left = Math.max(4, Math.min(event.clientX, innerWidth - menu.offsetWidth - 4)) + "px";
+    menu.style.top = Math.max(4, Math.min(event.clientY, innerHeight - menu.offsetHeight - 4)) + "px";
+    hide.focus({ preventScroll: true });
   }
   startPinDrag(press, pane, index, thread, scale, suppressClick) {
     const tab = this.tabs.get(this.active);
@@ -6955,7 +7027,7 @@ class Workspace {
     const prior = pane.pinState;
     const drag = this.drag?.pinPane === pane ? this.drag : null;
     const open = this.openPin?.pane === pane ? this.openPin : null;
-    if (!comments?.length || this.state.tour || this.presentation?.activePane === index || !pane.scale) {
+    if (!comments?.length || this.hideComments.checked || this.state.tour || this.presentation?.activePane === index || !pane.scale) {
       drag?.cancel();
       if (open) this.threadCard.hidePopover();
       if (prior) pane.pins.replaceChildren();
@@ -7004,6 +7076,11 @@ class Workspace {
       let dragged;
       pin.onpointerdown = event => {
         event.stopPropagation();
+        // macOS sends Control-click as a primary press before contextmenu.
+        if (members.length === 1 && event.ctrlKey && event.button === 0 && /Mac/.test(navigator.platform)) {
+          dragged = true;
+          return;
+        }
         const canvasGesture = event.button === 1 || this.hand || (event.button === 0 && this.zoomKey);
         dragged = !event.isPrimary || event.button !== 0 || !!canvasGesture;
         if (canvasGesture) return pane.canvas.onpointerdown(event);
@@ -7035,6 +7112,7 @@ class Workspace {
       pin.setAttribute("aria-expanded", String(thread === active));
       pin.popoverTargetElement = this.threadCard;
       pin.dataset.slot = "comment-pin";
+      pin.oncontextmenu = event => this.openCommentMenu(event, pane, pin);
       pin.toggleAttribute("data-resolved", thread.resolved);
       pin.setAttribute("aria-label", threadLabel(thread));
       pin.style.left = thread.x * scale + "px";
@@ -7111,7 +7189,7 @@ class Workspace {
         void this.activateCommentMark(this.panes[active], active, this.state.page, { listedThread: thread });
       });
       open.disabled = !!this.presentation;
-      open.setAttribute("aria-haspopup", "dialog");
+      if (!this.hideComments.checked) open.setAttribute("aria-haspopup", "dialog");
       open.setAttribute("aria-label", threadLabel(thread));
       const place = document.createElement("small");
       place.id = `room-place-${index}`;
@@ -8734,7 +8812,8 @@ class Workspace {
   inspectVariableCollections() {
     const group = this.variableCollectionGroup;
     const collections = this.state?.variableCollections ?? [];
-    const [title, renameMode, addMode, duplicateMode] = variableCollectionLabels[this.language] ?? variableCollectionLabels.en;
+    const [title, renameMode, addMode, duplicateMode, setDefault, defaultMode] =
+      variableCollectionLabels[this.language] ?? variableCollectionLabels.en;
     group.hidden = !collections.length;
     const key = JSON.stringify([this.active, collections.map(collection => collection.id)]);
     if (group.dataset.key !== key) {
@@ -8746,10 +8825,13 @@ class Workspace {
         return section;
       }));
     }
-    collections.forEach(({ id, name, readOnly, modes }, index) => {
+    collections.forEach(({ id, name, readOnly, modes, defaultModeId }, index) => {
       const section = group.children[index];
       const disabled = readOnly || !!this.textSelection || (this.busy && !this.editing);
       this.updateCollectionField(section.firstElementChild, title, addMode, name, name, disabled);
+      if (section.matches(":focus-within"))
+        reorderAroundFocus([...section.children].slice(1), modes.map(mode => mode.id),
+          row => row.querySelector("input").dataset.modeId);
       // Keep existing drafts focused when a mode is appended or undone.
       while (section.children.length > modes.length + 1) section.lastElementChild.remove();
       modes.forEach((mode, i) => {
@@ -8760,7 +8842,17 @@ class Workspace {
           else section.append(next);
           field = next;
         }
-        this.updateCollectionField(field, renameMode, duplicateMode, mode.name, `${name} / ${mode.name}`, disabled);
+        const description = `${name} / ${mode.name}`;
+        this.updateCollectionField(field, renameMode, duplicateMode, mode.name, description, disabled);
+        const current = mode.id === defaultModeId;
+        const [, , button, badge] = field.children;
+        button.hidden = current;
+        button.disabled = disabled || current;
+        button.textContent = setDefault;
+        button.setAttribute("aria-label", `${setDefault}: ${description}`);
+        badge.hidden = !current;
+        badge.textContent = defaultMode;
+        field.querySelector("input").ariaDescription = current ? defaultMode : null;
       });
     });
   }
@@ -8773,15 +8865,22 @@ class Workspace {
     input.dir = "auto";
     input.autocomplete = "off";
     label.append(document.createElement("span"), input);
-    const button = document.createElement("button");
-    button.type = "button";
-    button.onclick = () => {
-      this.activeCanvas().focus({ preventScroll: true });
-      this.editVariableCollection(modeId === undefined
-        ? { kind: "variableCollectionModeAdd", collectionId }
-        : { kind: "variableCollectionModeDuplicate", collectionId, modeId });
+    const action = intent => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.onclick = () => {
+        this.activeCanvas().focus({ preventScroll: true });
+        this.editVariableCollection(intent);
+      };
+      return button;
     };
-    field.append(label, button);
+    if (modeId === undefined) {
+      field.append(label, action({ kind: "variableCollectionModeAdd", collectionId }));
+    } else {
+      field.classList.add("collection-mode");
+      field.append(label, action({ kind: "variableCollectionModeDuplicate", collectionId, modeId }),
+        action({ kind: "variableCollectionModeDefault", collectionId, modeId }), document.createElement("span"));
+    }
     return field;
   }
   updateCollectionField(field, title, action, name, description, disabled) {
@@ -8991,6 +9090,8 @@ class Workspace {
     const choices = (browsed ? [browsed] : this.state?.variableValues ?? []).flatMap(variable =>
       variable.modes.map(mode => ({ variable, mode, key: JSON.stringify([variable.id, mode.id, variable.type, !!mode.alias]) })));
     group.hidden = !choices.length;
+    if (group.matches(":focus-within"))
+      reorderAroundFocus([...group.children], choices.map(choice => choice.key), row => row.dataset.key);
     if (group.children.length !== choices.length ||
         choices.some(({ key }, index) => group.children[index].dataset.key !== key)) {
       group.replaceChildren(...choices.map(({ variable, mode, key }) => {
@@ -12873,6 +12974,11 @@ class Workspace {
       }
       const letter = typesLatin(e) ? key : /^Key[A-Z]$/.test(e.code) ? e.code[3].toLowerCase() : "";
       const shortcut = (e.shiftKey ? "Shift+" : "") + letter.toUpperCase();
+      if (!mod && shortcut === "Shift+C" && !this.textSelection && this.tabs.get(this.active)?.room?.hasDocument) {
+        e.preventDefault();
+        if (!e.repeat) this.hideComments.click();
+        return;
+      }
       const tool = this.state.toolProfile?.toolKeys[shortcut];
       if (!mod && drawingTools.has(tool) && !this.textSelection &&
           index === (this.state.activePane ?? 0)) {

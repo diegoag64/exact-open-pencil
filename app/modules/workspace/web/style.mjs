@@ -197,9 +197,9 @@ button[data-slot=comment-pin] {transform:translateY(-100%);padding:4px;border-ra
 .canvas-spacing-editor[data-scrub] {cursor:ew-resize;touch-action:none}
 .minimap {position:absolute;inset-inline-end:12px;bottom:12px;overflow:hidden;border-radius:8px;touch-action:none;cursor:pointer;background:var(--canvas);box-shadow:0 0 0 1px #0002,0 2px 6px #0001}
 .mirrored .minimap {left:20px;right:auto}
-:is(.map-menu,.vectorize-menu) {position:fixed;inset:auto;margin:0;padding:4px;min-width:160px;max-width:90vw;background:var(--panel);border:1px solid var(--border);border-radius:8px;box-shadow:0 6px 24px #18244126}
-:is(.map-menu,.vectorize-menu) button {width:100%;background:var(--panel);color:var(--surface);text-align:start}
-:is(.map-menu,.vectorize-menu) button:is(:focus,:hover) {background:var(--selected)}
+:is(.map-menu,.vectorize-menu,.comment-menu) {position:fixed;inset:auto;margin:0;padding:4px;min-width:160px;max-width:90vw;background:var(--panel);border:1px solid var(--border);border-radius:8px;box-shadow:0 6px 24px #18244126}
+:is(.map-menu,.vectorize-menu,.comment-menu) button {width:100%;background:var(--panel);color:var(--surface);text-align:start}
+:is(.map-menu,.vectorize-menu,.comment-menu) button:is(:focus,:hover) {background:var(--selected)}
 .minimap > div {position:absolute;left:0;top:0;border:2px solid var(--primary);background:color-mix(in srgb,var(--primary) 10%,transparent);border-radius:3px}
 canvas[data-guide-axis=x] {cursor:ew-resize}
 canvas[data-guide-axis=y] {cursor:ns-resize}
@@ -408,6 +408,10 @@ input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums
 .collection-name {grid-column:1/-1;display:flex;align-items:end;gap:8px}
 .collection-name label {flex:1}
 .collection-name button {max-width:50%;overflow-wrap:anywhere;text-align:center}
+.collection-mode {display:grid;grid-template-columns:1fr 1fr;align-items:stretch;row-gap:5px}
+.collection-mode label {grid-column:1/-1}
+.collection-mode button {max-width:100%;padding-inline:4px}
+.collection-mode > span {place-self:center;padding:3px 8px;border-radius:6px;background:var(--selected);color:var(--surface);overflow-wrap:anywhere}
 .variable-browser {margin-block:12px}
 .variable-browser label,.variable-browser select {display:block}
 .variable-browser label + label,.variable-browser select {margin-top:4px}

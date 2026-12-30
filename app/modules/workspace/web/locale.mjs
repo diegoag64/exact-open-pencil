@@ -520,18 +520,18 @@ export const gapLabels = {
 };
 
 export const variableCollectionLabels = {
-  "en": ["Collection", "Rename mode", "Add mode", "Duplicate mode"],
-  "ar": ["المجموعة", "إعادة تسمية الوضع", "إضافة وضع", "تكرار الوضع"],
-  "de": ["Sammlung", "Modus umbenennen", "Modus hinzufügen", "Modus duplizieren"],
-  "es": ["Colección", "Renombrar modo", "Añadir modo", "Duplicar modo"],
-  "fr": ["Collection", "Renommer le mode", "Ajouter un mode", "Dupliquer le mode"],
-  "it": ["Raccolta", "Rinomina modalità", "Aggiungi modalità", "Duplica modalità"],
-  "ja": ["コレクション", "モード名を変更", "モードを追加", "モードを複製"],
-  "ko": ["컬렉션", "모드 이름 바꾸기", "모드 추가", "모드 복제"],
-  "pl": ["Kolekcja", "Zmień nazwę trybu", "Dodaj tryb", "Duplikuj tryb"],
-  "pt-BR": ["Coleção", "Renomear modo", "Adicionar modo", "Duplicar modo"],
-  "ru": ["Коллекция", "Переименовать режим", "Добавить режим", "Дублировать режим"],
-  "zh-CN": ["集合", "重命名模式", "添加模式", "复制模式"],
+  "en": ["Collection", "Rename mode", "Add mode", "Duplicate mode", "Set as default", "Default"],
+  "ar": ["المجموعة", "إعادة تسمية الوضع", "إضافة وضع", "تكرار الوضع", "تعيين كافتراضي", "افتراضي"],
+  "de": ["Sammlung", "Modus umbenennen", "Modus hinzufügen", "Modus duplizieren", "Als Standard festlegen", "Standard"],
+  "es": ["Colección", "Renombrar modo", "Añadir modo", "Duplicar modo", "Establecer como predeterminado", "Predeterminado"],
+  "fr": ["Collection", "Renommer le mode", "Ajouter un mode", "Dupliquer le mode", "Définir par défaut", "Par défaut"],
+  "it": ["Raccolta", "Rinomina modalità", "Aggiungi modalità", "Duplica modalità", "Imposta come predefinita", "Predefinita"],
+  "ja": ["コレクション", "モード名を変更", "モードを追加", "モードを複製", "デフォルトに設定", "デフォルト"],
+  "ko": ["컬렉션", "모드 이름 바꾸기", "모드 추가", "모드 복제", "기본값으로 설정", "기본값"],
+  "pl": ["Kolekcja", "Zmień nazwę trybu", "Dodaj tryb", "Duplikuj tryb", "Ustaw jako domyślny", "Domyślny"],
+  "pt-BR": ["Coleção", "Renomear modo", "Adicionar modo", "Duplicar modo", "Definir como padrão", "Padrão"],
+  "ru": ["Коллекция", "Переименовать режим", "Добавить режим", "Дублировать режим", "Сделать основным", "По умолчанию"],
+  "zh-CN": ["集合", "重命名模式", "添加模式", "复制模式", "设为默认", "默认"],
 };
 
 export const variableModeLabels = {
@@ -2047,6 +2047,21 @@ export const roomCommentLabels = {
   "pt-BR": ["Comentários", "Adicionar um comentário", "Publicar comentário", "Não foi possível publicar o comentário. Tente novamente."],
   "ru": ["Комментарии", "Добавить комментарий", "Отправить комментарий", "Не удалось отправить комментарий. Повторите попытку."],
   "zh-CN": ["评论列表", "添加评论", "发表评论", "无法发表评论。请重试。"],
+};
+
+export const roomHideLabels = {
+  "en": "Hide comments",
+  "ar": "إخفاء التعليقات",
+  "de": "Kommentare ausblenden",
+  "es": "Ocultar comentarios",
+  "fr": "Masquer les commentaires",
+  "it": "Nascondi commenti",
+  "ja": "コメントを非表示",
+  "ko": "댓글 숨기기",
+  "pl": "Ukryj komentarze",
+  "pt-BR": "Ocultar comentários",
+  "ru": "Скрыть комментарии",
+  "zh-CN": "隐藏评论",
 };
 
 export const roomSortLabels = {

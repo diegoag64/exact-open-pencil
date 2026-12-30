@@ -39,6 +39,7 @@ let networkRequests = 0;
 const commentList = page => page.getByRole("list", { name: "Comments", exact: true });
 const comments = page => commentList(page).getByRole("listitem");
 const onlyPage = page => page.getByRole("checkbox", { name: "Only current page" });
+const hideComments = page => page.getByRole("checkbox", { name: "Hide comments" });
 const searchComments = page => page.getByRole("searchbox", { name: "Search comments" });
 const onlyMine = page => page.getByRole("checkbox", { name: "Only my threads" });
 const commentSort = page => page.getByRole("combobox", { name: "Filter and sort" });
@@ -126,13 +127,27 @@ async function checkTiedThreads(host, guest) {
     await expect(threadPlaces(page)).toHaveText(["#4 · Page 1", "#5 · Page 1", "#1 · Page 1"]);
   }
   await checkCrossPageThread(host, guest);
+  await guest.evaluate(() => workspace.navigate(0, { x: 50, y: 37.5, zoom: 1 }));
+  await expectCluster(guest, 3);
+  if (process.env.ROOM_VISIBLE) await guest.screenshot({ path: process.env.ROOM_VISIBLE });
+  assert.equal(await hideComments(guest).count(), 1, "Share is missing Hide comments");
+  await expect(hideComments(guest)).not.toBeChecked();
+  await hideComments(guest).press("Space");
+  await expect(hideComments(guest)).toBeFocused();
+  await expect(clusters(guest)).toHaveCount(0);
+  await expect(threadTexts(guest)).toHaveText(newest);
+  await expectCluster(host, 3);
+  if (process.env.ROOM_HIDDEN) await guest.screenshot({ path: process.env.ROOM_HIDDEN });
+  console.log("PASS Hide comments keeps Share results and the other peer's cluster");
   console.log("PASS document numbers across pages, deleted threads and tied dates in both directions on both tabs");
 }
 
 async function checkCrossPageThread(host, guest) {
   const share = host.getByRole("button", { name: "Share", exact: true });
   const draft = host.getByRole("textbox", { name: "Add a comment" });
+  await host.waitForFunction(() => !workspace.busy);
   await host.evaluate(() => workspace.command("selectAll"));
+  await host.waitForFunction(() => !workspace.busy);
   const { revision, visit } = await host.evaluate(() => ({
     revision: workspace.state.revision, visit: workspace.state.visit,
   }));
@@ -286,6 +301,9 @@ async function checkCommentSearch(host, guest) {
   await search.fill("   ");
   await expect(comments(host)).toHaveCount(2);
   await search.fill("");
+  await hideComments(guest).check();
+  await expect(pins(guest)).toHaveCount(0);
+  await expect(pins(host)).toHaveCount(2);
   await searchComments(guest).fill("Thanks!");
   await expect(comments(guest)).toHaveCount(0);
   await expect(guest.getByText("No comments match.")).toBeVisible();
@@ -394,6 +412,12 @@ async function checkReplies(host, guest) {
   const answer = thread(guest).getByRole("article").last();
   await expect(answer.getByText("Trystero host", { exact: true })).toBeVisible();
   await expect(answer.locator("p")).toHaveText("Thanks!");
+  await expect(hideComments(guest)).toBeChecked();
+  await expect(pins(guest)).toHaveCount(0);
+  await expect(hideComments(host)).not.toBeChecked();
+  await expect(pins(host)).toHaveCount(2);
+  await hideComments(guest).uncheck();
+  await expect(pins(guest)).toHaveCount(2);
   await expect(draft).toHaveValue("New thread draft");
   console.log("PASS threaded WebRTC replies, author, multiline text, drafts and both dirty states");
 }
@@ -894,6 +918,31 @@ async function checkClusters(host, guest) {
     await expect(pins(scope)).toHaveCount(3);
     await expect(clusters(scope)).toHaveCount(0);
   }
+  const pin = spacingPin(panes.nth(1));
+  await pin.click({ button: "right" });
+  const hide = host.getByRole("menuitem", { name: "Hide comments" });
+  await expect(hide).toBeFocused();
+  await hide.press("Escape");
+  await expect(pin).toBeFocused();
+  if (await host.evaluate(() => /Mac/.test(navigator.platform))) {
+    await pin.click({ modifiers: ["Control"] });
+    await expect(hide).toBeFocused();
+    await hide.press("Escape");
+    await expect(pin).toBeFocused();
+  }
+  await pin.click({ button: "right" });
+  if (process.env.ROOM_HIDE_MENU) await host.screenshot({ path: process.env.ROOM_HIDE_MENU });
+  await hide.click();
+  await expect(clusters(host)).toHaveCount(0);
+  await expect(pins(host)).toHaveCount(0);
+  await expect(pins(guest)).toHaveCount(3);
+  await share.click();
+  await expect(hideComments(host)).toBeChecked();
+  await expect(comments(host)).toHaveCount(3);
+  await share.click();
+  await panes.nth(1).locator("canvas[tabindex]").press("Shift+c");
+  await expectCluster(panes.first(), 3);
+  await expect(pins(panes.nth(1))).toHaveCount(3);
   await checkClusterInk(host);
   await checkClusterActivation(host, guest, panes);
   await host.evaluate(() => workspace.command("closePane", { index: 1 }));
@@ -910,6 +959,33 @@ async function checkClusters(host, guest) {
   console.log("PASS WebRTC bridge cluster, bubble center, independent pane and peer zoom, zoom separation");
 }
 
+async function checkHiddenPane(guest, share) {
+  const selectHidden = async () => {
+    await share.click();
+    await hideComments(guest).check();
+    await openSpacing(guest).click();
+    await guest.waitForFunction(() => !workspace.busy);
+    await share.click();
+  };
+  const closeLeftAndShow = async () => {
+    await guest.evaluate(() => workspace.command("closePane", { index: 0 }));
+    await guest.keyboard.press("Shift+c");
+    await expect(pins(guest)).toHaveCount(2);
+  };
+  // The right pane keeps the selection when it becomes the only pane.
+  await guest.evaluate(() => workspace.command("splitRight"));
+  await selectHidden();
+  await closeLeftAndShow();
+  await expect(cardReply(guest)).toBeFocused();
+  await expect(cardReply(guest)).toHaveValue("Draft from Share");
+  await guest.keyboard.press("Escape");
+  // A new pane at the same index must not inherit a closed pane's card.
+  await selectHidden();
+  await guest.evaluate(() => workspace.command("splitRight"));
+  await closeLeftAndShow();
+  await expect(card(guest)).toHaveCount(0);
+}
+
 async function checkShareThread(host, guest) {
   const share = guest.getByRole("button", { name: "Share", exact: true });
   const draft = guest.getByRole("textbox", { name: "Add a comment" });
@@ -921,6 +997,24 @@ async function checkShareThread(host, guest) {
   if (process.env.ROOM_LIST_SCREENSHOT)
     await guest.screenshot({ path: process.env.ROOM_LIST_SCREENSHOT });
   assert.equal(await openSpacing(guest).count(), 1, "Share is missing the thread button");
+  const revision = await guest.evaluate(() => workspace.state.revision);
+  await hideComments(guest).check();
+  await openSpacing(guest).press("Enter");
+  await guest.waitForFunction(() => !workspace.busy && workspace.state.camera.x !== -900);
+  await expect(openSpacing(guest)).toBeFocused();
+  await expect(card(guest)).toHaveCount(0);
+  await expect(pins(guest)).toHaveCount(0);
+  await expect(hideComments(guest)).toBeChecked();
+  await expect(reply).toHaveValue("Draft from Share");
+  assert.equal(await guest.evaluate(() => workspace.state.revision), revision);
+  await hideComments(guest).uncheck();
+  await expect(cardReply(guest)).toBeFocused();
+  await expect(cardReply(guest)).toHaveValue("Draft from Share");
+  await tip(guest, 0, 0);
+  await guest.keyboard.press("Escape");
+  await checkHiddenPane(guest, share);
+  await guest.evaluate(() => workspace.navigate(0, { x: -900, y: 500, zoom: 2 }));
+  await share.click();
   await openSpacing(guest).click();
   await expect(cardReply(guest)).toBeFocused();
   await expect(cardReply(guest)).toHaveValue("Draft from Share");
@@ -943,6 +1037,8 @@ async function checkShareThread(host, guest) {
   await expect(onlyMine(guest)).toBeFocused();
   await guest.keyboard.press("Tab"); // Only current page
   await expect(onlyPage(guest)).toBeFocused();
+  await guest.keyboard.press("Tab"); // Hide comments
+  await expect(hideComments(guest)).toBeFocused();
   await guest.keyboard.press("Tab"); // List
   await guest.keyboard.press("Tab"); // First result
   await expect(openSpacing(guest)).toBeFocused();
@@ -1112,6 +1208,10 @@ async function checkSavedNumbers(page) {
   await reopened.evaluate(bytes => workspace.open(new File([bytes], "Saved.fig")), new Uint8Array(data));
   await reopened.getByRole("button", { name: "Share", exact: true }).click();
   await expect(onlyPage(reopened)).toBeChecked();
+  await expect(hideComments(reopened)).toBeChecked();
+  await expect(clusters(reopened)).toHaveCount(0);
+  await hideComments(reopened).uncheck();
+  await expect(clusters(reopened)).toHaveText("3");
   await expect(threadTexts(reopened)).toHaveText(["Check contrast", "Align labels", "Review spacing"]);
   await expect(threadPlaces(reopened)).toHaveText(["#4 · Page 1", "#5 · Page 1", "#1 · Page 1"]);
   await reopened.close();
@@ -1172,6 +1272,11 @@ async function checkResolution(host, guest) {
     await expectCluster(page, 2);
   }
   const [hostSaved, guestSaved] = await Promise.all([saveCopy(host), saveCopy(guest)]);
+  await hideComments(guest).check();
+  await expect(clusters(guest)).toHaveCount(0);
+  await openSpacing(guest).click();
+  await guest.waitForFunction(() => !workspace.busy);
+  await expect(card(guest)).toHaveCount(0);
   await guest.getByRole("textbox", { name: "Reply" }).focus();
   await spacingThread(host).getByRole("button", { name: "Resolve" }).click();
   await Promise.all([dirty(host, hostSaved), dirty(guest, guestSaved)]);
@@ -1180,6 +1285,11 @@ async function checkResolution(host, guest) {
   await guest.keyboard.press("Enter");
   await guest.waitForFunction(() => !workspace.busy);
   await expect(guest.getByRole("textbox", { name: "Add a comment" })).toHaveValue("");
+  await expect(comments(guest)).toHaveCount(1);
+  await expect(pins(guest)).toHaveCount(0);
+  await expect(clusters(guest)).toHaveCount(0);
+  await hideComments(guest).uncheck();
+  await expect(card(guest)).toHaveCount(0);
   for (const page of [host, guest]) {
     await expect(comments(page)).toHaveCount(1);
     await expect(comments(page)).toContainText("Long comment");
