@@ -690,7 +690,8 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       const resources = payload?.variableResources && planVariables(
         graph, payload.variableResources, payload.sourceDocId === id, issued);
       if (resources) for (const { props } of created.values()) resources.remap(props);
-      await validateRaster?.(created, images, resources);
+      const frame = payload?.[destinationFrame];
+      await validateRaster?.(created, images, resources, frame);
       ensureActive();
       const addedImages = [];
       try {
@@ -701,7 +702,6 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
             graph.images.set(hash, bytes);
             addedImages.push(hash);
           }
-          const frame = payload?.[destinationFrame];
           for (const [id, { type, parent, props }] of created)
             graph.createNode(type, parent === page && frame ? frame : parent, props, id);
           for (const [id, fields] of claims) {

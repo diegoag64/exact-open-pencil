@@ -2497,13 +2497,17 @@ async function transfer(message, state, native, rasterizer) {
     validatePage() {
       if (!supported(graph.getNode(state.page))) throw new UnsupportedPage();
     },
-    async validateRaster(created, images, resources) {
-      const scene = createDocumentGraph("design", "light");
+    async validateRaster(created, images, resources, frame) {
+      // A frame and its overflowing children share one raster. Check that
+      // composite before recording the edit, including the original artwork.
+      const scene = frame
+        ? extractExportGraph(graph, { scope: "node", nodeId: frame }).graph
+        : createDocumentGraph("design", "light");
       scene.documentColorSpace = graph.documentColorSpace;
-      const [page] = scene.getPages();
+      const target = frame ?? scene.getPages()[0].id;
       for (const [hash, { bytes }] of images) scene.images.set(hash, bytes);
       for (const [id, { type, parent, props }] of created)
-        scene.createNode(type, parent === state.page ? page.id : parent === graph.rootId ? scene.rootId : parent, props, id);
+        scene.createNode(type, parent === state.page ? target : parent === graph.rootId ? scene.rootId : parent, props, id);
       if (resources) {
         scene.variables = new Map(graph.variables);
         scene.variableCollections = new Map(graph.variableCollections);
@@ -2515,7 +2519,7 @@ async function transfer(message, state, native, rasterizer) {
           scene.addVariable(structuredClone(variable));
         }
       }
-      await render(scene.getChildren(page.id), scene);
+      await render(frame ? [scene.getNode(frame)] : scene.getChildren(target), scene);
     },
     async decodeImage(bytes, type) {
       const bitmap = await createImageBitmap(new Blob([bytes], { type }));
