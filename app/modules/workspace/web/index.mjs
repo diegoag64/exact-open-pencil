@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomCopyTextLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideAddLabels, slideDestinationLabels, slideDuplicateLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomCopyTextLabels, roomDeleteLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideAddLabels, slideDestinationLabels, slideDuplicateLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, threadLabel, trackPinDrag } from "./comment-pins.mjs";
 import { roomClusterLabels } from "./locale.mjs";
@@ -1553,6 +1553,9 @@ class Workspace {
           <div class="comment-menu" role="menu" popover="hint">
             <button type="button" role="menuitem" data-action="resolve"></button>
             <button type="button" role="menuitem" data-action="copy"></button>
+            <hr role="separator">
+            <button type="button" role="menuitem" data-action="delete"></button>
+            <hr role="separator">
             <button type="button" role="menuitem" data-action="hide"></button>
           </div>
           <div class="room-panel thread-card" data-slot="comment-thread" popover="auto" role="dialog">
@@ -1568,6 +1571,16 @@ class Workspace {
               <p class="room-error" role="alert" hidden></p>
             </form>
           </div>
+          <dialog class="comment-delete" role="alertdialog" aria-labelledby="comment-delete-title" aria-describedby="comment-delete-details">
+            <form>
+              <h2 id="comment-delete-title"></h2>
+              <p id="comment-delete-details"></p>
+              <div>
+                <button type="button" autofocus></button>
+                <button type="submit"></button>
+              </div>
+            </form>
+          </dialog>
           <div id="room-join" class="room-panel" popover="auto" role="dialog" aria-labelledby="room-join-title">
             <form>
               <h2 id="room-join-title">Join room</h2>
@@ -3374,7 +3387,8 @@ class Workspace {
     this.drops = [];
     const hasFiles = event => event.dataTransfer?.types.includes("Files");
     this.bindRoomControls();
-    const modal = () => this.find(".spec-source").open || this.find(".statuses-dialog").open || document.querySelector("dialog[open]");
+    const modal = () => this.find(".spec-source").open || this.find(".statuses-dialog").open ||
+      this.find(".comment-delete").open || document.querySelector("dialog[open]");
     this.transferBinding = bindWebWorkspace({
       target: window,
       getActiveState: (event, action) => {
@@ -5302,6 +5316,12 @@ class Workspace {
     this.find(".room-only-page span").textContent = roomSearchLabels[code][3];
     this.find(".room-hide-comments span").textContent = roomHideLabels[code];
     this.find('.comment-menu [data-action="copy"]').textContent = roomCopyTextLabels[code];
+    const [removeComment, deleteCommentTitle, deleteCommentDetails] = roomDeleteLabels[code];
+    this.find('.comment-menu [data-action="delete"]').textContent = removeComment;
+    this.find("#comment-delete-title").textContent = deleteCommentTitle;
+    this.find("#comment-delete-details").textContent = deleteCommentDetails;
+    this.find('.comment-delete [type="button"]').textContent = closeLabels[code].split("|")[3];
+    this.find('.comment-delete [type="submit"]').textContent = removeComment;
     this.find('.comment-menu [data-action="hide"]').textContent = roomHideLabels[code];
     const room = this.tabs.get(this.active)?.room;
     if (room) this.renderRoomComments(room);
@@ -6640,6 +6660,20 @@ class Workspace {
       menu.onkeydown = null;
       for (const item of menu.querySelectorAll("button")) item.onclick = null;
     };
+    const confirmation = this.find(".comment-delete");
+    confirmation.oncancel = event => {
+      event.preventDefault();
+      this.closeCommentDelete(true);
+    };
+    confirmation.onkeydown = event => {
+      if (event.key === "Escape") event.stopPropagation();
+      if ((event.key === "Enter" || event.key === " ") && event.repeat) event.preventDefault();
+    };
+    confirmation.querySelector('[type="button"]').onclick = () => this.closeCommentDelete(true);
+    confirmation.querySelector("form").onsubmit = event => {
+      event.preventDefault();
+      this.confirmCommentDelete();
+    };
     this.bindCommentForm(comments);
     this.bindCommentForm(card.querySelector("form"));
     card.onbeforetoggle = event => {
@@ -6844,6 +6878,8 @@ class Workspace {
   renderRoom() {
     const tab = this.tabs.get(this.active);
     const room = tab?.room;
+    if (this.commentDelete && (this.commentDelete.room !== room || !room?.hasDocument))
+      this.closeCommentDelete();
     this.find(".room-share").disabled = !tab?.worker || tab.state.tour;
     this.find(".room-details").hidden = !room;
     this.find(".room-comments").hidden = !room?.hasDocument;
@@ -7061,6 +7097,34 @@ class Workspace {
     menu.hidePopover();
     if (focused) this.focusCommentCanvas(open.pane.section.isConnected ? open.pane.canvas : this.activeCanvas());
   }
+  closeCommentDelete(restorePin = false) {
+    const open = this.commentDelete;
+    if (!open) return;
+    this.commentDelete = null;
+    const dialog = this.find(".comment-delete");
+    dialog.close();
+    if (dialog.parentElement === this.threadCard) this.threadCard.after(dialog);
+    if (restorePin) this.focusCommentMark(open.pane, open.thread.id);
+    else this.focusCommentCanvas(open.pane.section.isConnected ? open.pane.canvas : this.activeCanvas());
+    return open;
+  }
+  confirmCommentDelete() {
+    const open = this.closeCommentDelete(true);
+    const tab = this.tabs.get(this.active);
+    if (!open || tab?.room !== open.room || !open.room.hasDocument || this.closed) return;
+    const { room, thread, index: pane, visit } = open;
+    const failure = () => this.notice(roomDeleteLabels[this.language][4], true);
+    if (this.busy) return failure();
+    return this.run(async () => {
+      try {
+        await this.ask(tab.worker, { op: "roomDeleteComment", roomId: room.id, pageId: thread.pageId,
+          threadId: thread.id, pane, visit });
+        if (!this.closed && this.tabs.get(this.active)?.room === room) this.notice(roomDeleteLabels[this.language][3]);
+      } catch {
+        if (!this.closed && this.tabs.get(this.active)?.room === room) failure();
+      }
+    }, false, true, true);
+  }
   renderCommentMenu(thread) {
     const open = this.commentMenu;
     const menu = this.find(".comment-menu");
@@ -7117,6 +7181,13 @@ class Workspace {
       this.focusCommentMark(pane, id);
       return copyCommentText(text, this.host.shadowRoot);
     };
+    menu.querySelector('[data-action="delete"]').onclick = () => {
+      menu.hidePopover();
+      this.commentDelete = open;
+      const dialog = this.find(".comment-delete");
+      if (this.openPin) this.threadCard.append(dialog);
+      dialog.showModal();
+    };
     hide.onclick = () => {
       menu.hidePopover();
       pane.canvas.focus({ preventScroll: true });
@@ -7151,8 +7222,10 @@ class Workspace {
     const drag = this.drag?.pinPane === pane ? this.drag : null;
     const open = this.openPin?.pane === pane ? this.openPin : null;
     const menu = this.commentMenu?.pane === pane ? this.commentMenu : null;
+    const confirmation = this.commentDelete?.pane === pane ? this.commentDelete : null;
     if (!comments?.length || this.hideComments.checked || this.state.tour || this.presentation?.activePane === index || !pane.scale) {
       if (menu) this.dismissCommentMenu();
+      if (confirmation) this.closeCommentDelete();
       drag?.cancel();
       if (open) this.threadCard.hidePopover();
       if (prior) {
@@ -7167,6 +7240,10 @@ class Workspace {
     if (menu && (menu.room !== this.tabs.get(this.active)?.room || menu.visit !== visit || menu.thread.pageId !== page))
       this.dismissCommentMenu();
     const showResolved = this.find(".room-show-resolved input").checked;
+    if (confirmation && (confirmation.room !== this.tabs.get(this.active)?.room || confirmation.visit !== visit ||
+        !comments.some(thread => thread.id === confirmation.thread.id && thread.pageId === page &&
+          !thread.deleted && (showResolved || !thread.resolved))))
+      this.closeCommentDelete();
     const active = open?.thread;
     const preview = this.panPreview(pane);
     const scale = preview?.zoom ?? pane.scale;
@@ -9823,6 +9900,7 @@ class Workspace {
         this.find(".mode-tools"), this.find(".spec-source"),
         this.find(".statuses-dialog"), this.find(".status-menu"));
       this.dismissCommentMenu();
+      this.closeCommentDelete();
       this.labelPanes();
     }
     this.panes.slice(0, count).forEach(({ section, activate }, index) => {

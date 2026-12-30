@@ -32,6 +32,10 @@ export const style = `
 .room-panel label {display:block; margin:8px 0}
 .room-panel input {display:block; width:100%; margin-block-start:3px}
 .room-panel .room-error {color:var(--error)}
+.comment-delete {
+  width:min(26rem,calc(100% - 24px)); padding:16px; color:var(--surface); background:var(--panel);
+  border:1px solid var(--border); border-radius:12px;
+}
 .room-peers {list-style:none; padding:0; margin:6px 0}
 .room-peers li {display:flex; justify-content:space-between; align-items:center; gap:8px; margin:4px 0}
 .room-peers bdi {overflow-wrap:anywhere; min-width:0}
@@ -62,8 +66,14 @@ export const style = `
 .thread-card header bdi {flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--surface)}
 .thread-card header button {color:var(--primary)}
 .thread-card .thread-messages {overflow:auto; min-height:4lh; margin:8px 0}
-.thread-card form {border-top:1px solid var(--border); padding-top:10px}
+.thread-card > form {border-top:1px solid var(--border); padding-top:10px}
 .thread-card textarea {resize:none}
+.comment-delete h2 {font-size:1rem; margin:0 0 8px}
+.room-controls .comment-delete p {margin:0 0 16px}
+.comment-delete form > div {display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px}
+.room-controls .comment-delete button[type=submit] {color:var(--error); background:var(--field)}
+.comment-menu button[data-action=delete] {color:var(--error)}
+.comment-menu hr {border:0; border-top:1px solid var(--border); margin:4px 0}
 .mode-tools {
   position:absolute; inset:auto 50% 16px auto; transform:translateX(50%); z-index:1;
   display:flex; flex-wrap:wrap; justify-content:center; gap:4px; width:max-content; max-width:calc(100% - 16px);

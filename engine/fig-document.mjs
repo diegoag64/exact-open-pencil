@@ -2699,12 +2699,17 @@ export function editRoomComment(room, { op, pageId, visit, x, y, text, threadId,
     return room.moveComment(threadId, { x, y });
   }
   // Concurrent edits can advance the revision without changing the page.
-  const resolution = op === "roomResolveComment" || op === "roomReopenComment";
+  const pinAction = op === "roomResolveComment" || op === "roomReopenComment" || op === "roomDeleteComment";
   let target = view;
-  if (resolution && pane !== undefined)
+  if (pinAction && pane !== undefined)
     target = Number.isInteger(pane) ? (tree ? leaves(tree) : [view])[pane] : null;
   const current = target?.snapshot();
   if (!current || current.page !== pageId || current.visit !== visit) throw Error("Page changed");
+  if (op === "roomDeleteComment") {
+    if (!room.getComments({ pageId, includeResolved: true }).some(thread => thread.id === threadId))
+      throw Error("Thread changed");
+    return room.deleteComment(threadId);
+  }
   if (op === "roomAddComment" && threadId === undefined) return room.addComment({ pageId, x, y, text });
   // Only a reply composed against a visibly resolved thread may reopen it.
   const resolved = op === "roomReopenComment" || (op === "roomAddComment" && replyToResolved === true);

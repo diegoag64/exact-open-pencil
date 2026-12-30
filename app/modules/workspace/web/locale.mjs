@@ -2094,6 +2094,21 @@ export const roomCopyTextLabels = {
   "zh-CN": "复制文本",
 };
 
+export const roomDeleteLabels = {
+  "en": ["Delete", "Delete comment?", "This removes the comment and all of its replies for everyone.", "Comment deleted", "Could not delete the comment. Try again."],
+  "ar": ["حذف", "هل تريد حذف التعليق؟", "يؤدي هذا إلى إزالة التعليق وجميع ردوده لدى الجميع.", "تم حذف التعليق", "تعذّر حذف التعليق. حاول مرة أخرى."],
+  "de": ["Löschen", "Kommentar löschen?", "Damit werden der Kommentar und alle Antworten für alle entfernt.", "Kommentar gelöscht", "Kommentar konnte nicht gelöscht werden. Versuche es erneut."],
+  "es": ["Eliminar", "¿Eliminar comentario?", "Se eliminarán el comentario y todas sus respuestas para todos.", "Comentario eliminado", "No se pudo eliminar el comentario. Vuelve a intentarlo."],
+  "fr": ["Supprimer", "Supprimer le commentaire ?", "Le commentaire et toutes ses réponses seront supprimés pour tout le monde.", "Commentaire supprimé", "Impossible de supprimer le commentaire. Réessayez."],
+  "it": ["Elimina", "Eliminare il commento?", "Il commento e tutte le sue risposte verranno rimossi per tutti.", "Commento eliminato", "Impossibile eliminare il commento. Riprova."],
+  "ja": ["削除", "コメントを削除しますか？", "コメントとすべての返信が全員から削除されます。", "コメントを削除しました", "コメントを削除できませんでした。もう一度お試しください。"],
+  "ko": ["삭제", "댓글을 삭제하시겠습니까?", "모든 사용자에게서 이 댓글과 모든 답글이 삭제됩니다.", "댓글을 삭제했습니다", "댓글을 삭제할 수 없습니다. 다시 시도하세요."],
+  "pl": ["Usuń", "Usunąć komentarz?", "Komentarz i wszystkie odpowiedzi zostaną usunięte dla wszystkich.", "Usunięto komentarz", "Nie udało się usunąć komentarza. Spróbuj ponownie."],
+  "pt-BR": ["Excluir", "Excluir comentário?", "Isso remove o comentário e todas as respostas dele para todas as pessoas.", "Comentário excluído", "Não foi possível excluir o comentário. Tente novamente."],
+  "ru": ["Удалить", "Удалить комментарий?", "Комментарий и все ответы будут удалены для всех.", "Комментарий удалён", "Не удалось удалить комментарий. Повторите попытку."],
+  "zh-CN": ["删除", "删除评论？", "这会为所有人删除该评论及其全部回复。", "评论已删除", "无法删除评论。请重试。"],
+};
+
 export const roomHideLabels = {
   "en": "Hide comments",
   "ar": "إخفاء التعليقات",

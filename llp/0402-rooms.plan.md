@@ -31,6 +31,7 @@
 | `0402/browser-hide-comments` | Hide comments persists locally and hides pins and clusters across panes. Share still centers results and receives replies and resolution. Showing pins restores the selected visible thread and draft. The other peer keeps its own visibility. (Step 22) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-pin-resolution-menu` | Either peer can resolve or reopen an individual pin, including on an inactive split page. Independent resolved filters govern visibility, menu dismissal and focus. A peer update on a visible thread relabels the menu without activating a held press. (Step 23) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-pin-copy-text` | Pointer and keyboard copy the exact plain-text body of a visible pin, including resolved pins. Clipboard fallback preserves the text; even failure closes only the menu, returns focus to the pin, and leaves the card, draft and document intact. (Step 24) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-pin-delete` | The author or another account-free peer can open Delete from a visible pin. Cancel and Escape preserve the thread and reply draft. Confirming removes the thread and its replies on both peers and both saved FIGs retain a tombstone. A stale visit cannot delete. (Step 25) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 
 ## Implementation
 
@@ -228,7 +229,11 @@ focus, reply draft and clean document. The full `tools/rooms.py` suite
 passed after advancing to `origin/main`, without the earlier split-pane
 focus failure recurring.
 
-Next, check Delete from `CommentActionsMenu.vue` as a separate pin
-menu step, including author gating, confirmation and peer delivery.
+[Step 25 evidence](../evidence/0402.md#step-25-web-room-pin-delete)
+covers Delete from the pin menu with confirmation and peer delivery.
+The pinned source allows any peer to delete document-kept comments;
+server-kept author permissions are deferred to LLP 0403. The base
+lacked Delete, and removing the page-visit guard failed the probe.
+Next, check deleting an individual reply from the pin's thread card.
 Native room controls, LLP 0202 and LLP 0301 are still open.
 Cloud and S3 remain deferred to LLP 0403.

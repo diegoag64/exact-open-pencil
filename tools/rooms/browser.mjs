@@ -1633,7 +1633,7 @@ async function checkPinResolutionMenu(host, guest) {
   await expect(cardReply(host)).toBeFocused();
   await rightClick(host);
   assert.equal(await action(host, "Resolve").count(), 1, "Pin menu is missing Resolve");
-  await expect(menu(host).getByRole("menuitem")).toHaveText(["Resolve", "Copy text", "Hide comments"]);
+  await expect(menu(host).getByRole("menuitem")).toHaveText(["Resolve", "Copy text", "Delete", "Hide comments"]);
   await expect(card(host)).toBeVisible();
   await expect(action(host, "Hide comments")).toBeFocused();
   await host.keyboard.press("Home");
@@ -1645,7 +1645,11 @@ async function checkPinResolutionMenu(host, guest) {
   await host.keyboard.press("ArrowDown");
   await expect(action(host, "Copy text")).toBeFocused();
   await host.keyboard.press("ArrowDown");
+  await expect(action(host, "Delete")).toBeFocused();
+  await host.keyboard.press("ArrowDown");
   await expect(action(host, "Hide comments")).toBeFocused();
+  await host.keyboard.press("ArrowUp");
+  await expect(action(host, "Delete")).toBeFocused();
   await host.keyboard.press("ArrowUp");
   await expect(action(host, "Copy text")).toBeFocused();
   await host.keyboard.press("End");
@@ -1661,7 +1665,7 @@ async function checkPinResolutionMenu(host, guest) {
   await expect(canvas(host)).toBeFocused();
   await expect(pin(guest)).toHaveAttribute("data-resolved", "");
   await rightClick(guest);
-  await expect(menu(guest).getByRole("menuitem")).toHaveText(["Reopen", "Copy text", "Hide comments"]);
+  await expect(menu(guest).getByRole("menuitem")).toHaveText(["Reopen", "Copy text", "Delete", "Hide comments"]);
   await action(guest, "Reopen").click();
   await expect(pin(guest)).not.toHaveAttribute("data-resolved", "");
   await expect(pin(guest)).toBeFocused();
@@ -1714,6 +1718,93 @@ async function checkPinResolutionMenu(host, guest) {
   console.log("PASS WebRTC pin menu Resolve and Reopen, held press cancellation, focus and independent resolved filters");
 }
 
+async function checkPinDelete(host, guest) {
+  const peers = [host, guest];
+  const title = "Delete this thread";
+  const share = page => page.getByRole("button", { name: "Share", exact: true });
+  const pin = page => pins(page).and(page.getByRole("button", { name: "Trystero host: " + title, exact: true }));
+  const action = page => page.getByRole("menuitem", { name: "Delete", exact: true });
+  const confirm = page => page.getByRole("alertdialog", { name: "Delete comment?" });
+  const cancel = page => confirm(page).getByRole("button", { name: "Cancel", exact: true });
+  const remove = page => confirm(page).getByRole("button", { name: "Delete", exact: true });
+  const snapshot = page => page.evaluate(() => {
+    const { revision, dirty, undo, redo } = workspace.state;
+    return { revision, dirty, undo, redo, comments: workspace.tabs.get(workspace.active).room.comments };
+  });
+  const cameras = await Promise.all(peers.map(page => page.evaluate(() => workspace.state.camera)));
+  await Promise.all(peers.map(page => page.evaluate(() => workspace.navigate(0, { x: -160, y: 160, zoom: 1 }))));
+  await host.getByRole("textbox", { name: "Add a comment" }).fill(title);
+  await host.getByRole("button", { name: "Post comment" }).click();
+  for (const page of peers) {
+    await expect(comments(page).filter({ hasText: title })).toHaveCount(1);
+    await share(page).click();
+    await expect(pin(page)).toBeVisible();
+  }
+  await pin(host).click();
+  await cardReply(host).fill("Posted inside the thread");
+  await card(host).getByRole("button", { name: "Post reply" }).click();
+  await pin(guest).click();
+  await expect(card(guest).getByText("Posted inside the thread")).toBeVisible();
+  await cardReply(guest).fill("Draft stays if deletion is canceled");
+  await Promise.all(peers.map(saveCopy));
+  const before = await Promise.all(peers.map(snapshot));
+  const open = async (page, keyboard = false) => {
+    await pin(page).click({ button: "right" });
+    assert.equal(await action(page).count(), 1, "Pin menu is missing Delete");
+    if (keyboard) {
+      await page.keyboard.press("Home");
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("ArrowDown");
+      await expect(action(page)).toBeFocused();
+      await page.keyboard.down("Enter");
+      await expect(cancel(page)).toBeFocused();
+      await page.keyboard.down("Enter");
+      await page.keyboard.up("Enter");
+    } else await action(page).click();
+    await expect(confirm(page)).toHaveAccessibleDescription(
+      "This removes the comment and all of its replies for everyone.");
+    await expect(cancel(page)).toBeFocused();
+  };
+  await open(guest, true);
+  if (process.env.ROOM_DELETE_DIALOG) await guest.screenshot({ path: process.env.ROOM_DELETE_DIALOG });
+  await cancel(guest).click();
+  await expect(pin(guest)).toBeFocused();
+  await open(guest);
+  await guest.keyboard.press("Escape");
+  await expect(pin(guest)).toBeFocused();
+  await expect(cardReply(guest)).toHaveValue("Draft stays if deletion is canceled");
+  assert.deepEqual(await Promise.all(peers.map(snapshot)), before, "Cancel and Escape must not edit either document");
+
+  const workerDelete = (page, stale) => page.evaluate(({ title, stale }) => {
+    const { room, worker } = workspace.tabs.get(workspace.active);
+    const thread = room.comments.find(thread => thread.text === title);
+    return workspace.ask(worker, { op: "roomDeleteComment", roomId: room.id, threadId: thread?.id,
+      pageId: workspace.state.page, pane: 0, visit: workspace.state.visit + Number(stale) });
+  }, { title, stale });
+  await assert.rejects(workerDelete(guest, true), /Page changed/);
+  assert.deepEqual(await Promise.all(peers.map(snapshot)), before);
+  await open(host);
+  await open(guest);
+  await remove(guest).press("Space");
+  for (const [index, page] of peers.entries()) {
+    await expect(confirm(page)).toHaveCount(0);
+    await expect(card(page)).toHaveCount(0);
+    await expect(pin(page)).toHaveCount(0);
+    await expect(page.locator("canvas[tabindex]:visible")).toBeFocused();
+    await dirty(page, before[index].revision);
+    await share(page).click();
+    await expect(comments(page).filter({ hasText: title })).toHaveCount(0);
+    const stored = await savedComments(page);
+    const thread = stored.find(item => item.text === title);
+    assert.equal(thread?.deleted, true, "Saved FIG must retain the deleted thread as a tombstone");
+    assert.deepEqual(thread.replies.map(reply => reply.text), ["Posted inside the thread"]);
+    assert.equal(stored.filter(item => !item.deleted).length, before[index].comments.length - 1);
+    await page.evaluate(camera => workspace.navigate(0, camera), cameras[index]);
+  }
+  await assert.rejects(workerDelete(guest, false), /Thread changed/);
+  console.log("PASS WebRTC pin Delete for the author and another guest, Cancel and Escape, stale and missing target refusal, focus, and both FIG tombstones");
+}
+
 async function checkPinCopyText(origin) {
   const context = await browser.newContext({ viewport: { width: 1100, height: 700 } });
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
@@ -1763,7 +1854,8 @@ async function checkPinCopyText(origin) {
       if (capture && process.env.ROOM_COPY_TEXT_MENU) await page.screenshot({ path: process.env.ROOM_COPY_TEXT_MENU });
       if (activate === "click") await item("Copy text").click();
       else {
-        await page.keyboard.press("ArrowUp");
+        await page.keyboard.press("Home");
+        await page.keyboard.press("ArrowDown");
         await expect(item("Copy text")).toBeFocused();
         await page.keyboard.press(activate);
       }
@@ -1946,6 +2038,7 @@ async function checkTrystero(origin) {
     await checkReopen(host, guest);
     if (!negativeControl) {
       await checkPinThreads(host, guest);
+      await checkPinDelete(host, guest);
       await checkPinResolutionMenu(host, guest);
     }
     await move(guest, 60);
