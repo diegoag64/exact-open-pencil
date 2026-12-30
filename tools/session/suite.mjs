@@ -14,6 +14,7 @@ import { isEqual } from "es-toolkit/predicate";
 import { bindDocument, decorationColor, figureProperties, faceProperties, lengthProperties, sizeBinding, movableNestedRectangle, openDocument, replay, selectionTranslation } from "../../engine/session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed } from "../../engine/online-fonts.mjs";
 import { receive } from "../../engine/projection.mjs";
+import { layerVariableValues } from "../../engine/variables.mjs";
 import { figTransferDocument } from "../../engine/fig-transfer.mjs";
 import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
@@ -3767,6 +3768,98 @@ test("add variable refuses restricted targets and invalid definitions without a 
   doc.close();
 });
 
+test("rename variable matches Core history without changing bindings or measured text", () => {
+  const port = variables(), reference = variables();
+  const formula = { expression: "FORMULA", type: "FLOAT",
+    value: { operator: "multiply", operands: [{ aliasId: "space" }, 2] } };
+  for (const { graph, leaf, page, variable } of [port, reference]) {
+    variable("double", "FLOAT", "primitives", { base: structuredClone(formula) });
+    graph.variables.get("size").valuesByMode.light = { aliasId: "double" };
+    graph.updateNode(leaf, { width: 17, boundVariables: { width: "size" } });
+    graph.createNode("TEXT", page, { text: "Autosized", textAutoResize: "WIDTH_AND_HEIGHT" });
+  }
+  const source = createEditor({ graph: reference.graph });
+  const doc = bindDocument("rename variable", port.graph);
+  const view = doc.attach("writer");
+  send(view, select(port.leaf));
+  const intent = { kind: "variableRename", variableId: "space", name: "  Large gap  " };
+  const check = (name) => {
+    equal([...port.graph.variables], [...reference.graph.variables]);
+    equal(port.graph.variableCollections.get("primitives"), reference.graph.variableCollections.get("primitives"));
+    const { undo, redo, selection } = view.snapshot();
+    equal([undo, redo, selection], [source.undo.undoLabel, source.undo.redoLabel, [port.leaf]]);
+    const node = port.graph.getNode(port.leaf);
+    equal([node.boundVariables, node.width,
+      view.resolveVariable(port.leaf, "size").value], [{ width: "size" }, 17, 16]);
+    const values = layerVariableValues(port.graph, node);
+    equal(values.find(variable => variable.id === "double").modes[0].formula, `{${name}} * 2`);
+  };
+  send(view, intent);
+  source.renameVariable("space", "Large gap");
+  equal(view.snapshot().undo, "Rename variable");
+  check("Large gap");
+  const history = (intent) => withTextMeasurer(node => ({ width: node.width, height: node.height }), () => {
+    send(view, intent);
+    source.undo[intent.kind]();
+  });
+  reject(view, undo, "unmeasured-text");
+  history(undo);
+  check("space");
+  const before = view.snapshot(), journal = doc.log();
+  send(view, { ...intent, name: "  space  " });
+  equal(view.snapshot(), before);
+  equal(doc.log(), journal);
+  history(redo);
+  check("Large gap");
+  doc.close();
+});
+
+test("rename variable refuses unavailable targets, restricted views and invalid names", () => {
+  const { graph, variable } = variables();
+  graph.variableCollections.get("theme").key = "library";
+  graph.variables.get("size").key = "library-size";
+  variable("deleted", "FLOAT", "primitives", { base: 0 }, { deleted: true });
+  graph.addCollection({ id: "removed", deleted: true, variableIds: [], modes: [], defaultModeId: "" });
+  variable("hidden", "FLOAT", "removed", {});
+  const doc = bindDocument("rename variable refusals", graph);
+  const view = doc.attach("writer");
+  const intent = { kind: "variableRename", variableId: "space", name: "Gap" };
+  for (const access of ["read", "move"]) reject(doc.attach(access, access), intent, "forbidden");
+  const original = view.snapshot(), journal = doc.log(), records = structuredClone([...graph.variables]);
+  for (const variableId of [undefined, "missing", "deleted", "hidden"])
+    reject(view, { ...intent, variableId }, "unknown-variable");
+  reject(view, { ...intent, variableId: "size" }, "read-only");
+  for (const name of [undefined, null, 1, "", "  ", "a\0b", "\uD800"])
+    reject(view, { ...intent, name }, "invalid");
+  equal(view.snapshot(), original);
+  equal([...graph.variables], records);
+  equal(doc.log(), journal);
+  send(view, { ...intent, variableId: "accent" });
+  equal(graph.variables.get("accent").name, "Gap");
+  doc.close();
+});
+
+test("variable rename journal remaps a newly added variable ID", () => {
+  const { graph } = variables(ids(4800));
+  const doc = bindDocument("rename created variable", graph);
+  const view = doc.attach("writer");
+  const { created: variableId } = send(view, { kind: "variableAdd", collectionId: "primitives", type: "FLOAT" });
+  send(view, { kind: "variableRename", variableId, name: "Spacing" });
+  const copy = variables(ids(4900)).graph;
+  const playback = replay("replay renamed variable", doc.log(), undefined, copy);
+  const renamed = copy.variableCollections.get("primitives").variableIds.at(-1);
+  equal(renamed === variableId, false);
+  equal(copy.variables.get(renamed).name, "Spacing");
+  const writer = playback.views.get("writer");
+  equal(writer.snapshot().revision, view.snapshot().revision);
+  send(writer, undo);
+  equal(copy.variables.get(renamed).name, "New number");
+  send(writer, redo);
+  equal(copy.variables.get(renamed).name, "Spacing");
+  playback.session.close();
+  doc.close();
+});
+
 const setBinding = (id, field, variableId) => ({ kind: "variableBinding", id, field, variableId });
 const bindRange = (id, start, end, field, variableId) => ({ ...setBinding(id, field, variableId), start, end });
 const shadow = { type: "DROP_SHADOW", visible: true, color: { r: 0, g: 0, b: 0, a: 0.25 },
@@ -5093,7 +5186,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 133 : 132;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 136 : 135;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
@@ -5104,7 +5197,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 206 : 189;
+const expected = typeof WorkerGlobalScope === "undefined" ? 209 : 192;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");
