@@ -214,7 +214,8 @@ Two peers kept independent filters while resolving and reopening a
 thread. The focused menu action survived a remote change when visible;
 its old button did not survive the held press. When the thread vanished,
 focus returned to the canvas. A split-page check rejected a stale
-visit and then resolved from the inactive pane without activating it.
+visit and then resolved from the inactive pane. When its pin vanished,
+that canvas took focus and became active for keyboard shortcuts.
 
 Next, check Copy text from `CommentActionsMenu.vue` as a separate pin
 menu step, including keyboard and clipboard behavior.

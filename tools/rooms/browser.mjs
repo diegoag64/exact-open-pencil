@@ -238,7 +238,18 @@ async function checkCrossPageThread(host, guest) {
   await resolve.click();
   await expect(margin).toHaveCount(0);
   await expect(panes.nth(1).locator("canvas[tabindex]")).toBeFocused();
-  assert.equal(await host.evaluate(() => workspace.state.activePane), 0);
+  await host.waitForFunction(() => !workspace.busy && !workspace.tabs.get(workspace.active).automationRefresh);
+  const scales = () => host.evaluate(() => workspace.panes.slice(0, 2).map(pane => pane.scale));
+  const [leftScale, rightScale] = await scales();
+  await host.keyboard.press("Control+Equal");
+  await host.waitForFunction(([left, right]) => !workspace.busy &&
+    (workspace.panes[0].scale !== left || workspace.panes[1].scale !== right), [leftScale, rightScale]);
+  const [nextLeft, nextRight] = await scales();
+  assert.equal(nextLeft, leftScale, "Zoom In changed the other pane after resolving a pin");
+  assert.ok(nextRight > rightScale, "Zoom In did not zoom the focused pane");
+  assert.equal(await host.evaluate(() => workspace.state.activePane), 1);
+  await panes.first().locator(".activate").click();
+  await host.waitForFunction(() => !workspace.busy && workspace.state.activePane === 0);
   await share.click();
   const showResolved = host.getByRole("checkbox", { name: "Show resolved comments" });
   await showResolved.check();
@@ -251,6 +262,7 @@ async function checkCrossPageThread(host, guest) {
   await showResolved.uncheck();
   await onlyPage(host).check();
   console.log("PASS local page filter, cross-page thread camera, selection and page and reply drafts");
+  console.log("PASS Zoom In targets the split pane focused after pin resolution");
 }
 
 async function expectPeerOrder(host, guest) {

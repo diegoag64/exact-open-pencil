@@ -4840,6 +4840,15 @@ class Workspace {
       } else if (retained.next || retained.point?.history) this.previewLabel(retained);
     }
     if (followUp && !this.closed) this.command(...followUp);
+    if (!this.busy && this.pendingCommentFocus && !this.tabs.get(this.active)?.automationRefresh) {
+      const { canvas, tab } = this.pendingCommentFocus;
+      this.pendingCommentFocus = null;
+      if (!this.closed && this.active === tab && canvas === this.host.shadowRoot.activeElement) {
+        const index = this.panes.findIndex(pane => pane.canvas === canvas);
+        if (index >= 0 && this.state.paneSelections?.[index] && index !== this.state.activePane)
+          this.focusPane(index);
+      }
+    }
     this.openDrops(failure);
     if (!failure) this.redrawFonts();
     this.updates?.background();
@@ -6991,9 +7000,9 @@ class Workspace {
     card.querySelector("textarea").focus({ preventScroll: true });
   }
   focusCommentCanvas(canvas) {
-    this.commentFocusCanvas = canvas;
-    try { canvas.focus({ preventScroll: true }); }
-    finally { this.commentFocusCanvas = null; }
+    if (this.busy || this.tabs.get(this.active)?.automationRefresh)
+      this.pendingCommentFocus = { canvas, tab: this.active };
+    canvas.focus({ preventScroll: true });
   }
   focusCommentMark(pane, id) {
     const mark = pane.pinState?.marks.find(({ button, members }) =>
@@ -11630,7 +11639,7 @@ class Workspace {
       this.hoverPoint = { index, offsetX: event.offsetX, offsetY: event.offsetY };
     };
     c.onfocus = () => {
-      if (this.commentFocusCanvas !== c && this.state?.paneSelections && index !== this.state.activePane)
+      if (this.pendingCommentFocus?.canvas !== c && this.state?.paneSelections && index !== this.state.activePane)
         this.focusPane(index);
     };
     const guideTarget = pane.guideTarget = e => {
