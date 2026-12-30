@@ -3592,7 +3592,8 @@ class Workspace {
   prepareReload(confirm) {
     const overlay = "dialog[open], :popover-open";
     if (this.closed || this.early || this.busy || this.drag || this.resizing || this.pendingInput() ||
-        this.pendingEdits.length || this.pendingClose || this.find(overlay) || document.querySelector(overlay)) return false;
+        this.pendingEdits.length || this.pendingClose || this.inspectorBlocksNavigation() ||
+        this.find(overlay) || document.querySelector(overlay)) return false;
     for (const [id, tab] of this.tabs) {
       if (tab.state?.dirty) {
         if (confirm && !tab.automationRefresh) this.closeTab(id, false, false, true);

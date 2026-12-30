@@ -296,6 +296,23 @@ async function check(engine) {
     await expect(reopened.getByRole("spinbutton", { name: "X", exact: true })).toHaveValue("16");
     assert.deepEqual(errors, []);
     console.log("PASS", engine, "failed save, retry, sibling guard, offline reload and reopen saved edit");
+
+    await context.setOffline(false);
+    unavailable = false;
+    site = engineSite = second;
+    assert.equal(await update(reopened), "installed");
+    await reload(reopened).waitFor();
+    const x = reopened.getByRole("spinbutton", { name: "X", exact: true });
+    await x.fill("24");
+    // A button activation need not move focus. Keep the uncommitted
+    // inspector value in place until the field's own blur handler runs.
+    await reload(reopened).evaluate(button => button.click());
+    await expect(reload(reopened)).toBeEnabled();
+    await expect(x).toBeFocused();
+    await expect(x).toHaveValue("24");
+    await x.press("Escape");
+    await expect(x).toHaveValue("16");
+    console.log("PASS", engine, "uncommitted coordinate blocks reload");
   } finally {
     heldEngine?.release.resolve();
     heldEngine = undefined;
