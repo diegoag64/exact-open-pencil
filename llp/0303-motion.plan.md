@@ -78,7 +78,9 @@ Step 29 exposes **Add first slide** on editable, empty DECK pages without a pick
 
 Step 30 adds editable width and height for the picked DECK slide, including skipped slides. **Scale content** fits the layers uniformly and centers them; turning it off uses Core's constraints. Automatic layout reflows, manual placement stays as imported, and Undo and Redo keep the resized slide picked.
 
-Next: finish the Step 30 packaged browser capture and Exact checks before advancing DECK authoring. On macOS 26.6.2 arm64, `tools/file.py --motion` and `tools/native.py --workspace-scenario` stopped at `git rev-parse HEAD` because the pinned Exact SDK checkout was absent. Provision the SDK and release CLI at `d877907d`, then rerun the disposable checks linked below. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
+Step 31 verifies the picked-slide resize in packaged Chromium and WebKit, including Undo, Redo and reopening the saved DECK in Core. The Exact check and test commands and background AppKit workspace scenario passed; hostless `exact verify` still reports failures and incomplete coverage. `tools/file/motion.mjs` now accepts an extensionless `PRESENTATION_ROWS_SCREENSHOT` prefix.
+
+Next: add slide size presets to the web DECK inspector. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -115,3 +117,4 @@ Next: finish the Step 30 packaged browser capture and Exact checks before advanc
 - [Step 28: deleting the picked DECK slide](../evidence/0303.md#step-28-deleting-the-picked-deck-slide)
 - [Step 29: adding the first slide to an empty DECK](../evidence/0303.md#step-29-adding-the-first-slide-to-an-empty-deck)
 - [Step 30: resizing the picked DECK slide](../evidence/0303.md#step-30-resizing-the-picked-deck-slide)
+- [Step 31: packaged DECK slide resize verification](../evidence/0303.md#step-31-packaged-deck-slide-resize-verification)
