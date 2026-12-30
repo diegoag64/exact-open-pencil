@@ -2,7 +2,7 @@
 import { openCollabRoom, roomDocumentData } from "@open-pencil/collab";
 import {
   byCreatedAt, commentAnchor, commentPosition, commentThreadNumbers, commentTimestamp, createCommentReply,
-  createCommentThread, deleteCommentThread, findLiveCommentThread, replyToCommentThread, resolveCommentThread,
+  createCommentThread, deleteCommentReply, deleteCommentThread, findLiveCommentThread, replyToCommentThread, resolveCommentThread,
 } from "@open-pencil/scene-graph/comments";
 import { isEqual } from "es-toolkit/predicate";
 import { isRoomId, LOCAL_ORIGIN, nameForGuest } from "./room-info.mjs";
@@ -221,6 +221,11 @@ export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMi
     reopenComment: id => setCommentResolved(id, false),
     deleteComment(id) {
       setComment({ ...deleteCommentThread(findComment(id)), updatedAt: commentTimestamp() });
+    },
+    deleteReply(id, replyId) {
+      const thread = findComment(id);
+      if (!thread.replies.some(reply => reply.id === replyId && !reply.deleted)) throw new Error("Reply changed");
+      setComment({ ...deleteCommentReply(thread, replyId), updatedAt: commentTimestamp() });
     },
     commentPosition: thread => commentPosition(document.editor.graph, thread),
     getComments({ pageId, includeResolved = false, numbered = false } = {}) {

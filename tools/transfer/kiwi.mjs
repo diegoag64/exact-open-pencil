@@ -11,7 +11,9 @@ import { SceneGraph } from "@open-pencil/scene-graph";
 import { convertColor } from "@open-pencil/scene-graph/color";
 import { computeImageHash } from "@open-pencil/scene-graph/images";
 import { createInstance, getLayerOverride, instanceLayerSource, recordInstanceOverride } from "@open-pencil/scene-graph/instances";
-import { OPEN_PENCIL_PLUGIN_ID } from "@open-pencil/scene-graph/plugin-data";
+import { OPEN_PENCIL_PLUGIN_DATA, OPEN_PENCIL_PLUGIN_ID, readPluginData } from "@open-pencil/scene-graph/plugin-data";
+import { BLACK } from "@open-pencil/scene-graph/constants";
+import { placeIcon } from "../../node_modules/@open-pencil/core/dist/icons/render.js";
 import { buildFigKiwi, decompressFigKiwiData, parseFigKiwiChunks } from "@open-pencil/kiwi/fig/container";
 import { deflateSync, inflateSync } from "fflate";
 import { bindDocument } from "../../engine/session.mjs";
@@ -501,6 +503,12 @@ async function withClipboard(source, target, run, validatePage, isWholeLayer) {
       view: targetView,
       copy: async nodes => {
         await owner.copy({
+          doc: doc(source, sourceView), pageId: sourceView.snapshot().page, selectionIds: nodes.map(node => node.id),
+        });
+        return written.figmaHtml;
+      },
+      cut: async nodes => {
+        await owner.cut({
           doc: doc(source, sourceView), pageId: sourceView.snapshot().page, selectionIds: nodes.map(node => node.id),
         });
         return written.figmaHtml;
@@ -1005,6 +1013,221 @@ async function unresolvedClipboardVariables() {
   console.log("PASS cyclic and missing aliases diagnose, and deleted collection stays linked, through paste and FIG reopen");
 }
 
+async function vectorAndIconClipboard() {
+  const source = new SceneGraph();
+  const [sourcePage] = source.getPages();
+  const icon = placeIcon(source, sourcePage.id, {
+    prefix: "lucide", name: "check", width: 24, height: 24,
+    paths: [{
+      vectorNetwork: {
+        vertices: [{ x: 4, y: 12 }, { x: 9, y: 17 }, { x: 20, y: 6 }],
+        segments: [
+          { start: 0, end: 1, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } },
+          { start: 1, end: 2, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } },
+        ],
+        regions: [],
+      },
+      fills: [],
+      strokes: [{
+        type: "SOLID", color: { r: 0, g: 0, b: 0, a: 1 }, opacity: 1, visible: true,
+        weight: 2, align: "CENTER", cap: "ROUND", join: "ROUND", dashPattern: [4, 2],
+      }],
+      tint: ["stroke"],
+    }, {
+      vectorNetwork: {
+        vertices: [{ x: 5, y: 20 }, { x: 19, y: 20 }],
+        segments: [{ start: 0, end: 1, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } }],
+        regions: [],
+      },
+      fills: [],
+      strokes: [{
+        type: "SOLID", color: { r: 0, g: 0, b: 0, a: 1 }, opacity: 1, visible: true,
+        weight: 2, align: "CENTER", cap: "ROUND", join: "ROUND",
+      }],
+      tint: ["stroke"],
+    }],
+  }, { size: 24, color: BLACK, overrides: { x: 40, y: 60 } });
+  const iconChildren = source.getChildren(icon.id);
+  assert.equal(iconChildren[1].height, 0, "horizontal icon stroke has zero height");
+
+  const curve = source.createNode("VECTOR", sourcePage.id, {
+    name: "Curve", x: 100, y: 60, width: 40, height: 20,
+    fills: [{ type: "SOLID", color: { r: 0.2, g: 0.5, b: 0.9, a: 1 }, opacity: 1, visible: true }],
+    strokes: [{
+      type: "SOLID", color: { r: 0.1, g: 0.1, b: 0.1, a: 1 }, opacity: 1, visible: true,
+      weight: 2, align: "CENTER", cap: "SQUARE", join: "BEVEL", dashPattern: [3, 1],
+    }],
+    strokeMiterLimit: 8,
+    vectorNetwork: {
+      vertices: [
+        { x: 0, y: 20, strokeCap: "ROUND", strokeJoin: "ROUND", cornerRadius: 2, handleMirroring: "ANGLE_AND_LENGTH" },
+        { x: 20, y: 0 },
+        { x: 40, y: 20 },
+      ],
+      segments: [
+        { start: 0, end: 1, tangentStart: { x: 5, y: -10 }, tangentEnd: { x: -5, y: 0 } },
+        { start: 1, end: 2, tangentStart: { x: 5, y: 0 }, tangentEnd: { x: -5, y: -10 } },
+        { start: 2, end: 0, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } },
+      ],
+      regions: [{ windingRule: "EVENODD", loops: [[0, 1, 2]] }],
+    },
+  });
+
+  const verifyIcon = (graph, node) => {
+    assert.equal(node.type, "FRAME");
+    assert.deepEqual(readPluginData(node.pluginData, OPEN_PENCIL_PLUGIN_DATA.icon),
+      readPluginData(icon.pluginData, OPEN_PENCIL_PLUGIN_DATA.icon));
+    const [check, bar] = graph.getChildren(node.id);
+    assert.equal(check.type, "VECTOR");
+    assert.equal(check.horizontalConstraint, "SCALE");
+    assert.equal(check.verticalConstraint, "SCALE");
+    assert.equal(check.strokeCap, "ROUND");
+    assert.equal(check.strokeJoin, "ROUND");
+    assert.deepEqual(check.dashPattern, [4, 2]);
+    assert.deepEqual(readPluginData(check.pluginData, OPEN_PENCIL_PLUGIN_DATA.iconTint),
+      readPluginData(iconChildren[0].pluginData, OPEN_PENCIL_PLUGIN_DATA.iconTint));
+    assert.deepEqual(check.vectorNetwork.vertices.map(({ x, y }) => [x, y]), [[0, 6], [5, 11], [16, 0]]);
+    assert.equal(bar.type, "VECTOR");
+    assert.equal(bar.width, 14);
+    assert.equal(bar.height, 0);
+  };
+  const verifyCurve = node => {
+    assert.equal(node.type, "VECTOR");
+    assert.equal(node.strokeCap, "SQUARE");
+    assert.equal(node.strokeJoin, "BEVEL");
+    assert.deepEqual(node.dashPattern, [3, 1]);
+    assert.equal(node.strokeMiterLimit, 8);
+    assert.equal(node.vectorNetwork.vertices[0].cornerRadius, 2);
+    assert.equal(node.vectorNetwork.vertices[0].handleMirroring, "ANGLE_AND_LENGTH");
+    assert.deepEqual(node.vectorNetwork.segments[0].tangentStart, { x: 5, y: -10 });
+    assert.deepEqual(node.vectorNetwork.regions, [{ windingRule: "EVENODD", loops: [[0, 1, 2]] }]);
+  };
+
+  const archive = await archiveOf();
+  const target = archive.graph;
+  const [targetPage] = target.getPages();
+  const container = target.createNode("FRAME", targetPage.id, { name: "Host", x: 10, y: 10, width: 200, height: 120 });
+  try {
+    // 1. Port -> pinned OpenPencil reader & pinned OpenPencil writer -> port, plus Undo/Redo & FIG reopen.
+    await withClipboard(source, target, async ({ copy, paste, view }) => {
+      const fromPort = await copy([icon, curve]);
+      const fromCore = await buildFigmaClipboardHTML([icon, curve], source);
+
+      const coreTarget = new SceneGraph();
+      const parsed = await parseFigmaClipboard(fromPort);
+      assert.ok(parsed);
+      importClipboardNodes(parsed.nodes, coreTarget, coreTarget.getPages()[0].id, 0, 0, parsed.blobs);
+      const [coreIcon, coreCurve] = coreTarget.getChildren(coreTarget.getPages()[0].id);
+      verifyIcon(coreTarget, coreIcon);
+      verifyCurve(coreCurve);
+
+      await paste(fromCore);
+      const [, pastedIcon, pastedCurve] = target.getChildren(targetPage.id);
+      assert.deepEqual(view.snapshot().selection, [pastedIcon.id, pastedCurve.id]);
+      verifyIcon(target, pastedIcon);
+      verifyCurve(pastedCurve);
+      assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+      assert.equal(target.getChildren(targetPage.id).length, 1);
+      assert.equal(view.apply(view.request({ kind: "redo" })).reason, undefined);
+      verifyIcon(target, target.getNode(pastedIcon.id));
+      verifyCurve(target.getNode(pastedCurve.id));
+    });
+
+    // 2. Same-document selection precedence: icon pastes into selected frame, standalone VECTOR stays on page.
+    await withClipboard(target, target, async ({ copy, paste, view }) => {
+      const [, liveIcon, liveCurve] = target.getChildren(targetPage.id);
+      const iconHtml = await copy([liveIcon]);
+      const curveHtml = await copy([liveCurve]);
+      assert.equal(view.apply(view.request({ kind: "select", ids: [container.id] })).reason, undefined);
+      const { inserted: [nestedIcon] } = await paste(iconHtml);
+      assert.equal(target.getNode(nestedIcon.id).parentId, container.id, "placed icon pastes into selected frame");
+      assert.deepEqual(view.snapshot().selection, [nestedIcon.id]);
+
+      // Copying and pasting while a placed icon is selected must keep the copy on the page as a sibling,
+      // never nested inside the original icon frame.
+      assert.equal(view.apply(view.request({ kind: "select", ids: [liveIcon.id] })).reason, undefined);
+      const { inserted: [siblingIcon] } = await paste(iconHtml);
+      assert.equal(target.getNode(siblingIcon.id).parentId, targetPage.id, "pasting while a placed icon is selected stays on page");
+      assert.equal(target.getChildren(liveIcon.id).length, 2, "original placed icon keeps only its vector children");
+      verifyIcon(target, target.getNode(liveIcon.id));
+      verifyIcon(target, target.getNode(siblingIcon.id));
+
+      assert.equal(view.apply(view.request({ kind: "select", ids: [container.id] })).reason, undefined);
+      const { inserted: [pageCurve] } = await paste(curveHtml);
+      assert.equal(target.getNode(pageCurve.id).parentId, targetPage.id, "standalone VECTOR stays on page for selectability");
+      assert.deepEqual(view.snapshot().selection, [pageCurve.id]);
+      assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+      assert.equal(view.apply(view.request({ kind: "redo" })).reason, undefined);
+      assert.deepEqual(view.snapshot().selection, [pageCurve.id]);
+    });
+
+    // 3. Same-document Cut + Paste + Undo/Redo on placed icon and standalone VECTOR.
+    await withClipboard(target, target, async ({ cut, paste, view }) => {
+      const [, liveIcon, liveCurve] = target.getChildren(targetPage.id);
+      const beforeCount = target.getChildren(targetPage.id).length;
+      const cutHtml = await cut([liveIcon, liveCurve]);
+      assert.equal(target.getChildren(targetPage.id).length, beforeCount - 2);
+      assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+      assert.equal(target.getChildren(targetPage.id).length, beforeCount);
+      assert.equal(view.apply(view.request({ kind: "redo" })).reason, undefined);
+      assert.equal(target.getChildren(targetPage.id).length, beforeCount - 2);
+      await paste(cutHtml);
+      assert.equal(target.getChildren(targetPage.id).length, beforeCount);
+      const [cutPastedIcon, cutPastedCurve] = view.snapshot().selection.map(id => target.getNode(id));
+      verifyIcon(target, cutPastedIcon);
+      verifyCurve(cutPastedCurve);
+    });
+
+    await reopen(archive, graph => {
+      const [page] = graph.getPages();
+      const children = graph.getChildren(page.id);
+      const reopenedHost = children.find(node => node.name === "Host");
+      verifyIcon(graph, graph.getChildren(reopenedHost.id)[0]);
+      verifyIcon(graph, children.find(node => node.name === "check"));
+      verifyCurve(children.find(node => node.name === "Curve"));
+    });
+
+    // 4. Negative controls: unknown pluginData alongside icon, malformed icon JSON, gradient stroke, out-of-range segment index.
+    const badScene = new SceneGraph();
+    const [badPage] = badScene.getPages();
+    const unknownPluginIcon = placeIcon(badScene, badPage.id, {
+      prefix: "lucide", name: "dot", width: 24, height: 24,
+      paths: [{
+        vectorNetwork: { vertices: [{ x: 12, y: 12 }, { x: 12, y: 12 }], segments: [{ start: 0, end: 1, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } }], regions: [] },
+        fills: [], strokes: [{ type: "SOLID", color: BLACK, opacity: 1, visible: true, weight: 2, align: "CENTER", cap: "ROUND" }], tint: ["stroke"],
+      }],
+    }, { size: 24, color: BLACK });
+    badScene.updateNode(unknownPluginIcon.id, {
+      pluginData: [...unknownPluginIcon.pluginData, { pluginId: "other-plugin", key: "extra", value: "1" }],
+    });
+    const malformedIcon = badScene.createNode("FRAME", badPage.id, {
+      width: 24, height: 24,
+      pluginData: [{ pluginId: OPEN_PENCIL_PLUGIN_ID, key: OPEN_PENCIL_PLUGIN_DATA.icon.key, value: "{bad" }],
+    });
+    const gradientStroke = badScene.createNode("VECTOR", badPage.id, {
+      width: 20, height: 20,
+      strokes: [{ type: "GRADIENT_LINEAR", color: BLACK, opacity: 1, visible: true, weight: 2, align: "CENTER" }],
+    });
+    const badNetwork = badScene.createNode("VECTOR", badPage.id, {
+      width: 20, height: 20,
+      vectorNetwork: {
+        vertices: [{ x: 0, y: 0 }],
+        segments: [{ start: 0, end: 5, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } }],
+        regions: [],
+      },
+    });
+    await withClipboard(badScene, badScene, async ({ copy }) => {
+      await assert.rejects(copy([unknownPluginIcon]), { code: "UNSUPPORTED_FLAVOR" });
+      await assert.rejects(copy([malformedIcon]), { code: "MALFORMED_PAYLOAD" });
+      await assert.rejects(copy([gradientStroke]), { code: "UNSUPPORTED_FLAVOR" });
+      await assert.rejects(copy([badNetwork]), { code: "MALFORMED_PAYLOAD" });
+    });
+  } finally {
+    archive.close();
+  }
+  console.log("PASS placed icons and VECTOR layers round-trip through port/Core Kiwi, Cut/Paste, Undo/Redo, FIG reopen and negative controls");
+}
+
 await existingPageOrder();
 await flippedSourceFrame();
 await repeatPair();
@@ -1013,6 +1236,7 @@ await offscreenPasteModes();
 await pasteInPlaceOutsideFrame();
 await pasteInPlaceAtFrameEdge();
 await pastePageContainers();
+await vectorAndIconClipboard();
 
 const errors = [];
 for (const test of [sameDocumentVariables, crossDocumentVariables, unresolvedClipboardVariables]) {

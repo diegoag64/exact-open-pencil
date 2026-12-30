@@ -2692,7 +2692,7 @@ async function inspectLocalLibrary(data) {
 
 export const automationSession = () => chapters ? null : session;
 
-export function editRoomComment(room, { op, pageId, visit, x, y, text, threadId, replyToResolved, pane, revision }) {
+export function editRoomComment(room, { op, pageId, visit, x, y, text, threadId, replyId, replyToResolved, pane, revision }) {
   if (ticket) throw Error("Save in progress");
   // The pressed pane can be inactive. Hit testing a drop requires the same
   // page visit and graph the user saw when they grabbed the pin.
@@ -2705,15 +2705,17 @@ export function editRoomComment(room, { op, pageId, visit, x, y, text, threadId,
     return room.moveComment(threadId, { x, y });
   }
   // Concurrent edits can advance the revision without changing the page.
-  const pinAction = op === "roomResolveComment" || op === "roomReopenComment" || op === "roomDeleteComment";
+  const deletion = op === "roomDeleteComment" || op === "roomDeleteReply";
+  const pinAction = op === "roomResolveComment" || op === "roomReopenComment" || deletion;
   let target = view;
-  if (pinAction && pane !== undefined)
+  if (pinAction && (pane !== undefined || op === "roomDeleteReply"))
     target = Number.isInteger(pane) ? (tree ? leaves(tree) : [view])[pane] : null;
   const current = target?.snapshot();
   if (!current || current.page !== pageId || current.visit !== visit) throw Error("Page changed");
-  if (op === "roomDeleteComment") {
+  if (deletion) {
     if (!room.getComments({ pageId, includeResolved: true }).some(thread => thread.id === threadId))
       throw Error("Thread changed");
+    if (op === "roomDeleteReply") return room.deleteReply(threadId, replyId);
     return room.deleteComment(threadId);
   }
   if (op === "roomAddComment" && threadId === undefined) return room.addComment({ pageId, x, y, text });

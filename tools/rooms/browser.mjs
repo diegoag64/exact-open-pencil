@@ -1805,6 +1805,92 @@ async function checkPinDelete(host, guest) {
   console.log("PASS WebRTC pin Delete for the author and another guest, Cancel and Escape, stale and missing target refusal, focus, and both FIG tombstones");
 }
 
+async function checkPinDeleteReply(host, guest) {
+  const peers = [host, guest], title = "Keep this thread";
+  const first = "Remove this reply", second = "Remove this reply next";
+  const share = page => page.getByRole("button", { name: "Share", exact: true });
+  const pin = page => pins(page).and(page.getByRole("button", { name: "Trystero host: " + title, exact: true }));
+  const row = (page, text) => card(page).getByRole("article").filter({ has: page.getByText(text, { exact: true }) });
+  const remove = (page, text) => (text ? row(page, text) : card(page))
+    .getByRole("button", { name: "Delete reply", exact: true });
+  const cameras = await Promise.all(peers.map(page => page.evaluate(() => workspace.state.camera)));
+  await Promise.all(peers.map(page => page.evaluate(() => workspace.navigate(0, { x: -160, y: 160, zoom: 1 }))));
+  await host.getByRole("textbox", { name: "Add a comment" }).fill(title);
+  await host.getByRole("button", { name: "Post comment" }).click();
+  for (const page of peers) {
+    await expect(comments(page).filter({ hasText: title })).toHaveCount(1);
+    await share(page).click();
+    await pin(page).click();
+  }
+  for (const text of [first, second]) {
+    await cardReply(host).fill(text);
+    await card(host).getByRole("button", { name: "Post reply" }).click();
+    await expect(row(guest, text)).toBeVisible();
+  }
+  await share(guest).click();
+  const listedReplies = comments(guest).filter({ hasText: title });
+  await expect(listedReplies.getByRole("article")).toHaveCount(2);
+  await expect(listedReplies.getByRole("button", { name: "Delete reply" })).toHaveCount(0);
+  await share(guest).click();
+  await pin(guest).click();
+  assert.equal(await remove(guest).count(), 2, "Pin card is missing Delete reply");
+  for (const [index, page] of peers.entries()) await cardReply(page).fill("Unsent reply " + index);
+  const revisions = await Promise.all(peers.map(saveCopy));
+  const workerDelete = (overrides = {}) => guest.evaluate(({ title, first, overrides }) => {
+    const { room, worker } = workspace.tabs.get(workspace.active);
+    const thread = room.comments.find(thread => thread.text === title);
+    return workspace.ask(worker, { op: "roomDeleteReply", roomId: room.id, threadId: thread.id,
+      replyId: thread.replies.find(reply => reply.text === first)?.id, pageId: workspace.state.page,
+      pane: 0, visit: workspace.state.visit + Number(!!overrides.stale), ...overrides.target });
+  }, { title, first, overrides });
+  await assert.rejects(workerDelete({ stale: true }), /Page changed/);
+  await assert.rejects(workerDelete({ target: { pane: 1 } }), /Page changed/);
+  await assert.rejects(workerDelete({ target: { roomId: "missing" } }), /Room changed/);
+  await assert.rejects(workerDelete({ target: { threadId: "missing" } }), /Thread changed/);
+  await assert.rejects(workerDelete({ target: { replyId: "missing" } }), /Reply changed/);
+  assert.deepEqual(await Promise.all(peers.map(page => page.evaluate(() => [
+    workspace.state.revision, workspace.state.dirty,
+  ]))), revisions.map(revision => [revision, false]));
+
+  await remove(host, second).focus();
+  await remove(guest, first).hover();
+  if (process.env.ROOM_DELETE_REPLY_CAPTURE)
+    await guest.screenshot({ path: process.env.ROOM_DELETE_REPLY_CAPTURE });
+  await remove(guest, first).click();
+  for (const page of peers) {
+    await expect(row(page, first)).toHaveCount(0);
+    await expect(row(page, second)).toBeVisible();
+    await expect(remove(page, second)).toBeFocused();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  }
+  await Promise.all(peers.map((page, i) => dirty(page, revisions[i])));
+  await remove(guest, second).press("Enter");
+  for (const [index, page] of peers.entries()) {
+    await expect(remove(page)).toHaveCount(0);
+    await expect(cardReply(page)).toBeFocused();
+    await expect(cardReply(page)).toHaveValue("Unsent reply " + index);
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    const stored = (await savedComments(page)).find(thread => thread.text === title);
+    assert.ok(stored && !stored.deleted && !stored.resolved);
+    assert.deepEqual(new Map(stored.replies.map(reply => [reply.text, reply.deleted])),
+      new Map([[first, true], [second, true]]));
+    await share(page).click();
+    const listed = comments(page).filter({ hasText: title });
+    await expect(listed).toHaveCount(1);
+    await expect(listed.getByRole("article")).toHaveCount(0);
+    await expect(listed.getByRole("button", { name: "Delete reply" })).toHaveCount(0);
+    await page.evaluate(camera => workspace.navigate(0, camera), cameras[index]);
+  }
+  await host.evaluate(title => {
+    const { room, worker } = workspace.tabs.get(workspace.active);
+    const thread = room.comments.find(thread => thread.text === title);
+    return workspace.ask(worker, { op: "roomDeleteComment", roomId: room.id, threadId: thread.id,
+      pageId: workspace.state.page, pane: 0, visit: workspace.state.visit });
+  }, title);
+  for (const page of peers) await expect(comments(page).filter({ hasText: title })).toHaveCount(0);
+  console.log("PASS WebRTC pin Delete reply by a non-author, pointer and keyboard, focus, drafts, refusals, and both FIG tombstones");
+}
+
 async function checkPinCopyText(origin) {
   const context = await browser.newContext({ viewport: { width: 1100, height: 700 } });
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
@@ -2039,6 +2125,7 @@ async function checkTrystero(origin) {
     if (!negativeControl) {
       await checkPinThreads(host, guest);
       await checkPinDelete(host, guest);
+      await checkPinDeleteReply(host, guest);
       await checkPinResolutionMenu(host, guest);
     }
     await move(guest, 60);

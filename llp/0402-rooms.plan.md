@@ -32,6 +32,7 @@
 | `0402/browser-pin-resolution-menu` | Either peer can resolve or reopen an individual pin, including on an inactive split page. Independent resolved filters govern visibility, menu dismissal and focus. A peer update on a visible thread relabels the menu without activating a held press. (Step 23) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-pin-copy-text` | Pointer and keyboard copy the exact plain-text body of a visible pin, including resolved pins. Clipboard fallback preserves the text; even failure closes only the menu, returns focus to the pin, and leaves the card, draft and document intact. (Step 24) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-pin-delete` | The author or another account-free peer can open Delete from a visible pin. Cancel and Escape preserve the thread and reply draft. Confirming removes the thread and its replies on both peers and both saved FIGs retain a tombstone. A stale visit cannot delete. (Step 25) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-pin-reply-delete` | Either account-free peer can immediately delete an individual reply from the open pin card. Both peers keep the thread, other replies and drafts; focus stays in the card. Both saved FIGs retain the reply tombstone. A stale visit or missing target cannot delete. (Step 26) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | fails |
 
 ## Implementation
 
@@ -234,6 +235,13 @@ covers Delete from the pin menu with confirmation and peer delivery.
 The pinned source allows any peer to delete document-kept comments;
 server-kept author permissions are deferred to LLP 0403. The base
 lacked Delete, and removing the page-visit guard failed the probe.
-Next, check deleting an individual reply from the pin's thread card.
+
+[Step 26 evidence](../evidence/0402.md#step-26-web-room-pin-reply-delete)
+covers individual reply deletion from the pin card. Share remains
+display-only for deletion. The deletion witness passes when the
+older split-pane focus witness, which also failed on base, is omitted
+in scratch. Recheck that focus witness before marking the full room
+check as passing. Next, compare the remaining pin-card header actions
+with the reference.
 Native room controls, LLP 0202 and LLP 0301 are still open.
 Cloud and S3 remain deferred to LLP 0403.
