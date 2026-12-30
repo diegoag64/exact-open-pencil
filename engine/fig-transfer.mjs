@@ -268,8 +268,11 @@ function placeFragment({ graph, rootIds }, viewport, frame, sources = [], return
   if (pasteInPlace) {
     if (!frame || !rootIds.every(id => {
       const { x, y, width, height } = getAxisAlignedWorldBounds(graph.getNode(id), graph);
-      return x >= frame.x && y >= frame.y &&
-        x + width <= frame.x + frame.width && y + height <= frame.y + frame.height;
+      const right = frame.x + frame.width, bottom = frame.y + frame.height;
+      const xTolerance = Math.max(1e-3, Math.max(Math.abs(frame.x), Math.abs(right), frame.width) * 2 ** -24);
+      const yTolerance = Math.max(1e-3, Math.max(Math.abs(frame.y), Math.abs(bottom), frame.height) * 2 ** -24);
+      return x >= frame.x - xTolerance && y >= frame.y - yTolerance &&
+        x + width <= right + xTolerance && y + height <= bottom + yTolerance;
     })) return;
     for (const id of rootIds) {
       const { x, y } = graph.getNode(id);

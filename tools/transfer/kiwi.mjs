@@ -831,6 +831,25 @@ async function pasteInPlaceOutsideFrame() {
   console.log("PASS Kiwi Paste in Place keeps contained copies in a frame and distant copies on the page");
 }
 
+async function pasteInPlaceAtFrameEdge() {
+  const graph = new SceneGraph();
+  const [page] = graph.getPages();
+  const frame = graph.createNode("FRAME", page.id, { x: 10000.2, y: 200, width: 400, height: 300 });
+  const child = graph.createNode("RECTANGLE", frame.id, { x: 340, y: 270, width: 60, height: 30 });
+  await withClipboard(graph, graph, async ({ copy, paste, view }) => {
+    const html = await copy([child]);
+    assert.equal(view.apply(view.request({ kind: "select", ids: [frame.id] })).reason, undefined);
+    await paste(html, undefined, true);
+    const [id] = view.snapshot().selection;
+    const { parentId, x, y } = graph.getNode(id);
+    const copiedX = Math.fround(frame.x + child.x);
+    assert.ok(copiedX + child.width > frame.x + frame.width);
+    assert.equal(parentId, frame.id);
+    assert.deepEqual([frame.x + x, frame.y + y], [copiedX, frame.y + child.y]);
+  });
+  console.log("PASS Kiwi Paste in Place keeps a flush layer inside its frame after rounding");
+}
+
 async function sameDocumentVariables() {
   const seed = new SceneGraph();
   const theme = seed.createCollection("Theme");
@@ -992,6 +1011,7 @@ await repeatPair();
 await pasteAfterClearing();
 await offscreenPasteModes();
 await pasteInPlaceOutsideFrame();
+await pasteInPlaceAtFrameEdge();
 await pastePageContainers();
 
 const errors = [];
