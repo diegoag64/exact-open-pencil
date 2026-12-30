@@ -157,10 +157,10 @@ console.log("Core Duplicate mode copied Midnight values and aliases and preserve
 // A shader effect over a layer whose corner radius and visibility are bound.
 const effects = new SceneGraph();
 effects.addCollection({ id: theme, name: "Theme", defaultModeId: day,
-  modes: [{ modeId: day, name: "Day" }], variableIds: [] });
+  modes: [{ modeId: day, name: "Day" }, { modeId: night, name: "Night" }], variableIds: [] });
 for (const [id, name, type, value] of [["910:9", "Radius", "FLOAT", 0], ["910:7", "Shown", "BOOLEAN", true]])
   effects.addVariable({ id, name, type, collectionId: theme, description: "", hiddenFromPublishing: false,
-    valuesByMode: { [day]: value } });
+    valuesByMode: { [day]: value, [night]: value } });
 const shaded = effects.createNode("FRAME", effects.getPages()[0].id, { name: "Shaded", width: 100, height: 100,
   fills: solid(white) });
 const corner = effects.createNode("RECTANGLE", shaded.id, { name: "Corner", width: 40, height: 40, fills: solid(gray) });

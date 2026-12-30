@@ -50,6 +50,8 @@ try {
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (message, ...rest) {
       if (message?.intent?.kind === "variableValue") window.effectRequests.push(message.effectInput === true);
+      if (message?.intent?.kind === "variableCollectionModeDefault" && message.intent.modeId === "910:3")
+        window.defaultEffectInput = message.effectInput === true;
       return post.call(this, message, ...rest);
     };
   });
@@ -987,9 +989,12 @@ try {
         { kind: "variableValue", id: "910:9", modeId: "910:2", value: 12 },
         { kind: "undo" }, { kind: "redo" },
         { kind: "variableValue", id: "910:7", modeId: "910:2", value: false },
+        { kind: "variableCollectionModeDefault", collectionId: "910:1", modeId: "910:3" },
       ]) {
         const before = draws;
-        state = await ask("apply", { intent });
+        // Replay the inspector's redraw flag when Night makes Corner visible again.
+        const effectInput = intent.kind === "variableCollectionModeDefault" ? window.defaultEffectInput : true;
+        state = await ask("apply", { intent, effectInput });
         counts.push(draws - before);
       }
       return counts;
@@ -997,8 +1002,8 @@ try {
       worker.terminate();
     }
   });
-  assert.deepEqual(redraws, [1, 1, 1, 1], "radius and visibility edits redraw the enclosing shader effect");
-  console.log("Radius, undo, redo and visibility edits redrew the enclosing shader effect");
+  assert.deepEqual(redraws, [1, 1, 1, 1, 1], "radius, visibility and default edits redraw the enclosing shader effect");
+  console.log("Radius, undo, redo, visibility and default edits redrew the enclosing shader effect");
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
   console.log("Chromium", browser.version(), "· web workspace variable value editing passed");
