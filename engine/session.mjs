@@ -718,22 +718,28 @@ function avoidSlideOverlap(graph, slide, destination) {
   graph.updateNode(slide.id, { x: slide.x + (bounds.x + bounds.width - moving.minX) });
 }
 
-// In a manual grid sibling order need not match vertical order.
-function manualSectionSpace(graph, grid, row, anchorY) {
+function sectionBounds(graph, row) {
+  const children = graph.getChildren(row.id).map(child => {
+    const bounds = getNodeWorldBounds(child);
+    return { ...bounds, x: row.x + bounds.x, y: row.y + bounds.y };
+  });
+  return computeBounds([row, ...children]);
+}
+
+// A new section spans the grid. Growing an existing section only needs
+// space below its own horizontal extent, including overhanging slides.
+function manualSectionSpace(graph, grid, row, anchorY, growing) {
   let bottom = -Infinity, top = Infinity, end = -Infinity;
   const following = [];
   for (const sibling of graph.getChildren(grid.id)) {
     if (sibling.id === row.id) continue;
-    let minY = sibling.y, maxY = sibling.y + sibling.height;
-    for (const child of graph.getChildren(sibling.id)) {
-      const bounds = getNodeWorldBounds(child);
-      minY = Math.min(minY, sibling.y + bounds.y);
-      maxY = Math.max(maxY, sibling.y + bounds.y + bounds.height);
-    }
+    const bounds = sectionBounds(graph, sibling);
+    if (growing && (bounds.x + bounds.width <= growing.x || bounds.x >= growing.x + growing.width)) continue;
+    const maxY = bounds.y + bounds.height;
     if (sibling.y < anchorY) bottom = Math.max(bottom, maxY);
     else {
       following.push(sibling);
-      top = Math.min(top, minY);
+      top = Math.min(top, bounds.y);
       end = Math.max(end, maxY);
     }
   }
@@ -2062,8 +2068,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
             avoidSlideOverlap(graph, slide, row);
           }
           editor.runLayoutForNode(grid.id);
-          if (grid.layoutMode === "NONE" && row.height > previousHeight)
-            fitManualSection(graph, grid, row, manualSectionSpace(graph, grid, row, row.y));
+          if (grid.layoutMode === "NONE" && row.height > previousHeight) {
+            const space = manualSectionSpace(graph, grid, row, row.y, sectionBounds(graph, row));
+            fitManualSection(graph, grid, row, space);
+          }
         }
         try {
           editor.recordEdit({ label: "New slide", selection: "keep" }, insertBlank);
