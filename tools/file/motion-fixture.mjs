@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { figFormat } from "@open-pencil/core/io";
 import { computeAllLayouts } from "@open-pencil/core/layout";
 import { SceneGraph } from "@open-pencil/scene-graph";
-import { defaultLayerAnimation, defaultSlideSettings, defaultSlideTransition, presentedSlides } from "@open-pencil/scene-graph/slides";
+import { createSlide, createSlideGrid, createSlideRow, defaultLayerAnimation, defaultSlideSettings,
+  defaultSlideTransition, presentedSlides } from "@open-pencil/scene-graph/slides";
 
 const folder = process.env.MOTION_CAPTURE;
 const fig = (name, extension = "fig") => Bun.file(folder + "/" + name + "." + extension);
@@ -34,6 +35,36 @@ if (process.argv.includes("compare")) {
         ({ id, parentId, childIds, type, name, x, y, width, height, visible, opacity,
           fills, clipsContent, slide, timeline, animation, keyframeTracks,
           layoutMode, layoutWrap, layoutAlignSelf, itemSpacing, counterAxisSpacing })) };
+  }
+  async function checkFirstSlide(first) {
+    const originalLast = await savedDeck("last-slide");
+    const empty = await savedDeck(first + "-empty");
+    const originalGrid = originalLast.layers.find(node => node.type === "SLIDE_GRID");
+    const emptyGrid = empty.layers.find(node => node.type === "SLIDE_GRID");
+    assert.equal(emptyGrid.id, originalGrid.id);
+    assert.deepEqual(emptyGrid.childIds, []);
+    assert.deepEqual(empty.order, []);
+    assert.deepEqual(await savedDeck(first + "-undo"), empty);
+    assert.deepEqual(await savedDeck(first + "-restore"), originalLast);
+    const addedFirst = await savedDeck(first);
+    for (const suffix of ["-redo", "-resaved"])
+      assert.deepEqual(await savedDeck(first + suffix), addedFirst);
+    assert.equal(addedFirst.kind, "slides");
+    assert.deepEqual(addedFirst.order, ["1"]);
+    const newGrid = addedFirst.layers.find(node => node.type === "SLIDE_GRID");
+    const newRow = addedFirst.layers.find(node => node.type === "SLIDE_ROW");
+    const newSlide = addedFirst.layers.find(node => node.type === "SLIDE");
+    assert.equal(newGrid.id, originalGrid.id);
+    assert.deepEqual(newGrid.childIds, [newRow.id]);
+    assert.equal(newRow.name, "Section");
+    assert.deepEqual(newRow.childIds, [newSlide.id]);
+    assert.ok(!originalLast.layers.some(node => node.id === newRow.id || node.id === newSlide.id));
+    assert.deepEqual(newSlide.childIds, []);
+    assert.deepEqual([newSlide.name, newSlide.width, newSlide.height, newSlide.clipsContent], ["1", 1920, 1080, true]);
+    assert.deepEqual(newSlide.fills, [{ type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 },
+      opacity: 1, visible: true, blendMode: "NORMAL" }]);
+    assert.deepEqual(newSlide.slide, defaultSlideSettings());
+    console.log("PASS Core reopens", first, "with stable new IDs, default slide fields and exact last-slide restoration");
   }
   assert.deepEqual(await savedDeck("deck-before"), await savedDeck("deck"));
   assert.deepEqual(await savedDeck("deck-after"), await savedDeck("deck"));
@@ -174,6 +205,7 @@ if (process.argv.includes("compare")) {
     for (const suffix of ["", "-redo", "-resaved"])
       assert.deepEqual(await savedDeck(deleted + suffix), restored);
     console.log("PASS Core reopens", deleted, "with only the picked slide tree and emptied row removed");
+    await checkFirstSlide(name + "-first");
     assert.deepEqual(await savedDeck(name + "-undo"), original);
     const sectioned = await savedDeck(name + "-new");
     assert.deepEqual(await savedDeck(name + "-redo"), sectioned);
@@ -331,6 +363,16 @@ if (process.argv.includes("compare")) {
   await Bun.write(fig("single-slide-row", "deck"), (await figFormat.writeDocument(orderGraph)).data);
   orderGraph.insertChildAt(remaining.id, single.parentId, 0);
   await Bun.write(fig("delete-slide", "deck"), (await figFormat.writeDocument(orderGraph)).data);
+  const one = new SceneGraph();
+  one.documentKind = "slides";
+  const gridOfOne = createSlideGrid(one, one.getPages()[0].id);
+  const last = createSlide(one, createSlideRow(one, gridOfOne.id).id);
+  one.updateNode(last.id, { name: "Last slide", width: 320, height: 180, fills: [solid(0, 0, 1)],
+    slide: { ...defaultSlideSettings(), notes: "Last cue" } });
+  computeAllLayouts(one);
+  await Bun.write(fig("last-slide", "deck"), (await figFormat.writeDocument(one)).data);
+  one.updateNode(last.id, { slide: { ...last.slide, skipped: true } });
+  await Bun.write(fig("last-slide-skipped", "deck"), (await figFormat.writeDocument(one)).data);
   orderGraph.insertChildAt(single.id, remaining.parentId, 0);
   // The lowest row is first in presenter order and disappears when Blue leaves.
   orderGraph.updateNode(single.id, { y: 8050 });

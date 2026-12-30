@@ -277,7 +277,7 @@ self.onmessage = ({ data, ports }) => {
     async (module) => {
       try {
         if (data.op === "roomAddComment" || data.op === "roomMoveComment" ||
-            data.op === "roomResolveComment" || data.op === "roomReopenComment") {
+            data.op === "roomResolveComment" || data.op === "roomReopenComment" || data.op === "roomDeleteComment") {
           waiting.delete(data);
           if (!activeRoom || activeRoom.room.roomId !== data.roomId) throw Error("Room changed");
           module.editRoomComment(activeRoom.room, data);

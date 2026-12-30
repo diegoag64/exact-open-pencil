@@ -5002,7 +5002,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 200 : 183;
+const expected = typeof WorkerGlobalScope === "undefined" ? 202 : 185;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");

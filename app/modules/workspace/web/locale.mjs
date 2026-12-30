@@ -520,18 +520,18 @@ export const gapLabels = {
 };
 
 export const variableCollectionLabels = {
-  "en": ["Collection", "Rename mode", "Add mode", "Duplicate mode", "Set as default", "Default", "Remove mode", "This mode holds a variable’s only value. Duplicate the mode before removing it.", "Remove collection"],
-  "ar": ["المجموعة", "إعادة تسمية الوضع", "إضافة وضع", "تكرار الوضع", "تعيين كافتراضي", "افتراضي", "إزالة الوضع", "يحتوي هذا الوضع على القيمة الوحيدة لأحد المتغيرات. كرّر الوضع قبل إزالته.", "إزالة المجموعة"],
-  "de": ["Sammlung", "Modus umbenennen", "Modus hinzufügen", "Modus duplizieren", "Als Standard festlegen", "Standard", "Modus entfernen", "Dieser Modus enthält den einzigen Wert einer Variablen. Dupliziere den Modus, bevor du ihn entfernst.", "Sammlung entfernen"],
-  "es": ["Colección", "Renombrar modo", "Añadir modo", "Duplicar modo", "Establecer como predeterminado", "Predeterminado", "Eliminar modo", "Este modo contiene el único valor de una variable. Duplica el modo antes de eliminarlo.", "Eliminar colección"],
-  "fr": ["Collection", "Renommer le mode", "Ajouter un mode", "Dupliquer le mode", "Définir par défaut", "Par défaut", "Supprimer le mode", "Ce mode contient la seule valeur d’une variable. Dupliquez le mode avant de le supprimer.", "Supprimer la collection"],
-  "it": ["Raccolta", "Rinomina modalità", "Aggiungi modalità", "Duplica modalità", "Imposta come predefinita", "Predefinita", "Rimuovi modalità", "Questa modalità contiene l’unico valore di una variabile. Duplica la modalità prima di rimuoverla.", "Rimuovi raccolta"],
-  "ja": ["コレクション", "モード名を変更", "モードを追加", "モードを複製", "デフォルトに設定", "デフォルト", "モードを削除", "このモードには変数の唯一の値が含まれています。削除する前にモードを複製してください。", "コレクションを削除"],
-  "ko": ["컬렉션", "모드 이름 바꾸기", "모드 추가", "모드 복제", "기본값으로 설정", "기본값", "모드 제거", "이 모드에는 변수의 유일한 값이 있습니다. 제거하기 전에 모드를 복제하세요.", "컬렉션 제거"],
-  "pl": ["Kolekcja", "Zmień nazwę trybu", "Dodaj tryb", "Duplikuj tryb", "Ustaw jako domyślny", "Domyślny", "Usuń tryb", "Ten tryb zawiera jedyną wartość zmiennej. Przed usunięciem zduplikuj tryb.", "Usuń kolekcję"],
-  "pt-BR": ["Coleção", "Renomear modo", "Adicionar modo", "Duplicar modo", "Definir como padrão", "Padrão", "Remover modo", "Este modo contém o único valor de uma variável. Duplique o modo antes de removê-lo.", "Remover coleção"],
-  "ru": ["Коллекция", "Переименовать режим", "Добавить режим", "Дублировать режим", "Сделать основным", "По умолчанию", "Удалить режим", "Этот режим содержит единственное значение переменной. Перед удалением продублируйте режим.", "Удалить коллекцию"],
-  "zh-CN": ["集合", "重命名模式", "添加模式", "复制模式", "设为默认", "默认", "移除模式", "此模式包含某个变量的唯一值。移除前，请先复制此模式。", "移除集合"],
+  "en": ["Collection", "Rename mode", "Add mode", "Duplicate mode", "Set as default", "Default", "Remove mode", "This mode holds a variable’s only value. Duplicate the mode before removing it.", "Remove collection", "Add collection"],
+  "ar": ["المجموعة", "إعادة تسمية الوضع", "إضافة وضع", "تكرار الوضع", "تعيين كافتراضي", "افتراضي", "إزالة الوضع", "يحتوي هذا الوضع على القيمة الوحيدة لأحد المتغيرات. كرّر الوضع قبل إزالته.", "إزالة المجموعة", "إضافة مجموعة"],
+  "de": ["Sammlung", "Modus umbenennen", "Modus hinzufügen", "Modus duplizieren", "Als Standard festlegen", "Standard", "Modus entfernen", "Dieser Modus enthält den einzigen Wert einer Variablen. Dupliziere den Modus, bevor du ihn entfernst.", "Sammlung entfernen", "Sammlung hinzufügen"],
+  "es": ["Colección", "Renombrar modo", "Añadir modo", "Duplicar modo", "Establecer como predeterminado", "Predeterminado", "Eliminar modo", "Este modo contiene el único valor de una variable. Duplica el modo antes de eliminarlo.", "Eliminar colección", "Añadir colección"],
+  "fr": ["Collection", "Renommer le mode", "Ajouter un mode", "Dupliquer le mode", "Définir par défaut", "Par défaut", "Supprimer le mode", "Ce mode contient la seule valeur d’une variable. Dupliquez le mode avant de le supprimer.", "Supprimer la collection", "Ajouter une collection"],
+  "it": ["Raccolta", "Rinomina modalità", "Aggiungi modalità", "Duplica modalità", "Imposta come predefinita", "Predefinita", "Rimuovi modalità", "Questa modalità contiene l’unico valore di una variabile. Duplica la modalità prima di rimuoverla.", "Rimuovi raccolta", "Aggiungi raccolta"],
+  "ja": ["コレクション", "モード名を変更", "モードを追加", "モードを複製", "デフォルトに設定", "デフォルト", "モードを削除", "このモードには変数の唯一の値が含まれています。削除する前にモードを複製してください。", "コレクションを削除", "コレクションを追加"],
+  "ko": ["컬렉션", "모드 이름 바꾸기", "모드 추가", "모드 복제", "기본값으로 설정", "기본값", "모드 제거", "이 모드에는 변수의 유일한 값이 있습니다. 제거하기 전에 모드를 복제하세요.", "컬렉션 제거", "컬렉션 추가"],
+  "pl": ["Kolekcja", "Zmień nazwę trybu", "Dodaj tryb", "Duplikuj tryb", "Ustaw jako domyślny", "Domyślny", "Usuń tryb", "Ten tryb zawiera jedyną wartość zmiennej. Przed usunięciem zduplikuj tryb.", "Usuń kolekcję", "Dodaj kolekcję"],
+  "pt-BR": ["Coleção", "Renomear modo", "Adicionar modo", "Duplicar modo", "Definir como padrão", "Padrão", "Remover modo", "Este modo contém o único valor de uma variável. Duplique o modo antes de removê-lo.", "Remover coleção", "Adicionar coleção"],
+  "ru": ["Коллекция", "Переименовать режим", "Добавить режим", "Дублировать режим", "Сделать основным", "По умолчанию", "Удалить режим", "Этот режим содержит единственное значение переменной. Перед удалением продублируйте режим.", "Удалить коллекцию", "Добавить коллекцию"],
+  "zh-CN": ["集合", "重命名模式", "添加模式", "复制模式", "设为默认", "默认", "移除模式", "此模式包含某个变量的唯一值。移除前，请先复制此模式。", "移除集合", "添加集合"],
 };
 
 export const variableModeLabels = {
@@ -1868,6 +1868,21 @@ export const slideMoveLabels = {
   "zh-CN": ["前移", "后移"],
 };
 
+export const slideAddFirstLabels = {
+  en: "Add first slide",
+  ar: "إضافة الشريحة الأولى",
+  de: "Erste Folie hinzufügen",
+  es: "Añadir primera diapositiva",
+  fr: "Ajouter la première diapositive",
+  it: "Aggiungi la prima diapositiva",
+  ja: "最初のスライドを追加",
+  ko: "첫 슬라이드 추가",
+  pl: "Dodaj pierwszy slajd",
+  "pt-BR": "Adicionar primeiro slide",
+  ru: "Добавить первый слайд",
+  "zh-CN": "添加第一张幻灯片",
+};
+
 export const slideAddLabels = {
   en: "Add slide after",
   ar: "إضافة شريحة بعدها",
@@ -2107,6 +2122,21 @@ export const roomCopyTextLabels = {
   "pt-BR": "Copiar texto",
   "ru": "Копировать текст",
   "zh-CN": "复制文本",
+};
+
+export const roomDeleteLabels = {
+  "en": ["Delete", "Delete comment?", "This removes the comment and all of its replies for everyone.", "Comment deleted", "Could not delete the comment. Try again."],
+  "ar": ["حذف", "هل تريد حذف التعليق؟", "يؤدي هذا إلى إزالة التعليق وجميع ردوده لدى الجميع.", "تم حذف التعليق", "تعذّر حذف التعليق. حاول مرة أخرى."],
+  "de": ["Löschen", "Kommentar löschen?", "Damit werden der Kommentar und alle Antworten für alle entfernt.", "Kommentar gelöscht", "Kommentar konnte nicht gelöscht werden. Versuche es erneut."],
+  "es": ["Eliminar", "¿Eliminar comentario?", "Se eliminarán el comentario y todas sus respuestas para todos.", "Comentario eliminado", "No se pudo eliminar el comentario. Vuelve a intentarlo."],
+  "fr": ["Supprimer", "Supprimer le commentaire ?", "Le commentaire et toutes ses réponses seront supprimés pour tout le monde.", "Commentaire supprimé", "Impossible de supprimer le commentaire. Réessayez."],
+  "it": ["Elimina", "Eliminare il commento?", "Il commento e tutte le sue risposte verranno rimossi per tutti.", "Commento eliminato", "Impossibile eliminare il commento. Riprova."],
+  "ja": ["削除", "コメントを削除しますか？", "コメントとすべての返信が全員から削除されます。", "コメントを削除しました", "コメントを削除できませんでした。もう一度お試しください。"],
+  "ko": ["삭제", "댓글을 삭제하시겠습니까?", "모든 사용자에게서 이 댓글과 모든 답글이 삭제됩니다.", "댓글을 삭제했습니다", "댓글을 삭제할 수 없습니다. 다시 시도하세요."],
+  "pl": ["Usuń", "Usunąć komentarz?", "Komentarz i wszystkie odpowiedzi zostaną usunięte dla wszystkich.", "Usunięto komentarz", "Nie udało się usunąć komentarza. Spróbuj ponownie."],
+  "pt-BR": ["Excluir", "Excluir comentário?", "Isso remove o comentário e todas as respostas dele para todas as pessoas.", "Comentário excluído", "Não foi possível excluir o comentário. Tente novamente."],
+  "ru": ["Удалить", "Удалить комментарий?", "Комментарий и все ответы будут удалены для всех.", "Комментарий удалён", "Не удалось удалить комментарий. Повторите попытку."],
+  "zh-CN": ["删除", "删除评论？", "这会为所有人删除该评论及其全部回复。", "评论已删除", "无法删除评论。请重试。"],
 };
 
 export const roomHideLabels = {
