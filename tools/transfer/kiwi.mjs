@@ -379,7 +379,7 @@ try {
   const oversized = Uint8Array.from(Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAEAEAAAABCAAAAACUiF+eAAAAGklEQVR4nO3BAQ0AAADCoPdPbQ8HFAAAAPBvEAIAAXV6XuIAAAAASUVORK5CYII=", "base64",
   ));
-  const original = { type: "IMAGE", imageHash: computeImageHash(oversized), imageScaleMode: "FILL",
+  const original = { type: "IMAGE", imageHash: computeImageHash(oversized), imageScaleMode: "TILE", scale: 0.5,
     color, opacity: 1, visible: true };
   const solid = { type: "SOLID", color, opacity: 1, visible: true };
   graph.createNode("RECTANGLE", page.id, {
@@ -433,6 +433,19 @@ try {
     assert.equal(store.stats().totalBytes, 0);
 
     const cropOptions = { doc: doc(), nodeId, crop };
+    const tiled = fill();
+    try {
+      for (const scale of [0, -1, Infinity, NaN]) {
+        tiled.scale = scale;
+        await assert.rejects(controller.applyImageCrop(cropOptions), { code: "MALFORMED_PAYLOAD" });
+        assert.equal(fill().imageScaleMode, "TILE");
+        assert.equal(fill().scale, scale);
+        assert.deepEqual(view.snapshot(), before);
+        assert.deepEqual([...archive.graph.images], imagesBefore);
+      }
+    } finally {
+      tiled.scale = original.scale;
+    }
     assert.ok(await controller.applyImageCrop(cropOptions));
     assert.equal(view.snapshot().undo, "Crop image");
     assert.equal(view.snapshot().revision, before.revision + 1);
@@ -464,6 +477,7 @@ try {
     const restored = reopened.graph.getChildren(reopened.graph.getPages()[0].id)[0].fills[2];
     assert.equal(restored.imageHash, nextHash);
     assert.equal(restored.imageScaleMode, "CROP");
+    assert.equal(restored.scale, original.scale);
     assert.deepEqual(restored.imageTransform, matrix);
     assert.deepEqual(reopened.graph.images.get(nextHash), replacement);
     await replace({ resetCrop: true });
@@ -473,6 +487,7 @@ try {
     assert.deepEqual(fill(), { ...cropped, imageHash: nextHash });
     console.log("PASS FIG media: crop a 4097px embedded image; reject importing it; one-step undo/redo and FIG reopen");
     console.log("PASS FIG media: crop and replacement skip a hidden first image fill");
+    console.log("PASS FIG media: scaled TILE crop keeps its scale through FIG reopen and rejects invalid scales atomically");
   } finally {
     controller.dispose();
     session.close();

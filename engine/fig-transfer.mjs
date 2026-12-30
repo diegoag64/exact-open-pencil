@@ -96,10 +96,9 @@ const wireImageKeys = new Set(["image", "imageScaleMode", "transform", "scale", 
 
 const finiteFloat = value => typeof value === "number" && Number.isFinite(Math.fround(value));
 
-function validateTileScale({ imageScaleMode, scale }) {
+function validateImageScale(scale) {
   if (scale === undefined) return;
   if (!finiteFloat(scale) || Math.fround(scale) <= 0) throw bad();
-  if (imageScaleMode !== "TILE") throw unsupported();
 }
 
 function paintRecord(value, keys) {
@@ -138,7 +137,7 @@ function paint(fill) {
       if (!imageScaleModes.has(fill.imageScaleMode)) throw bad();
       result.imageScaleMode = fill.imageScaleMode;
     }
-    validateTileScale(fill);
+    validateImageScale(fill.scale);
     if (fill.scale !== undefined) result.scale = fill.scale;
     if (fill.imageTransform != null) {
       result.imageTransform = paintRecord(fill.imageTransform, matrixKeys);
@@ -526,7 +525,7 @@ function placeFragment({ graph, rootIds }, viewport, frame, sources = [], return
 
 function validateWirePaint(item, isStroke, blobs) {
   const gradient = gradients.has(item.type);
-  if (item.type === "IMAGE") validateTileScale(item);
+  if (item.type === "IMAGE") validateImageScale(item.scale);
   if (!gradient && !(isStroke && item.type === "IMAGE")) return;
   if (Object.keys(item).some(key => !wirePaintKeys.has(key) &&
       !(gradient ? key === "stops" || key === "transform" : wireImageKeys.has(key)))) throw unsupported();
