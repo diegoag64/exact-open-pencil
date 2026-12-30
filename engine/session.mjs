@@ -38,7 +38,7 @@ import { createSlide, createSlideGrid, createSlideRow, defaultSlideSettings, sli
 import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { bindingError, collectionEdits, collectionError, editCollection, importedTokenIds, losesPathLettering, modeError, needsTextMeasurer,
-  onPage, planDesignTokens, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, validDesignTokenFiles, variableDefinition } from "./variables.mjs";
+  onPage, planDesignTokens, remapVariableValue, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, validDesignTokenFiles, variableDefinition } from "./variables.mjs";
 import { editStyle, styleEdits, styleError, unchangedStyle } from "./styles.mjs";
 import { editStatus, projectStatuses, statusEdits, statusError, statusReview, unchangedStatus } from "./statuses.mjs";
 import {
@@ -2842,6 +2842,7 @@ function* replaySteps(session, log, graph) {
       for (const field of ["id", "collectionId", "modeId", "styleId", "variableId"]) {
         if (ids.has(next[field])) next[field] = ids.get(next[field]);
       }
+      if (intent.kind === "variableValue") next.value = remapVariableValue(intent.value, ids);
       return next;
     }
     return intent;

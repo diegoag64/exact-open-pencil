@@ -6,6 +6,7 @@ import { parseFigFile } from "@open-pencil/core/io/formats/fig";
 import { panelPosition } from "@open-pencil/core/geometry";
 import { withTextMeasurer } from "../../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { defaultVariableValue } from "@open-pencil/scene-graph/variables";
 import { sharedStyleDetachPatch, sharedStylePatch } from "@open-pencil/scene-graph/shared-styles";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { createShaderPaint, shaderOfEffect, shaderOfPaint, withShaderPaints } from "@open-pencil/scene-graph/shaders";
@@ -3705,6 +3706,67 @@ test("collection and mode journal replays with fresh IDs", () => {
   doc.close();
 });
 
+test("add variable matches Core defaults, collection order and history", () => {
+  const port = variables(), reference = variables();
+  const source = createEditor({ graph: reference.graph });
+  const doc = bindDocument("add variable", port.graph);
+  const view = doc.attach("writer");
+  send(view, select(port.leaf));
+  const cases = [
+    [undefined, "New color"], ["COLOR", "New color"], ["FLOAT", "New number"], ["STRING", "New text"],
+    ["BOOLEAN", "New boolean"], ["EASING", "New easing"], ["TIMING", "New timing"],
+    ["FLOAT", "Spacing", 12], ["FLOAT", "New number"],
+  ];
+  const check = () => {
+    equal([...port.graph.variables], [...reference.graph.variables]);
+    equal(port.graph.variableCollections.get("theme"), reference.graph.variableCollections.get("theme"));
+    const { undo, redo, selection } = view.snapshot();
+    equal([undo, redo, selection], [source.undo.undoLabel, source.undo.redoLabel, [port.leaf]]);
+  };
+  for (const [requestedType, name, value] of cases) {
+    const type = requestedType ?? "COLOR";
+    const intent = { kind: "variableAdd", collectionId: "theme",
+      ...(requestedType && { type }), ...(value !== undefined && { name: "  " + name + "  ", value }) };
+    const { created } = send(view, intent);
+    const id = reference.graph.nextNodeId();
+    const valuesByMode = Object.fromEntries(reference.graph.variableCollections.get("theme").modes.map(({ modeId }) =>
+      [modeId, defaultVariableValue(type, value)]));
+    source.addVariable({ id, name, type, collectionId: "theme", valuesByMode, description: "", hiddenFromPublishing: false });
+    equal(created, id);
+    check();
+  }
+  for (const [intent, action] of [[undo, "undo"], [redo, "redo"]])
+    for (const _ of cases) {
+      send(view, intent);
+      source.undo[action]();
+      check();
+    }
+  doc.close();
+});
+
+test("add variable refuses restricted targets and invalid definitions without a revision", () => {
+  const { graph } = variables();
+  graph.variableCollections.get("theme").key = "library";
+  graph.addCollection({ id: "deleted", deleted: true, variableIds: [], modes: [], defaultModeId: "" });
+  const doc = bindDocument("variable add refusals", graph);
+  const view = doc.attach("writer");
+  const edit = { kind: "variableAdd", collectionId: "primitives", type: "FLOAT" };
+  const original = view.snapshot(), count = graph.variables.size, journal = doc.log();
+  for (const access of ["read", "move"]) reject(doc.attach(access, access), edit, "forbidden");
+  for (const [collectionId, reason] of [
+    ["theme", "read-only"], ["missing", "unknown-collection"], ["deleted", "unknown-collection"],
+  ]) reject(view, { ...edit, collectionId }, reason);
+  for (const fields of [
+    { type: null }, { type: "NUMBER" }, { name: " " }, { name: "a\0b" }, { name: null },
+    { value: null }, { value: "12" }, { value: Infinity }, { value: { aliasId: "space" } },
+    { type: "EASING", value: { easing: "unknown" } },
+  ]) reject(view, { ...edit, ...fields }, "invalid");
+  equal(view.snapshot(), original);
+  equal(graph.variables.size, count);
+  equal(doc.log().filter(entry => entry.intent), journal.filter(entry => entry.intent));
+  doc.close();
+});
+
 const setBinding = (id, field, variableId) => ({ kind: "variableBinding", id, field, variableId });
 const bindRange = (id, start, end, field, variableId) => ({ ...setBinding(id, field, variableId), start, end });
 const shadow = { type: "DROP_SHADOW", visible: true, color: { r: 0, g: 0, b: 0, a: 0.25 },
@@ -4556,6 +4618,46 @@ styleTest("style binding journal replays a style created in the session", () => 
   doc.close();
 });
 
+styleTest("new variables replay with fresh collection, mode, binding, style and alias IDs", () => {
+  const fixture = (session) => {
+    const { graph, page } = variables(ids(session));
+    const text = graph.createNode("TEXT", page, { text: "Sample", textAutoResize: "NONE" }, "style-source");
+    return { graph, text };
+  };
+  const { graph, text } = fixture(4800);
+  const doc = bindDocument("variable add journal", graph);
+  const view = doc.attach("writer");
+  const { created: collectionId } = send(view, { kind: "variableCollectionAdd" });
+  const { created: modeId } = send(view, { kind: "variableCollectionModeAdd", collectionId });
+  const { created: size } = send(view, { kind: "variableAdd", collectionId, type: "FLOAT", name: "Dimensions", value: 32 });
+  const { created: alias } = send(view, { kind: "variableAdd", collectionId, type: "FLOAT", name: "Alias" });
+  const { created: layer } = send(view, create);
+  const { created: style } = measured(() => send(view, createStyle(text.id, "TEXT", "Created variable style")));
+  send(view, setValue(size, modeId, 64));
+  send(view, setValue(alias, modeId, { aliasId: size }));
+  send(view, setValue("space", "base", { formulaSource: "{#" + size + "} + 4" }));
+  send(view, setBinding(layer, "width", alias));
+  send(view, setMode(layer, modeId, collectionId));
+  measured(() => send(view, bindStyle(style, "fontSize", size)));
+  const copy = fixture(4900).graph;
+  const playback = measured(() => replay("variable add journal copy", doc.log(), undefined, copy));
+  const copiedCollection = copy.getLiveCollections().find(({ name }) => name === "New collection");
+  const copiedMode = copiedCollection.modes.at(-1).modeId;
+  const [copiedSize, copiedAlias] = copiedCollection.variableIds;
+  equal([copiedCollection.id, copiedMode, copiedSize, copiedAlias].every((id, i) =>
+    id !== [collectionId, modeId, size, alias][i]), true);
+  equal(copy.variables.get(copiedSize).valuesByMode[copiedMode], 64);
+  equal(copy.variables.get(copiedAlias).valuesByMode[copiedMode], { aliasId: copiedSize });
+  equal(copy.resolveVariable("space"), 36);
+  const copiedLayer = [...copy.getAllNodes()].find(node => node.name === create.name);
+  equal([copiedLayer.boundVariables.width, copiedLayer.width], [copiedAlias, 64]);
+  const copiedStyle = new FigmaAPI(copy).getStyleById(styleId(copy, "Created variable style"));
+  equal(copiedStyle.boundVariables.fontSize.id, copiedSize);
+  equal(playback.views.get("writer").snapshot().revision, view.snapshot().revision);
+  playback.session.close();
+  doc.close();
+});
+
 test("binding journal replays onto layers created in the session", () => {
   const { graph } = variables();
   const doc = bindDocument("binding journal", graph);
@@ -4991,7 +5093,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 130 : 129;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 133 : 132;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
@@ -5002,7 +5104,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 202 : 185;
+const expected = typeof WorkerGlobalScope === "undefined" ? 205 : 188;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");
