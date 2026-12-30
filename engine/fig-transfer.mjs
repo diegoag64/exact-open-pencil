@@ -23,7 +23,7 @@ import { computeImageHash, coverImageTransform, imageHeader } from "@open-pencil
 import { instanceLayerId, overridePathKey, overrideTarget, parseInstanceLayerId, parseOverridePathKey,
   setLayerOverride } from "@open-pencil/scene-graph/instances";
 import { createDefaultNode } from "@open-pencil/scene-graph/node-defaults";
-import { OPEN_PENCIL_PLUGIN_DATA, OPEN_PENCIL_PLUGIN_ID } from "@open-pencil/scene-graph/plugin-data";
+import { OPEN_PENCIL_PLUGIN_DATA, OPEN_PENCIL_PLUGIN_ID, readPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { copyVariableTables, layerDependencies, libraryModeOf, matchLibraryResources,
   withoutLibraryKey } from "@open-pencil/scene-graph/transfer";
 import { mapVariableValueReferences, variableValueReferences } from "@open-pencil/scene-graph/variables";
@@ -36,10 +36,25 @@ import { fetchIconSet, visibleImageFillIndex } from "./transfer-media.mjs";
 import { placementApplied, TransferError } from "./transfer.mjs";
 
 const containers = new Set(["FRAME", "SECTION", "COMPONENT", "INSTANCE"]);
-const types = new Set(["RECTANGLE", "TEXT", ...containers]);
+const types = new Set(["RECTANGLE", "TEXT", "VECTOR", ...containers]);
 const pageContainers = new Set([...containers, "COMPONENT_SET"]);
 const variableTypes = new Set(["VARIABLE", "VARIABLE_SET"]);
-const numeric = ["width", "height", "opacity", "rotation", "cornerRadius", "fontSize", "fontWeight"];
+const strokeAligns = new Set(["INSIDE", "CENTER", "OUTSIDE"]);
+const strokeCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
+  "TRIANGLE_FILLED", "DIAMOND_FILLED", "CIRCLE_FILLED"]);
+const strokeJoins = new Set(["MITER", "BEVEL", "ROUND"]);
+const handleMirrorings = new Set(["NONE", "ANGLE", "ANGLE_AND_LENGTH"]);
+const windingRules = new Set(["NONZERO", "EVENODD"]);
+const constraints = new Set(["MIN", "CENTER", "MAX", "STRETCH", "SCALE"]);
+const vertexKeys = new Set(["x", "y", "strokeCap", "strokeJoin", "cornerRadius", "handleMirroring"]);
+const segmentKeys = new Set(["start", "end", "tangentStart", "tangentEnd"]);
+const regionKeys = new Set(["windingRule", "loops", "fills"]);
+const preservedPluginData = new Map([
+  [OPEN_PENCIL_PLUGIN_DATA.icon.key, OPEN_PENCIL_PLUGIN_DATA.icon],
+  [OPEN_PENCIL_PLUGIN_DATA.iconTint.key, OPEN_PENCIL_PLUGIN_DATA.iconTint],
+]);
+const numeric = ["width", "height", "opacity", "rotation", "cornerRadius", "fontSize", "fontWeight",
+  "strokeWeight", "strokeMiterLimit"];
 const flags = ["visible", "locked", "flipX", "flipY", "clipsContent", "italic", "autoRename"];
 const strings = ["name", "text", "fontFamily", "fontStyle", "textAlignHorizontal", "textAlignVertical",
   "textDirection", "textAutoResize"];
@@ -55,6 +70,7 @@ const clipboardFontDefaults = new Map(convertFontFeatures(FONT_FEATURE_DEFAULTS)
 const bad = () => new TransferError("MALFORMED_PAYLOAD");
 const unsupported = () => new TransferError("UNSUPPORTED_FLAVOR");
 const fits = (width, height) => width > 0 && height > 0 && width <= 4096 && height <= 4096;
+const fitsVector = (width, height) => width >= 0 && height >= 0 && width <= 4096 && height <= 4096;
 
 function fields(node, keys, accepts) {
   return Object.fromEntries(keys.flatMap(key => {
@@ -89,23 +105,165 @@ function paint(fill) {
   return result;
 }
 
+function stroke(item) {
+  if (!item || item.type !== "SOLID") throw unsupported();
+  const result = paint(item);
+  if (!Number.isFinite(item.weight) || item.weight < 0 || !strokeAligns.has(item.align)) throw bad();
+  result.weight = item.weight;
+  result.align = item.align;
+  if (item.cap !== undefined) {
+    if (!strokeCaps.has(item.cap)) throw bad();
+    result.cap = item.cap;
+  }
+  if (item.join !== undefined) {
+    if (!strokeJoins.has(item.join)) throw bad();
+    result.join = item.join;
+  }
+  if (item.dashPattern !== undefined) {
+    if (!Array.isArray(item.dashPattern) || !item.dashPattern.every(n => Number.isFinite(n) && n >= 0)) throw bad();
+    result.dashPattern = [...item.dashPattern];
+  }
+  return result;
+}
+
+function vectorNetwork(network) {
+  if (!network || typeof network !== "object" ||
+      !Array.isArray(network.vertices) || !Array.isArray(network.segments) || !Array.isArray(network.regions))
+    throw bad();
+  const vertices = network.vertices.map(vertex => {
+    if (!vertex || typeof vertex !== "object" || !Number.isFinite(vertex.x) || !Number.isFinite(vertex.y)) throw bad();
+    if (Object.keys(vertex).some(key => !vertexKeys.has(key) && vertex[key] !== undefined)) throw unsupported();
+    const result = { x: vertex.x, y: vertex.y };
+    if (vertex.strokeCap !== undefined) {
+      if (!strokeCaps.has(vertex.strokeCap)) throw bad();
+      result.strokeCap = vertex.strokeCap;
+    }
+    if (vertex.strokeJoin !== undefined) {
+      if (!strokeJoins.has(vertex.strokeJoin)) throw bad();
+      result.strokeJoin = vertex.strokeJoin;
+    }
+    if (vertex.cornerRadius !== undefined) {
+      if (!Number.isFinite(vertex.cornerRadius) || vertex.cornerRadius < 0) throw bad();
+      result.cornerRadius = vertex.cornerRadius;
+    }
+    if (vertex.handleMirroring !== undefined) {
+      if (!handleMirrorings.has(vertex.handleMirroring)) throw bad();
+      result.handleMirroring = vertex.handleMirroring;
+    }
+    return result;
+  });
+  const segments = network.segments.map(segment => {
+    if (!segment || typeof segment !== "object" ||
+        !Number.isInteger(segment.start) || segment.start < 0 || segment.start >= vertices.length ||
+        !Number.isInteger(segment.end) || segment.end < 0 || segment.end >= vertices.length ||
+        !Number.isFinite(segment.tangentStart?.x) || !Number.isFinite(segment.tangentStart?.y) ||
+        !Number.isFinite(segment.tangentEnd?.x) || !Number.isFinite(segment.tangentEnd?.y)) throw bad();
+    if (Object.keys(segment).some(key => !segmentKeys.has(key) && segment[key] !== undefined)) throw unsupported();
+    return {
+      start: segment.start, end: segment.end,
+      tangentStart: { x: segment.tangentStart.x, y: segment.tangentStart.y },
+      tangentEnd: { x: segment.tangentEnd.x, y: segment.tangentEnd.y },
+    };
+  });
+  const regions = network.regions.map(region => {
+    if (!region || typeof region !== "object" || !windingRules.has(region.windingRule) ||
+        !Array.isArray(region.loops) || !region.loops.every(loop => Array.isArray(loop) &&
+          loop.every(index => Number.isInteger(index) && index >= 0 && index < segments.length))) throw bad();
+    if (Object.keys(region).some(key => !regionKeys.has(key) && region[key] !== undefined)) throw unsupported();
+    const result = { windingRule: region.windingRule, loops: region.loops.map(loop => [...loop]) };
+    if (region.fills !== undefined) {
+      if (!Array.isArray(region.fills)) throw bad();
+      result.fills = region.fills.map(fill => {
+        if (!fill || fill.type !== "SOLID") throw unsupported();
+        const painted = paint(fill);
+        if (Object.entries(fill).some(([key, value]) =>
+            value != null && !(key === "blendMode" && value === "NORMAL") && !isEqual(value, painted[key])))
+          throw unsupported();
+        return painted;
+      });
+    }
+    return result;
+  });
+  return { vertices, segments, regions };
+}
+
+function geometryPaths(paths) {
+  if (!Array.isArray(paths)) throw bad();
+  return paths.map(path => {
+    if (!path || typeof path !== "object" || !windingRules.has(path.windingRule) ||
+        !(path.commandsBlob instanceof Uint8Array)) throw bad();
+    if (Object.keys(path).some(key => key !== "windingRule" && key !== "commandsBlob" && path[key] !== undefined))
+      throw unsupported();
+    return { windingRule: path.windingRule, commandsBlob: new Uint8Array(path.commandsBlob) };
+  });
+}
+
+function convertSolidPaints(paints, from, to) {
+  for (const item of paints ?? []) {
+    if (item.type === "SOLID") item.color = convertColor(item.color, from, to, "map");
+  }
+}
+
 function layer(node) {
   if (!types.has(node.type)) throw unsupported();
   const result = {
     ...fields(node, numeric, Number.isFinite),
     ...fields(node, flags, x => typeof x === "boolean"),
     ...fields(node, strings, x => typeof x === "string" || x === null),
+    ...fields(node, ["strokeAlign"], value => strokeAligns.has(value)),
+    ...fields(node, ["strokeCap"], value => strokeCaps.has(value)),
+    ...fields(node, ["strokeJoin"], value => strokeJoins.has(value)),
+    ...fields(node, ["horizontalConstraint", "verticalConstraint"], value => constraints.has(value)),
     ...fields(node, ["boundVariables", "variableModes"], referenceRecord),
     ...fields(node, ["variableBindingScales"], recordOf(Number.isFinite)),
   };
-  if (!fits(result.width, result.height) || !Array.isArray(node.fills)) throw bad();
+  const withinBounds = node.type === "VECTOR" ? fitsVector : fits;
+  if (!withinBounds(result.width, result.height) || !Array.isArray(node.fills)) throw bad();
   if (result.opacity !== undefined && (result.opacity < 0 || result.opacity > 1)) throw bad();
   if (result.fontSize !== undefined && (result.fontSize <= 0 || result.fontSize > 512)) throw bad();
+  if (result.strokeWeight !== undefined && result.strokeWeight < 0) throw bad();
+  if (result.strokeMiterLimit !== undefined && result.strokeMiterLimit <= 0) throw bad();
+  if (node.dashPattern !== undefined) {
+    if (!Array.isArray(node.dashPattern) || !node.dashPattern.every(n => Number.isFinite(n) && n >= 0)) throw bad();
+    result.dashPattern = [...node.dashPattern];
+  }
   if (node.type === "INSTANCE") {
     if (typeof node.componentId !== "string" || !node.componentId) throw bad();
     result.componentId = node.componentId;
   }
   result.fills = node.fills.map(paint);
+  if (node.strokes !== undefined) {
+    if (!Array.isArray(node.strokes)) throw bad();
+    result.strokes = node.strokes.map(stroke);
+  }
+  if (node.vectorNetwork !== undefined) {
+    if (node.vectorNetwork !== null) {
+      if (node.type !== "VECTOR") throw unsupported();
+      result.vectorNetwork = vectorNetwork(node.vectorNetwork);
+    } else result.vectorNetwork = null;
+  }
+  if (node.fillGeometry !== undefined) {
+    const paths = geometryPaths(node.fillGeometry);
+    if (paths.length && node.type !== "VECTOR") throw unsupported();
+    if (paths.length) result.fillGeometry = paths;
+  }
+  if (node.strokeGeometry !== undefined) {
+    const paths = geometryPaths(node.strokeGeometry);
+    if (paths.length && node.type !== "VECTOR") throw unsupported();
+    if (paths.length) result.strokeGeometry = paths;
+  }
+  if (node.pluginData !== undefined) {
+    if (!Array.isArray(node.pluginData)) throw bad();
+    const kept = [];
+    for (const entry of node.pluginData) {
+      if (!entry || typeof entry !== "object") throw bad();
+      if (entry.pluginId !== OPEN_PENCIL_PLUGIN_ID || !preservedPluginData.has(entry.key)) continue;
+      if (typeof entry.value !== "string" || readPluginData([entry], preservedPluginData.get(entry.key)) === undefined)
+        throw bad();
+      kept.push({ pluginId: entry.pluginId, key: entry.key, value: entry.value });
+    }
+    if (kept.length) result.pluginData = kept;
+  }
   return result;
 }
 
@@ -129,8 +287,10 @@ function capture(node, graph) {
   const mirroredCorners = !node.independentCorners && cornerKeys.every(key => node[key] === node.cornerRadius);
   const pluginData = node.pluginData.filter(entry => entry.pluginId !== OPEN_PENCIL_PLUGIN_ID ||
     !(entry.key === OPEN_PENCIL_PLUGIN_DATA.boundVariables.key ||
+      preservedPluginData.has(entry.key) ||
       (entry.key === "textDirection" && entry.value === node.textDirection) ||
       (entry.key === "layoutDirection" && entry.value === "AUTO")));
+  if (pluginData.length) throw unsupported();
   const fontFeatures = node.fontFeatures.filter(({ tag, enabled }) => clipboardFontDefaults.get(tag) !== enabled);
   if (Object.entries({ ...node, pluginData, fontFeatures }).some(([key, value]) =>
       !notCopied.has(key) && !Object.hasOwn(props, key) &&
@@ -139,6 +299,9 @@ function capture(node, graph) {
   if (node.fills.some((fill, index) => Object.entries(fill).some(([key, value]) =>
       value != null && !(key === "blendMode" && value === "NORMAL") &&
       !isEqual(value, props.fills[index][key])))) throw unsupported();
+  if (node.strokes.some((item, index) => Object.entries(item).some(([key, value]) =>
+      value != null && !(key === "blendMode" && value === "NORMAL") &&
+      !isEqual(value, props.strokes[index][key])))) throw unsupported();
   const assets = [...new Set(props.fills.filter(fill => fill.type === "IMAGE").map(fill => fill.imageHash))]
     .map(name => {
       const bytes = graph.images.get(name);
@@ -389,10 +552,10 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     if (!node) throw bad();
     const { x, y, childIds, name, text } = node;
     const captured = capture(node, graph);
-    for (const fill of captured.props.fills) {
-      if (fill.type === "SOLID")
-        fill.color = convertColor(fill.color, graph.documentColorSpace, destination.documentColorSpace, "map");
-    }
+    convertSolidPaints(captured.props.fills, graph.documentColorSpace, destination.documentColorSpace);
+    convertSolidPaints(captured.props.strokes, graph.documentColorSpace, destination.documentColorSpace);
+    for (const region of captured.props.vectorNetwork?.regions ?? [])
+      convertSolidPaints(region.fills, graph.documentColorSpace, destination.documentColorSpace);
     const dependencyIds = node.componentId ? [node.componentId] : undefined;
     nodes.push({ id, parentId, x, y, childIds, name, text, dependencyIds, ...captured });
     for (let i = childIds.length - 1; i >= 0; i--) pending.push([childIds[i], id]);

@@ -188,10 +188,20 @@ the copied canvas coordinates. Ordinary Paste still centers the batch
 in the destination viewport. The canvas shortcut is a port decision,
 not a shortcut from pinned OpenPencil.
 
+[Step 26 vector and placed-icon clipboard](../evidence/0209.md#step-26)
+adds `VECTOR` layers, solid strokes, `vectorNetwork`, vector geometry
+paths, scaling constraints, and `icon`/`iconTint` plugin data to the
+Figma Kiwi clipboard codec. Placed icons paste into a selected plain
+frame or onto the page with icon metadata intact; standalone `VECTOR`
+roots stay on the page so they remain selectable through Paste, Undo
+and Redo. Both round-trip with pinned OpenPencil's Kiwi reader and
+writer and survive Cut, Paste, Undo, Redo and FIG reopen.
+
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
 keys are available.
-Selecting and editing vectors inside frames, vector layers in the clipboard
-codec and verification against live Figma remain open.
+Selecting and editing vectors inside frames, gradient/image strokes or
+boolean vector layers in the clipboard codec, and verification against
+live Figma remain open.
 Broader instance features and packaged media workflows remain open;
 `0209/transfer` remains unmeasured.
