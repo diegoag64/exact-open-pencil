@@ -706,6 +706,17 @@ function outlineShape(n) {
   };
 }
 
+function clipboardHitOutline(n) {
+  const visible = { visible: true, opacity: 1 };
+  return { ...outlineShape(n), strokeWeight: n.strokeWeight, strokeCap: n.strokeCap,
+    fills: n.type !== "LINE" && n.fills.some(paintShows) ? [visible] : [],
+    strokes: n.strokes.filter(paintShows).map(({ weight, align, cap }) => ({ ...visible, weight, align, cap })),
+    ...(n.type === "ELLIPSE" ? { arcData: n.arcData, fillGeometry: [], strokeGeometry: [],
+      ...(n.arcData && { ellipseContours: arcOutline(n).contours }) } :
+      n.type !== "LINE" ? { pointCount: n.pointCount, starInnerRadius: n.starInnerRadius } : {}),
+  };
+}
+
 // Imported circles often carry a four-cubic outline. Only project a
 // single simple convex contour: cancelled edges and holes need a full
 // winding-aware stroke probe on the native side.
@@ -1043,14 +1054,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       if (!n.visible) row.hidden = true;
       else {
         if (!world && (n.rotation || n.flipX || n.flipY)) Object.assign(row, projectedBox(n, graph, row));
-        const visible = { visible: true, opacity: 1 };
-        row.outline = { ...outlineShape(n), strokeWeight: n.strokeWeight, strokeCap: n.strokeCap,
-          fills: n.type !== "LINE" && n.fills.some(paintShows) ? [visible] : [],
-          strokes: n.strokes.filter(paintShows).map(({ weight, align, cap }) => ({ ...visible, weight, align, cap })),
-          ...(n.type === "ELLIPSE" ? { arcData: n.arcData, fillGeometry: [], strokeGeometry: [],
-            ...(n.arcData && { ellipseContours: arcOutline(n).contours }) } :
-            n.type !== "LINE" ? { pointCount: n.pointCount, starInnerRadius: n.starInnerRadius } : {}),
-        };
+        row.outline = clipboardHitOutline(n);
         if (world) row.worldOutline = true;
       }
       continue;
@@ -1154,7 +1158,9 @@ function slideStageRow(node, nested = false) {
   const contents = graph.getChildren(id).filter(child => !child.internalOnly && !child.isMask)
     .map(child => slideStageRow(child, true));
   return { id, parentId, name, type, x, y, width, height, nested, locked, hidden: !visible,
-    bounds: getAxisAlignedWorldBounds(node, graph), axes: [a, b, c, d, 0, 0], boxHit: true,
+    bounds: getAxisAlignedWorldBounds(node, graph), axes: [a, b, c, d, 0, 0],
+    ...(clipboardPageShape(node) ? { outline: clipboardHitOutline(node), worldOutline: true } : { boxHit: true }),
+    ...(!nested && { layoutMode: node.layoutMode }),
     frame: container(node), clip: clipsChildren(node),
     hasPaint: node.fills.some(paintShows) || node.strokes.some(paintShows),
     ...(contents.length && { contents }) };

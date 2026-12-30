@@ -66,6 +66,13 @@ for (const [path, names] of imports) {
     name === "exactTileLevel" ? "export const exactTileLevel = () => 0;" :
     name === "tileWorldSize" ? "export const tileWorldSize = () => 512;" :
     name === "hasTransformHandles" ? "export const hasTransformHandles = () => false;" :
+    name === "LAYER_HIT_PAD" ? "export const LAYER_HIT_PAD = 4;" :
+    name === "strokeReach" ? "export const strokeReach = () => 0;" :
+    name === "hitsShape" ? `export const hitsShape = (_, shape, x, y, pad) => {
+      if (shape.type !== "ELLIPSE" || !shape.fills.length) throw Error("Unexpected test shape");
+      const rx = shape.width / 2, ry = shape.height / 2;
+      return ((x - rx) / (rx + pad)) ** 2 + ((y - ry) / (ry + pad)) ** 2 <= 1;
+    };` :
     `export const ${name} = () => { throw Error("Unexpected generated helper: ${name}"); };`).join("\n");
   stubs.set(path, "data:text/javascript," + encodeURIComponent(exports));
 }
@@ -1535,12 +1542,42 @@ assert.equal(ws.stagedSlide(), undefined);
 ws.update(projection());
 assert.equal(stageHeader.hidden, true, "non-DECKs have no stage toggle");
 
+const figSource = readFileSync(new URL("../../engine/fig-document.mjs", import.meta.url), "utf8");
+const engineFunction = name => {
+  const start = figSource.indexOf("function " + name + "(");
+  assert(start >= 0, `missing engine function ${name}`);
+  return figSource.slice(start, figSource.indexOf("\n}", start) + 2);
+};
+const projectStage = new Function("graph", "getWorldMatrix", "getAxisAlignedWorldBounds", "paintShows",
+  "clipsChildren", "isClipboardShape", [
+    "container", "outlineShape", "clipboardPageShape", "clipboardHitOutline", "slideStageRow",
+  ].map(engineFunction).join("\n") + "\nreturn slideStageRow;");
+const identityAxes = [1, 0, 0, 1, 0, 0];
+globalThis.DOMMatrix ??= class {
+  constructor(axes) { assert.deepEqual(axes, identityAxes); }
+  inverse() { return this; }
+  transformPoint(point) { return point; }
+};
 const stageRows = (greenWidth = 200) => filmstripDeck.deckSlideEditorRows.map((row, i) => {
   const x = 50 + i * 260, y = 100;
   const width = i === 1 ? greenWidth : 200, height = 100;
-  return { ...row, width, height, stage: { id: row.id, x, y, width, height,
-    bounds: { x, y, width, height }, frame: true, hasPaint: true, clip: true,
-    contents: [{ id: row.id + "-child", x: x + 10, y: y + 10, width: 20, height: 20 }] } };
+  const node = (id, type, dx, dy, width, height, children = []) => ({
+    id, type, x: x + dx, y: y + dy, width, height, children, layoutMode: "NONE",
+    visible: true, fills: [{ visible: true }], strokes: [],
+  });
+  const slide = node(row.id, "SLIDE", 0, 0, width, height, [
+    node(row.id + "-child", "TEXT", 10, 10, 20, 20),
+    node(row.id + "-frame", "FRAME", 40, 10, 30, 30, [node(row.id + "-frame-child", "TEXT", 45, 15, 20, 20)]),
+    node(row.id + "-under", "TEXT", 90, 10, 50, 50),
+    node(row.id + "-ellipse", "ELLIPSE", 90, 10, 50, 50),
+  ]);
+  const byId = new Map();
+  const visit = n => { byId.set(n.id, n); n.children.forEach(visit); };
+  visit(slide);
+  const stage = projectStage({ getChildren: id => byId.get(id).children },
+    n => [1, 0, n.x, 0, 1, n.y], ({ x, y, width, height }) => ({ x, y, width, height }),
+    paint => paint.visible, n => n.type === "SLIDE", type => type === "ELLIPSE")(slide);
+  return { ...row, width, height, stage };
 });
 const stageProjection = (deck = stageRows(), rest = {}) => ({
   ...deckProjection(deck, 30), documentKind: "slides", incarnation: 42, undo: "Existing edit",
@@ -1629,6 +1666,11 @@ assert(Object.hasOwn(stageRequests[0], "onlineFonts"), "transport decorates the 
 assert.deepEqual(paintedClip, [50, 100, 200, 100], "isolated slide bitmap was drawn through the stage clip");
 assert.equal(ws.canvasHit(0, at(290, 130)), undefined, "off-stage canvas point cannot hit the Grid");
 assert.equal(ws.canvasHit(0, at(70, 120))?.id, "blue-child", "staged child is hittable");
+assert.equal(ws.canvasHit(0, at(105, 125))?.id, "blue-frame", "a normal click stops at the unopened frame");
+for (const key of ["ctrlKey", "metaKey"])
+  assert.equal(ws.canvasHit(0, { ...at(105, 125), [key]: true })?.id, "blue-frame-child", "modified clicks drill into slide frames");
+assert.equal(ws.canvasHit(0, at(165, 135))?.id, "blue-ellipse", "ellipse interior takes the click");
+assert.equal(ws.canvasHit(0, at(142, 112))?.id, "blue-under", "ellipse corner passes through to the painted layer below");
 await settle();
 assert.deepEqual(stageEdits, [{ kind: "select", ids: [] }], "entering clears an off-stage selection");
 ws.update({ ...ws.state, selection: ["blue-child"] });
