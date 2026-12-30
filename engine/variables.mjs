@@ -481,6 +481,15 @@ export const collectionEdits = new Set([
 
 const validName = name => typeof name === "string" && name.trim().length > 0 && text(name);
 
+export function variableRenameError(graph, { variableId, name }) {
+  const variable = graph.variables.get(variableId);
+  if (!variable || variable.deleted) return "unknown-variable";
+  const collection = graph.variableCollections.get(variable.collectionId);
+  if (collection?.deleted) return "unknown-variable";
+  if (variable.key && collection && isLibraryCollection(collection)) return "read-only";
+  return validName(name) ? null : "invalid";
+}
+
 const variableNames = {
   COLOR: "New color", FLOAT: "New number", STRING: "New text",
   BOOLEAN: "New boolean", EASING: "New easing", TIMING: "New timing",
@@ -549,6 +558,8 @@ export function editCollection(editor, { kind, collectionId, modeId, name, type 
 
 // An accepted intent that would leave the document as it is records nothing.
 export function unchangedVariable(graph, intent) {
+  if (intent.kind === "variableRename")
+    return graph.variables.get(intent.variableId).name === intent.name.trim();
   if (intent.kind === "variableMode")
     return (graph.getNode(intent.id).variableModes[intent.collectionId] ?? null) === intent.modeId;
   if (intent.kind === "variableBinding") {

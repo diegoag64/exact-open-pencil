@@ -733,6 +733,19 @@ await run("variable-override-precedence", () => {}, ({ graph, both, cycle }) => 
     }
     await reopenTwice("redone and bound");
     console.log("Variable creation FIG: six types, bound edit, nine undo/redo steps and two reopens of each state match Core");
+    send(view, { kind: "variableRename", variableId: width, name: "  Layout/Wide  " });
+    source.renameVariable(width, "Layout/Wide");
+    compare("renamed bound variable");
+    await reopenTwice("renamed");
+    send(view, { kind: "undo" });
+    source.undo.undo();
+    compare("undo rename");
+    await reopenTwice("rename undone");
+    send(view, { kind: "redo" });
+    source.undo.redo();
+    compare("redo rename");
+    await reopenTwice("rename redone");
+    console.log("Variable rename FIG: name, IDs, values and bound width match Core through undo, redo and two reopens per state");
   } finally {
     session.close();
     port.close();
