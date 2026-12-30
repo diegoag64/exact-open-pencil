@@ -1234,15 +1234,22 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return getNodeEditCapability(graph, id).reason ?? null;
       }
       case "slideMoveRow": {
-        if (!key(id) || !key(intent.afterId)) return "invalid";
+        const { afterId, besideId, side } = intent;
+        if (!key(id)) return "invalid";
+        if (besideId !== undefined) {
+          if (!key(besideId) || afterId !== undefined || !["before", "after"].includes(side)) return "invalid";
+        } else if (!key(afterId) || side !== undefined) return "invalid";
         const slide = deckSlideTarget(graph, page, id);
-        const after = deckSlideTarget(graph, page, intent.afterId);
-        if (!slide || !after) return "unknown-layer";
+        const anchor = deckSlideTarget(graph, page, besideId ?? afterId);
+        if (!slide || !anchor) return "unknown-layer";
+        if (slide.parentId === anchor.parentId) return "invalid";
         if (graph.closest(id, node => node.id !== page && node.locked) ||
-            graph.closest(after.id, node => node.id !== page && node.locked)) return "locked";
-        const target = deckSlideEditorRows(graph, page).find(entry => entry.id === id);
-        if (target?.previousRowEndId !== after.id && target?.nextRowEndId !== after.id) return "invalid";
-        return getNodeEditCapability(graph, id).reason ?? getNodeEditCapability(graph, after.id).reason ?? null;
+            graph.closest(anchor.id, node => node.id !== page && node.locked)) return "locked";
+        if (afterId) {
+          const target = deckSlideEditorRows(graph, page).find(entry => entry.id === id);
+          if (target?.previousRowEndId !== afterId && target?.nextRowEndId !== afterId) return "invalid";
+        }
+        return getNodeEditCapability(graph, id).reason ?? getNodeEditCapability(graph, anchor.id).reason ?? null;
       }
       case "slideReorder": {
         if (!key(id) || !key(intent.besideId)) return "invalid";
@@ -2028,9 +2035,16 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
             if (intent.beforeId) graph.insertChildAt(row.id, grid.id, grid.childIds.indexOf(intent.beforeId));
             graph.insertChildAt(id, row.id, 0);
           } else {
-            const row = graph.getNode(graph.getNode(intent.afterId).parentId);
+            const anchor = graph.getNode(intent.besideId ?? intent.afterId);
+            const row = graph.getNode(anchor.parentId);
             avoidSlideOverlap(graph, slide, row);
-            graph.insertChildAt(id, row.id, row.childIds.indexOf(intent.afterId) + 1);
+            // Core places "before" after the preceding slide, even when
+            // imported rows contain other kinds of children in between.
+            let index = row.childIds.indexOf(anchor.id);
+            if (intent.side === "before") {
+              while (index > 0 && graph.getNode(row.childIds[index - 1]).type !== "SLIDE") index--;
+            } else index++;
+            graph.insertChildAt(id, row.id, index);
           }
           if (!source.childIds.length) graph.deleteNode(source.id);
           if (kind === "slideNewRow" && grid.layoutMode === "NONE") {

@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideDestinationLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, threadLabel, trackPinDrag } from "./comment-pins.mjs";
 import { roomClusterLabels } from "./locale.mjs";
@@ -1589,6 +1589,9 @@ class Workspace {
               <button type="button" class="slide-later"></button>
               <button type="button" class="slide-previous-row"></button>
               <button type="button" class="slide-next-row"></button>
+              <select class="slide-destination"></select>
+              <button type="button" class="slide-before"></button>
+              <button type="button" class="slide-after"></button>
               <select class="slide-row-position"></select>
               <button type="button" class="slide-new-row"></button>
             </div>
@@ -4740,6 +4743,7 @@ class Workspace {
       this.slideEarlier.disabled = this.slideLater.disabled = true;
       this.slidePreviousRow.disabled = this.slideNextRow.disabled = this.slideNewRow.disabled = true;
       this.slideRowPosition.disabled = true;
+      this.slideDestination.disabled = this.slideBefore.disabled = this.slideAfter.disabled = true;
       for (const control of this.typography) control.disabled = !(retained && control === this.formatDestination);
       for (const field of this.fields) field.disabled = true;
       for (const entry of this.layoutFields) entry.input.disabled = true;
@@ -9795,6 +9799,10 @@ class Workspace {
     this.slideLater = this.find(".slide-later");
     this.slidePreviousRow = this.find(".slide-previous-row");
     this.slideNextRow = this.find(".slide-next-row");
+    this.slideDestination = this.find(".slide-destination");
+    this.slideDestination.onchange = () => this.syncSlideNotesEditor();
+    this.slideBefore = this.find(".slide-before");
+    this.slideAfter = this.find(".slide-after");
     this.slideNewRow = this.find(".slide-new-row");
     this.slideRowPosition = this.find(".slide-row-position");
     this.slideRowPosition.onchange = () => this.syncSlideNotesEditor();
@@ -9810,13 +9818,15 @@ class Workspace {
       try { await commit; }
       finally { if (this.slideNotesCommit === commit) this.slideNotesCommit = null; }
     };
-    const editSlide = async (button, field) => {
+    const editSlide = async (button, field, side) => {
       const target = this.slideNotesTarget;
       if (this.slideNotesCommit) await this.slideNotesCommit;
       const current = this.slideNotesTarget;
       if (!target || target.tab !== current?.tab || target.page !== current.page || target.visit !== current.visit ||
           target.id !== current.id || target[field] !== current[field]) return;
       if (typeof target.skipped !== "boolean" || this.presentation || this.busy || button.disabled) return;
+      if (field === "besideId")
+        return this.apply({ kind: "slideMoveRow", id: target.id, besideId: target.besideId, side });
       if (field === "beforeId") return this.apply({ kind: "slideNewRow", id: target.id,
         ...(target.beforeId && { beforeId: target.beforeId }) });
       if (field === "previousRowEndId" || field === "nextRowEndId")
@@ -9829,6 +9839,8 @@ class Workspace {
     this.slideLater.onclick = () => editSlide(this.slideLater, "laterId");
     this.slidePreviousRow.onclick = () => editSlide(this.slidePreviousRow, "previousRowEndId");
     this.slideNextRow.onclick = () => editSlide(this.slideNextRow, "nextRowEndId");
+    this.slideBefore.onclick = () => editSlide(this.slideBefore, "besideId", "before");
+    this.slideAfter.onclick = () => editSlide(this.slideAfter, "besideId", "after");
     this.slideNewRow.onclick = () => editSlide(this.slideNewRow, "beforeId");
     this.presentationButton.onclick = async () => {
       const tab = this.active;
@@ -9938,6 +9950,7 @@ class Workspace {
     this.slideLater.disabled = !laterId || !!this.busy;
     this.slidePreviousRow.disabled = !previousRowEndId || !!this.busy;
     this.slideNextRow.disabled = !nextRowEndId || !!this.busy;
+    const besideId = this.syncSlideDestination(slide, slides, rowLabel, samePage && previous.id === slide.id);
     const destination = this.slideRowPosition;
     const anchors = (state.deckRowTargets ?? []).filter(row =>
       !slide.onlySlide || (row.rowNumber !== slide.rowNumber && row.rowNumber !== slide.rowNumber + 1));
@@ -9962,7 +9975,30 @@ class Workspace {
       this.slideNewRow.textContent = newRow;
     }
     this.slideNotesTarget = { tab: this.active, page: state.page, visit: state.visit, selected,
-      id: slide.id, notes, skipped, earlierId, laterId, previousRowEndId, nextRowEndId, beforeId };
+      id: slide.id, notes, skipped, earlierId, laterId, previousRowEndId, nextRowEndId, beforeId, besideId };
+  }
+  syncSlideDestination(slide, slides, rowLabel, keepSelection) {
+    const picker = this.slideDestination;
+    const [choose, before, after] = slideDestinationLabels[this.language] ?? slideDestinationLabels.en;
+    const choices = slides.flatMap((target, index) => {
+      if (!target.canInsertRow || target.rowNumber === slide.rowNumber) return [];
+      const row = target.rowNumber.toLocaleString(this.language);
+      const number = (index + 1).toLocaleString(this.language);
+      return [[target.id, `${rowLabel} ${row} · ${number} · ${target.name}`]];
+    });
+    const options = JSON.stringify([choose, choices]);
+    if (options !== this.slideDestinationOptions) {
+      picker.setAttribute("aria-label", choose);
+      picker.replaceChildren(new Option(choose, ""), ...choices.map(([id, name]) => new Option(name, id)));
+      this.slideDestinationOptions = options;
+      picker.value = "";
+    }
+    if (!keepSelection) picker.value = "";
+    picker.disabled = !slide.canInsertRow || !choices.length || !!this.busy;
+    this.slideBefore.textContent = before;
+    this.slideAfter.textContent = after;
+    this.slideBefore.disabled = this.slideAfter.disabled = picker.disabled || !picker.value;
+    return picker.value;
   }
   syncPresentationControl() {
     const language = this.language ?? "en";

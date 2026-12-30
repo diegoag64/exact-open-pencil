@@ -100,6 +100,23 @@ if (process.argv.includes("compare")) {
     for (const deck of [compact, collapsed]) deck.layers.sort((a, b) => a.id.localeCompare(b.id));
     assert.deepEqual(collapsed, compact);
     console.log("PASS Core reopens", name, "with the original row after Undo and only the surviving row after Redo");
+    for (const side of ["before", "after"]) {
+      const copy = name + "-beside-" + side;
+      assert.deepEqual(await savedDeck(copy + "-undo"), await savedDeck("single-slide-row"));
+      // As for the append above, Blue clears the collision at x=720.
+      // Only the child list and presenter order differ from that result.
+      const expected = structuredClone(compact);
+      const row = expected.layers.find(node => node.id === remaining.id);
+      assert.equal(row.childIds.pop(), moving);
+      row.childIds.splice(side === "before" ? 0 : 2, 0, moving);
+      expected.order = side === "before" ? ["Blue", "Green", "Red"] : ["Green", "Blue", "Red"];
+      for (const suffix of ["", "-redo", "-resaved"]) {
+        const actual = await savedDeck(copy + suffix);
+        actual.layers.sort((a, b) => a.id.localeCompare(b.id));
+        assert.deepEqual(actual, expected);
+      }
+      console.log("PASS Core reopens", copy, "placement, geometry, Undo, Redo and second save");
+    }
 
     const original = await savedDeck("new-row");
     assert.deepEqual(await savedDeck(name + "-undo"), original);
