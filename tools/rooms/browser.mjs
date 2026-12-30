@@ -1633,14 +1633,21 @@ async function checkPinResolutionMenu(host, guest) {
   await expect(cardReply(host)).toBeFocused();
   await rightClick(host);
   assert.equal(await action(host, "Resolve").count(), 1, "Pin menu is missing Resolve");
-  await expect(menu(host).getByRole("menuitem")).toHaveText(["Resolve", "Hide comments"]);
+  await expect(menu(host).getByRole("menuitem")).toHaveText(["Resolve", "Copy text", "Hide comments"]);
   await expect(card(host)).toBeVisible();
+  await expect(action(host, "Hide comments")).toBeFocused();
   await host.keyboard.press("Home");
   await expect(action(host, "Resolve")).toBeFocused();
   await host.keyboard.press("ArrowUp");
   await expect(action(host, "Hide comments")).toBeFocused();
   await host.keyboard.press("ArrowDown");
   await expect(action(host, "Resolve")).toBeFocused();
+  await host.keyboard.press("ArrowDown");
+  await expect(action(host, "Copy text")).toBeFocused();
+  await host.keyboard.press("ArrowDown");
+  await expect(action(host, "Hide comments")).toBeFocused();
+  await host.keyboard.press("ArrowUp");
+  await expect(action(host, "Copy text")).toBeFocused();
   await host.keyboard.press("End");
   await expect(action(host, "Hide comments")).toBeFocused();
   await host.keyboard.press("Tab");
@@ -1654,7 +1661,7 @@ async function checkPinResolutionMenu(host, guest) {
   await expect(canvas(host)).toBeFocused();
   await expect(pin(guest)).toHaveAttribute("data-resolved", "");
   await rightClick(guest);
-  await expect(menu(guest).getByRole("menuitem")).toHaveText(["Reopen", "Hide comments"]);
+  await expect(menu(guest).getByRole("menuitem")).toHaveText(["Reopen", "Copy text", "Hide comments"]);
   await action(guest, "Reopen").click();
   await expect(pin(guest)).not.toHaveAttribute("data-resolved", "");
   await expect(pin(guest)).toBeFocused();
@@ -1705,6 +1712,126 @@ async function checkPinResolutionMenu(host, guest) {
   await expect(show(guest)).toBeChecked();
   await show(guest).uncheck();
   console.log("PASS WebRTC pin menu Resolve and Reopen, held press cancellation, focus and independent resolved filters");
+}
+
+async function checkPinCopyText(origin) {
+  const context = await browser.newContext({ viewport: { width: 1100, height: 700 } });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+  await context.route("**/*", route => routeWorkspace(route, origin));
+  await context.routeWebSocket(/.*/, blockWebSocket);
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  try {
+    await page.goto(origin);
+    await page.waitForFunction(() => window.workspace?.language);
+    const graph = new SceneGraph();
+    const at = "2026-01-04T00:00:00Z";
+    const text = "  **Ship it**\r\n[Proof](/details)  ";
+    const draft = "Unsent reply";
+    const thread = {
+      id: "copy", text, createdAt: at, updatedAt: at, author: "Ada", pageId: graph.getPages()[0].id,
+      x: 0, y: 0, resolved: false, replies: [{ id: "reply", author: "Lou", text: "Posted reply", createdAt: at }],
+    };
+    graph.createNode("FRAME", thread.pageId, { name: "Copy text witness", x: -100, y: -100, width: 320, height: 200 });
+    writeComments(graph, [thread, { ...thread, id: "empty", author: "Lou", x: -120, text: "", replies: [] }]);
+    const bytes = new Uint8Array((await figFormat.writeDocument(graph)).data);
+    await page.evaluate(data => workspace.open(new File([data], "Copy text.fig")), bytes);
+    const share = page.getByRole("button", { name: "Share", exact: true });
+    const show = page.getByRole("checkbox", { name: "Show resolved comments" });
+    await share.click();
+    await show.check();
+    await share.click();
+    await page.evaluate(() => workspace.navigate(0, { x: 0, y: 0, zoom: 1 }));
+    const pin = pins(page).and(page.getByRole("button", { name: "Ada: **Ship it** [Proof](/details)", exact: true }));
+    const menu = page.locator(".comment-menu:popover-open");
+    const item = name => menu.getByRole("menuitem", { name, exact: true });
+    const openMenu = () => pin.click({ button: "right" });
+    const snapshot = () => page.evaluate(() => {
+      const { revision, dirty, undo, redo } = workspace.state;
+      return { revision, dirty, undo, redo, comments: workspace.tabs.get(workspace.active).room.comments };
+    });
+    const readClipboard = () => page.evaluate(() =>
+      Object.getOwnPropertyDescriptor(Navigator.prototype, "clipboard").get.call(navigator).readText());
+    const setClipboard = value => page.evaluate(text =>
+      Object.getOwnPropertyDescriptor(Navigator.prototype, "clipboard").get.call(navigator).writeText(text), value);
+    const copy = async (activate, before, expected, capture = false) => {
+      await setClipboard("Not the comment");
+      await openMenu();
+      assert.equal(await item("Copy text").count(), 1, "Pin menu is missing Copy text");
+      await expect(cardReply(page)).toHaveValue(draft);
+      if (capture && process.env.ROOM_COPY_TEXT_MENU) await page.screenshot({ path: process.env.ROOM_COPY_TEXT_MENU });
+      if (activate === "click") await item("Copy text").click();
+      else {
+        await page.keyboard.press("ArrowUp");
+        await expect(item("Copy text")).toBeFocused();
+        await page.keyboard.press(activate);
+      }
+      await expect(menu).toHaveCount(0);
+      await expect(pin).toBeFocused();
+      await expect(cardReply(page)).toHaveValue(draft);
+      await expect(card(page)).toContainText("Posted reply");
+      await expect.poll(readClipboard, { message: "Copy text must write only the original comment body" }).toBe(expected);
+      assert.deepEqual(await snapshot(), before);
+    };
+
+    await saveCopy(page);
+    await pin.click();
+    await cardReply(page).fill(draft);
+    const before = await snapshot();
+    assert.equal(before.dirty, false);
+    assert.equal(before.comments.find(comment => comment.id === "copy").text, text);
+    await copy("click", before, text, true);
+
+    await openMenu();
+    await item("Resolve").click();
+    await expect(pin).toHaveAttribute("data-resolved", "");
+    await expect(cardReply(page)).toHaveValue(draft);
+    await saveCopy(page);
+    await expect(cardReply(page)).toHaveValue(draft);
+    const resolved = await snapshot();
+    assert.equal(resolved.dirty, false);
+    assert.equal(resolved.comments.find(comment => comment.id === "copy").resolved, true);
+    await copy("Enter", resolved, text);
+    await copy("Space", resolved, text);
+
+    for (const mode of ["unavailable", "rejected", "failed"]) {
+      await page.evaluate(mode => {
+        Object.defineProperty(navigator, "clipboard", { configurable: true, value: mode === "unavailable" ?
+          undefined : { writeText: () => Promise.reject(new DOMException("Clipboard denied", "NotAllowedError")) } });
+        const exec = Document.prototype.execCommand;
+        window.legacyCopy = null;
+        document.execCommand = function (command) {
+          const input = document.activeElement;
+          const result = mode !== "failed" && exec.call(this, command);
+          window.legacyCopy = { input, command, result, readonly: input.readOnly,
+            selected: input.value?.slice(input.selectionStart, input.selectionEnd) };
+          return result;
+        };
+      }, mode);
+      await copy("click", resolved, mode === "failed" ? "Not the comment" : text);
+      assert.deepEqual(await page.evaluate(() => {
+        const { input, ...copy } = window.legacyCopy;
+        return { ...copy, removed: !input.isConnected };
+      }), { command: "copy", result: mode !== "failed", readonly: true, selected: text.replace("\r\n", "\n"), removed: true });
+    }
+    await page.evaluate(() => {
+      delete navigator.clipboard;
+      delete document.execCommand;
+    });
+    await setClipboard("Not the comment");
+    const empty = pins(page).and(page.getByRole("button", { name: "Lou:", exact: true }));
+    await empty.click({ button: "right" });
+    await item("Copy text").click();
+    await expect.poll(readClipboard).toBe("");
+    await expect(empty).toBeFocused();
+    await expect(cardReply(page)).toHaveValue(draft);
+    assert.deepEqual(await snapshot(), resolved);
+    assert.deepEqual(errors, []);
+    console.log("PASS pin menu Copy text: pointer, Enter/Space, exact clipboard, resolved pin, clean document, and fallback");
+  } finally {
+    await context.close();
+  }
 }
 
 async function checkTrystero(origin) {
@@ -1887,6 +2014,17 @@ async function checkTrystero(origin) {
   }
 }
 
+function routeWorkspace(route, origin) {
+  if (new URL(route.request().url()).origin === origin) return route.continue();
+  networkRequests++;
+  return route.abort();
+}
+
+function blockWebSocket(socket) {
+  networkRequests++;
+  socket.close();
+}
+
 try {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -1894,12 +2032,9 @@ try {
   const context = await browser.newContext({ viewport: { width: 1100, height: 700 } });
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
   const errors = [];
-  await context.route("**/*", route => {
-    if (new URL(route.request().url()).origin === origin) return route.continue();
-    networkRequests++;
-    return route.abort();
-  });
-  await context.routeWebSocket(/.*/, socket => { networkRequests++; socket.close(); });
+  await context.route("**/*", route => routeWorkspace(route, origin));
+  await context.routeWebSocket(/.*/, blockWebSocket);
+  if (!negativeControl) await checkPinCopyText(origin);
   const host = await context.newPage();
   const guest = await context.newPage();
   for (const page of [host, guest]) {

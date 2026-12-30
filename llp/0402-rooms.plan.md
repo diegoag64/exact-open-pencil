@@ -30,6 +30,7 @@
 | `0402/browser-thread-pages` | Share lists threads across pages by default and restores Only current page locally. Opening a result on another page clears selection and centers its pin at the destination zoom in the active pane. Page and reply drafts survive the round trip. (Step 21) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-hide-comments` | Hide comments persists locally and hides pins and clusters across panes. Share still centers results and receives replies and resolution. Showing pins restores the selected visible thread and draft. The other peer keeps its own visibility. (Step 22) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-pin-resolution-menu` | Either peer can resolve or reopen an individual pin, including on an inactive split page. Independent resolved filters govern visibility, menu dismissal and focus. A peer update on a visible thread relabels the menu without activating a held press. (Step 23) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-pin-copy-text` | Pointer and keyboard copy the exact plain-text body of a visible pin, including resolved pins. Clipboard fallback preserves the text; even failure closes only the menu, returns focus to the pin, and leaves the card, draft and document intact. (Step 24) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 
 ## Implementation
 
@@ -217,7 +218,17 @@ focus returned to the canvas. A split-page check rejected a stale
 visit and then resolved from the inactive pane. When its pin vanished,
 that canvas took focus and became active for keyboard shortcuts.
 
-Next, check Copy text from `CommentActionsMenu.vue` as a separate pin
-menu step, including keyboard and clipboard behavior.
+[Step 24 evidence](../evidence/0402.md#step-24-web-room-pin-copy-text)
+covers Copy text between Resolve or Reopen and Hide comments. The base
+lacked the item. Blink clipboard readback matched the body including
+literal Markdown, line breaks and surrounding spaces; trimming failed
+the probe. With the modern path unavailable or rejected, the legacy
+path also copied the body. Total failure preserved the clipboard,
+focus, reply draft and clean document. The full `tools/rooms.py` suite
+passed after advancing to `origin/main`, without the earlier split-pane
+focus failure recurring.
+
+Next, check Delete from `CommentActionsMenu.vue` as a separate pin
+menu step, including author gating, confirmation and peer delivery.
 Native room controls, LLP 0202 and LLP 0301 are still open.
 Cloud and S3 remain deferred to LLP 0403.

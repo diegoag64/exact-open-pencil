@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideAddLabels, slideDestinationLabels, slideDuplicateLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
+import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomCopyTextLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideAddLabels, slideDestinationLabels, slideDuplicateLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, threadLabel, trackPinDrag } from "./comment-pins.mjs";
 import { roomClusterLabels } from "./locale.mjs";
@@ -48,6 +48,36 @@ function paintWithHue(color, hue) {
 // The board currently presents Display P3 files in sRGB. Mix the
 // stored components before clipping, as in the pinned picker.
 const pickerCSS = color => colorToProfileCSS(color, "display-p3", "srgb");
+
+async function copyCommentText(text, root) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {}
+
+  const focused = root.activeElement ?? document.activeElement;
+  const input = document.createElement("textarea");
+  input.value = text;
+  input.readOnly = true;
+  input.style.cssText = "position:fixed;opacity:0;pointer-events:none";
+  input.oncopy = event => {
+    if (!event.clipboardData) return;
+    event.clipboardData.setData("text/plain", text);
+    event.preventDefault();
+  };
+  document.body.append(input);
+  try {
+    input.focus({ preventScroll: true });
+    input.select();
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    const restore = document.activeElement === input;
+    input.remove();
+    if (restore && focused?.isConnected) focused.focus({ preventScroll: true });
+  }
+}
 function pickerGradient(stops) {
   const colors = [];
   for (let i = 0; i < stops.length - 1; i++) {
@@ -1522,6 +1552,7 @@ class Workspace {
           </div>
           <div class="comment-menu" role="menu" popover="hint">
             <button type="button" role="menuitem" data-action="resolve"></button>
+            <button type="button" role="menuitem" data-action="copy"></button>
             <button type="button" role="menuitem" data-action="hide"></button>
           </div>
           <div class="room-panel thread-card" data-slot="comment-thread" popover="auto" role="dialog">
@@ -5270,6 +5301,7 @@ class Workspace {
     this.find(".room-only-mine span").textContent = roomSearchLabels[code][2];
     this.find(".room-only-page span").textContent = roomSearchLabels[code][3];
     this.find(".room-hide-comments span").textContent = roomHideLabels[code];
+    this.find('.comment-menu [data-action="copy"]').textContent = roomCopyTextLabels[code];
     this.find('.comment-menu [data-action="hide"]').textContent = roomHideLabels[code];
     const room = this.tabs.get(this.active)?.room;
     if (room) this.renderRoomComments(room);
@@ -7055,9 +7087,10 @@ class Workspace {
     const room = this.tabs.get(this.active)?.room;
     if (this.drag || this.resizing || !room?.hasDocument) return;
     const menu = this.find(".comment-menu");
+    const copy = menu.querySelector('[data-action="copy"]');
     const hide = menu.querySelector('[data-action="hide"]');
     const visit = this.state.paneVisits?.[index] ?? this.state.visit;
-    this.commentMenu = { room, pane, index, thread, visit };
+    const open = this.commentMenu = { room, pane, index, thread, visit };
     this.renderCommentMenu(thread);
     menu.onkeydown = e => {
       if (e.key === "Escape" || e.key === "Tab") {
@@ -7067,18 +7100,29 @@ class Workspace {
         this.focusCommentMark(pane, thread.id);
       } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
         e.preventDefault();
-        const [first, last] = menu.querySelectorAll("button");
-        (e.key === "Home" || (e.key !== "End" && e.target === last) ? first : last).focus({ preventScroll: true });
+        const items = [...menu.querySelectorAll('button[role="menuitem"]')]
+          .filter(item => !item.disabled && item.getClientRects().length);
+        const current = items.indexOf(e.target);
+        const last = items.length - 1;
+        const next = e.key === "Home" ? 0 : e.key === "End" ? last :
+          e.key === "ArrowDown" ? (current + 1) % items.length : current <= 0 ? last : current - 1;
+        items[next]?.focus({ preventScroll: true });
       } else if (e.key === "Enter" && e.repeat) {
         e.preventDefault();
       }
+    };
+    copy.onclick = () => {
+      const { id, text } = open.thread;
+      menu.hidePopover();
+      this.focusCommentMark(pane, id);
+      return copyCommentText(text, this.host.shadowRoot);
     };
     hide.onclick = () => {
       menu.hidePopover();
       pane.canvas.focus({ preventScroll: true });
       if (!this.hideComments.checked) this.hideComments.click();
     };
-    menu.showPopover({ source: pin });
+    menu.showPopover({ source: this.openPin ? this.threadCard : pin });
     menu.style.left = Math.max(4, Math.min(event.clientX, innerWidth - menu.offsetWidth - 4)) + "px";
     menu.style.top = Math.max(4, Math.min(event.clientY, innerHeight - menu.offsetHeight - 4)) + "px";
     hide.focus({ preventScroll: true });
@@ -7231,7 +7275,13 @@ class Workspace {
       const { index, thread } = this.openPin;
       const current = threads.find(item => item.id === thread.id);
       if (current && index === (this.state.activePane ?? 0)) this.renderPinThread(current);
-      else this.threadCard.hidePopover();
+      else {
+        const menu = this.commentMenu;
+        const menuFocused = menu && this.find(".comment-menu").contains(this.host.shadowRoot.activeElement);
+        this.threadCard.hidePopover();
+        if (menuFocused && this.commentMenu !== menu)
+          this.focusCommentCanvas(menu.pane.section.isConnected ? menu.pane.canvas : this.activeCanvas());
+      }
     }
     // A room seeded with existing comments can publish before another canvas paint.
     this.panes.forEach((pane, index) => {
