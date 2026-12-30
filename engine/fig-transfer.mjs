@@ -489,7 +489,11 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
         }
       }
       copyTransferVariables(graph, scene, scene.getAllNodes());
-      const { sources } = clipboardPlacement(graph, roots.map(root => graph.getNode(root.id)));
+      const { sources, transforms } = clipboardPlacement(graph, roots.map(root => graph.getNode(root.id)));
+      // Detached roots lose their ancestors. Bake the canvas transforms into
+      // the Kiwi nodes so flipped and rotated sources match their source boxes.
+      if (sources.some(Boolean))
+        createClipboardPlacementActions({ graph: scene }).keepCanvasTransforms(roots.map(root => root.id), transforms);
       await initCodec();
       const html = await buildFigmaClipboardHTML(roots, scene);
       ensureActive();

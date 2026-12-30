@@ -515,6 +515,24 @@ async function withClipboard(source, target, run, validatePage, isWholeLayer) {
   }
 }
 
+async function flippedSourceFrame() {
+  const graph = new SceneGraph();
+  const section = graph.createNode("SECTION", graph.getPages()[0].id, { x: 120, y: 180 });
+  const source = graph.createNode("FRAME", section.id, { x: 50, width: 400, height: 300, flipX: true });
+  const child = graph.createNode("RECTANGLE", source.id, { x: 40, y: 20, width: 60, height: 30 });
+  const page = graph.addPage("Target");
+  const target = graph.createNode("FRAME", page.id, { x: 5000, y: 4000, width: 400, height: 300 });
+  await withClipboard(graph, graph, async ({ copy, paste, view }) => {
+    const html = await copy([child]);
+    assert.equal(view.apply(view.request({ kind: "page", id: page.id })).reason, undefined);
+    assert.equal(view.apply(view.request({ kind: "select", ids: [target.id] })).reason, undefined);
+    await paste(html);
+    const [pasted] = graph.getChildren(target.id);
+    assert.deepEqual([pasted.x, pasted.y], [300, 20]);
+  });
+  console.log("PASS cross-page Paste keeps the mirrored offset from a flipped frame in a section");
+}
+
 async function existingPageOrder() {
   const scene = names => {
     const graph = new SceneGraph();
@@ -717,6 +735,7 @@ async function unresolvedClipboardVariables() {
 }
 
 await existingPageOrder();
+await flippedSourceFrame();
 
 const errors = [];
 for (const test of [sameDocumentVariables, crossDocumentVariables, unresolvedClipboardVariables]) {
