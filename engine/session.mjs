@@ -61,7 +61,7 @@ const key = (value) => typeof value === "string" && value.length > 0;
 const local = new Set(["select", "camera", "page"]);
 export const frameTypes = new Set(["FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE"]);
 
-function plainFrame(frame) {
+export function plainFrame(frame) {
   return frame?.type === "FRAME" && frame.visible && !frame.locked &&
     !frame.isMask && !frame.internalOnly && frame.layoutMode === "NONE" && !isTransformed(frame);
 }
@@ -97,8 +97,9 @@ function transformedSectionFrame(graph, id, page) {
 }
 
 export function movableNestedRectangle(graph, node, page) {
+  // A mirror inherited on Paste keeps the rectangle's bounds axis-aligned.
   return node?.type === "RECTANGLE" && node.parentId !== page &&
-    node.visible && !node.locked && !node.isMask && !node.internalOnly && !isTransformed(node) &&
+    node.visible && !node.locked && !node.isMask && !node.internalOnly && !node.rotation && !node.skew &&
     (plainFrameAncestry(graph, node.parentId, page) || transformedSectionFrame(graph, node.parentId, page));
 }
 
