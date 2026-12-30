@@ -79,6 +79,35 @@ const renamedVariable = renameGraph.variables.get(renamedId);
 assert.equal(renamedVariable.name, renamedName);
 await Bun.write(join(work, "rename-variables.json"), JSON.stringify(renamedVariable));
 
+const { graph: removalGraph } = await figFormat.readDocument({ name: "Remove.fig", data });
+const removalEditor = createEditor({ graph: removalGraph });
+const removeId = "910:6";
+const removalState = graph => {
+  const node = [...graph.nodes.values()].find(node => node.name === "Child");
+  return {
+    ids: [...graph.variableCollections.get(theme).variableIds],
+    variable: graph.variables.get(removeId),
+    boundId: node.boundVariables.width,
+    width: node.width,
+  };
+};
+const live = removalState(removalGraph);
+removalEditor.removeVariable(removeId);
+const removed = removalState(removalGraph);
+assert.equal(removed.variable.deleted, true);
+assert.equal(removed.boundId, removeId);
+removalEditor.undo.undo();
+assert.deepEqual(removalState(removalGraph), live);
+removalEditor.undo.redo();
+assert.deepEqual(removalState(removalGraph), removed);
+let copyGraph = removalGraph;
+for (let i = 0; i < 2; i++) {
+  const { data } = await figFormat.writeDocument(copyGraph);
+  ({ graph: copyGraph } = await figFormat.readDocument({ name: "Removed.fig", data }));
+  assert.deepEqual(removalState(copyGraph), removed);
+}
+await Bun.write(join(work, "remove-variable.json"), JSON.stringify({ live, removed }));
+
 // Pin Parent to the old default so Child must still inherit Day after the switch.
 const { graph: defaults } = await figFormat.readDocument({ name: "Values.fig", data });
 defaults.addMode("920:1", "920:7", "Alternate");

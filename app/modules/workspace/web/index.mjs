@@ -1834,6 +1834,7 @@ class Workspace {
             <label><span></span><input type="search" dir="auto" autocomplete="off" spellcheck="false"></label>
             <label><span></span><select dir="auto"></select></label>
             <label class="variable-name" hidden><span></span><input dir="auto" autocomplete="off" disabled></label>
+            <button type="button" class="variable-remove" hidden disabled></button>
             <small role="status"></small>
           </div>
           <div class="fields variable-values" hidden></div>
@@ -3357,8 +3358,10 @@ class Workspace {
     };
     this.variablePicker.onchange = ({ target }) => {
       const id = target.value || null;
-      if (this.editing) this.pendingEdits.push({ browseVariable: { id } });
-      else this.apply(null, { op: "browseVariable", id, revision: this.state.revision });
+      if (this.editing) {
+        this.pendingEdits.push({ browseVariable: { id } });
+        this.inspectVariableBrowser();
+      } else this.apply(null, { op: "browseVariable", id, revision: this.state.revision });
     };
     this.variableName = this.find(".variable-name input");
     this.variableName.onkeydown = event => {
@@ -3377,6 +3380,15 @@ class Workspace {
           !name || name === variable.name) return;
       const intent = { kind: "variableRename", variableId, name };
       if (this.editing) this.pendingEdits.push({ variableRename: intent });
+      else if (!this.busy) this.apply(intent);
+    };
+    this.variableRemove = this.find(".variable-remove");
+    this.variableRemove.onclick = () => {
+      const variable = this.state?.browsedVariable;
+      if (this.variableRemove.disabled || !variable) return;
+      const intent = { kind: "variableRemove", variableId: variable.id };
+      this.activeCanvas().focus({ preventScroll: true });
+      if (this.editing) this.pendingEdits.push({ variableRemove: intent });
       else if (!this.busy) this.apply(intent);
     };
     this.variableValueGroup = this.find(".variable-values");
@@ -4899,6 +4911,7 @@ class Workspace {
       for (const menu of this.limitMenus) menu.disabled = true;
       for (const control of this.gridTracks.querySelectorAll("button, input, select")) control.disabled = true;
       this.addVariableCollection.disabled = true;
+      this.variableRemove.disabled = true;
       for (const field of this.variableCollectionGroup.querySelectorAll("input, button, select")) field.disabled = true;
       this.paddingToggle.disabled = true;
       for (const button of this.flexAlignButtons) button.disabled = true;
@@ -6513,7 +6526,7 @@ class Workspace {
       if (navigator.gpu && (pageSwitch || ["open", "draftCanvasGap", "draftCanvasPadding", "draftSizeLimit"].includes(message.op) ||
           (message.op === "transfer" && ["cropImage", "replaceImage"].includes(message.action)) ||
           (message.op === "apply" && ["formatText", "editText", "replaceText", "replaceFindMatches", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding",
-            "variableMode", "variableCollectionModeDefault", "variableCollectionModeRemove", "variableCollectionRemove",
+            "variableMode", "variableRemove", "variableCollectionModeDefault", "variableCollectionModeRemove", "variableCollectionRemove",
             "styleApply", "styleApplyRange", "styleBinding", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
       else worker.postMessage(message, message.transferPort ? [message.transferPort] : []);
@@ -7920,8 +7933,10 @@ class Workspace {
           await this.applyOnce(edit.collectionEdit);
           continue;
         }
-        if (edit.variableRename) {
-          await this.applyOnce(edit.variableRename);
+        if (edit.variableRename || edit.variableRemove) {
+          const intent = edit.variableRename ?? edit.variableRemove;
+          if (this.state.variableCatalog.some(variable => variable.id === intent.variableId))
+            await this.applyOnce(intent);
           continue;
         }
         if (browseVariable) {
@@ -8103,12 +8118,13 @@ class Workspace {
     }
     if (intent?.kind === "reparent" && state.revision !== this.state.revision)
       tab.collapsedLayers?.delete(intent.parentId);
-    if (intent?.kind === "variableCollectionRemove") {
+    if (intent?.kind === "variableCollectionRemove" || intent?.kind === "variableRemove") {
       const live = new Set(state.variableCatalog.map(variable => variable.id));
-      this.pendingEdits = this.pendingEdits.filter(({ collectionEdit, variableValue, variableRename, browseVariable }) =>
-        collectionEdit?.collectionId !== intent.collectionId &&
+      this.pendingEdits = this.pendingEdits.filter(({ collectionEdit, variableValue, variableRename, variableRemove, browseVariable }) =>
+        (intent.kind !== "variableCollectionRemove" || collectionEdit?.collectionId !== intent.collectionId) &&
         (!variableValue || live.has(variableValue.id)) &&
         (!variableRename || live.has(variableRename.variableId)) &&
+        (!variableRemove || live.has(variableRemove.variableId)) &&
         (browseVariable?.id == null || live.has(browseVariable.id)));
     } else if (intent?.kind === "variableCollectionModeRemove") {
       const { collectionId, modeId } = intent;
@@ -9474,7 +9490,7 @@ class Workspace {
       easingEdit: target.closest(".variable-easing") ? readValue : undefined });
   }
   inspectVariableBrowser() {
-    const [search, picker, layer, empty, name] = variableBrowserLabels[this.language] ?? variableBrowserLabels.en;
+    const [search, picker, layer, empty, name, remove] = variableBrowserLabels[this.language] ?? variableBrowserLabels.en;
     const catalog = this.state?.variableCatalog ?? [];
     this.variableBrowser.hidden = !catalog.length;
     const browsed = this.state?.browsedVariable;
@@ -9490,6 +9506,10 @@ class Workspace {
       !!this.textSelection || (this.busy && !this.editing);
     input.parentElement.hidden = !browsed;
     input.previousElementSibling.textContent = name;
+    this.variableRemove.hidden = !browsed;
+    const current = this.pendingEdits.findLast(edit => edit.browseVariable)?.browseVariable;
+    this.variableRemove.disabled = input.disabled || (!!current && current.id !== variableId);
+    this.variableRemove.textContent = remove;
     if (!catalog.length) return;
     this.variableSearch.previousElementSibling.textContent = search;
     this.variablePicker.previousElementSibling.textContent = picker;
@@ -9497,7 +9517,6 @@ class Workspace {
     if (this.variableSearch.value !== query) this.variableSearch.value = query;
     const normalize = text => text.normalize().toLocaleLowerCase(this.language);
     const term = normalize(query.trim());
-    const current = this.pendingEdits.findLast(edit => edit.browseVariable)?.browseVariable;
     const selected = (current ? current.id : this.state.browsedVariable?.id) ?? "";
     const options = [[layer, ""]];
     let found = false;
