@@ -1578,17 +1578,24 @@ const stageRequests = [];
 const stageSamples = [];
 let holdStage;
 ws.worker = ws.tabs.get(ws.active).worker = worker();
+const postStageMessage = ws.worker.postMessage;
+ws.worker.postMessage = function (message) {
+  if (message.op !== "slideStage") return postStageMessage.call(this, message);
+  const { slideId, page, visit, revision, activePane } = message;
+  stageRequests.push(message);
+  const reply = () => this.onmessage({ data: { result: {
+    slideId, page, visit, revision, activePane, data: new Uint8Array([1]),
+  } } });
+  if (holdStage) holdStage = reply;
+  else queueMicrotask(reply);
+};
 ws.ask = (worker, message) => {
   if (message.op === "samplePresentation") {
     stageSamples.push(message);
     return Promise.resolve({ ...message, slideId: "blue", slideNumber: 1, slideCount: 2,
       data: new Uint8Array([1]) });
   }
-  if (message.op !== "slideStage") return normalAsk(worker, message);
-  stageRequests.push(message);
-  const result = { ...message, data: new Uint8Array([1]) };
-  if (holdStage) return new Promise(resolve => { holdStage = () => resolve(result); });
-  return Promise.resolve(result);
+  return normalAsk(worker, message);
 };
 const productPaint = Object.getPrototypeOf(ws).paint.bind(ws);
 ws.paint = () => { clips.length = 0; productPaint(); };
@@ -1618,6 +1625,7 @@ assert.equal(ws.panes[0].scale, 2.88, "fit world bounds with viewport insets");
 assert.deepEqual(at(150, 150), { offsetX: 320, offsetY: 240 }, "fit centers the staged slide");
 assert.equal(gridDraws, gridDrawsBeforeStage, "a pending stage must not paint overlapping Grid slides");
 await settle();
+assert(Object.hasOwn(stageRequests[0], "onlineFonts"), "transport decorates the stage request");
 assert.deepEqual(paintedClip, [50, 100, 200, 100], "isolated slide bitmap was drawn through the stage clip");
 assert.equal(ws.canvasHit(0, at(290, 130)), undefined, "off-stage canvas point cannot hit the Grid");
 assert.equal(ws.canvasHit(0, at(70, 120))?.id, "blue-child", "staged child is hittable");
@@ -1714,6 +1722,7 @@ assert.equal(ws.canvasHit(0, at(290, 130))?.id, "outside", "Grid hit testing is 
 stageToggle.onclick();
 holdStage = true;
 ws.update({ ...ws.state, revision: 38 });
+await settle();
 const finishStage = holdStage;
 assert.equal(typeof finishStage, "function");
 holdStage = false;

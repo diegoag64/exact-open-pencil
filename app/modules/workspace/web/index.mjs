@@ -10921,9 +10921,9 @@ class Workspace {
     const raster = this.slideStageRaster = { stage, revision };
     const current = () => !this.closed && this.slideStageRaster === raster && this.worker === worker &&
       this.state?.revision === revision && this.stagedSlide(index, true)?.id === slide.id;
-    const request = { op: "slideStage", slideId: slide.id, page, visit, revision, activePane: index };
-    void this.ask(worker, request).then(async result => {
-      if (!current() || !Object.keys(request).every(key => key === "op" || request[key] === result[key])) return;
+    const target = { slideId: slide.id, page, visit, revision, activePane: index };
+    void this.ask(worker, { op: "slideStage", ...target }).then(async result => {
+      if (!current() || !Object.keys(target).every(key => target[key] === result[key])) return;
       const bitmap = await createImageBitmap(new Blob([result.data], { type: "image/png" }));
       if (!current()) return bitmap.close();
       raster.bitmap = bitmap;
