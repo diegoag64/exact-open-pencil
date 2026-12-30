@@ -70,7 +70,7 @@ function attachRoom(module, { roomId, seed, guestName }, port) {
           number: thread.number, createdAt: thread.createdAt, pageName: thread.pageName, nodeName: thread.nodeName,
           displayPageName: thread.displayPageName,
           ...room.commentPosition(thread), fill: pinFill(thread.authorColor),
-          replies: liveReplies(thread).map(({ author, text }) => ({ author, text })),
+          replies: liveReplies(thread).map(({ id, author, text }) => ({ id, author, text })),
         }));
         binding.includeComments = false;
       }
@@ -277,7 +277,8 @@ self.onmessage = ({ data, ports }) => {
     async (module) => {
       try {
         if (data.op === "roomAddComment" || data.op === "roomMoveComment" ||
-            data.op === "roomResolveComment" || data.op === "roomReopenComment" || data.op === "roomDeleteComment") {
+            data.op === "roomResolveComment" || data.op === "roomReopenComment" ||
+            data.op === "roomDeleteComment" || data.op === "roomDeleteReply") {
           waiting.delete(data);
           if (!activeRoom || activeRoom.room.roomId !== data.roomId) throw Error("Room changed");
           module.editRoomComment(activeRoom.room, data);
