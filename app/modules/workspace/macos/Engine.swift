@@ -109,6 +109,10 @@ struct Layer: Decodable {
     let type: String?
     let pointCount: Int?
     let starInnerRadius: CGFloat?
+    struct EllipseStep: Decodable {
+      let rx, ry, start, sweep: CGFloat?
+    }
+    let ellipseContours: [[EllipseStep]]?
     let cornerRadius: CGFloat
     let smoothPath: [[CGFloat]]?
     let topLeftRadius, topRightRadius, bottomRightRadius, bottomLeftRadius: CGFloat
@@ -135,6 +139,27 @@ struct Layer: Decodable {
       return path
     }
     if outline?.type == "ELLIPSE", circleStart == nil, savedCircle == nil {
+      if let contours = outline?.ellipseContours {
+        let path = CGMutablePath()
+        let center = CGPoint(x: width / 2, y: height / 2)
+        for contour in contours {
+          var startsContour = true
+          for step in contour {
+            guard let rx = step.rx, let ry = step.ry, let start = step.start, let sweep = step.sweep else {
+              path.addLine(to: center)
+              continue
+            }
+            if startsContour {
+              path.move(to: CGPoint(x: center.x + rx * cos(start), y: center.y + ry * sin(start)))
+              startsContour = false
+            }
+            path.addRelativeArc(center: .zero, radius: 1, startAngle: start, delta: sweep,
+                                transform: CGAffineTransform(a: rx, b: 0, c: 0, d: ry, tx: center.x, ty: center.y))
+          }
+          path.closeSubpath()
+        }
+        return path
+      }
       return CGPath(ellipseIn: localBox, transform: nil)
     }
     if let outline, let count = outline.pointCount, outline.type == "POLYGON" || outline.type == "STAR" {
@@ -341,9 +366,20 @@ struct Layer: Decodable {
       return !outline.fills.isEmpty && circleHit(local, start: circleStart, pad: pad) ? self : nil
     }
     if outline.type == "ELLIPSE" || outline.type == "POLYGON" || outline.type == "STAR" {
-      guard !outline.fills.isEmpty, inBounds(point, pad), let path = hoverPath else { return nil }
-      return path.contains(local) || (pad > 0 &&
-        path.copy(strokingWithWidth: 2 * pad, lineCap: .round, lineJoin: .round, miterLimit: 1).contains(local)) ? self : nil
+      guard let path = hoverPath else { return nil }
+      let inside = path.contains(local)
+      if inside && !outline.fills.isEmpty { return self }
+      let reach = outline.strokes.reduce(outline.fills.isEmpty ? 0 : pad) { reach, stroke in
+        let weight = stroke.weight ?? outline.strokeWeight ?? 0
+        guard weight > 0 else { return reach }
+        switch stroke.align {
+        case "INSIDE": return inside ? max(reach, weight + pad) : reach
+        case "OUTSIDE": return inside ? reach : max(reach, weight + pad)
+        default: return max(reach, weight / 2 + pad)
+        }
+      }
+      return reach > 0 && inBounds(point, reach) &&
+        path.copy(strokingWithWidth: 2 * reach, lineCap: .round, lineJoin: .round, miterLimit: 1).contains(local) ? self : nil
     }
     if outline.independentStrokeWeights == true && !outline.strokes.isEmpty {
       var weights = [outline.borderTopWeight ?? 0, outline.borderRightWeight ?? 0,

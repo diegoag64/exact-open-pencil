@@ -30,6 +30,7 @@ import { instanceMainComponent } from "@open-pencil/scene-graph/instances";
 import { slotPropertyId } from "@open-pencil/scene-graph/slots";
 import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
+import { arcOutline } from "@open-pencil/scene-graph/paths";
 import { connectorSublayers } from "@open-pencil/scene-graph/connectors";
 import { createStillPaint, paintShows, patternSourceIds, stillFramePixels } from "@open-pencil/scene-graph/paints";
 import { OPEN_PENCIL_PLUGIN_DATA, readPluginData, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
@@ -1015,11 +1016,15 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       if (!n.visible) row.hidden = true;
       else {
         if (!world && (n.rotation || n.flipX || n.flipY)) Object.assign(row, projectedBox(n, graph, row));
-        if (n.type === "LINE") {
-          row.outline = { ...outlineShape(n), fills: [], strokeWeight: n.strokeWeight, strokeCap: n.strokeCap,
-            strokes: n.strokes.filter(paintShows).map(({ weight, align }) => ({ weight, align, visible: true, opacity: 1 })) };
-          if (world) row.worldOutline = true;
-        } else row.boxHit = true;
+        const visible = { visible: true, opacity: 1 };
+        row.outline = { ...outlineShape(n), strokeWeight: n.strokeWeight, strokeCap: n.strokeCap,
+          fills: n.type !== "LINE" && n.fills.some(paintShows) ? [visible] : [],
+          strokes: n.strokes.filter(paintShows).map(({ weight, align, cap }) => ({ ...visible, weight, align, cap })),
+          ...(n.type === "ELLIPSE" ? { arcData: n.arcData, fillGeometry: [], strokeGeometry: [],
+            ...(n.arcData && { ellipseContours: arcOutline(n).contours }) } :
+            n.type !== "LINE" ? { pointCount: n.pointCount, starInnerRadius: n.starInnerRadius } : {}),
+        };
+        if (world) row.worldOutline = true;
       }
       continue;
     }

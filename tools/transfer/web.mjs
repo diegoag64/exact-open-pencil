@@ -175,7 +175,9 @@ try {
 
   async function verifyShapes() {
     const input = resolve(".parity/shapes.fig");
+    const mixed = resolve(".parity/shapes-and-text.fig");
     const shapes = [
+      ["RECTANGLE", { name: "Behind arc", x: 32, y: 32, width: 20, height: 20 }, [80, 110, 140]],
       ["ELLIPSE", { name: "Arc", x: 0, y: 0, width: 84, height: 84,
         arcData: { startingAngle: 0, endingAngle: Math.PI * 1.5, innerRadius: 0.5 } }, [230, 35, 65]],
       ["POLYGON", { name: "Heptagon", x: 112, y: 0, width: 84, height: 84, pointCount: 7 }, [25, 145, 90]],
@@ -196,7 +198,11 @@ try {
             join: "BEVEL", dashPattern: [18, 14] }] }) });
       }
       await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
-    `, input, JSON.stringify(shapes)], { cwd: source, stdio: "inherit" });
+      const frame = graph.createNode("FRAME", page.id, { name: "Mixed frame", x: 350, y: 0, width: 200, height: 160 });
+      graph.createNode("TEXT", frame.id, { name: "Frame label", x: 10, y: 10, width: 90, height: 20,
+        text: "Frame label" });
+      await Bun.write(process.argv[3], (await figFormat.writeDocument(graph)).data);
+    `, input, JSON.stringify(shapes), mixed], { cwd: source, stdio: "inherit" });
     await drop([{ name: "Shapes.fig", bytes: await readFile(input, "base64") }]);
     await page.locator("#workspace-tabs").getByRole("button", { name: /^Shapes\.fig/ }).waitFor();
     const initial = await snapshot(0);
@@ -221,7 +227,7 @@ try {
     assert.equal((await snapshot(3)).children, "");
     await canvas.press(mod + "+Shift+z");
     assert.equal((await snapshot(4)).selection, pasted.selection);
-    const first = pasted.children.split(",")[0];
+    const [underlay, first] = pasted.children.split(",");
     await page.locator(`button[data-layer="${first}"]`).click();
     await expect(board).toHaveAttribute("data-selection", first);
     const [x, y] = await Promise.all(["X", "Y"].map(name => page.getByLabel(name, { exact: true }).inputValue()));
@@ -237,20 +243,43 @@ try {
         return matches;
       });
     }, { x: Number(x), y: Number(y), samples,
-      colors: [shapes[0][2], shapes[0][2], shapes[0][2], shapes[1][2], shapes[2][2], shapes[3][2], shapes[3][2]],
+      colors: [shapes[1][2], shapes[1][2], shapes[1][2], shapes[2][2], shapes[3][2], shapes[4][2], shapes[4][2]],
     })).toEqual([true, false, false, true, true, true, false]);
-    const ink = await canvas.evaluate((element, [x, y]) => {
-      const { x: left, y: top, width, height } = element.getBoundingClientRect();
-      const point = new DOMPoint(x + 10, y + 113).matrixTransform(element.getContext("2d").getTransform());
-      return { x: left + point.x * width / element.width, y: top + point.y * height / element.height };
-    }, [Number(x), Number(y)]);
-    await page.mouse.click(ink.x, ink.y);
-    await expect(board).toHaveAttribute("data-selection", pasted.children.split(",").at(-1));
+    const clickShape = async (dx, dy, id) => {
+      const screen = await canvas.evaluate((element, [x, y]) => {
+        const { x: left, y: top, width, height } = element.getBoundingClientRect();
+        const point = new DOMPoint(x, y).matrixTransform(element.getContext("2d").getTransform());
+        return { x: left + point.x * width / element.width, y: top + point.y * height / element.height };
+      }, [Number(x) + dx, Number(y) + dy]);
+      await page.mouse.click(screen.x, screen.y);
+      await expect(board).toHaveAttribute("data-selection", id);
+    };
+    await clickShape(42, 42, underlay);
+    await clickShape(42, 72, first);
+    await clickShape(10, 113, pasted.children.split(",").at(-1));
     await canvas.press("Escape");
     await expect(board).toHaveAttribute("data-selection", "");
     await page.screenshot({ path: proof, animations: "disabled" });
+    await drop([{ name: "Mixed.fig", bytes: await readFile(mixed, "base64") }]);
+    await page.locator("#workspace-tabs").getByRole("button", { name: /^Mixed\.fig/ }).waitFor();
+    const mixedState = await snapshot(0);
+    const mixedIds = mixedState.children.split(",");
+    const frame = mixedIds.at(-1);
+    const layer = id => page.locator(`button[data-layer="${id}"]`);
+    await layer(mixedIds[1]).click();
+    await expect(board).toHaveAttribute("data-selection", mixedIds[1]);
+    await page.evaluate(() => navigator.clipboard.writeText("Awaiting Arc copy"));
+    await canvas.press(mod + "+c");
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("Arc");
+    await layer(frame).click();
+    await expect(board).toHaveAttribute("data-selection", frame);
+    await canvas.press(mod + "+v");
+    const nested = await snapshot(1);
+    await expect(layer(nested.selection)).toHaveAttribute("data-parent", frame);
+    await expect(page.locator(`button[data-parent="${frame}"]`).filter({ hasText: "Frame label" })).toBeVisible();
     assert.deepEqual(errors, []);
-    console.log("PASS shipped Chromium shape Copy/Cut/Paste, Undo/Redo, and sampled arc, polygon, star and dash pixels");
+    console.log("PASS shipped Chromium keeps text and pasted shape exposed in a non-leading plain frame");
+    console.log("PASS shipped Chromium shape Copy/Cut/Paste, Undo/Redo, painted shape picks, ring-hole click-through, and sampled pixels");
   }
 
   async function verifyStrokes() {
