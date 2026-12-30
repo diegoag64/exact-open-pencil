@@ -299,17 +299,19 @@ export function motionCases(test, equal, ids, send) {
   }
 
   test("DECK before placement respects intervening non-slide children and foreign grids", () => {
-    const { graph, page, slide, second, start, end } = rowDocument(ids);
+    const { graph, page, other, second, start, end } = rowDocument(ids);
     const label = graph.createNode("TEXT", second.id);
     graph.insertChildAt(label.id, second.id, 1);
     const foreign = graph.createNode("SLIDE_ROW", graph.createNode("SLIDE_GRID", page.id).id);
     const session = bindDocument("mixed row", graph);
     const writer = session.attach("writer");
-    const move = { kind: "slideMoveRow", id: slide.id, besideId: end.id, side: "before" };
+    const move = { kind: "slideMoveRow", id: other.id, besideId: end.id, side: "before" };
     const outside = graph.createNode("SLIDE", foreign.id);
     equal(writer.apply(writer.request({ ...move, besideId: outside.id })).reason, "unknown-layer");
     send(writer, move);
-    equal(second.childIds, [start.id, slide.id, label.id, end.id]);
+    equal(second.childIds, [start.id, other.id, label.id, end.id]);
+    equal(graph.getNode(other.id).slide.skipped, true);
+    equal(writer.presentationSlides().slides.some(slide => slide.id === other.id), false);
     send(writer, { kind: "undo" });
     equal(second.childIds, [start.id, label.id, end.id]);
     session.close();
