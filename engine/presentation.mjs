@@ -21,6 +21,14 @@ function gridRows(graph, grid) {
     .map(row => children(graph, row.id).filter(node => node.type === "SLIDE"));
 }
 
+export function emptyDeckTarget(graph, page) {
+  if (graph.documentKind !== "slides") return null;
+  const layers = children(graph, page);
+  if (layers.some(node => node.type === "SLIDE" ||
+    (node.type === "SLIDE_GRID" && gridRows(graph, node).some(row => row.length)))) return null;
+  return layers.find(node => node.type === "SLIDE_GRID") ?? graph.getNode(page);
+}
+
 export function deckSlideTarget(graph, page, id) {
   if (graph.documentKind !== "slides") return null;
   const node = slideNotesTarget(graph, page, id);
