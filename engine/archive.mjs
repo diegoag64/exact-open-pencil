@@ -12,13 +12,15 @@ import {
 // Pin-specific access until Fig exposes directory completeness and Core distinguishes
 // imported kept masters from instances derived from an edited component.
 import { readZipCentralDirectory, isZipEntryInPlace } from "../node_modules/@open-pencil/fig/src/zip/directory.ts";
+import { scanMessage } from "../node_modules/@open-pencil/fig/src/record-patch/scan.ts";
 import { recordOwner } from "../node_modules/@open-pencil/core/dist/io/formats/fig/export/patch/owner.js";
 import { guidToString } from "@open-pencil/kiwi/fig/guid";
 import { figArchive, registerFigArchive } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/archive/access.js";
 import { archiveBaseline, archiveChanges } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/archive/changes.js";
 import { loadReaderVariant } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/document-state.js";
-import { parseFigBuffer, patchFigArchive, readStreamBytes, zipStream, readZipDirectory, zipEntryContents } from "@open-pencil/fig";
+import { figWriteSchema, parseFigBuffer, patchFigArchive, readStreamBytes, zipStream, readZipDirectory, zipEntryContents } from "@open-pencil/fig";
 import { loadFigDataCompressor, parseFigKiwiChunks } from "@open-pencil/kiwi/fig/container";
+import { ByteBuffer, compileSchema } from "@open-pencil/kiwi/schema-runtime";
 import { OPEN_PENCIL_PLUGIN_DATA, OPEN_PENCIL_PLUGIN_ID, withPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { isEqual } from "es-toolkit/predicate";
 import { restoreFigGrids, saveFigGrids } from "./fig-grid.mjs";
@@ -110,7 +112,7 @@ export async function preflight(bytes, budget, signal) {
   const [schema, data] = chunks;
   spend(await inflatedSize(schema, Math.min(budget, 8 * MiB), signal));
   spend(frameSize(data) ?? await inflatedSize(data, budget, signal));
-  return metadata;
+  return { metadata, schema };
 }
 
 // Records an edit rewrites on pages loaded after the first edit. Follow
@@ -322,21 +324,88 @@ function preserveTranslatedPathText(field, original, node) {
   }
 }
 
-// Report the whole records of each draft through `written`.
-function interceptPatches(graph, written) {
+function reorderedVariables(graph, baseline) {
+  const reordered = [];
+  for (const [id, { variableIds }] of baseline?.collections ?? []) {
+    const collection = graph.variableCollections.get(id);
+    if (!collection || collection.key || collection.deleted || collection.variableIds.length < 2) continue;
+    const order = collection.variableIds;
+    const saved = new Set(variableIds), live = new Set(order);
+    const merged = [...variableIds.filter(variable => live.has(variable)), ...order.filter(variable => !saved.has(variable))];
+    if (!isEqual(order, merged)) reordered.push([...order]);
+  }
+  return reordered;
+}
+
+// Core merges replacements by GUID into the old slots. Put the changed collection's live
+// records in its new order before compression; other records and blobs stay encoded as-is.
+function orderVariableRecords(codec, data, orders) {
+  const { records, parts } = scanMessage(codec, data);
+  const byId = new Map(records.filter(record => record.type === "VARIABLE").map(record => [record.id, record]));
+  const definition = codec.schema.definition(parts.find(part => part.kind === "records").type);
+  const replacements = new Map();
+  for (const order of orders) {
+    const desired = order.map(id => byId.get(id));
+    if (desired.some(record => !record)) throw Error("Missing reordered FIG variable");
+    const slots = desired.toSorted((a, b) => a.value.byteOffset - b.value.byteOffset);
+    const positions = new Map();
+    for (const { parent, parentIndex } of slots) {
+      if (!parent || typeof parentIndex.position !== "string") continue;
+      if (!positions.has(parent)) positions.set(parent, []);
+      positions.get(parent).push(parentIndex.position);
+    }
+    for (const keys of positions.values()) keys.sort().reverse();
+    for (const [index, record] of desired.entries()) {
+      const position = typeof record.parentIndex?.position === "string" ? positions.get(record.parent)?.pop() : undefined;
+      let value = record.value;
+      if (position !== undefined && position !== record.parentIndex.position) {
+        const decoded = codec.schema.decode(definition, new ByteBuffer(value));
+        decoded.parentIndex.position = position;
+        const buffer = new ByteBuffer();
+        codec.schema.encode(definition, decoded, buffer);
+        value = buffer.toUint8Array();
+      }
+      if (value !== slots[index].value) replacements.set(slots[index].value, value);
+    }
+  }
+  if (!replacements.size) return data;
+  const output = new Uint8Array(data.length + [...replacements].reduce((n, [slot, value]) => n + value.length - slot.length, 0));
+  let read = 0, written = 0;
+  for (const { value: slot } of records) {
+    const value = replacements.get(slot);
+    if (!value) continue;
+    const offset = slot.byteOffset - data.byteOffset;
+    output.set(data.subarray(read, offset), written);
+    written += offset - read;
+    output.set(value, written);
+    written += value.length;
+    read = offset + slot.length;
+  }
+  output.set(data.subarray(read), written);
+  return output;
+}
+
+function interceptPatches(graph, written, bytes, schema) {
   const archive = figArchive(graph);
   if (!archive) return;
   registerFigArchive(graph, {
     ...archive,
-    patch(patch, input) {
+    async patch(patch, input) {
       for (const record of patch.records) if (record.guid) written.add(guidToString(record.guid));
-      const before = archiveBaseline(graph)?.before;
+      const baseline = archiveBaseline(graph);
+      const before = baseline?.before;
       for (const field of patch.fields ?? []) {
         const id = guidToString(field.guid);
         const original = before?.get(id);
         // A rewritten run must not fall back to the old layer hyperlink.
         if (field.set.textData && original?.type === "TEXT") field.unset.push("hyperlink");
         preserveTranslatedPathText(field, original, graph.getNode(id));
+      }
+      const orders = patch.replaceVariables ? reorderedVariables(graph, baseline) : [];
+      if (orders.length) {
+        const codec = compileSchema(figWriteSchema(schema).schema);
+        const compress = await loadFigDataCompressor(input.compressionLevel);
+        return patchFigArchive(bytes.buffer, patch, input, data => compress(orderVariableRecords(codec, data, orders)));
       }
       return archive.patch(patch, input);
     },
@@ -361,7 +430,7 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
   if (data.byteLength > budget) throw Error("FIG expansion budget exceeded");
   // Snapshot before the first await so the inspected input cannot change under the reader.
   const bytes = new Uint8Array(data instanceof ArrayBuffer ? data.slice(0) : data);
-  const metadata = await preflight(bytes, budget, signal);
+  const { metadata, schema } = await preflight(bytes, budget, signal);
   let manifest;
   const graph = await parseFigFile(bytes, {
     populate: "first-page", signal, onPages: pages => { manifest = pages; },
@@ -377,7 +446,7 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
     if (definitions.has(id)) return graph.getNode(loadReaderVariant(graph, id));
   });
   const written = new Set();
-  interceptPatches(graph, written);
+  interceptPatches(graph, written, bytes, schema);
   graph.emitter.on("node:updated", (id, changes) => {
     if ("textTruncation" in changes && changes.derivedTextGlyphs === null && !("source" in changes)) {
       const node = graph.getNode(id);
