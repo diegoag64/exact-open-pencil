@@ -5423,9 +5423,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                state?.textTarget == next.textTarget,
                next.labelText?.utf16.elementsEqual(selection.text.utf16) == true {
               if state?.revision != next.revision {
-                refreshed = try await target.request(["op": "selectText", "id": label, "revision": next.revision,
-                  "visit": next.visit, "position": ["motion": "retain", "extend": false,
-                    "offset": selection.offset, "anchor": selection.anchor] as [String: Any]])
+                do {
+                  refreshed = try await target.request(["op": "selectText", "id": label, "revision": next.revision,
+                    "visit": next.visit, "position": ["motion": "retain", "extend": false,
+                      "offset": selection.offset, "anchor": selection.anchor] as [String: Any]])
+                } catch {
+                  // The engine already recorded these raster deltas as sent.
+                  if !closed { try cacheRasters(next, pictures: &pictures, checks: &checks) }
+                  throw error
+                }
                 guard !closed else { return }
               }
             } else {

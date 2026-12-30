@@ -228,11 +228,40 @@ extension Board {
     requestLabelSelection(label, engine: native, edit: .move("all", false))
     try await untilRoom("Native could not reselect the full label") { !busy && selectedRange().length == 4 }
     let range = selectedRange()
-    _ = try await edit(peer, ["kind": "create", "name": "Unrelated peer edit",
-                              "x": 360, "y": 180, "width": 80, "height": 40])
+    var raceFailure: Error?
+    var intervening: String?
+    native.witnessNativeReply = { request in
+      guard request["op"] as? String == "automationSnapshot" else { return }
+      native.witnessNativeReply = nil
+      let notify = native.onRoomDocumentChanged
+      var arrived = false
+      native.onRoomDocumentChanged = {
+        arrived = true
+        notify?()
+      }
+      defer { native.onRoomDocumentChanged = notify }
+      do {
+        let next = try await edit(peer, ["kind": "create", "name": "Intervening peer edit",
+                                         "x": 360, "y": 230, "width": 80, "height": 40])
+        try await self.untilRoom("Peer edit did not arrive before range measurement") { arrived }
+        intervening = next.selection.first
+      } catch {
+        raceFailure = error
+      }
+    }
+    let unrelated = try await edit(peer, ["kind": "create", "name": "Unrelated peer edit",
+                                         "x": 360, "y": 180, "width": 80, "height": 40])
     try await untilRoom("Unrelated peer edit did not reach native") {
       !busy && state?.rows.contains { $0.name == "Unrelated peer edit" } == true
     }
+    if let raceFailure { throw raceFailure }
+    guard let firstRaster = unrelated.selection.first, let intervening,
+          state?.rows.contains(where: { $0.id == intervening }) == true,
+          state?.images.contains(where: { $0.id == firstRaster }) == false,
+          pictures[firstRaster] != nil, pictures[intervening] != nil else {
+      throw Failure("A stale range measurement lost a raster from the earlier snapshot")
+    }
+    print("PASS peer edit between snapshot and range measurement retained both rasters")
     guard selectedRange() == range, let window,
           let backspace = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
             timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{7f}",
