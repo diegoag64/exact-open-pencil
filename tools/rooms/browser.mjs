@@ -215,6 +215,40 @@ async function checkCrossPageThread(host, guest) {
   await share.click();
   await expect(draft).toHaveValue("Page one draft");
   assert.equal(await host.evaluate(() => workspace.state.revision), revision);
+  await host.evaluate(() => workspace.command("splitRight"));
+  await comments(host).getByRole("button", { name: "Ada: Check margins" }).click();
+  await expect(cardReply(host)).toBeFocused();
+  await host.keyboard.press("Escape");
+  const panes = host.locator("section:visible");
+  await panes.first().locator(".activate").click();
+  await host.waitForFunction(() => !workspace.busy && workspace.state.activePane === 0);
+  const margin = pins(panes.nth(1)).and(host.getByRole("button", { name: "Ada: Check margins", exact: true }));
+  const menu = host.locator(".comment-menu:popover-open");
+  await margin.click({ button: "right" });
+  const resolve = menu.getByRole("menuitem", { name: "Resolve", exact: true });
+  assert.equal(await resolve.count(), 1, "Pin menu is missing Resolve");
+  await assert.rejects(host.evaluate(() => {
+    const { room, worker } = workspace.tabs.get(workspace.active);
+    const thread = room.comments.find(thread => thread.text === "Check margins");
+    return workspace.ask(worker, {
+      op: "roomResolveComment", roomId: room.id, threadId: thread.id,
+      pageId: thread.pageId, pane: 1, visit: workspace.state.paneVisits[1] + 1,
+    });
+  }), /Page changed/);
+  await resolve.click();
+  await expect(margin).toHaveCount(0);
+  await expect(panes.nth(1).locator("canvas[tabindex]")).toBeFocused();
+  assert.equal(await host.evaluate(() => workspace.state.activePane), 0);
+  await share.click();
+  const showResolved = host.getByRole("checkbox", { name: "Show resolved comments" });
+  await showResolved.check();
+  await share.click();
+  await margin.click({ button: "right" });
+  await menu.getByRole("menuitem", { name: "Reopen", exact: true }).click();
+  await expect(margin).not.toHaveAttribute("data-resolved", "");
+  await host.evaluate(() => workspace.command("closePane", { index: 1 }));
+  await share.click();
+  await showResolved.uncheck();
   await onlyPage(host).check();
   console.log("PASS local page filter, cross-page thread camera, selection and page and reply drafts");
 }
@@ -1571,6 +1605,96 @@ async function checkPinThreads(host, guest) {
   console.log("PASS WebRTC pin cards, narrow toggle, preserved drafts through remote resolve, multiline reply and both FIGs");
 }
 
+async function checkPinResolutionMenu(host, guest) {
+  const share = page => page.getByRole("button", { name: "Share", exact: true });
+  const show = page => page.getByRole("checkbox", { name: "Show resolved comments" });
+  const pin = page => pins(page).and(page.getByRole("button", { name: "Trystero host: Looks good", exact: true }));
+  const canvas = page => page.locator("canvas[tabindex]:visible");
+  const menu = page => page.locator(".comment-menu:popover-open");
+  const action = (page, name) => menu(page).getByRole("menuitem", { name, exact: true });
+  const rightClick = page => pin(page).click({ button: "right" });
+  await expect(show(host)).not.toBeChecked();
+  await show(guest).check();
+  for (const page of [host, guest]) await share(page).click();
+
+  await pin(host).click();
+  await expect(cardReply(host)).toBeFocused();
+  await rightClick(host);
+  assert.equal(await action(host, "Resolve").count(), 1, "Pin menu is missing Resolve");
+  await expect(menu(host).getByRole("menuitem")).toHaveText(["Resolve", "Hide comments"]);
+  await expect(card(host)).toBeVisible();
+  await host.keyboard.press("Home");
+  await expect(action(host, "Resolve")).toBeFocused();
+  await host.keyboard.press("ArrowUp");
+  await expect(action(host, "Hide comments")).toBeFocused();
+  await host.keyboard.press("ArrowDown");
+  await expect(action(host, "Resolve")).toBeFocused();
+  await host.keyboard.press("End");
+  await expect(action(host, "Hide comments")).toBeFocused();
+  await host.keyboard.press("Tab");
+  await expect(menu(host)).toHaveCount(0);
+  await expect(pin(host)).toBeFocused();
+  await rightClick(host);
+  if (process.env.ROOM_RESOLVE_MENU) await host.screenshot({ path: process.env.ROOM_RESOLVE_MENU });
+  await action(host, "Resolve").click();
+  await expect(card(host)).toHaveCount(0);
+  await expect(pin(host)).toHaveCount(0);
+  await expect(canvas(host)).toBeFocused();
+  await expect(pin(guest)).toHaveAttribute("data-resolved", "");
+  await rightClick(guest);
+  await expect(menu(guest).getByRole("menuitem")).toHaveText(["Reopen", "Hide comments"]);
+  await action(guest, "Reopen").click();
+  await expect(pin(guest)).not.toHaveAttribute("data-resolved", "");
+  await expect(pin(guest)).toBeFocused();
+  await expect(pin(host)).toBeVisible();
+
+  await rightClick(guest);
+  const resolve = action(guest, "Resolve");
+  await resolve.focus();
+  const pressed = await resolve.elementHandle();
+  await resolve.hover();
+  await guest.mouse.down();
+  await rightClick(host);
+  await action(host, "Resolve").click();
+  const reopen = action(guest, "Reopen");
+  await expect(reopen).toBeFocused();
+  assert.equal(await pressed.evaluate(button => button.isConnected), false);
+  await pressed.dispose();
+  await guest.mouse.up();
+  await expect(reopen).toBeFocused();
+  await expect(pin(host)).toHaveCount(0);
+  const reopening = await reopen.elementHandle();
+  await share(host).click();
+  await show(host).check();
+  await comments(host).filter({ hasText: "Looks good" }).getByRole("button", { name: "Reopen" }).click();
+  await expect(resolve).toBeFocused();
+  assert.equal(await reopening.evaluate(button => button.isConnected), false);
+  await reopening.dispose();
+  await show(host).uncheck();
+  await share(host).click();
+  await resolve.press("Escape");
+  await expect(pin(guest)).toBeFocused();
+
+  await pin(host).click();
+  await expect(cardReply(host)).toBeFocused();
+  await rightClick(host);
+  await expect(action(host, "Resolve")).toBeVisible();
+  await rightClick(guest);
+  await action(guest, "Resolve").click();
+  await expect(menu(host)).toHaveCount(0);
+  await expect(card(host)).toHaveCount(0);
+  await expect(canvas(host)).toBeFocused();
+  await expect(pin(guest)).toHaveAttribute("data-resolved", "");
+  await rightClick(guest);
+  await action(guest, "Reopen").click();
+  await expect(pin(host)).toBeVisible();
+  for (const page of [host, guest]) await share(page).click();
+  await expect(show(host)).not.toBeChecked();
+  await expect(show(guest)).toBeChecked();
+  await show(guest).uncheck();
+  console.log("PASS WebRTC pin menu Resolve and Reopen, held press cancellation, focus and independent resolved filters");
+}
+
 async function checkTrystero(origin) {
   const timeout = 20000;
   const relayUrl = origin.replace(/^http:/, "ws:") + "/mqtt";
@@ -1681,7 +1805,10 @@ async function checkTrystero(origin) {
     if (!negativeControl) await checkFollowDuringReply(host, guest);
     await checkResolution(host, guest);
     await checkReopen(host, guest);
-    if (!negativeControl) await checkPinThreads(host, guest);
+    if (!negativeControl) {
+      await checkPinThreads(host, guest);
+      await checkPinResolutionMenu(host, guest);
+    }
     await move(guest, 60);
     await waitX(guest, 60);
     if (negativeControl) {
