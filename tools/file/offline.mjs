@@ -88,6 +88,30 @@ async function recovered(page) {
 const upgraded = page => page.evaluate(async () =>
   (await (await fetch("/engine/worker.js")).text()).endsWith("// offline upgrade witness\n"));
 
+// Drive the hour without advancing editor and autosave clocks. Keep the real
+// update request, rejection, install, cache and controller transitions.
+function observeChecks() {
+  const interval = window.setInterval;
+  window.hours = [];
+  window.setInterval = (callback, delay, ...args) => {
+    if (delay === 3600000) window.hours.push(callback);
+    return interval(callback, delay, ...args);
+  };
+  const update = ServiceWorkerRegistration.prototype.update;
+  window.checks = [];
+  ServiceWorkerRegistration.prototype.update = function () {
+    const request = update.call(this);
+    window.checks.push(request.then(() => "checked", () => "offline"));
+    return request;
+  };
+  window.show = visible => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: !visible });
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+}
+
+const reload = page => page.getByRole("button", { name: "Reload", exact: true });
+
 async function check(engine) {
   site = engineSite = first;
   unavailable = false;
@@ -102,6 +126,7 @@ async function check(engine) {
     const observer = await context.newPage();
     await observer.goto(origin + "/observer");
     const page = await context.newPage();
+    await page.addInitScript(observeChecks);
     page.setDefaultTimeout(20000);
     page.on("dialog", dialog => dialog.accept());
     const errors = [];
@@ -112,6 +137,7 @@ async function check(engine) {
     await expect.poll(() => page.evaluate(async () =>
       (await navigator.serviceWorker.getRegistration())?.active?.state), { timeout: 20000 }).toBe("activated");
     const original = await names(page);
+    await expect(reload(page)).toHaveCount(0);
     assert.equal(original.length, 1);
     const other = "exact-open-pencil:" + origin + "/sibling/:" + "0".repeat(64);
     await page.evaluate(async name => {
@@ -131,6 +157,10 @@ async function check(engine) {
 
     await page.goto(origin + "/open/");
     await recovered(page);
+    assert.equal(await page.evaluate(() => window.hours.length), 1, "one hourly update check");
+    await page.evaluate(() => window.hours[0]());
+    await expect.poll(() => page.evaluate(() => Promise.all(window.checks))).toEqual(["offline"]);
+    await expect(reload(page)).toHaveCount(0);
     for (const path of ["/demo/?tab=missing#closed", "/demo/index.html"]) {
       await page.goto(origin + path);
       await page.getByTestId("tour-next").click();
@@ -158,8 +188,24 @@ async function check(engine) {
     assert.equal(await update(page), "redundant", "reject stale worker bytes served with HTTP 200");
     assert.deepEqual(await names(page), [...original, other]);
     assert.equal(await upgraded(page), false);
+    await expect(reload(page)).toHaveCount(0);
     engineSite = second;
-    assert.equal(await update(page), "installed", "update must wait for open editor");
+    await page.evaluate(() => {
+      window.checks = [];
+      return window.hours[0]();
+    });
+    await page.waitForFunction(async () =>
+      (await navigator.serviceWorker.getRegistration()).waiting?.state === "installed");
+    await expect(reload(page)).toBeVisible();
+    await expect(page.getByText("A new version of OpenPencil is ready")).toBeVisible();
+    await page.screenshot({ path: join(work, engine + ".png") });
+    await page.getByRole("button", { name: "Dismiss update" }).click();
+    await expect(reload(page)).toHaveCount(0);
+    await page.evaluate(() => window.show(false));
+    assert.deepEqual(await page.evaluate(() => Promise.all(window.checks)), ["checked"]);
+    await page.evaluate(() => window.show(true));
+    await expect.poll(() => page.evaluate(() => Promise.all(window.checks))).toEqual(["checked", "checked"]);
+    await expect(reload(page)).toBeVisible();
     assert.equal(await upgraded(page), false, "old editor must keep its engine");
     assert(await page.locator('[data-dirty="true"]').isVisible());
     const waiting = (await names(page)).filter(name => name !== original[0] && name !== other);
@@ -171,6 +217,16 @@ async function check(engine) {
     assert.deepEqual(await names(page), [...original, other, ...waiting]);
     unavailable = true;
     await context.setOffline(true);
+    await page.getByTestId("home").click();
+    await reload(page).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("close-cancel")).toBeFocused();
+    await expect(page.getByTestId("closing-name")).toHaveText("gold-preview.fig");
+    await page.keyboard.press("Escape");
+    await page.getByTestId(/^tab-/).first().click();
+    await recovered(page);
+    await expect(reload(page)).toBeVisible();
+    console.log("PASS", engine, "hourly and visible checks, dismissal, inactive dirty tab and offline Cancel");
     assert.equal(await upgraded(page), false, "failed rollback must preserve the active offline engine");
     console.log("PASS", engine, "failed rollback preserves the active cache and pending update");
     await page.close();
@@ -204,6 +260,42 @@ async function check(engine) {
     await recovered(reopened);
     assert.equal(await upgraded(reopened), true);
     console.log("PASS", engine, "activation during a concurrent install keeps the next editor available offline");
+
+    await context.setOffline(false);
+    unavailable = false;
+    site = engineSite = first;
+    assert.equal(await update(observer), "installed");
+    unavailable = true;
+    await context.setOffline(true);
+    reopened.on("pageerror", error => errors.push(error.message));
+    await reopened.evaluate(() => {
+      const add = IDBObjectStore.prototype.add;
+      IDBObjectStore.prototype.add = function () {
+        IDBObjectStore.prototype.add = add;
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      };
+    });
+    await reload(reopened).click();
+    await reopened.getByTestId("close-save").click();
+    await reopened.locator('[data-dirty="true"][aria-busy="false"]').waitFor();
+    assert.equal(await upgraded(reopened), true, "failed save keeps the old editor");
+    await reload(reopened).click();
+    await expect(reopened.getByTestId("close-cancel")).toBeFocused();
+    await reopened.getByTestId("close-save").click();
+    await expect(reopened.getByText("Close other OpenPencil tabs and try again.")).toBeVisible();
+    assert.equal(await upgraded(reopened), true, "another window prevents switching engines");
+    await observer.close();
+    const navigation = reopened.waitForEvent("framenavigated", frame => frame === reopened.mainFrame());
+    await reload(reopened).click();
+    await navigation;
+    await expect(reload(reopened)).toHaveCount(0);
+    assert.equal(await upgraded(reopened), false, "accepted update loads the waiting publication");
+    await reopened.locator('[id^="recent-open-"]').first().click();
+    await reopened.locator('[data-dirty="false"][aria-busy="false"]').waitFor();
+    await reopened.locator(".layers button").filter({ hasText: "Port witness" }).last().click();
+    await expect(reopened.getByRole("spinbutton", { name: "X", exact: true })).toHaveValue("16");
+    assert.deepEqual(errors, []);
+    console.log("PASS", engine, "failed save, retry, sibling guard, offline reload and reopen saved edit");
   } finally {
     heldEngine?.release.resolve();
     heldEngine = undefined;

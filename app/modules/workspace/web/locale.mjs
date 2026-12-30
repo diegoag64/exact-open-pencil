@@ -1,3 +1,19 @@
+// OpenPencil updates.webUpdateReady and updates.reload, plus local shell actions.
+export const updateLabels = {
+  en: ["A new version of OpenPencil is ready", "Reload", "Dismiss update", "Close other OpenPencil tabs and try again."],
+  ar: ["إصدار جديد من OpenPencil جاهز", "إعادة التحميل", "إخفاء التحديث", "أغلق علامات تبويب OpenPencil الأخرى وحاول مرة أخرى."],
+  de: ["Eine neue Version von OpenPencil ist bereit", "Neu laden", "Update ausblenden", "Schließe die anderen OpenPencil-Tabs und versuche es erneut."],
+  es: ["Hay una nueva versión de OpenPencil lista", "Recargar", "Ocultar actualización", "Cierra las demás pestañas de OpenPencil y vuelve a intentarlo."],
+  fr: ["Une nouvelle version d’OpenPencil est prête", "Recharger", "Masquer la mise à jour", "Fermez les autres onglets OpenPencil et réessayez."],
+  it: ["È pronta una nuova versione di OpenPencil", "Ricarica", "Nascondi aggiornamento", "Chiudi le altre schede di OpenPencil e riprova."],
+  ja: ["OpenPencil の新しいバージョンの準備ができました", "再読み込み", "更新を非表示", "他の OpenPencil タブを閉じて再試行してください。"],
+  ko: ["OpenPencil의 새 버전이 준비되었습니다", "다시 불러오기", "업데이트 알림 닫기", "다른 OpenPencil 탭을 닫고 다시 시도하세요."],
+  pl: ["Nowa wersja OpenPencil jest gotowa", "Odśwież", "Ukryj aktualizację", "Zamknij pozostałe karty OpenPencil i spróbuj ponownie."],
+  "pt-BR": ["Uma nova versão do OpenPencil está pronta", "Recarregar", "Ocultar atualização", "Feche as outras abas do OpenPencil e tente novamente."],
+  ru: ["Новая версия OpenPencil готова", "Перезагрузить", "Скрыть обновление", "Закройте другие вкладки OpenPencil и повторите попытку."],
+  "zh-CN": ["OpenPencil 新版本已就绪", "重新加载", "关闭更新提示", "请关闭其他 OpenPencil 标签页后重试。"],
+};
+
 export const findLabels = {
   "en": "Find|Search in|This page|All pages|Match case|Whole word|Previous match|Next match|{current} of {total}|No matches|Replace|Replace with|Replace all",
   "ar": "بحث|البحث في|هذه الصفحة|كل الصفحات|مطابقة حالة الأحرف|كلمة كاملة|النتيجة السابقة|النتيجة التالية|{current} من {total}|لا توجد نتائج|استبدال|استبدال بـ|استبدال الكل",
