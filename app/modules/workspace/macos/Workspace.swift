@@ -12,12 +12,20 @@ final class RoomControls: NSView, NSTextFieldDelegate {
   private let leave = RoomButton(title: "", target: nil, action: nil)
   private let join = RoomButton(title: "", target: nil, action: nil)
   private let input = NSTextField()
+  private let guestName = NSTextField()
+  private let peersTitle = NSTextField(labelWithString: "")
+  private let peerScroll = NSScrollView()
+  private let peerList = NSStackView()
+  private var peerButtons: [String: RoomButton] = [:]
+  private var presenceRoom: String?
+  private var peerHeight: NSLayoutConstraint!
   private let link = NSTextField(labelWithString: "")
   private let disclosure = NSTextField(wrappingLabelWithString: "")
   private let status = NSTextField(labelWithString: "")
   private lazy var roomRow = NSStackView(views: [share, link, copy, leave, status])
   private lazy var joinRow = NSStackView(views: [input, join])
-  private lazy var details = NSStackView(views: [disclosure, roomRow, joinRow])
+  private lazy var presence = NSStackView(views: [guestName, peersTitle, peerScroll])
+  private lazy var details = NSStackView(views: [disclosure, roomRow, joinRow, presence])
   private var open = false
   private var labels = [String: String]()
   var layoutChanged: (() -> Void)?
@@ -50,6 +58,26 @@ final class RoomControls: NSView, NSTextFieldDelegate {
     input.target = self
     input.action = #selector(joinRoom)
     input.widthAnchor.constraint(equalToConstant: 230).isActive = true
+    guestName.identifier = .init("room-guest-name")
+    guestName.setAccessibilityIdentifier("room-guest-name")
+    guestName.delegate = self
+    guestName.target = self
+    guestName.action = #selector(commitGuestName)
+    guestName.widthAnchor.constraint(equalToConstant: 230).isActive = true
+    peerScroll.identifier = .init("room-peer-list")
+    peerScroll.setAccessibilityIdentifier("room-peer-list")
+    peerScroll.hasVerticalScroller = true
+    peerScroll.drawsBackground = false
+    peerScroll.documentView = peerList
+    peerHeight = peerScroll.heightAnchor.constraint(equalToConstant: 0)
+    peerHeight.isActive = true
+    peerScroll.widthAnchor.constraint(equalTo: presence.widthAnchor).isActive = true
+    presence.widthAnchor.constraint(equalTo: details.widthAnchor).isActive = true
+    for stack in [presence, peerList] {
+      stack.orientation = .vertical
+      stack.alignment = .leading
+      stack.spacing = 3
+    }
     link.isSelectable = true
     link.lineBreakMode = .byTruncatingMiddle
     link.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -68,7 +96,9 @@ final class RoomControls: NSView, NSTextFieldDelegate {
 
   var stops: [NSView] {
     guard !isHidden else { return [] }
-    return [toggle] + (open ? ([share, copy, leave, input, join] as [NSControl]).filter { !$0.isHidden && $0.isEnabled } : [])
+    let fields: [NSControl] = [share, copy, leave, input, join, guestName]
+    let peers = peerList.arrangedSubviews.compactMap { $0 as? NSControl }
+    return [toggle] + (open ? (fields + peers).filter { !$0.isHiddenOrHasHiddenAncestor && $0.isEnabled } : [])
   }
 
   func configure(_ labels: [String: String], arabic: Bool) {
@@ -83,6 +113,12 @@ final class RoomControls: NSView, NSTextFieldDelegate {
     let hint = labels["pasteRoomLinkOrId"] ?? "Paste room link or ID"
     input.placeholderString = hint
     input.setAccessibilityLabel(hint)
+    guestName.placeholderString = labels["enterYourName"] ?? "Enter your name"
+    guestName.setAccessibilityLabel(labels["yourName"] ?? "Your name")
+    peersTitle.stringValue = labels["inThisRoom"] ?? "In this room"
+    for view in [details, presence, peerList, roomRow, joinRow, guestName, peersTitle] {
+      view.userInterfaceLayoutDirection = userInterfaceLayoutDirection
+    }
     link.setAccessibilityLabel(labels["roomLink"] ?? "Room link")
     disclosure.stringValue = labels["disclosure"] ?? "Anyone holding this link can edit this document."
     refresh()
@@ -102,24 +138,84 @@ final class RoomControls: NSView, NSTextFieldDelegate {
     join.isEnabled = board.canJoinRoom
     status.isHidden = room?.hasDocument != false
     status.stringValue = labels["joiningTitle"] ?? "Joining the room…"
+    refreshPresence(room)
     needsLayout = true
     layoutChanged?()
   }
 
-  func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
-    if command == #selector(NSResponder.insertTab(_:)), join.isEnabled {
-      return window?.makeFirstResponder(join) == true
+  private func refreshPresence(_ room: RoomStatus?) {
+    if presenceRoom != room?.id {
+      guestName.abortEditing()
+      presenceRoom = room?.id
     }
-    if command == #selector(NSResponder.insertBacktab(_:)),
-       let previous = stops.prefix(while: { $0 !== input }).last {
-      return window?.makeFirstResponder(previous) == true
+    presence.isHidden = room == nil
+    if guestName.currentEditor() == nil { guestName.stringValue = room?.guestName ?? "" }
+    let peers = room?.peers ?? []
+    let ids = Set(peers.map(\.peerId))
+    for (id, button) in peerButtons where !ids.contains(id) {
+      if window?.firstResponder === button { window?.makeFirstResponder(guestName) }
+      peerList.removeArrangedSubview(button)
+      button.removeFromSuperview()
+      peerButtons.removeValue(forKey: id)
+    }
+    for (index, peer) in peers.enumerated() {
+      let id = peer.peerId
+      let button: RoomButton
+      if let existing = peerButtons[id] {
+        button = existing
+      } else {
+        button = RoomButton(title: "", target: self, action: #selector(togglePeer(_:)))
+        button.identifier = .init("room-follow-" + id)
+        button.setAccessibilityIdentifier("room-follow-" + id)
+        button.traverse = { [weak self, weak button] event in
+          guard let self, let button else { return false }
+          return traverse?(event, button) ?? false
+        }
+        button.scrollToFocus = true
+        peerButtons[id] = button
+        peerList.insertArrangedSubview(button, at: index)
+      }
+      button.userInterfaceLayoutDirection = userInterfaceLayoutDirection
+      let following = room?.followedPeerId == id
+      let name = "\u{2068}" + peer.presence.name + "\u{2069}"
+      let key = following ? "followingPerson" : "follow"
+      let format = labels[key] ?? (following ? "Following {name}" : "Follow {name}")
+      let title = format.replacingOccurrences(of: "{name}", with: name)
+      if button.title != title { button.title = title }
+      let action = labels["stopFollowing"] ?? "Stop following {name}"
+      button.setAccessibilityLabel(following ? action.replacingOccurrences(of: "{name}", with: name) : title)
+      button.setAccessibilityValue(NSNumber(value: following))
+    }
+    peerScroll.isHidden = peers.isEmpty
+    peerHeight.constant = CGFloat(min(peers.count, 3) * 26)
+  }
+
+  @objc private func commitGuestName() {
+    guard let room = board.room, room.id == presenceRoom, room.guestName != guestName.stringValue else { return }
+    board.setRoomGuestName(guestName.stringValue)
+  }
+
+  func controlTextDidEndEditing(_ note: Notification) {
+    if note.object as? NSTextField === guestName { commitGuestName() }
+  }
+
+  @objc private func togglePeer(_ button: RoomButton) {
+    guard let id = peerButtons.first(where: { $0.value === button })?.key else { return }
+    board.followRoomPeer(board.room?.followedPeerId == id ? nil : id)
+  }
+
+  func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+    if command == #selector(NSResponder.insertTab(_:)) || command == #selector(NSResponder.insertBacktab(_:)),
+       let event = NSApp.currentEvent {
+      return traverse?(event, control) ?? false
     }
     return false
   }
 
   func height(for width: CGFloat) -> CGFloat {
     guard !isHidden else { return 0 }
-    return open ? 102 + disclosure.cell!.cellSize(forBounds: CGRect(x: 0, y: 0, width: max(1, width - 24), height: 100)).height : 32
+    let presenceHeight = presence.isHidden ? 0 : 48 + peerHeight.constant
+    return open ? 102 + presenceHeight + disclosure.cell!.cellSize(forBounds: CGRect(x: 0, y: 0, width: max(1, width - 24), height: 100)).height : 32
   }
 
   override func layout() {
@@ -129,6 +225,7 @@ final class RoomControls: NSView, NSTextFieldDelegate {
     toggle.frame = CGRect(x: userInterfaceLayoutDirection == .rightToLeft ? 12 : max(12, bounds.width - size.width - 12),
                           y: 4, width: size.width, height: size.height)
     details.frame = CGRect(x: 12, y: 30, width: width, height: max(0, bounds.height - 34))
+    peerList.frame.size = CGSize(width: peerScroll.contentSize.width, height: peerList.fittingSize.height)
   }
 
   override func draw(_ dirtyRect: NSRect) {
@@ -157,7 +254,13 @@ final class RoomControls: NSView, NSTextFieldDelegate {
 
 private final class RoomButton: NSButton {
   var traverse: ((NSEvent) -> Bool)?
+  var scrollToFocus = false
   override var acceptsFirstResponder: Bool { true }
+  override func becomeFirstResponder() -> Bool {
+    let focused = super.becomeFirstResponder()
+    if focused && scrollToFocus { scrollToVisible(bounds) }
+    return focused
+  }
   override func keyDown(with event: NSEvent) {
     if traverse?(event) != true { super.keyDown(with: event) }
   }

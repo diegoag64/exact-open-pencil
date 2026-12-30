@@ -99,6 +99,7 @@ function enqueue(run) {
   return reply;
 }
 let room;
+let roomGuestName;
 let closingRoom = false;
 window.closeRoom = () => {
   closingRoom = true;
@@ -106,25 +107,41 @@ window.closeRoom = () => {
 };
 
 const nativeShareLink = id => `https://app.openpencil.dev/rooms/${id}`;
+const peerColors = [0x1764c0, 0x8338a6, 0x007a65, 0xb13755, 0x975209];
+
+function roomStatus() {
+  if (!room) return null;
+  const id = room.roomId;
+  return { id, link: nativeShareLink(id), hasDocument: room.hasDocument(), guestName: roomGuestName,
+    peers: room.getPeers(), followedPeerId: room.getFollowingPeerId() };
+}
 
 function attachRoom({ roomId, seed }) {
   const session = automationSession();
   if (!session || room || closingRoom) throw Error("Cannot attach room to this document");
   const id = seed ? createRoomId() : parseRoomLink(roomId);
   if (!id) throw Error("Invalid room link or ID");
-  const link = nativeShareLink(id);
   const { port1, port2 } = new MessageChannel();
   const dispose = attachWindowRoomTransport(port1, createTrysteroRoomTransport, id);
   const post = message => {
     if (!closingRoom) window.webkit.messageHandlers.roomChanged.postMessage(message);
   };
-  const publish = () => queueMicrotask(() => {
-    if (room === attached) post({ id, link, hasDocument: attached.hasDocument() });
-  });
+  let scheduled = false;
+  const publish = () => {
+    if (scheduled) return;
+    scheduled = true;
+    queueMicrotask(() => {
+      scheduled = false;
+      if (room === attached) post(roomStatus());
+    });
+  };
   let attached;
   try {
+    const tint = peerColors[crypto.getRandomValues(new Uint8Array(1))[0] % peerColors.length];
+    const guestColor = { r: (tint >> 16) / 255, g: ((tint >> 8) & 255) / 255, b: (tint & 255) / 255, a: 1 };
     attached = openYjsRoom({
-      roomId: id, seed, session, joinRoom: () => createPortRoomTransport(port2, enqueue),
+      roomId: id, seed, session, guestColor, joinRoom: () => createPortRoomTransport(port2, enqueue),
+      onPresenceChange: publish,
       onDocumentChange() {
         post({ id, documentChanged: true });
         publish();
@@ -134,12 +151,14 @@ function attachRoom({ roomId, seed }) {
         port2.close();
         if (room === attached) {
           room = undefined;
+          roomGuestName = undefined;
           post({ id, left: true });
         }
       },
     });
     room = attached;
-    return { id, link, hasDocument: attached.hasDocument() };
+    roomGuestName = attached.setGuestName("");
+    return roomStatus();
   } catch (error) {
     dispose();
     port2.close();
@@ -286,12 +305,37 @@ function bindPasteboard(message, signal) {
 async function exchange(message, signal) {
   if (message.op === "roomParse") return JSON.stringify(parseRoomLink(message.value));
   if (message.op === "roomAttach") return JSON.stringify(attachRoom(message));
-  if (message.op === "roomStatus") return JSON.stringify(room ? {
-    id: room.roomId, link: nativeShareLink(room.roomId), hasDocument: room.hasDocument(),
-  } : null);
+  if (message.op === "roomStatus") return JSON.stringify(roomStatus());
   if (message.op === "roomLeave") {
     room?.leave();
     return "true";
+  }
+  if (["roomSetGuestName", "roomPresence", "roomFollow"].includes(message.op)) {
+    if (!room || room.roomId !== message.roomId) return "null";
+    if (message.op === "roomSetGuestName") {
+      roomGuestName = room.setGuestName(message.name);
+    } else if (message.op === "roomPresence") {
+      if (message.viewport !== undefined)
+        room.setViewport(message.viewport, message.pageId, { localInteraction: false });
+      if (message.cursor !== undefined) room.setCursor(message.cursor, message.pageId);
+      return "true";
+    } else if (message.peerId === null) {
+      room.unfollow();
+    } else {
+      room.followPeer(message.peerId);
+    }
+    window.webkit.messageHandlers.roomChanged.postMessage(roomStatus());
+    return "true";
+  }
+  if (message.op === "roomViewport") {
+    if (!room?.hasDocument() || room.roomId !== message.roomId ||
+        room.getFollowingPeerId() !== message.peerId) return "null";
+    const presence = room.getPeers().find(peer => peer.peerId === message.peerId)?.presence;
+    if (!presence) return "null";
+    const { revision, visit } = nativeDocumentStorage().state();
+    const { pageId, viewport } = presence;
+    message = { ...message, revision, visit, pageId,
+      viewport: viewport && { ...viewport, zoom: Math.min(256, Math.max(0.02, viewport.zoom)) } };
   }
   useFontCache(message.fontCacheVersion);
   if (message.op === "fallbacks") {

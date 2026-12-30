@@ -431,7 +431,7 @@ def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_conte
           return { ...transport, makeAction(name) {
             const [send, receive] = transport.makeAction(name);
             return [(...args) => {
-              if (window.witnessDropRoomUpdate && name === "yjs-update") {
+              if (window.witnessDropRoomAction === name) {
                 window.witnessDroppedRoomUpdates = (window.witnessDroppedRoomUpdates ?? 0) + 1;
               } else send(...args);
             }, receive];
@@ -442,7 +442,7 @@ def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_conte
       rtcConfig: { iceServers: [{ urls: message.witnessStun }] } };
   }
   if (message.op === "testDropRoomUpdates") {
-    window.witnessDropRoomUpdate = true;
+    window.witnessDropRoomAction = message.awareness ? "awareness" : "yjs-update";
     return "true";
   }
   if (message.op === "testDroppedRoomUpdates") return JSON.stringify(window.witnessDroppedRoomUpdates ?? 0);

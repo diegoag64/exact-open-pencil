@@ -15,6 +15,9 @@ const camera = value => {
   const at = point(value);
   return at && Number.isFinite(value.zoom) && value.zoom > 0 ? { ...at, zoom: value.zoom } : null;
 };
+const color = value => value && ["r", "g", "b", "a"].every(key =>
+  Number.isFinite(value[key]) && value[key] >= 0 && value[key] <= 1) ?
+  { r: value.r, g: value.g, b: value.b, a: value.a } : null;
 const commentText = text => {
   if (typeof text !== "string" || !text.trim()) throw new TypeError("invalid comment text");
   return text.trim();
@@ -23,11 +26,12 @@ const commentText = text => {
 function readPresence(state) {
   const { user, cursor, viewport, pageId = cursor?.pageId ?? null } = state ?? {};
   if (!user && !cursor && !viewport && !pageId) return null;
+  const tint = color(user?.color);
   return { name: nameForGuest(user?.name), pageId: validId(pageId) ? pageId : null,
-    cursor: point(cursor), viewport: camera(viewport) };
+    cursor: point(cursor), viewport: camera(viewport), ...(tint && { color: tint }) };
 }
 
-export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMicrophone,
+export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMicrophone, guestColor,
   onFollowViewport, onDocumentChange, onLocalEdit, onPresenceChange, onLeave }) {
   if (!isRoomId(roomId) || typeof joinRoom !== "function") throw new TypeError("invalid room");
   let room, left = false, backgrounded = false, loadGeneration = 0;
@@ -61,7 +65,8 @@ export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMi
   function publish(presence) {
     if (!connected()) return false;
     const { name, pageId, cursor, viewport } = presence;
-    room.awareness.setLocalState({ ...room.awareness.getLocalState(), user: { name }, pageId, viewport,
+    room.awareness.setLocalState({ ...room.awareness.getLocalState(),
+      user: { name, ...(guestColor && { color: guestColor }) }, pageId, viewport,
       cursor: cursor && { ...cursor, pageId, ...(viewport && { zoom: viewport.zoom }) } });
     return true;
   }

@@ -684,7 +684,7 @@ struct PaneLayout: Decodable {
   let children: [PaneLayout]?
 }
 
-struct PaneCamera: Decodable {
+struct PaneCamera: Decodable, Equatable {
   let x, y, zoom: CGFloat
 }
 
@@ -1254,8 +1254,9 @@ struct CanvasTransferReply: Decodable {
             engine.room?.id == id else { return }
       if body["documentChanged"] as? Bool == true { engine.onRoomDocumentChanged?() }
       else if body["left"] as? Bool == true { engine.room = nil }
-      else if let link = body["link"] as? String, let hasDocument = body["hasDocument"] as? Bool {
-        engine.room = RoomStatus(id: id, link: link, hasDocument: hasDocument)
+      else if let data = try? JSONSerialization.data(withJSONObject: body),
+              let status = try? JSONDecoder().decode(RoomStatus.self, from: data) {
+        engine.room = status
       }
     } else {
       engine.onAutomationChanged?()
@@ -1263,10 +1264,32 @@ struct CanvasTransferReply: Decodable {
   }
 }
 
+struct RoomPeer: Decodable, Equatable {
+  struct Point: Decodable, Equatable { let x, y: CGFloat }
+  struct Presence: Decodable, Equatable {
+    let name: String
+    let pageId: String?
+    let cursor: Point?
+    let viewport: PaneCamera?
+    let color: DecorationColor?
+  }
+
+  let peerId: String
+  let presence: Presence
+
+  var tint: NSColor {
+    guard let color = presence.color else { return .systemBlue }
+    return NSColor(srgbRed: color.r, green: color.g, blue: color.b, alpha: 1)
+  }
+}
+
 struct RoomStatus: Decodable, Equatable {
   let id: String
   let link: String
   let hasDocument: Bool
+  let guestName: String
+  let peers: [RoomPeer]
+  let followedPeerId: String?
 }
 
 @MainActor final class Engine: NSObject, WKNavigationDelegate {
