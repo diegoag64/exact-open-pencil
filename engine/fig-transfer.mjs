@@ -339,7 +339,11 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }, destinati
       graph: destination, state: { currentPageId: state.page, selectedIds: new Set(state.selection) },
     });
     const target = destination.getNode(targetId);
-    if (target?.parentId === state.page && plainFrame(target) && getNodeEditCapability(destination, targetId).editable)
+    // Keep the batch on the page if a root would lose its selection
+    // inside a frame (sections, components or ordinary instances).
+    if (target?.parentId === state.page && plainFrame(target) &&
+        getNodeEditCapability(destination, targetId).editable &&
+        rootIds.every(id => ["RECTANGLE", "FRAME", "TEXT"].includes(graph.getNode(id).type)))
       frame = target;
     placeFragment(fragment, viewport, frame, source.sources);
   }

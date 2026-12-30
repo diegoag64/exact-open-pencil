@@ -555,6 +555,38 @@ async function repeatPair() {
   console.log("PASS repeated pair Paste targets the page after the first Paste selects two children");
 }
 
+async function pastePageContainers() {
+  const graph = new SceneGraph();
+  const [page] = graph.getPages();
+  const frame = graph.createNode("FRAME", page.id, { x: 450, width: 400, height: 300 });
+  const section = graph.createNode("SECTION", page.id, { x: 20 });
+  const component = graph.createNode("COMPONENT", page.id, { x: 150 });
+  const instance = createInstance(graph, component.id, page.id, { x: 280 });
+  await withClipboard(graph, graph, async ({ copy, paste, view }) => {
+    const apply = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
+    for (const source of [section, instance, component]) {
+      const html = await copy([source]);
+      apply({ kind: "select", ids: [frame.id] });
+      const { inserted } = await paste(html);
+      const root = inserted.find(node => node.parentId === page.id);
+      const check = () => {
+        const pasted = graph.getNode(root.id);
+        assert.deepEqual([pasted.type, pasted.parentId, view.snapshot().selection],
+          [source.type, page.id, [root.id]]);
+      };
+      check();
+      apply({ kind: "undo" });
+      assert.deepEqual(view.snapshot().selection, [frame.id]);
+      assert.equal(graph.getNode(root.id), undefined);
+      apply({ kind: "redo" });
+      check();
+      apply({ kind: "select", ids: [frame.id] });
+      apply({ kind: "select", ids: [root.id] });
+    }
+  });
+  console.log("PASS sections, instances and components remain selectable on Paste and Redo");
+}
+
 async function flippedSourceFrame() {
   const graph = new SceneGraph();
   const section = graph.createNode("SECTION", graph.getPages()[0].id, { x: 120, y: 180 });
@@ -786,6 +818,7 @@ async function unresolvedClipboardVariables() {
 await existingPageOrder();
 await flippedSourceFrame();
 await repeatPair();
+await pastePageContainers();
 
 const errors = [];
 for (const test of [sameDocumentVariables, crossDocumentVariables, unresolvedClipboardVariables]) {
