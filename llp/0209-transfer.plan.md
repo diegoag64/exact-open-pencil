@@ -164,6 +164,9 @@ cross-page copies under a single selected, editable top-level plain
 frame. Pinned Core fits the group on each axis and preserves offsets
 when copying out of another frame. Undo restores the frame selection.
 Redo restores both children, and the FIG reader compares all six pages.
+Copy carries the canvas transform from flipped sources. Paste checks
+the destination raster before committing and keeps existing rectangles
+selectable alongside pasted text.
 
 Next, compare same-page Paste into a different selected frame, including
 repeated Paste at occupied coordinates and Undo through FIG reopen.
