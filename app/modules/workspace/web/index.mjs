@@ -8121,6 +8121,7 @@ class Workspace {
     delete state.findMark;
     const addedVariable = intent?.kind === "variableAdd" && state.browsedVariable;
     if (addedVariable) tab.variableQuery = "";
+    if (request?.op === "fonts") this.slideFilmstripPreviews = null;
     this.update(state);
     if (addedVariable) this.variableValueGroup.scrollIntoView({ block: "nearest" });
     if (state.pickedSlide) this.syncSlideNotesEditor(state.pickedSlide);
