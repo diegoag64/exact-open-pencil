@@ -24,7 +24,7 @@ const crossGap = step === "21";
 const navigation = step === "33";
 const panSpacing = step === "34";
 const sizeLimit = { 35: "minWidth", 36: "maxWidth", 37: "minHeight", 38: "maxHeight", 39: "current",
-  40: "previewMinHeight", 41: "previewMaxHeight" }[step];
+  40: "previewMinHeight", 41: "previewMaxHeight", 42: "previewMinWidth" }[step];
 const cancelSpacing = step === "32" || navigation;
 const gapEditor = step === "30" || step === "31" || ((cancelSpacing || panSpacing) && canvasMode === "column");
 const canvasGap = step === "20" || crossGap || gapEditor;
@@ -62,11 +62,11 @@ const frame = graph.createNode("FRAME", page.id, {
   ...(step === "9" ? { paddingRight: 12 } : {}),
   ...(sizeLimit ? { counterAxisSizing: "HUG", counterAxisAlign: "CENTER", paddingRight: 8.75 } : {}),
   ...(step === "36" ? { paddingLeft: 0, paddingRight: 0 } : {}),
-  ...(["37", "38", "39", "40", "41"].includes(step) ? {
+  ...(["37", "38", "39", "40", "41", "42"].includes(step) ? {
     primaryAxisSizing: "HUG", primaryAxisAlign: "CENTER", paddingBottom: 8.75, minWidth: 100, maxWidth: 126,
   } : {}),
-  ...(["38", "39", "40", "41"].includes(step) ? { paddingTop: 0, paddingBottom: 0, itemSpacing: 4.75, clipsContent: false } : {}),
-  ...(["39", "40", "41"].includes(step) ? { minWidth: 64, minHeight: 16, maxHeight: 80 } : {}),
+  ...(["38", "39", "40", "41", "42"].includes(step) ? { paddingTop: 0, paddingBottom: 0, itemSpacing: 4.75, clipsContent: false } : {}),
+  ...(["39", "40", "41", "42"].includes(step) ? { minWidth: 64, minHeight: 16, maxHeight: 80 } : {}),
   ...(canvasPadding === "right" ? { paddingRight: 8 } : {}),
   ...(gridGaps || gridTracks ? { name: "Grid", width: 144, height: 124 } : {}),
   ...(gridMode ? { layoutMode: "NONE", width: 144, height: 124 } : {}),
@@ -130,7 +130,7 @@ if (gapEditor && canvasMode === "column") {
 }
 if (sizeLimit || canvasPadding || canvasGap || ["5", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19"].includes(step)) {
   graph.createNode("RECTANGLE", page.id, {
-    name: "Sibling", x: gridGaps || gridMode || gridTracks ? 180 : flexWrap || ["rtl-row", "mixed-row"].includes(canvasMode) ||
+    name: "Sibling", x: step === "42" ? 288 : gridGaps || gridMode || gridTracks ? 180 : flexWrap || ["rtl-row", "mixed-row"].includes(canvasMode) ||
       crossGap || (canvasGap && canvasMode === "wrapped-row") ? 256 : 148,
     y: 16, width: 40, height: 40, fills: fill(0, 1, 0),
   });
@@ -312,9 +312,11 @@ if (sizeLimit) {
     record();
   };
   if (sizeLimit.startsWith("preview")) {
-    const max = sizeLimit === "previewMaxHeight";
-    const key = max ? "maxHeight" : "minHeight";
-    const [first, last] = max ? [28, 0] : [68, 116];
+    const [key, first, last] = {
+      previewMinHeight: ["minHeight", 68, 116],
+      previewMaxHeight: ["maxHeight", 28, 0],
+      previewMinWidth: ["minWidth", 112, 236],
+    }[sizeLimit];
     const previews = [];
     const preview = value => {
       actions.updateSizeLimit(key, value);
@@ -333,12 +335,17 @@ if (sizeLimit) {
       throw Error("Vue did not restore " + key + " on cancel");
     preview(first);
     commit(last);
-    if (max) {
+    if (key === "maxHeight") {
       edit("maxWidth", 76);
       commit(32);
       actions.removeSizeLimit("minHeight");
       record();
       commit(0);
+    } else if (key === "minWidth") {
+      edit("minHeight", 68);
+      commit(104);
+      edit("maxWidth", 76);
+      commit(48);
     } else {
       edit("minWidth", 112);
       commit(52);
