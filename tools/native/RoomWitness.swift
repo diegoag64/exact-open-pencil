@@ -200,12 +200,49 @@ extension Board {
     window?.makeFirstResponder(self)
     openLabel(label, in: state?.activePane ?? 0)
     try await untilRoom("Native could not select text characters") { !busy && selectedRange().length > 0 }
+    let range = selectedRange()
+    _ = try await edit(peer, ["kind": "create", "name": "Unrelated peer edit",
+                              "x": 360, "y": 180, "width": 80, "height": 40])
+    try await untilRoom("Unrelated peer edit did not reach native") {
+      !busy && state?.rows.contains { $0.name == "Unrelated peer edit" } == true
+    }
+    guard selectedRange() == range, let window,
+          let backspace = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{7f}",
+            charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: 51) else {
+      throw Failure("Unrelated peer edit ended native text editing")
+    }
+    keyDown(with: backspace)
+    try await untilRoom("Backspace did not edit the text in place") {
+      !busy && state?.labelTarget == label && state?.labelText == "" && selectedRange().location == 0
+    }
+    print("PASS unrelated peer edit preserved the text range and Backspace kept the layer")
+
+    _ = try await edit(peer, ["kind": "select", "ids": [label]])
+    try await untilRoom("Backspace did not sync to the peer") { try await peerState(peer).labelText == "" }
+    _ = try await edit(peer, ["kind": "replaceText", "id": label, "start": 0, "end": 0, "text": "ABCD"])
+    try await untilRoom("Peer text refill did not reach native") { !busy && state?.labelText == "ABCD" }
+    openLabel(label, in: state?.activePane ?? 0)
+    try await untilRoom("Native could not reselect text characters") { !busy && selectedRange().length > 0 }
     let beforePrefix = state?.revision ?? 0
     _ = try await edit(peer, ["kind": "replaceText", "id": label, "start": 0, "end": 0, "text": "peer "])
     try await untilRoom("Peer text refresh retained stale character offsets") {
       !busy && (state?.revision ?? 0) > beforePrefix && selectedRange().location == NSNotFound
     }
     print("PASS native peer text refresh discarded stale character offsets")
+    let removable = try await edit(peer, ["kind": "create", "shape": "TEXT", "name": "Removable text",
+                                          "x": 260, "y": 250, "width": 100, "height": 40])
+    guard let removed = removable.selection.first else { throw Failure("Peer could not create removable text") }
+    try await untilRoom("Removable text did not reach native") { !busy && state?.rows.contains { $0.id == removed } == true }
+    apply(["kind": "select", "ids": [removed]])
+    try await untilRoom("Native could not select removable text") { !busy && state?.labelTarget == removed }
+    openLabel(removed, in: state?.activePane ?? 0)
+    try await untilRoom("Native could not enter editing before removal") { !busy && selectedRange().location == 0 }
+    _ = try await edit(peer, ["kind": "undo"])
+    try await untilRoom("Removing the peer text layer did not end native editing") {
+      !busy && state?.rows.contains { $0.id == removed } == false && selectedRange().location == NSNotFound
+    }
+    print("PASS removing the peer text layer ended native editing")
 
     saveCopy()
     guard let accept = Self.roomSavePanel else { throw Failure("Missing live room Save Copy panel") }

@@ -815,6 +815,7 @@ struct Snapshot: Decodable {
   let letterSpacingBinding: String?
   let listSpacing, paragraphSpacing, paragraphIndent: Double?
   let textTarget: String?
+  let labelText: String?
   var labelTarget: String? {
     if let textTarget { return textTarget }
     guard selection.count == 1, let selected, selected.pathInput == true else { return nil }

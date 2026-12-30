@@ -5417,7 +5417,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         let next: Snapshot = try await target.request(["op": "automationSnapshot"])
         guard !closed else { return }
         if active == id, engine === target {
-          if state?.revision != next.revision { clearSelectedText() }
+          if let selection = selectedText,
+             state?.labelTarget != next.labelTarget || state?.textTarget != next.textTarget ||
+             next.labelText?.utf16.elementsEqual(selection.text.utf16) != true {
+            clearSelectedText()
+          }
           try show(next)
         } else if var tab = tabs[id], tab.engine === target {
           try cacheRasters(next, pictures: &tab.pictures, checks: &tab.checks)
