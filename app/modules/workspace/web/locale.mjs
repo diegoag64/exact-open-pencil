@@ -520,18 +520,18 @@ export const gapLabels = {
 };
 
 export const variableCollectionLabels = {
-  "en": ["Collection", "Rename mode", "Add mode", "Duplicate mode", "Set as default", "Default"],
-  "ar": ["المجموعة", "إعادة تسمية الوضع", "إضافة وضع", "تكرار الوضع", "تعيين كافتراضي", "افتراضي"],
-  "de": ["Sammlung", "Modus umbenennen", "Modus hinzufügen", "Modus duplizieren", "Als Standard festlegen", "Standard"],
-  "es": ["Colección", "Renombrar modo", "Añadir modo", "Duplicar modo", "Establecer como predeterminado", "Predeterminado"],
-  "fr": ["Collection", "Renommer le mode", "Ajouter un mode", "Dupliquer le mode", "Définir par défaut", "Par défaut"],
-  "it": ["Raccolta", "Rinomina modalità", "Aggiungi modalità", "Duplica modalità", "Imposta come predefinita", "Predefinita"],
-  "ja": ["コレクション", "モード名を変更", "モードを追加", "モードを複製", "デフォルトに設定", "デフォルト"],
-  "ko": ["컬렉션", "모드 이름 바꾸기", "모드 추가", "모드 복제", "기본값으로 설정", "기본값"],
-  "pl": ["Kolekcja", "Zmień nazwę trybu", "Dodaj tryb", "Duplikuj tryb", "Ustaw jako domyślny", "Domyślny"],
-  "pt-BR": ["Coleção", "Renomear modo", "Adicionar modo", "Duplicar modo", "Definir como padrão", "Padrão"],
-  "ru": ["Коллекция", "Переименовать режим", "Добавить режим", "Дублировать режим", "Сделать основным", "По умолчанию"],
-  "zh-CN": ["集合", "重命名模式", "添加模式", "复制模式", "设为默认", "默认"],
+  "en": ["Collection", "Rename mode", "Add mode", "Duplicate mode", "Set as default", "Default", "Remove mode"],
+  "ar": ["المجموعة", "إعادة تسمية الوضع", "إضافة وضع", "تكرار الوضع", "تعيين كافتراضي", "افتراضي", "إزالة الوضع"],
+  "de": ["Sammlung", "Modus umbenennen", "Modus hinzufügen", "Modus duplizieren", "Als Standard festlegen", "Standard", "Modus entfernen"],
+  "es": ["Colección", "Renombrar modo", "Añadir modo", "Duplicar modo", "Establecer como predeterminado", "Predeterminado", "Eliminar modo"],
+  "fr": ["Collection", "Renommer le mode", "Ajouter un mode", "Dupliquer le mode", "Définir par défaut", "Par défaut", "Supprimer le mode"],
+  "it": ["Raccolta", "Rinomina modalità", "Aggiungi modalità", "Duplica modalità", "Imposta come predefinita", "Predefinita", "Rimuovi modalità"],
+  "ja": ["コレクション", "モード名を変更", "モードを追加", "モードを複製", "デフォルトに設定", "デフォルト", "モードを削除"],
+  "ko": ["컬렉션", "모드 이름 바꾸기", "모드 추가", "모드 복제", "기본값으로 설정", "기본값", "모드 제거"],
+  "pl": ["Kolekcja", "Zmień nazwę trybu", "Dodaj tryb", "Duplikuj tryb", "Ustaw jako domyślny", "Domyślny", "Usuń tryb"],
+  "pt-BR": ["Coleção", "Renomear modo", "Adicionar modo", "Duplicar modo", "Definir como padrão", "Padrão", "Remover modo"],
+  "ru": ["Коллекция", "Переименовать режим", "Добавить режим", "Дублировать режим", "Сделать основным", "По умолчанию", "Удалить режим"],
+  "zh-CN": ["集合", "重命名模式", "添加模式", "复制模式", "设为默认", "默认", "移除模式"],
 };
 
 export const variableModeLabels = {
