@@ -203,7 +203,9 @@ covers Hide comments in Share, the pin menu and Shift+C on the canvas.
 The base lacked the control. With pins hidden, Enter centered a result
 at 200% and kept Share focused. Showing pins restored Reply with its
 draft. A peer's reply and resolution reached the hidden list. Removing
-the visibility guard or preference write failed the probe.
+the visibility guard or preference write failed the probe. Review checks
+cover Control-click on macOS and restoring the selected view after a
+sibling closes without handing the card to a replacement pane.
 
 Next, port Resolve and Reopen to the pin menu from
 `CommentActionsMenu.vue`. Check a remote change while the menu is open,
