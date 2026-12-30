@@ -97,13 +97,19 @@ Step 2 is in progress. The document session takes a `layout` intent for a top-le
 
 41. Preview Max H through the same worker trial as Min H. Preserve an explicit zero maximum, apply the existing minimum and use the reflowed child boxes for a canvas click before blur. Compare cancellation, delayed replies, history and FIG reopen against pinned Vue and Core with `python3 tools/layout.py --step 41`.
 
-**Next:** Compare live Min W edits with the pinned Vue actions. Check horizontal reflow, a conflicting maximum, cancellation, clicks on moved children, history and FIG reopen. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
+42. Preview Min W in the web inspector using the size limit trial. Compare the painted frame and moved children with pinned Vue when the minimum exceeds Max W. Check cancellation, delayed replies, click selection, history and FIG reopen with `python3 tools/layout.py --step 42`.
+
+**Next:** Compare live Max W edits with pinned Vue. Check zero with and without a minimum, cancellation, clicks after horizontal reflow, history and FIG reopen. Deeper nested layers, the remaining inspector and canvas controls, and text remeasurement with loaded fonts are still open in Step 2.
 
 ## Verification
 
 3. Resize a wrapped card, edit a nested grid label and change a variable-backed gap. Compare every affected box and the settled frame after undo, reflow and reload. Detect repeated invalidation on an unchanged tree and measure work on unrelated siblings.
 
 ## Proof
+
+[Step 42 evidence](../evidence/0207.md#step-42-live-minimum-width) compares the missing preview on `6a4abb47` with Min W 112 and 236 on `68adc2d7`. Headless Chromium and WebKit restored the original 88.75 width on Escape, selected Blue beyond the old frame and passed five edits, Undo, Redo and five FIG decodes each. Step 4 still stops on the unsupported page. Hostless Exact verification on both revisions flags the unnamed combobox and an occluded control. Isolate those controls in a minimal welcome screen next. The full layout property remains unmeasured.
+
+Background `python3 tools/native.py --authoring` on macOS 26.6.2 stopped in Exact `d877907d` before launch. Swift 6.3.3 and 6.4 both found an ambiguous `withUnsafeMutableBytes` in `ControlTrace.swift:100` in isolation. Repeat the build when the SDK resolves that overload.
 
 [Step 41 evidence](../evidence/0207.md#step-41-live-maximum-height) covers the missing preview on `f89a3d3f` and the focused Max H field in headless Chromium and WebKit on arm64 macOS 26.6.2. Max H 0 gave height 16 with Min H 16 and height 0 after removal. Both browsers restored the original pixels on Escape, selected Blue above the original frame on click and passed five edits, undo, redo and five FIG decodes each. The full layout property remains unmeasured.
 

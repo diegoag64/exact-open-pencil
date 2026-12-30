@@ -548,7 +548,7 @@ function layoutFieldValue(row, field) {
 
 // A canvas press resolves its target before blur submits the layout edit.
 // Use the same trial as the visible raster, keeping the committed rows intact.
-function heightPreviewRow(row, previewBoxes) {
+function sizeLimitPreviewRow(row, previewBoxes) {
   const boxes = new Map(previewBoxes.map(box => [box.id, box]));
   const contents = row.contents?.map(child => {
     const box = boxes.get(child.id);
@@ -3367,15 +3367,15 @@ class Workspace {
     window.addEventListener("drop", this.dropFiles);
     this.pendingEdits = [];
     for (const entry of this.layoutFields) {
-      const heightLimit = sizeLimits.get(entry.field)?.axis === "height";
+      const liveLimit = entry.field === "minWidth" || sizeLimits.get(entry.field)?.axis === "height";
       entry.input.onfocus = () => {
         entry.draft = { tab: this.active, id: this.selected()?.id };
       };
       entry.input.oninput = () => {
         const intent = this.layoutEdit(entry);
-        if (heightLimit) {
-          if (intent) void this.previewHeightLimit(intent);
-          else this.clearHeightPreview(true);
+        if (liveLimit) {
+          if (intent) void this.previewSizeLimit(intent);
+          else this.clearSizeLimitPreview(true);
         }
         this.publishHistory(intent !== undefined);
       };
@@ -3389,7 +3389,7 @@ class Workspace {
       entry.input.onblur = () => {
         const intent = this.layoutEdit(entry);
         entry.draft = null;
-        if (heightLimit) this.clearHeightPreview(true);
+        if (liveLimit) this.clearSizeLimitPreview(true);
         if (!intent) return this.inspect();
         if (this.editing) this.pendingEdits.push({ layout: intent });
         else this.apply(intent);
@@ -6325,7 +6325,7 @@ class Workspace {
         else resolve(data.result);
       };
       worker.onerror = () => reject(Error("Document worker failed"));
-      if (navigator.gpu && (pageSwitch || ["open", "draftCanvasGap", "draftCanvasPadding", "draftHeightLimit"].includes(message.op) ||
+      if (navigator.gpu && (pageSwitch || ["open", "draftCanvasGap", "draftCanvasPadding", "draftSizeLimit"].includes(message.op) ||
           (message.op === "transfer" && ["cropImage", "replaceImage"].includes(message.action)) ||
           (message.op === "apply" && ["formatText", "editText", "replaceText", "replaceFindMatches", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "variableValue", "variableBinding", "styleApply", "styleApplyRange", "styleBinding", "styleUpdate", "undo", "redo"].includes(message.intent?.kind))))
         worker.postMessage({ ...message, effectInput: true });
@@ -6386,7 +6386,7 @@ class Workspace {
     const changed = this.active !== id;
     if (changed) {
       this.clearNudge();
-      this.clearHeightPreview();
+      this.clearSizeLimitPreview();
       this.draft = null;
       // removeTab may already have released the outgoing bitmaps. The
       // incoming view will clear or repaint every canvas itself.
@@ -7786,10 +7786,10 @@ class Workspace {
         spacingEditor.visit !== state.visit || spacingEditor.revision !== state.revision ||
         this.state.activePane !== state.activePane || state.selection.length !== 1 ||
         state.selection[0] !== spacingEditor.row.id)) this.closeCanvasSpacingEditor();
-    const height = this.heightDraft;
-    if (height && (!sameDocument || state.tour || height.visit !== state.visit || height.revision !== state.revision ||
+    const limit = this.sizeLimitDraft;
+    if (limit && (!sameDocument || state.tour || limit.visit !== state.visit || limit.revision !== state.revision ||
         this.state.activePane !== state.activePane || state.selection.length !== 1 ||
-        state.selection[0] !== height.id)) this.clearHeightPreview();
+        state.selection[0] !== limit.id)) this.clearSizeLimitPreview();
     const tab = this.tabs.get(this.active);
     if (tab.state.revision !== state.revision) tab.edited = Date.now();
     tab.state = state;
@@ -8449,41 +8449,41 @@ class Workspace {
     if (this.editing) this.pendingEdits.push({ format: link });
     else this.apply(link);
   }
-  clearHeightPreview(repaint = false) {
-    const preview = this.heightDraft?.preview;
-    this.heightDraft = null;
+  clearSizeLimitPreview(repaint = false) {
+    const preview = this.sizeLimitDraft?.preview;
+    this.sizeLimitDraft = null;
     preview?.raster?.bitmap.close();
     if (repaint && preview) {
       this.clearHover();
       this.paint();
     }
   }
-  async previewHeightLimit({ id, field, value }) {
+  async previewSizeLimit({ id, field, value }) {
     const { revision, visit } = this.state;
-    const draft = this.heightDraft ??= { id, revision, visit };
+    const draft = this.sizeLimitDraft ??= { id, revision, visit };
     draft.value = value;
     // Coalesce typing while the worker renders. A blur or cancellation retires this draft.
     if (draft.drawing) return;
     draft.drawing = true;
-    while (this.heightDraft === draft && draft.preview?.value !== draft.value) {
+    while (this.sizeLimitDraft === draft && draft.preview?.value !== draft.value) {
       const sample = draft.value;
-      const current = () => this.heightDraft === draft && draft.value === sample;
+      const current = () => this.sizeLimitDraft === draft && draft.value === sample;
       try {
-        const result = await this.ask(this.worker, { op: "draftHeightLimit", id, field, revision, visit, value: sample });
+        const result = await this.ask(this.worker, { op: "draftSizeLimit", id, field, revision, visit, value: sample });
         if (!current()) continue;
         const raster = (await this.decode(result)).get(id);
         if (!current()) {
           raster?.bitmap.close();
           continue;
         }
-        const row = heightPreviewRow(this.selected(), result.previewBoxes);
+        const row = sizeLimitPreviewRow(this.selected(), result.previewBoxes);
         draft.preview?.raster?.bitmap.close();
         draft.preview = { ready: true, id, raster, box: result.box, value: sample, row };
         this.clearHover();
         this.paint();
       } catch (error) {
         if (!current()) continue;
-        this.clearHeightPreview(true);
+        this.clearSizeLimitPreview(true);
         this.notice(error.message, true);
       }
     }
@@ -10308,8 +10308,8 @@ class Workspace {
     const nestedMove = this.drag?.canvas === canvas && this.drag.nestedMove;
     const moveDraft = nestedMove?.revision === this.state.revision && nestedMove.visit === this.state.visit &&
       nestedMove.page === page.page ? nestedMove.preview : null;
-    const heightPreview = canvas === this.activeCanvas() ? this.heightDraft?.preview : null;
-    const draft = moveDraft ?? canvasSpacing?.preview ?? heightPreview ?? (style?.ready && style.tab === this.active && style.id === this.state.textTarget &&
+    const sizeLimitPreview = canvas === this.activeCanvas() ? this.sizeLimitDraft?.preview : null;
+    const draft = moveDraft ?? canvasSpacing?.preview ?? sizeLimitPreview ?? (style?.ready && style.tab === this.active && style.id === this.state.textTarget &&
       style.label === this.textSelection && canvas === this.activeCanvas()
       ? style : this.textSelection?.canvas === canvas ? this.textSelection : null);
     let outlines = [];
@@ -10651,7 +10651,7 @@ class Workspace {
       return current;
     };
     const rows = (this.state.panePages?.[index] ?? this.state).rows;
-    const preview = pane.canvas === this.activeCanvas() && this.heightDraft?.preview;
+    const preview = pane.canvas === this.activeCanvas() && this.sizeLimitDraft?.preview;
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i].id === preview?.id ? preview.row : rows[i];
       if (!guide && !(includeLocked && row.boundTextContents) &&
@@ -11604,7 +11604,7 @@ class Workspace {
       else return this.apply(tick);
     };
     const spacingTarget = e => {
-      if (this.heightDraft?.preview || e.pointerType !== "mouse" || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
+      if (this.sizeLimitDraft?.preview || e.pointerType !== "mouse" || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
           this.busy || this.drawTool || this.textSelection || index !== (this.state.activePane ?? 0) ||
           pane.scale < minZoom) return;
       const row = this.selected();
@@ -11960,7 +11960,7 @@ class Workspace {
       if (!e.button && e.pointerType === "mouse" && !e.metaKey && !e.ctrlKey && !e.altKey &&
           !this.busy && !this.textSelection && index === (this.state.activePane ?? 0) && pane.scale >= minZoom) {
         const row = this.state.selection.length === 1 && this.selected();
-        const handle = !this.heightDraft?.preview && row?.resizable && hitResizeHandle(row, pane, e.offsetX, e.offsetY);
+        const handle = !this.sizeLimitDraft?.preview && row?.resizable && hitResizeHandle(row, pane, e.offsetX, e.offsetY);
         if (handle) {
           e.preventDefault();
           c.focus();
@@ -13328,7 +13328,7 @@ class Workspace {
     this.endPresentation(false);
     this.clearLibraryPreview();
     this.cancelLayerDrag();
-    this.clearHeightPreview();
+    this.clearSizeLimitPreview();
     this.styleDraft?.raster?.bitmap.close();
     this.styleDraft = null;
     this.releaseStylePreview(false);
