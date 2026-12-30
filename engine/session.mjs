@@ -718,11 +718,8 @@ function avoidSlideOverlap(graph, slide, destination) {
   graph.updateNode(slide.id, { x: slide.x + (bounds.x + bounds.width - moving.minX) });
 }
 
-// In a manual grid sibling order need not match vertical order. Use the gap
-// above the anchor, making room below it only for the missing height.
-function placeManualSection(graph, grid, row, slide, beforeId) {
-  const anchorY = beforeId ? graph.getNode(beforeId).y : Infinity;
-  const gap = Math.max(0, grid.itemSpacing);
+// In a manual grid sibling order need not match vertical order.
+function manualSectionSpace(graph, grid, row, anchorY) {
   let bottom = -Infinity, top = Infinity, end = -Infinity;
   const following = [];
   for (const sibling of graph.getChildren(grid.id)) {
@@ -740,16 +737,32 @@ function placeManualSection(graph, grid, row, slide, beforeId) {
       end = Math.max(end, maxY);
     }
   }
-  const y = beforeId ? Math.max(0, bottom + gap, top - slide.height - gap) : Math.max(0, bottom) + gap;
-  const shift = Math.max(0, y + slide.height + gap - top);
+  return { bottom, top, end, following };
+}
+
+class LockedSection extends Error {}
+
+// Consume the available gap before shifting the lower sections together.
+function fitManualSection(graph, grid, row, { top, end, following }) {
+  const bottom = row.y + row.height;
+  const shift = Math.max(0, bottom + Math.max(0, grid.itemSpacing) - top);
   if (shift) {
+    if (following.some(node => node.locked || !getNodeEditCapability(graph, node.id).editable))
+      throw new LockedSection();
     for (const sibling of following) graph.updateNode(sibling.id, { y: sibling.y + shift });
   }
+  graph.updateNode(grid.id, { width: Math.max(grid.width, row.width), height: Math.max(grid.height, bottom, end + shift) });
+}
+
+function placeManualSection(graph, grid, row, slide, beforeId) {
+  const space = manualSectionSpace(graph, grid, row, beforeId ? graph.getNode(beforeId).y : Infinity);
+  const gap = Math.max(0, grid.itemSpacing);
+  const y = beforeId ? Math.max(0, space.bottom + gap, space.top - slide.height - gap) : Math.max(0, space.bottom) + gap;
   // Stretch across the available width as in Core's vertical grid, so the
   // next slide placed here can sit beside the first one.
   const width = Math.max(grid.width, slide.width);
   graph.updateNode(row.id, { y, width, height: slide.height });
-  graph.updateNode(grid.id, { width, height: Math.max(grid.height, y + slide.height, end + shift) });
+  fitManualSection(graph, grid, row, space);
 }
 
 function row({ id, parentId, name, x, y, width, height, opacity, locked, type, childIds, guides }) {
@@ -2035,7 +2048,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "slideAdd": {
         const anchor = graph.getNode(id);
         const row = graph.getNode(anchor.parentId);
-        editor.recordEdit({ label: "New slide", selection: "keep" }, () => {
+        const grid = graph.getNode(row.parentId);
+        const previousHeight = row.height;
+        function insertBlank() {
           const slide = createSlide(graph, row.id);
           created = slide.id;
           graph.insertChildAt(created, row.id, row.childIds.indexOf(id) + 1);
@@ -2046,8 +2061,17 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
             graph.updateNode(created, { x: anchor.x + anchor.width, y: anchor.y });
             avoidSlideOverlap(graph, slide, row);
           }
-          editor.runLayoutForNode(row.parentId);
-        });
+          editor.runLayoutForNode(grid.id);
+          if (grid.layoutMode === "NONE" && row.height > previousHeight)
+            fitManualSection(graph, grid, row, manualSectionSpace(graph, grid, row, row.y));
+        }
+        try {
+          editor.recordEdit({ label: "New slide", selection: "keep" }, insertBlank);
+        } catch (error) {
+          // Core rolls back the insertion if the measured layout cannot fit.
+          if (error instanceof LockedSection) return refuse("locked");
+          throw error;
+        }
         pickedSlide = created;
         break;
       }

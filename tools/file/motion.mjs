@@ -467,6 +467,13 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
   await expect(board).toHaveAttribute("data-dirty", "false");
   await save(name + "-insert-resaved", "deck", 0, page);
   console.log("PASS", name, "insert before Closing, picked slide, history, presenter and clean reopen");
+  // The inserted section wraps the third 200-wide slide onto a second line.
+  for (const number of ["3", "4"]) {
+    await add.click();
+    await expect(picker.locator("option:checked")).toHaveText(number);
+    await expect(board).toHaveAttribute("aria-busy", "false");
+  }
+  await save(name + "-wrapped", "deck", 2, page);
   await open("tall-deck", "deck");
   await checkPosition(1, initial);
   await newRow.click();

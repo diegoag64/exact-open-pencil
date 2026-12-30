@@ -177,6 +177,14 @@ if (process.argv.includes("compare")) {
     assert.deepEqual(inserted, original);
     console.log("PASS Core reopens", name, "inserted section ID, layout, order, Undo, Redo and second save");
 
+    const wrapped = await savedDeck(name + "-wrapped");
+    const sectionRows = wrapped.layers.filter(node => node.type === "SLIDE_ROW");
+    assert.deepEqual(wrapped.order, ["Green", "Blue", "3", "4", "Red"]);
+    assert.deepEqual(sectionRows.map(row => [row.y, row.height]), [[20, 100], [120, 440], [560, 100]]);
+    assert.equal(wrapped.layers.find(node => node.name === "4").y, 340);
+    assert.equal(wrapped.layers.find(node => node.type === "SLIDE_GRID").height, 660);
+    console.log("PASS Core reopens", name, "with Closing below the wrapped blank slide");
+
     const fitted = await savedDeck(name + "-fitted");
     const rows = fitted.layers.filter(node => node.type === "SLIDE_ROW");
     assert.deepEqual(rows.map(row => [row.name, row.y]), [["Closing", 20], ["Section", 250]]);

@@ -261,6 +261,37 @@ export function motionCases(test, equal, ids, send) {
       () => checkSection(position));
   }
 
+  test("DECK Add slide makes room for a wrapping section in a manual grid", () => {
+    const graph = new SceneGraph(ids());
+    graph.documentKind = "slides";
+    const grid = graph.createNode("SLIDE_GRID", graph.getPages()[0].id, { width: 200, height: 350 });
+    const row = createSlideRow(graph, grid.id);
+    graph.updateNode(row.id, { width: 200, counterAxisSpacing: 0 });
+    const anchor = createSlide(graph, row.id);
+    graph.updateNode(anchor.id, { width: 200, height: 100 });
+    const below = graph.createNode("SLIDE_ROW", grid.id, { y: 130, width: 200, height: 100 });
+    graph.createNode("SLIDE", below.id, { width: 200, height: 100 });
+    const last = graph.createNode("SLIDE_ROW", grid.id, { y: 250, width: 200, height: 100 });
+    graph.createNode("SLIDE", last.id, { width: 200, height: 100 });
+    computeAllLayouts(graph);
+    const session = bindDocument("wrap", graph);
+    const writer = session.attach("writer");
+    const add = { kind: "slideAdd", id: anchor.id };
+    const geometry = () => [row.height, below.y, last.y, grid.height];
+    const { created } = send(writer, add);
+    equal(graph.getNode(created).y, 100);
+    equal(geometry(), [200, 200, 320, 420]);
+    send(writer, { kind: "undo" });
+    equal(geometry(), [100, 130, 250, 350]);
+    send(writer, { kind: "redo" });
+    equal(geometry(), [200, 200, 320, 420]);
+    graph.updateNode(last.id, { locked: true });
+    equal(writer.apply(writer.request(add)).reason, "locked");
+    equal(geometry(), [200, 200, 320, 420]);
+    equal([writer.snapshot().revision, row.childIds.length], [3, 2]);
+    session.close();
+  });
+
   test("DECK insertion reuses space freed by a shrinking wrapped source in a manual grid", () => {
     const graph = new SceneGraph(ids());
     graph.documentKind = "slides";
