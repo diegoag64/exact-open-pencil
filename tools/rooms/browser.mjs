@@ -36,7 +36,9 @@ const relay = attachMqttRelay(server);
 const browser = await chromium.launch();
 let networkRequests = 0;
 
-const comments = page => page.getByRole("list", { name: "Comments on this page" }).getByRole("listitem");
+const commentList = page => page.getByRole("list", { name: "Comments", exact: true });
+const comments = page => commentList(page).getByRole("listitem");
+const onlyPage = page => page.getByRole("checkbox", { name: "Only current page" });
 const searchComments = page => page.getByRole("searchbox", { name: "Search comments" });
 const onlyMine = page => page.getByRole("checkbox", { name: "Only my threads" });
 const commentSort = page => page.getByRole("combobox", { name: "Filter and sort" });
@@ -80,7 +82,8 @@ async function openTiedThreads(page) {
     thread("a", "Align labels", started),
     thread("b", "Review spacing", "2026-01-01T00:00:00Z"),
     { ...thread("gone", "Deleted note", "2026-01-02T00:00:00Z"), deleted: true },
-    { ...thread("other", "Check margins", "2026-01-03T00:00:00Z"), pageId: second.id },
+    { ...thread("other", "Check margins", "2026-01-03T00:00:00Z"), pageId: second.id,
+      pageName: "Former name", x: 720, y: -240 },
   ]);
   const bytes = new Uint8Array((await figFormat.writeDocument(graph)).data);
   await page.evaluate(data => workspace.open(new File([data], "Ties.fig")), bytes);
@@ -90,6 +93,13 @@ async function checkTiedThreads(host, guest) {
   const ties = ["Check contrast", "Align labels"];
   const newest = [...ties, "Review spacing"];
   for (const page of [host, guest]) {
+    await page.locator(".room-comments li").first().waitFor();
+    if (page === host && process.env.ROOM_ALL_PAGES)
+      await host.screenshot({ path: process.env.ROOM_ALL_PAGES });
+    assert.equal(await onlyPage(page).count(), 1, "Share is missing Only current page");
+    await expect(onlyPage(page)).not.toBeChecked();
+    await expect(threadPlaces(page)).toHaveText(["#4 · Page 1", "#5 · Page 1", "#3 · Second", "#1 · Page 1"]);
+    await onlyPage(page).check();
     await expect(comments(page)).toHaveCount(3);
     if (page === host && process.env.ROOM_SORT_BEFORE)
       await host.screenshot({ path: process.env.ROOM_SORT_BEFORE });
@@ -110,11 +120,88 @@ async function checkTiedThreads(host, guest) {
     await expect(threadPlaces(page)).toHaveText(["#3 · Second"]);
     if (page === guest && process.env.ROOM_NUMBER_SECOND)
       await guest.screenshot({ path: process.env.ROOM_NUMBER_SECOND });
+    await page.evaluate(() => workspace.navigate(0, { x: 15, y: 25, zoom: 2 }));
     await page.evaluate(() => workspace.command("previousPage"));
     await expect(threadTexts(page)).toHaveText(newest);
     await expect(threadPlaces(page)).toHaveText(["#4 · Page 1", "#5 · Page 1", "#1 · Page 1"]);
   }
+  await checkCrossPageThread(host, guest);
   console.log("PASS document numbers across pages, deleted threads and tied dates in both directions on both tabs");
+}
+
+async function checkCrossPageThread(host, guest) {
+  const share = host.getByRole("button", { name: "Share", exact: true });
+  const draft = host.getByRole("textbox", { name: "Add a comment" });
+  await host.evaluate(() => workspace.command("selectAll"));
+  const { revision, visit } = await host.evaluate(() => ({
+    revision: workspace.state.revision, visit: workspace.state.visit,
+  }));
+  assert.equal(await host.evaluate(() => workspace.state.selection.length), 1);
+  await draft.fill("Page one draft");
+  await comments(host).first().getByRole("button", { name: "Reply" }).click();
+  await host.getByRole("textbox", { name: "Reply" }).fill("Contrast draft");
+  await searchComments(host).fill("margins");
+  await expect(host.getByText("No comments match.")).toBeVisible();
+  await onlyPage(host).press("Space");
+  await expect(threadPlaces(host)).toHaveText(["#3 · Second"]);
+  // The source searches the stored page name but displays the current one.
+  await searchComments(host).fill("Former name");
+  await expect(threadPlaces(host)).toHaveText(["#3 · Second"]);
+  await expect(comments(host).getByRole("button")).toHaveCount(1);
+  await expect(onlyPage(guest)).toBeChecked();
+  await expect(comments(guest)).toHaveCount(3);
+  await expect(clusters(host)).toHaveText("3");
+  const open = comments(host).getByRole("button", { name: "Ada: Check margins" });
+  await expect(open).toHaveAccessibleDescription("#3 · Second");
+  await open.press("Enter");
+  await expect(cardReply(host)).toBeFocused();
+  await host.waitForFunction(() => !workspace.busy);
+  assert.deepEqual(await host.evaluate(() => {
+    const { pageName, selection, camera } = workspace.state;
+    return { pageName, selection, camera };
+  }), { pageName: "Second", selection: [], camera: { x: 720, y: -240, zoom: 2 } });
+  await expect(pins(host)).toHaveAccessibleName("Ada: Check margins");
+  await expect(cardReply(host)).toHaveValue("");
+  await cardReply(host).fill("Margin draft");
+  if (process.env.ROOM_OTHER_PAGE) await host.screenshot({ path: process.env.ROOM_OTHER_PAGE });
+  await host.keyboard.press("Escape");
+  await expect(pins(host)).toBeFocused();
+  await share.click();
+  await expect(draft).toHaveValue("");
+  await searchComments(host).fill("");
+  await comments(host).getByRole("button", { name: "Ada: Check contrast" }).click();
+  await expect(cardReply(host)).toBeFocused();
+  await expect(cardReply(host)).toHaveValue("Contrast draft");
+  await host.waitForFunction(() => !workspace.busy);
+  await host.keyboard.press("Escape");
+  await share.click();
+  await expect(draft).toHaveValue("Page one draft");
+  // Returning to the same page must not revive a reply from its previous visit.
+  await assert.rejects(host.evaluate(visit => {
+    const { room, worker } = workspace.tabs.get(workspace.active);
+    return workspace.ask(worker, {
+      op: "roomAddComment", roomId: room.id, pageId: workspace.state.page, visit,
+      threadId: room.comments.find(thread => thread.text === "Check contrast").id, text: "Late reply",
+    });
+  }, visit), /Page changed/);
+  await host.evaluate(() => workspace.command("splitRight"));
+  const left = () => host.evaluate(() => ({
+    page: workspace.state.panePages?.[0].page ?? workspace.state.page,
+    camera: workspace.state.paneCameras[0], visit: workspace.state.paneVisits[0],
+  }));
+  const before = await left();
+  await comments(host).getByRole("button", { name: "Ada: Check margins" }).click();
+  await expect(cardReply(host)).toHaveValue("Margin draft");
+  await host.waitForFunction(() => !workspace.busy);
+  assert.deepEqual(await left(), before);
+  assert.equal(await host.evaluate(() => workspace.state.activePane), 1);
+  await host.keyboard.press("Escape");
+  await host.evaluate(() => workspace.command("closePane", { index: 1 }));
+  await share.click();
+  await expect(draft).toHaveValue("Page one draft");
+  assert.equal(await host.evaluate(() => workspace.state.revision), revision);
+  await onlyPage(host).check();
+  console.log("PASS local page filter, cross-page thread camera, selection and page and reply drafts");
 }
 
 async function expectPeerOrder(host, guest) {
@@ -854,6 +941,8 @@ async function checkShareThread(host, guest) {
   await guest.keyboard.press("Tab"); // Show resolved
   await guest.keyboard.press("Tab"); // Only my threads
   await expect(onlyMine(guest)).toBeFocused();
+  await guest.keyboard.press("Tab"); // Only current page
+  await expect(onlyPage(guest)).toBeFocused();
   await guest.keyboard.press("Tab"); // List
   await guest.keyboard.press("Tab"); // First result
   await expect(openSpacing(guest)).toBeFocused();
@@ -935,7 +1024,7 @@ async function checkComments(host, guest, moveLayer) {
     await host.screenshot({ path: process.env.ROOM_PINS_SCREENSHOT });
     await share.click();
   }
-  const list = guest.getByRole("list", { name: "Comments on this page" });
+  const list = commentList(guest);
   await expect(list).toHaveAttribute("tabindex", "0");
   await guest.waitForFunction(() => !workspace.busy);
   await checkShareThread(host, guest);
@@ -964,6 +1053,7 @@ async function checkComments(host, guest, moveLayer) {
 }
 
 async function checkFollowDuringReply(host, guest) {
+  await onlyPage(guest).check();
   const original = await guest.evaluate(() => workspace.state.page);
   await guest.getByRole("button", { name: "Follow Trystero host" }).click();
   await guest.getByRole("button", { name: "Unfollow Trystero host" }).waitFor();
@@ -977,6 +1067,10 @@ async function checkFollowDuringReply(host, guest) {
   await guest.keyboard.press("Enter");
   await guest.waitForFunction(() => !workspace.busy);
   assert.equal(await comments(guest).count(), 0, "reply fragment posted on the followed page");
+  await expect(comments(host)).toHaveCount(3);
+  await expect(onlyPage(host)).not.toBeChecked();
+  await onlyPage(guest).uncheck();
+  await expect(comments(guest)).toHaveCount(3);
   for (const page of [host, guest]) {
     await expect(pins(page)).toHaveCount(0);
     await expect(clusters(page)).toHaveCount(0);
@@ -1017,6 +1111,7 @@ async function checkSavedNumbers(page) {
   await reopened.waitForFunction(() => window.workspace?.language);
   await reopened.evaluate(bytes => workspace.open(new File([bytes], "Saved.fig")), new Uint8Array(data));
   await reopened.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(onlyPage(reopened)).toBeChecked();
   await expect(threadTexts(reopened)).toHaveText(["Check contrast", "Align labels", "Review spacing"]);
   await expect(threadPlaces(reopened)).toHaveText(["#4 · Page 1", "#5 · Page 1", "#1 · Page 1"]);
   await reopened.close();
@@ -1049,7 +1144,7 @@ async function checkResolution(host, guest) {
   await resolve.press("Enter");
   await expect(thread(guest)).toHaveCount(0);
   await dirty(guest, guestRevision);
-  await expect(guest.getByRole("list", { name: "Comments on this page" })).toBeFocused();
+  await expect(commentList(guest)).toBeFocused();
   if (negativeControl) {
     await guest.waitForFunction(before => window.droppedTrysteroUpdates > before, dropped);
     await assert.rejects(thread(host).waitFor({ state: "detached", timeout: 1000 }), { name: "TimeoutError" });
@@ -1063,7 +1158,7 @@ async function checkResolution(host, guest) {
   }
   await expect(thread(host)).toHaveCount(0);
   await dirty(host, hostRevision);
-  await expect(host.getByRole("list", { name: "Comments on this page" })).toBeFocused();
+  await expect(commentList(host)).toBeFocused();
   await host.mouse.up();
   await host.waitForFunction(() => !workspace.busy);
   await expect(draft).toHaveValue("Separate note");
@@ -1080,7 +1175,7 @@ async function checkResolution(host, guest) {
   await guest.getByRole("textbox", { name: "Reply" }).focus();
   await spacingThread(host).getByRole("button", { name: "Resolve" }).click();
   await Promise.all([dirty(host, hostSaved), dirty(guest, guestSaved)]);
-  await expect(guest.getByRole("list", { name: "Comments on this page" })).toBeFocused();
+  await expect(commentList(guest)).toBeFocused();
   await guest.keyboard.type(" the reply");
   await guest.keyboard.press("Enter");
   await guest.waitForFunction(() => !workspace.busy);

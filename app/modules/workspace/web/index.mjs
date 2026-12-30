@@ -1307,6 +1307,7 @@ const pixelSnapKey = "pencil.snapToPixelGrid";
 const minimapKey = "pencil.showMinimap";
 const showResolvedKey = "pencil.showResolvedComments";
 const onlyMineKey = "pencil.onlyMyThreads";
+const onlyPageKey = "pencil.onlyCurrentPage";
 const commentSortKey = "pencil.commentSort";
 const mirrorKey = "pencil.mirrorInterface";
 const onlineFontsKey = "pencil.onlineFonts";
@@ -1481,6 +1482,7 @@ class Workspace {
                 <input type="search" class="room-search" dir="auto" autocomplete="off">
                 <label class="room-filter room-show-resolved"><input type="checkbox"><span></span></label>
                 <label class="room-filter room-only-mine"><input type="checkbox"><span></span></label>
+                <label class="room-filter room-only-page"><input type="checkbox"><span></span></label>
                 <p class="room-no-matches" role="status"></p>
                 <ol aria-labelledby="room-comments-title" aria-live="polite"></ol>
                 <form>
@@ -5226,6 +5228,7 @@ class Workspace {
     search.setAttribute("aria-label", search.placeholder);
     this.find(".room-show-resolved span").textContent = roomReopenLabels[code][2];
     this.find(".room-only-mine span").textContent = roomSearchLabels[code][2];
+    this.find(".room-only-page span").textContent = roomSearchLabels[code][3];
     const room = this.tabs.get(this.active)?.room;
     if (room) this.renderRoomComments(room);
     this.labelFind();
@@ -6527,6 +6530,7 @@ class Workspace {
     };
     bindFilter(this.find(".room-show-resolved input"), showResolvedKey, room => this.renderRoomComments(room));
     bindFilter(onlyMine, onlyMineKey, room => this.renderRoomList(room));
+    bindFilter(this.find(".room-only-page input"), onlyPageKey, room => this.renderRoomList(room));
     const sort = this.find(".room-sort");
     try { if (localStorage.getItem(commentSortKey) === "oldest") sort.value = "oldest"; } catch {}
     sort.onchange = () => {
@@ -6899,7 +6903,15 @@ class Workspace {
     const { id } = listedThread ?? members[0].thread;
     if (this.openPin?.pane === pane && this.openPin.thread.id === id) return this.closePinThread();
     if (this.busy || !room?.hasDocument) return;
-    if (index !== (this.state.activePane ?? 0)) await this.command("focusPane", { index });
+    if (listedThread && listedThread.pageId !== page) {
+      if (!this.find("#room-share").matches(":popover-open") || this.presentation) return;
+      // Restore this pane's destination camera before centering on the live pin.
+      page = listedThread.pageId;
+      delete room.followViewport;
+      this.sendRoom(this.tabs.get(this.active), "roomUnfollow");
+      await this.run(() => this.applyOnce(null, { op: "roomViewport", pageId: page, revision: this.state.revision }),
+        false, true);
+    } else if (index !== (this.state.activePane ?? 0)) await this.command("focusPane", { index });
     if (this.closed || this.tabs.get(this.active)?.room !== room || (this.state.activePane ?? 0) !== index ||
         this.state.page !== page || !pane.section.isConnected) return;
     const thread = room.comments.find(item => item.id === id && item.pageId === page);
@@ -7070,13 +7082,14 @@ class Workspace {
     // Search and participation only narrow the list. A hidden result can still be the reply target or open pin.
     const search = this.find(".room-search");
     const onlyMine = this.find(".room-only-mine input").checked;
+    const onlyPage = this.find(".room-only-page input").checked;
     const query = room.commentQuery ?? "";
     if (search.value !== query) search.value = query;
     const threads = listCommentThreads(room.comments, {
       query, showResolved: this.find(".room-show-resolved input").checked,
-      onlyPage: true, pageId: this.state.page, onlyMine, author: room.name, sort: this.find(".room-sort").value,
+      onlyPage, pageId: this.state.page, onlyMine, author: room.name, sort: this.find(".room-sort").value,
     });
-    this.find(".room-no-matches").textContent = (onlyMine || query.trim()) && !threads.length ? roomSearchLabels[this.language][1] : "";
+    this.find(".room-no-matches").textContent = (onlyPage || onlyMine || query.trim()) && !threads.length ? roomSearchLabels[this.language][1] : "";
     const list = this.find(".room-comments ol");
     const focused = this.host.shadowRoot.activeElement;
     const items = threads.map((thread, index) => {
@@ -7096,7 +7109,7 @@ class Workspace {
       };
       const open = action("open", () => {
         const active = this.state.activePane ?? 0;
-        void this.activateCommentMark(this.panes[active], active, thread.pageId, { listedThread: thread });
+        void this.activateCommentMark(this.panes[active], active, this.state.page, { listedThread: thread });
       });
       open.disabled = !!this.presentation;
       open.setAttribute("aria-haspopup", "dialog");
@@ -7104,14 +7117,17 @@ class Workspace {
       const place = document.createElement("small");
       place.id = `room-place-${index}`;
       place.dir = "ltr";
-      place.textContent = `#${thread.number} · ${this.state.pageName ?? thread.pageName ?? ""}`;
+      place.textContent = `#${thread.number} · ${thread.displayPageName ?? ""}`;
       open.setAttribute("aria-describedby", place.id);
       open.append(place, name, body);
-      const reply = action("reply", () => this.selectRoomReply(room, thread));
-      reply.textContent = roomReplyLabels[this.language][0];
-      const labels = thread.resolved ? roomReopenLabels : roomResolveLabels;
-      const resolve = action("resolve", () => this.toggleRoomResolution(room, thread));
-      resolve.textContent = labels[this.language][0];
+      // Inline edits require the active visit. Other pages offer them on the opened card.
+      if (thread.pageId === this.state.page) {
+        const reply = action("reply", () => this.selectRoomReply(room, thread));
+        reply.textContent = roomReplyLabels[this.language][0];
+        const labels = thread.resolved ? roomReopenLabels : roomResolveLabels;
+        const resolve = action("resolve", () => this.toggleRoomResolution(room, thread));
+        resolve.textContent = labels[this.language][0];
+      }
       item.append(header);
       appendReplies(item, thread);
       return item;
