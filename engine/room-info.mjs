@@ -42,10 +42,8 @@ export function parseRoomLink(value) {
     }
     if (!["https:", "http:"].includes(url.protocol)) return null;
     const path = /^\/rooms\/([^/]+)\/?$/.exec(url.pathname);
-    if (path) {
-      return !query.length && !hash.length && isRoomId(path[1]) ? path[1] : null;
-    }
-    const ids = [...query, ...hash];
+    const pathId = path && isRoomId(path[1]) ? path[1] : null;
+    const ids = [...(pathId ? [pathId] : []), ...query, ...hash];
     return ids.length === 1 && isRoomId(ids[0]) ? ids[0] : null;
   } catch {
     return null;

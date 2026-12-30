@@ -348,6 +348,7 @@ test("account-free links round-trip and disclose edit access", () => {
   assert.equal(link.hash, "#tab");
   for (const value of [id, link.href, "?room=" + id, "#room=" + id,
     "https://app.openpencil.dev/rooms/" + id, "https://app.openpencil.dev/rooms/" + id + "/",
+    "https://design.example/rooms/list?room=" + id,
     "openpencil://join?room=" + id])
     assert.equal(parseRoomLink(value), id);
   for (const value of ["", "short", "file:///editor?room=" + id, "https://user@design.example/?room=" + id,
