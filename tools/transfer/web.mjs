@@ -185,8 +185,9 @@ try {
     await canvas.press(mod + "+c");
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("Blue");
     const pages = ["Near", "Far", "Center", "Offset", "Inset"];
+    let extra = 0;
     for (const [index, name] of pages.entries()) {
-      const revision = index * 3;
+      const revision = index * 3 + extra;
       await canvas.press("PageDown");
       await expect(page.locator("#page")).toHaveText(name);
       const inFrame = index >= 2;
@@ -213,13 +214,43 @@ try {
       const restored = await snapshot(revision + 3);
       for (const field of ["page", "children", "selection", "dirty", "undo", "redo"])
         assert.equal(restored[field], pasted[field], name + " Redo " + field);
+      if (name === "Far") {
+        await page.screenshot({ path: proof.replace(/\.png$/, "-ordinary.png"), animations: "disabled" });
+        await canvas.press(mod + "+Shift+v");
+        const inPlace = await snapshot(revision + 4);
+        const ids = inPlace.selection.split(",");
+        assert.equal(ids.length, 2);
+        assert.ok(ids.every(id => id && !restored.children.split(",").includes(id)));
+        function checkInPlace(state) {
+          assert.equal(state.children, restored.children + "," + inPlace.selection);
+          assert.equal(state.selection, inPlace.selection);
+          assert.equal(state.undo, "Paste");
+        }
+        checkInPlace(inPlace);
+        await canvas.press(mod + "+z");
+        const undone = await snapshot(revision + 5);
+        assert.equal(undone.children, restored.children);
+        assert.equal(undone.selection, restored.selection);
+        assert.equal(undone.redo, "Paste");
+        await canvas.press(mod + "+Shift+z");
+        checkInPlace(await snapshot(revision + 6));
+        await canvas.press("Shift+2");
+        await snapshot(revision + 6);
+        await page.screenshot({ path: proof, animations: "disabled" });
+        await page.locator(`button[data-layer="${ids[0]}"]`).click();
+        await expect(board).toHaveAttribute("data-selection", ids[0]);
+        await expect(page.getByLabel("X", { exact: true })).toHaveValue("12");
+        await expect(page.getByLabel("Y", { exact: true })).toHaveValue("30");
+        extra = 3;
+        console.log("PASS offscreen Paste in Place shortcut, coordinates, Undo and stable Redo IDs");
+      }
       if (name === "Offset") {
         await page.evaluate(() => navigator.clipboard.writeText("Awaiting frame copy"));
         await canvas.press(mod + "+c");
         await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("Blue");
       }
     }
-    const revision = pages.length * 3;
+    const revision = pages.length * 3 + extra;
     await canvas.press("PageDown");
     await expect(page.locator("#page")).toHaveText("Repeat");
     const initial = await snapshot(revision);
@@ -299,7 +330,7 @@ try {
       const parent = deleted ? initial.page : frame;
       await canvas.press(mod + "+v");
       const pasted = await snapshot(++settled);
-      if (!deleted) await page.screenshot({ path: proof, animations: "disabled" });
+      if (!deleted) await page.screenshot({ path: proof.replace(/\.png$/, "-source-frame.png"), animations: "disabled" });
       async function checkStamp(state) {
         assert.equal(state.page, initial.page);
         assert.ok(pasted.selection && pasted.selection !== original);

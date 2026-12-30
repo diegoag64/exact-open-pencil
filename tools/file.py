@@ -44,7 +44,7 @@ def bundle_web_helpers(folder):
                    cwd=ROOT / "engine", check=True,
                    input=(b'export { bindWebWorkspace } from "./transfer-workspace.mjs";'
                           b'export { DEFAULT_MAX_PAYLOAD_BYTES } from "./transfer-format.mjs";'
-                          b'export { captureWebTransfer, writeWebSelection } from "./transfer-providers.mjs";'
+                          b'export { captureWebTransfer, readWebTransfer, writeWebSelection } from "./transfer-providers.mjs";'
                           b'export { fetchStockPhotoBytes, iconPreviewUrl, reportStockPhotoUse, searchIcons, searchStockPhotos } from "./transfer-media.mjs";'))
     # This browser-only module has no Vue dependency. Load it on demand.
     subprocess.run([SOURCE / "node_modules/.bin/esbuild",

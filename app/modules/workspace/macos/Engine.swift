@@ -1316,9 +1316,11 @@ struct CanvasTransferReply: Decodable {
     web.evaluateJavaScript("window.cancelPhotoSearch?.()", completionHandler: nil)
   }
 
-  func transfer(_ message: [String: Any], id: String, writingTo board: NSPasteboard?) async throws -> CanvasTransferReply {
+  func transfer(_ message: [String: Any], id: String, writingTo board: NSPasteboard?, pasteInPlace: Bool = false) async throws -> CanvasTransferReply {
     if let board { transferClipboard.writer = (id, board) }
     defer { transferClipboard.writer = nil }
+    var message = message
+    if pasteInPlace { message["pasteInPlace"] = true }
     return try await request(message)
   }
   // Ends the downloads of a request under way. It then draws what it has.

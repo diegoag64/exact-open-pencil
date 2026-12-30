@@ -229,7 +229,7 @@ function bindPasteboard(message, signal) {
       if (written !== true) throw Error("Clipboard write was denied");
     },
   } });
-  return { provider, files: decodedFiles, signal };
+  return { provider, files: decodedFiles, signal, pasteInPlace: message.pasteInPlace === true };
 }
 
 async function exchange(message, signal) {

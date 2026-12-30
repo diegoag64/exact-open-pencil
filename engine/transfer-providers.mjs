@@ -125,6 +125,31 @@ export function restoreWebTransfer({ text, files }) {
   return { types: Object.keys(text), getData: type => text[type], files };
 }
 
+export async function readWebTransfer(clipboard = navigator.clipboard) {
+  if (!clipboard?.read && !clipboard?.readText) throw new TransferError("PERMISSION_DENIED");
+  if (!clipboard.read) {
+    const value = await interruptible(undefined, () => clipboard.readText());
+    return { text: { [textType]: checkedText(value, DEFAULT_MAX_PAYLOAD_BYTES) }, files: [] };
+  }
+  const text = {}, files = [];
+  let remaining = DEFAULT_MAX_PAYLOAD_BYTES;
+  await interruptible(undefined, async () => {
+    const items = await clipboard.read({ unsanitized: [htmlType] });
+    for (const item of items) {
+      for (const rawType of item.types) {
+        const type = rawType === "web " + styleType ? styleType : rawType;
+        if (!webTypes.has(type) || Object.hasOwn(text, type)) continue;
+        const blob = await item.getType(rawType);
+        checkSize(blob.size, remaining);
+        remaining -= blob.size;
+        if (images.includes(type)) files.push(new File([blob], "", { type }));
+        else text[type] = await blob.text();
+      }
+    }
+  });
+  return { text, files };
+}
+
 export function writeWebSelection(representations, clipboard = navigator.clipboard) {
   if (!clipboard?.write || !globalThis.ClipboardItem) throw new TransferError("PERMISSION_DENIED");
   const contents = Object.fromEntries([[htmlType, "figmaHtml"], [textType, "plainText"]].map(([type, key]) => {
@@ -182,11 +207,12 @@ class HostTransferProvider {
     this.decodeForeignFigma = decodeFigma;
   }
 
-  decodeFigma(envelope, { signal, maxBytes = this.maxBytes, decodeForeignFigma = this.decodeForeignFigma } = {}) {
+  decodeFigma(envelope, { signal, maxBytes = this.maxBytes, pasteInPlace = false,
+      decodeForeignFigma = this.decodeForeignFigma } = {}) {
     ensureActive(signal);
     maxBytes = Math.min(this.maxBytes, maxBytes);
     if (envelope.meta?.format !== marker.format && decodeForeignFigma) {
-      return interruptible(signal, () => decodeForeignFigma(envelope, { signal, maxBytes }));
+      return interruptible(signal, () => decodeForeignFigma(envelope, { signal, maxBytes, pasteInPlace }));
     }
     return decodeTransferDocument(envelope, { maxBytes });
   }

@@ -183,8 +183,12 @@ even after the frame moves. A missing source frame falls back to the
 page, as does an offscreen copy, which centers in the viewport. Undo
 restores the empty selection and Redo restores the inserted IDs.
 
-Next, compare Paste in Place with ordinary Paste for a copied group
-whose position is outside the destination viewport.
+[Step 25 offscreen Paste in Place](../evidence/0209.md#step-25) keeps
+the copied canvas coordinates. Ordinary Paste still centers the batch
+in the destination viewport. The canvas shortcut is a port decision,
+not a shortcut from pinned OpenPencil.
+
+Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
 keys are available.
 Selecting and editing vectors inside frames, vector layers in the clipboard

@@ -505,8 +505,8 @@ async function withClipboard(source, target, run, validatePage, isWholeLayer) {
         });
         return written.figmaHtml;
       },
-      paste: (html, viewport) => owner.paste({
-        doc: doc(target, targetView, viewport), pageId: targetView.snapshot().page, clipboardData: event(html),
+      paste: (html, viewport, pasteInPlace) => owner.paste({
+        doc: doc(target, targetView, viewport), pageId: targetView.snapshot().page, clipboardData: event(html), pasteInPlace,
       }),
     });
   } finally {
@@ -734,6 +734,65 @@ async function reopen(archive, verify) {
 
 const archiveOf = async (graph = new SceneGraph()) => openArchive((await figFormat.writeDocument(graph)).data);
 
+async function offscreenPasteModes() {
+  const seed = new SceneGraph();
+  const [page] = seed.getPages();
+  [40, 180].forEach(x => seed.createNode("RECTANGLE", page.id, { x, y: 60, width: 60, height: 30 }));
+  const archive = await archiveOf(seed);
+  const { graph } = archive;
+  const viewport = { x: 1000, y: 2000, width: 800, height: 600 };
+  const positions = (scene, ids) => ids.map(id => {
+    const { parentId, x, y } = scene.getNode(id);
+    return [parentId, x, y];
+  });
+  const [livePage] = graph.getPages();
+  const sourceIds = [...livePage.childIds];
+  const original = positions(graph, sourceIds);
+  const reference = createEditor({
+    graph: seed, getViewportSize: () => ({ width: viewport.width, height: viewport.height }),
+  });
+  try {
+    reference.select(page.childIds);
+    const { snapshot } = await reference.prepareCopy();
+    reference.select([]);
+    Object.assign(reference.state, { zoom: 1, panX: -viewport.x, panY: -viewport.y });
+    await reference.pasteSnapshot(snapshot);
+    const centered = positions(seed, [...reference.state.selectedIds]).map(([, x, y]) => [livePage.id, x, y]);
+    assert.notDeepEqual(centered, original);
+    await withClipboard(graph, graph, async ({ copy, paste, view }) => {
+      const html = await copy(sourceIds.map(id => graph.getNode(id)));
+      const allIds = [...sourceIds], expectedAll = [...original];
+      for (const [inPlace, expected] of [[false, centered], [true, original]]) {
+        const selected = view.snapshot().selection;
+        await paste(html, viewport, inPlace);
+        const ids = view.snapshot().selection;
+        const mode = inPlace ? "Paste in Place" : "ordinary Paste";
+        const check = () => {
+          assert.deepEqual(view.snapshot().selection, ids);
+          assert.deepEqual(livePage.childIds, [...allIds, ...ids]);
+          assert.deepEqual(positions(graph, ids), expected, mode);
+        };
+        check();
+        assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+        assert.deepEqual(view.snapshot().selection, selected);
+        assert.deepEqual(livePage.childIds, allIds);
+        assert.equal(view.apply(view.request({ kind: "redo" })).reason, undefined);
+        check();
+        allIds.push(...ids);
+        expectedAll.push(...expected);
+        console.log("PASS Kiwi offscreen", mode, expected.map(([, x, y]) => [x, y]));
+      }
+      await reopen(archive, reopened => {
+        assert.deepEqual(reopened.getPages()[0].childIds, allIds);
+        assert.deepEqual(positions(reopened, allIds), expectedAll);
+      });
+    });
+  } finally {
+    reference.dispose();
+    archive.close();
+  }
+}
+
 async function sameDocumentVariables() {
   const seed = new SceneGraph();
   const theme = seed.createCollection("Theme");
@@ -893,6 +952,7 @@ await existingPageOrder();
 await flippedSourceFrame();
 await repeatPair();
 await pasteAfterClearing();
+await offscreenPasteModes();
 await pastePageContainers();
 
 const errors = [];

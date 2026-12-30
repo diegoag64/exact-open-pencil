@@ -2534,7 +2534,7 @@ async function transfer(message, state, native, rasterizer) {
       await controller[action](options);
       if (action === "copy") return {};
     } else if (action === "paste") {
-      await controller.paste(options);
+      await controller.paste({ ...options, pasteInPlace: native ? native.pasteInPlace : message.pasteInPlace === true });
     } else if (action === "cropImage" || action === "replaceImage") {
       const { nodeId, crop, bytes, mimeType, resetCrop } = message;
       const undoGroupId = action === "cropImage"
