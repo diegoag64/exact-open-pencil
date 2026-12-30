@@ -2020,18 +2020,18 @@ export const roomClusterLabels = {
 };
 
 export const roomCommentLabels = {
-  "en": ["Comments on this page", "Add a comment", "Post comment", "Could not post the comment. Try again."],
-  "ar": ["التعليقات على هذه الصفحة", "أضف تعليقًا", "نشر التعليق", "تعذّر نشر التعليق. حاول مرة أخرى."],
-  "de": ["Kommentare auf dieser Seite", "Kommentar hinzufügen", "Kommentar senden", "Kommentar konnte nicht gesendet werden. Versuche es erneut."],
-  "es": ["Comentarios en esta página", "Añadir un comentario", "Publicar comentario", "No se pudo publicar el comentario. Vuelve a intentarlo."],
-  "fr": ["Commentaires sur cette page", "Ajouter un commentaire", "Publier le commentaire", "Impossible de publier le commentaire. Réessayez."],
-  "it": ["Commenti su questa pagina", "Aggiungi un commento", "Pubblica commento", "Impossibile pubblicare il commento. Riprova."],
-  "ja": ["このページのコメント", "コメントを追加", "コメントを投稿", "コメントを投稿できませんでした。もう一度お試しください。"],
-  "ko": ["이 페이지의 댓글", "댓글 추가", "댓글 게시", "댓글을 게시할 수 없습니다. 다시 시도하세요."],
-  "pl": ["Komentarze na tej stronie", "Dodaj komentarz", "Opublikuj komentarz", "Nie udało się opublikować komentarza. Spróbuj ponownie."],
-  "pt-BR": ["Comentários nesta página", "Adicionar um comentário", "Publicar comentário", "Não foi possível publicar o comentário. Tente novamente."],
-  "ru": ["Комментарии на этой странице", "Добавить комментарий", "Отправить комментарий", "Не удалось отправить комментарий. Повторите попытку."],
-  "zh-CN": ["此页面上的评论", "添加评论", "发表评论", "无法发表评论。请重试。"],
+  "en": ["Comments", "Add a comment", "Post comment", "Could not post the comment. Try again."],
+  "ar": ["التعليقات", "أضف تعليقًا", "نشر التعليق", "تعذّر نشر التعليق. حاول مرة أخرى."],
+  "de": ["Kommentare", "Kommentar hinzufügen", "Kommentar senden", "Kommentar konnte nicht gesendet werden. Versuche es erneut."],
+  "es": ["Comentarios", "Añadir un comentario", "Publicar comentario", "No se pudo publicar el comentario. Vuelve a intentarlo."],
+  "fr": ["Commentaires", "Ajouter un commentaire", "Publier le commentaire", "Impossible de publier le commentaire. Réessayez."],
+  "it": ["Commenti", "Aggiungi un commento", "Pubblica commento", "Impossibile pubblicare il commento. Riprova."],
+  "ja": ["コメント一覧", "コメントを追加", "コメントを投稿", "コメントを投稿できませんでした。もう一度お試しください。"],
+  "ko": ["댓글", "댓글 추가", "댓글 게시", "댓글을 게시할 수 없습니다. 다시 시도하세요."],
+  "pl": ["Komentarze", "Dodaj komentarz", "Opublikuj komentarz", "Nie udało się opublikować komentarza. Spróbuj ponownie."],
+  "pt-BR": ["Comentários", "Adicionar um comentário", "Publicar comentário", "Não foi possível publicar o comentário. Tente novamente."],
+  "ru": ["Комментарии", "Добавить комментарий", "Отправить комментарий", "Не удалось отправить комментарий. Повторите попытку."],
+  "zh-CN": ["评论列表", "添加评论", "发表评论", "无法发表评论。请重试。"],
 };
 
 export const roomSortLabels = {
@@ -2050,18 +2050,18 @@ export const roomSortLabels = {
 };
 
 export const roomSearchLabels = {
-  "en": ["Search comments", "No comments match.", "Only my threads"],
-  "ar": ["البحث في التعليقات", "لا توجد تعليقات مطابقة.", "سلاسلي فقط"],
-  "de": ["Kommentare durchsuchen", "Keine passenden Kommentare.", "Nur meine Unterhaltungen"],
-  "es": ["Buscar comentarios", "Ningún comentario coincide.", "Solo mis conversaciones"],
-  "fr": ["Rechercher dans les commentaires", "Aucun commentaire ne correspond.", "Mes fils uniquement"],
-  "it": ["Cerca nei commenti", "Nessun commento corrisponde.", "Solo le mie discussioni"],
-  "ja": ["コメントを検索", "一致するコメントはありません。", "自分のスレッドのみ"],
-  "ko": ["댓글 검색", "일치하는 댓글이 없습니다.", "내 스레드만"],
-  "pl": ["Szukaj w komentarzach", "Brak pasujących komentarzy.", "Tylko moje wątki"],
-  "pt-BR": ["Buscar comentários", "Nenhum comentário corresponde.", "Somente minhas conversas"],
-  "ru": ["Поиск по комментариям", "Нет подходящих комментариев.", "Только мои обсуждения"],
-  "zh-CN": ["搜索评论", "没有匹配的评论。", "仅我的讨论"],
+  "en": ["Search comments", "No comments match.", "Only my threads", "Only current page"],
+  "ar": ["البحث في التعليقات", "لا توجد تعليقات مطابقة.", "سلاسلي فقط", "الصفحة الحالية فقط"],
+  "de": ["Kommentare durchsuchen", "Keine passenden Kommentare.", "Nur meine Unterhaltungen", "Nur aktuelle Seite"],
+  "es": ["Buscar comentarios", "Ningún comentario coincide.", "Solo mis conversaciones", "Solo la página actual"],
+  "fr": ["Rechercher dans les commentaires", "Aucun commentaire ne correspond.", "Mes fils uniquement", "Page actuelle uniquement"],
+  "it": ["Cerca nei commenti", "Nessun commento corrisponde.", "Solo le mie discussioni", "Solo pagina corrente"],
+  "ja": ["コメントを検索", "一致するコメントはありません。", "自分のスレッドのみ", "現在のページのみ"],
+  "ko": ["댓글 검색", "일치하는 댓글이 없습니다.", "내 스레드만", "현재 페이지만"],
+  "pl": ["Szukaj w komentarzach", "Brak pasujących komentarzy.", "Tylko moje wątki", "Tylko bieżąca strona"],
+  "pt-BR": ["Buscar comentários", "Nenhum comentário corresponde.", "Somente minhas conversas", "Somente a página atual"],
+  "ru": ["Поиск по комментариям", "Нет подходящих комментариев.", "Только мои обсуждения", "Только текущая страница"],
+  "zh-CN": ["搜索评论", "没有匹配的评论。", "仅我的讨论", "仅当前页面"],
 };
 
 export const roomReplyLabels = {
