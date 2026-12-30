@@ -495,6 +495,14 @@ export function variableRenameError(graph, { variableId, name }) {
   return variableTargetError(graph, variableId) ?? (validName(name) ? null : "invalid");
 }
 
+export function variableDuplicateError(graph, { variableId, name }) {
+  const variable = graph.variables.get(variableId);
+  const collection = variable && graph.variableCollections.get(variable.collectionId);
+  if (!variable || variable.deleted || !collection || collection.deleted) return "unknown-variable";
+  if (isLibraryCollection(collection)) return "read-only";
+  return validName(name) ? null : "invalid";
+}
+
 const variableNames = {
   COLOR: "New color", FLOAT: "New number", STRING: "New text",
   BOOLEAN: "New boolean", EASING: "New easing", TIMING: "New timing",

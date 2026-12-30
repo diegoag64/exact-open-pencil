@@ -3860,6 +3860,106 @@ test("variable rename journal remaps a newly added variable ID", () => {
   doc.close();
 });
 
+test("duplicate variable matches Core records and history without measuring or changing layout", () => {
+  const port = variables(), reference = variables();
+  for (const { graph, leaf, page, red } of [port, reference]) {
+    Object.assign(graph.variables.get("accent"), {
+      name: "Colors/Accent", description: "Theme accent", hiddenFromPublishing: true,
+      codeSyntax: { WEB: "var(--accent)" },
+    });
+    graph.updateNode(leaf, { width: 17, fills: [{ type: "SOLID", visible: true, opacity: 1, color: red }],
+      boundVariables: { width: "size", "fills/0/color": "accent" } });
+    graph.createNode("TEXT", page, { text: "Autosized", textAutoResize: "WIDTH_AND_HEIGHT" });
+  }
+  const source = createEditor({ graph: reference.graph });
+  const doc = bindDocument("duplicate variable", port.graph);
+  const view = doc.attach("writer");
+  send(view, select(port.leaf));
+  const original = structuredClone(port.graph.variables.get("accent"));
+  const node = port.graph.getNode(port.leaf);
+  const bounds = [node.width, node.height, structuredClone(node.boundVariables)];
+  const intent = { kind: "variableDuplicate", variableId: original.id, name: "  Colors/Accent copy  " };
+  const { created } = send(view, intent);
+  equal(created, source.duplicateVariable(original.id, intent.name.trim()));
+  equal(typeof created === "string" && created !== original.id, true);
+  const check = (copied) => {
+    equal([...port.graph.variables], [...reference.graph.variables]);
+    equal(port.graph.variables.get(original.id), original);
+    equal(port.graph.variableCollections.get("theme").variableIds, copied ? ["accent", created, "size"] : ["accent", "size"]);
+    equal(port.graph.variableCollections.get("theme"), reference.graph.variableCollections.get("theme"));
+    const { undo, redo, selection } = view.snapshot();
+    equal([undo, redo, selection], [source.undo.undoLabel, source.undo.redoLabel, [port.leaf]]);
+    const current = port.graph.getNode(port.leaf);
+    equal([current.width, current.height, current.boundVariables], bounds);
+    equal([current.width, current.height],
+      [reference.graph.getNode(reference.leaf).width, reference.graph.getNode(reference.leaf).height]);
+    const copy = port.graph.variables.get(created);
+    equal(copy, copied ? { ...original, id: created, name: intent.name.trim() } : undefined);
+    if (copied) equal(copy.valuesByMode.light === port.graph.variables.get(original.id).valuesByMode.light, false);
+  };
+  equal(view.snapshot().undo, "Duplicate variable");
+  check(true);
+  send(view, undo);
+  source.undo.undo();
+  check(false);
+  send(view, redo);
+  source.undo.redo();
+  check(true);
+  doc.close();
+});
+
+test("duplicate variable refuses unavailable and library targets, restricted views and invalid names", () => {
+  const { graph, variable } = variables();
+  graph.variableCollections.get("theme").key = "library";
+  graph.variables.get("size").key = "library-size";
+  variable("deleted", "FLOAT", "primitives", { base: 0 }, { deleted: true });
+  graph.addCollection({ id: "removed", deleted: true, variableIds: [], modes: [], defaultModeId: "" });
+  variable("hidden", "FLOAT", "removed", {});
+  graph.variables.get("label").collectionId = "missing-collection";
+  const doc = bindDocument("duplicate variable refusals", graph);
+  const view = doc.attach("writer");
+  const restricted = ["read", "move"].map(access => doc.attach(access, access));
+  const intent = { kind: "variableDuplicate", variableId: "space", name: "Gap copy" };
+  const before = view.snapshot(), journal = doc.log();
+  const records = structuredClone([...graph.variables]), collections = structuredClone([...graph.variableCollections]);
+  for (const restrictedView of restricted) reject(restrictedView, intent, "forbidden");
+  for (const variableId of [undefined, "missing", "deleted", "hidden", "label"])
+    reject(view, { ...intent, variableId }, "unknown-variable");
+  for (const variableId of ["accent", "size"]) reject(view, { ...intent, variableId }, "read-only");
+  for (const name of [undefined, null, 1, "", "  ", "a\0b", "\uD800"])
+    reject(view, { ...intent, name }, "invalid");
+  equal(view.snapshot(), before);
+  equal(doc.log(), journal);
+  equal([...graph.variables], records);
+  equal([...graph.variableCollections], collections);
+  doc.close();
+});
+
+test("variable duplication journal remaps both the source and the copy", () => {
+  const { graph } = variables(ids(4800));
+  const doc = bindDocument("duplicate created variable", graph);
+  const view = doc.attach("writer");
+  const { created: original } = send(view, { kind: "variableAdd", collectionId: "primitives", type: "FLOAT", value: 24 });
+  const { created: duplicate } = send(view, { kind: "variableDuplicate", variableId: original, name: "Copy" });
+  send(view, { kind: "variableRename", variableId: duplicate, name: "New copy" });
+  const copy = variables(ids(4900)).graph;
+  const playback = replay("replay duplicated variable", doc.log(), undefined, copy);
+  const [replayedOriginal, replayedDuplicate] = copy.variableCollections.get("primitives").variableIds.slice(-2);
+  equal([replayedOriginal === original, replayedDuplicate === duplicate], [false, false]);
+  equal([copy.variables.get(replayedOriginal).name, copy.variables.get(replayedDuplicate).name], ["New number", "New copy"]);
+  equal(copy.variables.get(replayedDuplicate).valuesByMode, { base: 24 });
+  const writer = playback.views.get("writer");
+  equal(writer.snapshot().revision, view.snapshot().revision);
+  send(writer, undo);
+  equal(copy.variables.get(replayedDuplicate).name, "Copy");
+  send(writer, undo);
+  equal(copy.variables.has(replayedDuplicate), false);
+  send(writer, redo);
+  equal(copy.variables.get(replayedDuplicate).name, "Copy");
+  playback.session.close();
+  doc.close();
+});
+
 test("remove variable matches Core records, layout and history", () => {
   const port = variables(), reference = variables();
   for (const { graph, leaf, page, variable } of [port, reference]) {
@@ -5292,7 +5392,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 140 : 139;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 143 : 142;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
@@ -5303,7 +5403,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 214 : 197;
+const expected = typeof WorkerGlobalScope === "undefined" ? 217 : 200;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");

@@ -663,30 +663,30 @@ await run("variable-override-precedence", () => {}, ({ graph, both, cycle }) => 
   const source = createEditor({ graph: core });
   const session = bindDocument("new variables in FIG", port.graph);
   const view = session.attach("writer");
-  const project = (graph) => {
+  const project = (graph, idFor = id => id) => {
     const { variableIds, modes } = graph.variableCollections.get(collection.id);
     const node = graph.getNode(layer.id);
-    return { modes, variableIds, variables: [...graph.variables.values()].map(
-      ({ id, name, type, collectionId, deleted, valuesByMode }) =>
-        ({ id, name, type, collectionId, deleted: !!deleted, valuesByMode }))
+    return { modes, variableIds: variableIds.map(idFor), variables: [...graph.variables.values()].map(
+      ({ id, name, type, collectionId, deleted, valuesByMode, description, hiddenFromPublishing }) =>
+        ({ id: idFor(id), name, type, collectionId, deleted: !!deleted, valuesByMode, description, hiddenFromPublishing }))
       .sort(({ id: a }, { id: b }) => (a < b ? -1 : 1)),
       layer: [node.width, node.variableModes, node.boundVariables] };
   };
   const before = project(port.graph);
-  const compare = (label) => {
-    equal(project(port.graph), project(core), label);
+  const compare = (label, coreId) => {
+    equal(project(port.graph), project(core, coreId), label);
     const { undo, redo } = view.snapshot();
     equal([undo, redo], [source.undo.undoLabel, source.undo.redoLabel], label + " history");
   };
-  const reopenTwice = async (label) => {
+  const reopenTwice = async (label, coreId) => {
     let exact = (await port.save()).data, reference = (await figFormat.writeDocument(core)).data;
-    const expected = project(core);
+    const expected = project(core, coreId);
     for (let i = 1; i <= 2; i++) {
       const portCopy = await openArchive(exact);
       const coreCopy = await parseFigFile(reference, { populate: "first-page" });
       try {
         equal(project(portCopy.graph), expected, label + " port reopen " + i);
-        equal(project(coreCopy), expected, label + " Core reopen " + i);
+        equal(project(coreCopy, coreId), expected, label + " Core reopen " + i);
         if (i === 1) {
           exact = (await portCopy.save()).data;
           reference = (await figFormat.writeDocument(coreCopy)).data;
@@ -764,6 +764,26 @@ await run("variable-override-precedence", () => {}, ({ graph, both, cycle }) => 
     compare("redo removal");
     await reopenTwice("removal redone");
     console.log("Variable removal FIG: tombstone, live order, mode and binding match Core through undo, redo and two reopens per state");
+    send(view, { kind: "undo" });
+    source.undo.undo();
+    const intent = { kind: "variableDuplicate", variableId: width, name: "Layout/Wide copy" };
+    const { created: duplicate } = send(view, intent);
+    const referenceDuplicate = source.duplicateVariable(width, intent.name);
+    const coreId = id => id === referenceDuplicate ? duplicate : id;
+    equal(port.graph.variableCollections.get(collection.id).variableIds,
+      [...created.slice(0, 2), duplicate, ...created.slice(2)], "copy next to the original");
+    equal(port.graph.getNode(layer.id).boundVariables, { width }, "copy leaves the source binding in place");
+    compare("duplicated bound variable", coreId);
+    await reopenTwice("duplicated", coreId);
+    send(view, { kind: "undo" });
+    source.undo.undo();
+    compare("undo duplication", coreId);
+    await reopenTwice("duplication undone", coreId);
+    send(view, { kind: "redo" });
+    source.undo.redo();
+    compare("redo duplication", coreId);
+    await reopenTwice("duplication redone", coreId);
+    console.log("Variable duplication FIG: independent IDs, live order, mode values and original binding match Core through undo, redo and two reopens per state");
   } finally {
     session.close();
     port.close();
