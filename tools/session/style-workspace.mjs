@@ -660,12 +660,15 @@ try {
   assert.equal(await rename("text").count(), 0);
   const collection = tab.getByRole("textbox", { name: "Collection: Type scale", exact: true });
   const mode = tab.getByRole("textbox", { name: "Rename mode: Type scale / Roomy", exact: true });
+  const addMode = tab.getByRole("button", { name: "Add mode: Type scale", exact: true });
+  assert.ok(await addMode.isDisabled(), "no mode creation in a text draft");
   assert.ok(await collection.isDisabled(), "no collection rename in a text draft");
   assert.ok(await mode.isDisabled(), "no mode rename in a text draft");
   await editor.press("Escape");
   await settled();
   assert.ok(await collection.isEnabled(), "collection rename returns after Escape");
   assert.ok(await mode.isEnabled(), "mode rename returns after Escape");
+  assert.ok(await addMode.isEnabled(), "mode creation returns after Escape");
   await tab.evaluate(() => workspace.command("nextPage"));
   await settled();
   await checkHeading("Later title", 30, titleSize, renamed);
@@ -673,6 +676,7 @@ try {
   console.log("Renamed Heading to Type / Display, kept bindings and links through undo, redo and FIG reopen");
   await apply({ kind: "variableCollectionRemove", collectionId: "920:1" });
   assert.equal(await mode.count(), 0, "removed collections expose no mode fields");
+  assert.equal(await addMode.count(), 0, "removed collections expose no Add mode button");
   const stale = styleSize.locator("option:checked");
   assert.deepEqual([await stale.textContent(), await stale.isDisabled()], ["Unavailable variable", true]);
   await styleSize.selectOption("");

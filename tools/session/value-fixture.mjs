@@ -73,28 +73,43 @@ const editor = createEditor({ graph });
 const original = structuredClone(graph.variableCollections.get(theme));
 const variables = structuredClone(graph.variables);
 const bindings = structuredClone(child.boundVariables);
-function checkRename(name, nightName = "Night") {
+function checkCollection(name, nightName = "Night", addedId) {
   const modes = original.modes.map(mode => mode.modeId === night ? { ...mode, name: nightName } : mode);
+  const expected = structuredClone(variables);
+  if (addedId) {
+    modes.push({ modeId: addedId, name: "Mode 3" });
+    for (const variable of expected.values()) {
+      if (variable.collectionId === theme) variable.valuesByMode[addedId] = variable.valuesByMode[day];
+    }
+  }
   assert.deepEqual(graph.variableCollections.get(theme), { ...original, name, modes });
-  assert.deepEqual(graph.variables, variables);
+  assert.deepEqual(graph.variables, expected);
   assert.deepEqual(graph.getNode(child.id).boundVariables, bindings);
   assert.equal(graph.getNode(frame.id).variableModes[theme], night);
   assert.equal(graph.getNodeVariableModeId(child.id, theme), night);
 }
 editor.renameCollection(theme, "Product colors");
-checkRename("Product colors");
+checkCollection("Product colors");
 editor.undo.undo();
-checkRename("Theme");
+checkCollection("Theme");
 editor.undo.redo();
-checkRename("Product colors");
+checkCollection("Product colors");
 console.log("Core collection rename, undo and redo preserved variables, bindings and inherited Night");
 editor.renameMode(theme, night, "Midnight");
-checkRename("Product colors", "Midnight");
+checkCollection("Product colors", "Midnight");
 editor.undo.undo();
-checkRename("Product colors");
+checkCollection("Product colors");
 editor.undo.redo();
-checkRename("Product colors", "Midnight");
+checkCollection("Product colors", "Midnight");
 console.log("Core mode rename, undo and redo preserved variables, bindings and mode IDs");
+const addedId = editor.addMode(theme);
+assert.ok(addedId && addedId !== day && addedId !== night);
+checkCollection("Product colors", "Midnight", addedId);
+editor.undo.undo();
+checkCollection("Product colors", "Midnight");
+editor.undo.redo();
+checkCollection("Product colors", "Midnight", addedId);
+console.log("Core Add mode copied Day values and aliases and preserved inherited Midnight through history");
 
 // A shader effect over a layer whose corner radius and visibility are bound.
 const effects = new SceneGraph();

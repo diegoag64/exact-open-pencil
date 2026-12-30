@@ -3149,7 +3149,7 @@ class Workspace {
     this.autoGap.onclick = () => this.setFlexAlignment({ auto: true });
     this.variableCollectionGroup = this.find(".variable-collections");
     this.variableCollectionGroup.onkeydown = event => {
-      if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+      if (!event.target.matches("input") || event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
       event.preventDefault();
       event.stopPropagation();
       if (event.key === "Escape") event.target.value = event.target.defaultValue;
@@ -3163,8 +3163,7 @@ class Workspace {
       const intent = modeId === undefined
         ? { kind: "variableCollectionRename", collectionId, name }
         : { kind: "variableCollectionModeRename", collectionId, modeId, name };
-      if (this.editing) this.pendingEdits.push({ collectionRename: intent });
-      else if (!this.busy) this.apply(intent);
+      this.editVariableCollection(intent);
     };
     this.variableModeGroup = this.find(".variable-modes");
     this.variableModeGroup.onchange = ({ target }) => {
@@ -4744,7 +4743,7 @@ class Workspace {
       for (const menu of this.sizingMenus) menu.disabled = true;
       for (const menu of this.limitMenus) menu.disabled = true;
       for (const control of this.gridTracks.querySelectorAll("button, input, select")) control.disabled = true;
-      for (const input of this.variableCollectionGroup.querySelectorAll("input")) input.disabled = true;
+      for (const field of this.variableCollectionGroup.querySelectorAll("input, button")) field.disabled = true;
       this.paddingToggle.disabled = true;
       for (const button of this.flexAlignButtons) button.disabled = true;
       this.autoGap.disabled = true;
@@ -7443,8 +7442,8 @@ class Workspace {
           await this.applyNudge(edit);
           continue;
         }
-        if (edit.collectionRename) {
-          await this.applyOnce(edit.collectionRename);
+        if (edit.collectionEdit) {
+          await this.applyOnce(edit.collectionEdit);
           continue;
         }
         if (browseVariable) {
@@ -8698,38 +8697,72 @@ class Workspace {
     this.alignmentTabStop(group, group.contains(focused) ? focused : undefined);
     return automatic;
   }
+  editVariableCollection(intent) {
+    if (this.editing) this.pendingEdits.push({ collectionEdit: intent });
+    else if (!this.busy) this.apply(intent);
+  }
   inspectVariableCollections() {
     const group = this.variableCollectionGroup;
     const collections = this.state?.variableCollections ?? [];
-    const [title, renameMode] = variableCollectionLabels[this.language] ?? variableCollectionLabels.en;
-    const fields = collections.flatMap(({ id, name, readOnly, modes }) => [
-      { id, name, readOnly, label: title, description: name },
-      ...modes.map(mode => ({ id, modeId: mode.id, name: mode.name, readOnly,
-        label: renameMode, description: `${name} / ${mode.name}` })),
-    ]);
+    const [title, renameMode, addMode] = variableCollectionLabels[this.language] ?? variableCollectionLabels.en;
     group.hidden = !collections.length;
-    const key = JSON.stringify([this.active, fields.map(({ id, modeId }) => [id, modeId])]);
+    const key = JSON.stringify([this.active, collections.map(collection => collection.id)]);
     if (group.dataset.key !== key) {
       group.dataset.key = key;
-      group.replaceChildren(...fields.map(({ id, modeId }) => {
-        const label = document.createElement("label"), input = document.createElement("input");
-        input.dataset.collectionId = id;
-        if (modeId !== undefined) input.dataset.modeId = modeId;
-        else label.className = "collection-name";
-        input.dir = "auto";
-        input.autocomplete = "off";
-        label.append(document.createElement("span"), input);
-        return label;
+      group.replaceChildren(...collections.map(({ id }) => {
+        const section = document.createElement("div");
+        section.className = "fields";
+        const header = document.createElement("div");
+        header.className = "collection-name";
+        const button = document.createElement("button");
+        button.type = "button";
+        button.onclick = () => {
+          this.activeCanvas().focus({ preventScroll: true });
+          this.editVariableCollection({ kind: "variableCollectionModeAdd", collectionId: id });
+        };
+        header.append(this.collectionField(id), button);
+        section.append(header);
+        return section;
       }));
     }
-    fields.forEach(({ name, readOnly, label, description }, index) => {
-      const [caption, input] = group.children[index].children;
-      caption.textContent = label;
-      input.setAttribute("aria-label", `${label}: ${description}`);
-      if (input.defaultValue !== name || !input.matches(":focus")) input.value = name;
-      input.defaultValue = name;
-      input.disabled = readOnly || !!this.textSelection || (this.busy && !this.editing);
+    collections.forEach(({ id, name, readOnly, modes }, index) => {
+      const section = group.children[index];
+      const [label, button] = section.firstElementChild.children;
+      const disabled = readOnly || !!this.textSelection || (this.busy && !this.editing);
+      button.textContent = addMode;
+      button.setAttribute("aria-label", `${addMode}: ${name}`);
+      button.disabled = disabled;
+      this.updateCollectionField(label, title, name, name, disabled);
+      // Keep existing drafts focused when a mode is appended or undone.
+      while (section.children.length > modes.length + 1) section.lastElementChild.remove();
+      modes.forEach((mode, i) => {
+        let field = section.children[i + 1];
+        if (field?.lastElementChild.dataset.modeId !== mode.id) {
+          const next = this.collectionField(id, mode.id);
+          if (field) field.replaceWith(next);
+          else section.append(next);
+          field = next;
+        }
+        this.updateCollectionField(field, renameMode, mode.name, `${name} / ${mode.name}`, disabled);
+      });
     });
+  }
+  collectionField(id, modeId) {
+    const label = document.createElement("label"), input = document.createElement("input");
+    input.dataset.collectionId = id;
+    if (modeId !== undefined) input.dataset.modeId = modeId;
+    input.dir = "auto";
+    input.autocomplete = "off";
+    label.append(document.createElement("span"), input);
+    return label;
+  }
+  updateCollectionField(field, title, name, description, disabled) {
+    const [caption, input] = field.children;
+    caption.textContent = title;
+    input.setAttribute("aria-label", `${title}: ${description}`);
+    if (input.defaultValue !== name || !input.matches(":focus")) input.value = name;
+    input.defaultValue = name;
+    input.disabled = disabled;
   }
   inspectVariableModes(row = this.selected()) {
     const group = this.variableModeGroup;
