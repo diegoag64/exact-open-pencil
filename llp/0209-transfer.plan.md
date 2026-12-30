@@ -197,11 +197,18 @@ roots stay on the page so they remain selectable through Paste, Undo
 and Redo. Both round-trip with pinned OpenPencil's Kiwi reader and
 writer and survive Cut, Paste, Undo, Redo and FIG reopen.
 
+[Step 27 Boolean clipboard](../evidence/0209.md#step-27) carries
+editable `BOOLEAN_OPERATION` trees through the Kiwi codec, including
+nested supported operands, solid strokes, outlines and constraints.
+The batch keeps its operand order and rejects invalid operations before
+recording Paste. A same-document paste can place Boolean roots in a
+selected plain page frame without losing their selection.
+
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
 keys are available.
-Selecting and editing vectors inside frames, gradient/image strokes or
-boolean vector layers in the clipboard codec, and verification against
-live Figma remain open.
+Without service keys, extend Kiwi transfer to gradient/image strokes.
+Selecting and editing ordinary vectors inside frames and verification
+against live Figma remain open.
 Broader instance features and packaged media workflows remain open;
 `0209/transfer` remains unmeasured.

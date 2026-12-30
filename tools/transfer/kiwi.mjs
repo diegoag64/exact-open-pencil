@@ -15,6 +15,7 @@ import { OPEN_PENCIL_PLUGIN_DATA, OPEN_PENCIL_PLUGIN_ID, readPluginData } from "
 import { BLACK } from "@open-pencil/scene-graph/constants";
 import { placeIcon } from "../../node_modules/@open-pencil/core/dist/icons/render.js";
 import { buildFigKiwi, decompressFigKiwiData, parseFigKiwiChunks } from "@open-pencil/kiwi/fig/container";
+import { ByteBuffer, compileSchemaTables, decodeBinarySchema } from "@open-pencil/kiwi/schema-runtime";
 import { deflateSync, inflateSync } from "fflate";
 import { bindDocument } from "../../engine/session.mjs";
 import { openArchive } from "../../engine/archive.mjs";
@@ -1228,6 +1229,183 @@ async function vectorAndIconClipboard() {
   console.log("PASS placed icons and VECTOR layers round-trip through port/Core Kiwi, Cut/Paste, Undo/Redo, FIG reopen and negative controls");
 }
 
+async function booleanClipboard() {
+  const source = new SceneGraph();
+  source.documentColorSpace = "display-p3";
+  const [sourcePage] = source.getPages();
+  const fill = { type: "SOLID", color, opacity: 1, visible: true };
+  const outline = new DataView(new ArrayBuffer(28));
+  for (const [offset, command, x, y] of [[0, 1, 0, 0], [9, 2, 90, 0], [18, 2, 0, 80]]) {
+    outline.setUint8(offset, command);
+    outline.setFloat32(offset + 1, x, true);
+    outline.setFloat32(offset + 5, y, true);
+  }
+  const commandsBlob = new Uint8Array(outline.buffer);
+  const root = source.createNode("BOOLEAN_OPERATION", sourcePage.id, {
+    name: "Subtract", booleanOperation: "SUBTRACT", x: 30, y: 40, width: 90, height: 80,
+    fills: [fill], strokes: [{ ...fill, weight: 2, align: "CENTER", cap: "ROUND", join: "BEVEL" }],
+    fillGeometry: [{ windingRule: "EVENODD", commandsBlob }],
+    strokeGeometry: [{ windingRule: "NONZERO", commandsBlob }],
+    horizontalConstraint: "SCALE", verticalConstraint: "MAX",
+  });
+  source.createNode("RECTANGLE", root.id, { name: "Base", width: 90, height: 80, fills: [fill] });
+  const nested = source.createNode("BOOLEAN_OPERATION", root.id, {
+    name: "Union cutter", booleanOperation: "UNION", x: 18, y: 12, width: 60, height: 40,
+  });
+  source.createNode("VECTOR", nested.id, {
+    name: "Vector", width: 24, height: 20,
+    vectorNetwork: {
+      vertices: [{ x: 0, y: 0 }, { x: 24, y: 0 }, { x: 0, y: 20 }],
+      segments: [[0, 1], [1, 2], [2, 0]].map(([start, end]) =>
+        ({ start, end, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } })),
+      regions: [{ windingRule: "NONZERO", loops: [[0, 1, 2]], fills: [fill] }],
+    },
+  });
+  source.createNode("TEXT", nested.id, { name: "Text", text: "Cut", x: 27, y: 6, width: 33, height: 24 });
+  const fallback = source.createNode("BOOLEAN_OPERATION", sourcePage.id, {
+    name: "Saved outline", booleanOperation: "EXCLUDE", x: 150, y: 40, width: 90, height: 80,
+    fills: [fill], fillGeometry: root.fillGeometry,
+  });
+  const empty = source.createNode("BOOLEAN_OPERATION", sourcePage.id, {
+    name: "Empty intersection", booleanOperation: "INTERSECT", x: 250, y: 40, width: 0, height: 0,
+  });
+  const expectedColor = convertColor(color, "display-p3", "srgb", "map");
+  const originalTree = project(source, root.id).slice(4);
+  function verify(graph, node, paintColor) {
+    assert.equal(node.type, root.type);
+    assert.equal(node.booleanOperation, "SUBTRACT");
+    assert.deepEqual(project(graph, node.id).slice(4), originalTree);
+    const [base, cutter] = graph.getChildren(node.id);
+    const [vector] = graph.getChildren(cutter.id);
+    assert.equal(cutter.booleanOperation, "UNION");
+    assert.deepEqual(vector.vectorNetwork.regions[0].loops, [[0, 1, 2]]);
+    for (const paint of [node.fills[0], node.strokes[0], base.fills[0], vector.vectorNetwork.regions[0].fills[0]]) {
+      for (const key of ["r", "g", "b", "a"]) assert.ok(Math.abs(paint.color[key] - paintColor[key]) < 0.00001);
+    }
+    assert.deepEqual([node.strokes[0].weight, node.strokes[0].align, node.strokes[0].cap, node.strokes[0].join],
+      [2, "CENTER", "ROUND", "BEVEL"]);
+    assert.deepEqual([node.horizontalConstraint, node.verticalConstraint], ["SCALE", "MAX"]);
+    assert.deepEqual(node.fillGeometry, root.fillGeometry);
+    assert.deepEqual(node.strokeGeometry, root.strokeGeometry);
+  }
+
+  const seed = new SceneGraph();
+  const [seedPage] = seed.getPages();
+  seed.createNode("FRAME", seedPage.id, { name: "Host", x: 500, y: 10, width: 260, height: 200 });
+  const archive = await archiveOf(seed);
+  const target = archive.graph;
+  const [page] = target.getPages();
+  const [frame] = target.getChildren(page.id);
+  try {
+    await withClipboard(source, target, async ({ copy, paste, view }) => {
+      const roots = [root, fallback, empty];
+      const fromPort = await parseFigmaClipboard(await copy(roots));
+      assert.equal(fromPort.nodes.find(node => node.name === fallback.name).booleanOperation, "XOR");
+      const core = materializeFigFragment(fromPort.nodes, fromPort.blobs);
+      const [copyRoot, copyFallback, copyEmpty] = core.rootIds.map(id => core.graph.getNode(id));
+      verify(core.graph, copyRoot, color);
+      assert.equal(copyFallback.booleanOperation, "EXCLUDE");
+      assert.deepEqual(copyFallback.fillGeometry, fallback.fillGeometry);
+      assert.deepEqual([copyEmpty.booleanOperation, copyEmpty.width, copyEmpty.height, copyEmpty.childIds.length],
+        ["INTERSECT", 0, 0, 0]);
+
+      const fromCore = await buildFigmaClipboardHTML(roots, source);
+      await paste(fromCore);
+      const [, added, savedOutline, emptyIntersection] = target.getChildren(page.id);
+      assert.deepEqual(view.snapshot().selection, [added.id, savedOutline.id, emptyIntersection.id]);
+      verify(target, added, expectedColor);
+      assert.equal(savedOutline.booleanOperation, "EXCLUDE");
+      assert.deepEqual(savedOutline.fillGeometry, fallback.fillGeometry);
+      assert.deepEqual([emptyIntersection.booleanOperation, emptyIntersection.width, emptyIntersection.height],
+        ["INTERSECT", 0, 0]);
+
+      const { meta, binary } = decodeFigmaHtmlPayload(fromCore);
+      const [schema, data] = parseFigKiwiChunks(binary);
+      const codec = compileSchemaTables(decodeBinarySchema(inflateSync(schema)), undefined, { preserveUnknownEnums: true });
+      const definition = codec.definition("Message");
+      const message = codec.decode(definition, new ByteBuffer(decompressFigKiwiData(data)));
+      const before = view.snapshot(), nodes = structuredClone([...target.nodes]);
+      for (const [name, props, code] of [
+        ["Union cutter", { booleanOperation: 127 }, "MALFORMED_PAYLOAD"],
+        ["Union cutter", { type: "ELLIPSE" }, "UNSUPPORTED_FLAVOR"],
+        ["Base", { size: { x: -90, y: 80 } }, "MALFORMED_PAYLOAD"],
+        ["Vector", { vectorData: { vectorNetworkBlob: message.blobs.length } }, "MALFORMED_PAYLOAD"],
+        ["Subtract", { fillGeometry: [{ windingRule: "ODD", commandsBlob: message.blobs.length }] }, "MALFORMED_PAYLOAD"],
+      ]) {
+        const invalid = structuredClone(message);
+        Object.assign(invalid.nodeChanges.find(node => node.name === name), props);
+        const buffer = new ByteBuffer();
+        codec.encode(definition, invalid, buffer);
+        await assert.rejects(paste(wrapFigmaClipboardHtml({ meta, binary: buildFigKiwi(schema, buffer.toUint8Array()) })), { code });
+        assert.deepEqual(view.snapshot(), before);
+        assert.deepEqual([...target.nodes], nodes);
+      }
+    });
+    await withClipboard(target, target, async ({ copy, cut, paste, view }) => {
+      const [, original] = target.getChildren(page.id);
+      const select = id => {
+        assert.equal(view.apply(view.request({ kind: "select", ids: [id] })).reason, undefined);
+        assert.deepEqual(view.snapshot().selection, [id]);
+      };
+      const history = kind => assert.equal(view.apply(view.request({ kind })).reason, undefined);
+      const html = await copy([original]);
+      select(frame.id);
+      const { inserted: [{ id }] } = await paste(html);
+      assert.equal(target.getNode(id).parentId, frame.id);
+      assert.deepEqual(view.snapshot().selection, [id]);
+      verify(target, target.getNode(id), expectedColor);
+      history("undo");
+      assert.deepEqual(view.snapshot().selection, [frame.id]);
+      assert.deepEqual(target.getChildren(frame.id), []);
+      history("redo");
+      assert.deepEqual(view.snapshot().selection, [id]);
+      assert.equal(target.getNode(id).parentId, frame.id);
+
+      const cutHtml = await cut([target.getNode(id)]);
+      assert.equal(view.snapshot().undo, "Cut");
+      assert.deepEqual(target.getChildren(frame.id), []);
+      history("undo");
+      assert.deepEqual(view.snapshot().selection, [id]);
+      verify(target, target.getNode(id), expectedColor);
+      history("redo");
+      assert.deepEqual(target.getChildren(frame.id), []);
+      select(original.id);
+      const { inserted: [{ id: sibling }] } = await paste(cutHtml);
+      assert.equal(target.getNode(sibling).parentId, page.id);
+      assert.deepEqual(view.snapshot().selection, [sibling]);
+      verify(target, target.getNode(sibling), expectedColor);
+      assert.equal(target.getChildren(original.id).length, 2);
+      select(frame.id);
+      await paste(html);
+    });
+    await reopen(archive, graph => {
+      const [page] = graph.getPages();
+      const [frame] = graph.getChildren(page.id);
+      const [child] = graph.getChildren(frame.id);
+      verify(graph, child, expectedColor);
+      const session = bindDocument("reopened", graph);
+      try {
+        const view = session.attach("clipboard");
+        assert.equal(view.apply(view.request({ kind: "select", ids: [child.id] })).reason, undefined);
+        assert.deepEqual(view.snapshot().selection, [child.id]);
+      } finally {
+        session.close();
+      }
+    });
+    source.updateNode(nested.id, { booleanOperation: "BOGUS" });
+    await withClipboard(source, source, async ({ cut, view }) => {
+      const before = view.snapshot(), clipboard = written;
+      await assert.rejects(cut([root]), { code: "MALFORMED_PAYLOAD" });
+      assert.equal(written, clipboard);
+      assert.deepEqual(view.snapshot(), before);
+      assert.equal(source.getNode(root.id), root);
+    });
+  } finally {
+    archive.close();
+  }
+  console.log("PASS Boolean Kiwi exchange, nested operands, paints and geometry, frame/page placement, Cut/Paste history, FIG reopen and atomic refusals");
+}
+
 await existingPageOrder();
 await flippedSourceFrame();
 await repeatPair();
@@ -1237,6 +1415,7 @@ await pasteInPlaceOutsideFrame();
 await pasteInPlaceAtFrameEdge();
 await pastePageContainers();
 await vectorAndIconClipboard();
+await booleanClipboard();
 
 const errors = [];
 for (const test of [sameDocumentVariables, crossDocumentVariables, unresolvedClipboardVariables]) {
