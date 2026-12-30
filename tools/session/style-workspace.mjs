@@ -662,6 +662,8 @@ try {
   const mode = tab.getByRole("textbox", { name: "Rename mode: Type scale / Roomy", exact: true });
   const addMode = tab.getByRole("button", { name: "Add mode: Type scale", exact: true });
   const duplicate = tab.getByRole("button", { name: "Duplicate mode: Type scale / Roomy", exact: true });
+  const setDefault = tab.getByRole("button", { name: "Set as default: Type scale / Roomy", exact: true });
+  assert.ok(await setDefault.isDisabled(), "no default change in a text draft");
   assert.ok(await duplicate.isDisabled(), "no duplication in a text draft");
   assert.ok(await addMode.isDisabled(), "no mode creation in a text draft");
   assert.ok(await collection.isDisabled(), "no collection rename in a text draft");
@@ -672,6 +674,7 @@ try {
   assert.ok(await mode.isEnabled(), "mode rename returns after Escape");
   assert.ok(await addMode.isEnabled(), "mode creation returns after Escape");
   assert.ok(await duplicate.isEnabled(), "duplication returns after Escape");
+  assert.ok(await setDefault.isEnabled(), "default editing returns after Escape");
   await tab.evaluate(() => workspace.command("nextPage"));
   await settled();
   await checkHeading("Later title", 30, titleSize, renamed);
@@ -681,6 +684,7 @@ try {
   assert.equal(await mode.count(), 0, "removed collections expose no mode fields");
   assert.equal(await addMode.count(), 0, "removed collections expose no Add mode button");
   assert.equal(await duplicate.count(), 0, "removed collections expose no Duplicate mode button");
+  assert.equal(await setDefault.count(), 0, "removed collections expose no Set as default button");
   const stale = styleSize.locator("option:checked");
   assert.deepEqual([await stale.textContent(), await stale.isDisabled()], ["Unavailable variable", true]);
   await styleSize.selectOption("");
