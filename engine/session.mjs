@@ -38,7 +38,8 @@ import { createSlide, createSlideGrid, createSlideRow, defaultSlideSettings, sli
 import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { bindingError, collectionEdits, collectionError, editCollection, importedTokenIds, losesPathLettering, modeError, needsTextMeasurer,
-  onPage, planDesignTokens, remapVariableValue, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, validDesignTokenFiles, variableDefinition } from "./variables.mjs";
+  onPage, planDesignTokens, remapVariableValue, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, validDesignTokenFiles,
+  variableDefinition, variableRenameError } from "./variables.mjs";
 import { editStyle, styleEdits, styleError, unchangedStyle } from "./styles.mjs";
 import { editStatus, projectStatuses, statusEdits, statusError, statusReview, unchangedStatus } from "./statuses.mjs";
 import {
@@ -298,7 +299,7 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "designTokensImport", ...collectionEdits, ...styleEdits]);
+export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "variableRename", "designTokensImport", ...collectionEdits, ...styleEdits]);
 const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "slideAddFirst", "slideAdd", "slideDuplicate", "slideDelete", "slideResize", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
@@ -1389,6 +1390,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return modeError(graph, page, intent);
       case "variableValue":
         return variableDefinition(graph, intent).reason ?? null;
+      case "variableRename":
+        return variableRenameError(graph, intent);
       case "variableBinding":
         return bindingError(graph, page, intent);
       case "designTokensImport":
@@ -2205,6 +2208,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "variableValue":
         setValue(editor, intent);
         break;
+      case "variableRename":
+        editor.renameVariable(intent.variableId, intent.name.trim());
+        break;
       case "variableBinding":
         setBinding(editor, history, page, intent);
         break;
@@ -2363,7 +2369,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   }
 
   function laysVariables(kind) {
-    return variableEdits.has(kind) || kind === "replaceFindMatches" ||
+    return (kind !== "variableRename" && variableEdits.has(kind)) || kind === "replaceFindMatches" ||
       (kind === "undo" && (variableEntries.has(history.peekUndo()) || measuredEntries.has(history.peekUndo()))) ||
       (kind === "redo" && (variableEntries.has(history.peekRedo()) || measuredEntries.has(history.peekRedo())));
   }
