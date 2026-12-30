@@ -20,6 +20,7 @@ const { values } = parseArgs({ args, options: {
   "write-add-collection-visual": { type: "string" },
   "write-add-variable-visual": { type: "string" },
   "write-variable-rename-visual": { type: "string" },
+  "write-variable-remove-visual": { type: "string" },
 } });
 const { chromium, webkit } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const useWebKit = process.env.PORT_VALUES_BROWSER === "webkit";
@@ -57,6 +58,7 @@ try {
     window.modeValueRequests = [];
     window.collectionDraftRequests = [];
     window.variableRenameRequests = [];
+    window.variableRemoveRequests = [];
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (message, ...rest) {
       if (message?.intent?.kind === "variableValue") window.effectRequests.push(message.effectInput === true);
@@ -76,6 +78,8 @@ try {
         window.collectionDraftRequests.push(message.intent.kind);
       if (message?.op === "browseVariable") window.collectionDraftRequests.push(message.op);
       if (message?.intent?.kind === "variableRename") window.variableRenameRequests.push(message.intent);
+      if (message?.intent?.kind === "variableRemove")
+        window.variableRemoveRequests.push({ intent: message.intent, effectInput: message.effectInput });
       return post.call(this, message, ...rest);
     };
   });
@@ -1219,6 +1223,92 @@ try {
   assert.deepEqual(await renameRequests(), [], "collection removal drops its queued rename");
   assert.equal(await renameField.count(), 0);
   console.log("Variable name matched pinned Core through keyboard history and Save Copy/reopen; stable ID, unchanged raster and width, guards and drafts checked");
+
+  const removeVariable = tab.getByRole("button", { name: "Remove variable", exact: true });
+  const removeRequests = () => tab.evaluate(() => window.variableRemoveRequests);
+  const { live: coreLive, removed: coreRemoved } = JSON.parse(await readFile(join(work, "remove-variable.json"), "utf8"));
+  const widthId = coreRemoved.variable.id;
+  await openAddFixture("rename-variables.fig");
+  assert.equal(await removeVariable.count(), 0, "no removal action without an opened variable");
+  await browseForRename(widthId);
+  assert.equal(await removeVariable.count(), 1, "Remove variable for an opened local variable without a layer selection");
+  assert.ok(await removeVariable.isEnabled());
+  await browseForRename("920:3");
+  assert.ok(await removeVariable.isDisabled(), "library-owned variable cannot be removed");
+  await removeVariable.evaluate(button => button.click());
+  await browseForRename(widthId);
+  await tab.evaluate(async () => {
+    await workspace.ask(workspace.worker, { op: "widgetMode", mode: "read" });
+    await workspace.apply({ kind: "select", ids: [] });
+  });
+  assert.ok(await removeVariable.isDisabled(), "read-only view cannot remove local variables");
+  await removeVariable.evaluate(button => button.click());
+  assert.deepEqual(await removeRequests(), []);
+
+  await openAddFixture("rename-variables.fig");
+  await select("Child");
+  await browseForRename(widthId);
+  const originalRemovalPicture = await snapshot();
+  const removalSelection = (await tokenState()).selection;
+  const widthBinding = tab.locator('.variable-bindings select[data-field="width"] option:checked');
+  const checkVariableRemoval = async (expected, revision, undo, redo) => {
+    const { browsedVariable, ...history } = await tokenState();
+    assert.deepEqual(history, { revision, undo, redo, selection: removalSelection });
+    assert.equal(browsedVariable, null, "removed detail is closed and does not reopen on history");
+    assert.equal(await documentPicker.inputValue(), "");
+    assert.equal(await removeVariable.count(), 0);
+    const ids = await tab.evaluate(() => workspace.state.variableCatalog
+      .filter(variable => variable.collectionName === "Theme").map(variable => variable.id));
+    assert.deepEqual(ids, expected.ids);
+    assert.equal(await widthBinding.getAttribute("value"), expected.boundId);
+    assert.equal(await widthBinding.textContent(), expected.variable.deleted ? "Unavailable variable" : "Theme / CardWidth");
+    assert.deepEqual(await snapshot(), { ...originalRemovalPicture, childWidth: expected.width, revision });
+  };
+  if (values["write-variable-remove-visual"]) {
+    await removeVariable.evaluate(button => button.scrollIntoView({ block: "center" }));
+    await removeVariable.focus();
+    await tab.screenshot({ path: values["write-variable-remove-visual"] });
+  }
+  await delayRenameNeighbour();
+  await removeVariable.press("Enter");
+  await renameField.fill("Stale after deletion");
+  await renameField.press("Enter");
+  await removeVariable.press("Enter");
+  await documentPicker.selectOption("910:7");
+  assert.ok(await removeVariable.isDisabled(), "a queued browse cannot leave removal enabled for the previous detail");
+  await documentPicker.selectOption(widthId);
+  assert.deepEqual(await tab.evaluate(() => workspace.pendingEdits
+    .map(edit => edit.variableRename?.variableId ?? edit.variableRemove?.variableId ?? edit.browseVariable?.id)),
+    [widthId, widthId, "910:7", widthId]);
+  await releaseRenameNeighbour();
+  assert.deepEqual(await removeRequests(), [{ intent: { kind: "variableRemove", variableId: widthId }, effectInput: true }],
+    "remove intent targets the opened variable ID exactly once and forwards effectInput");
+  assert.deepEqual(await renameRequests(), [], "a deleted variable's queued rename is not sent");
+  assert.equal(await documentPicker.inputValue(), "910:7", "only the surviving queued browse is applied");
+  await documentPicker.selectOption("");
+  await settled();
+  const removeStep = "Remove variable";
+  await checkVariableRemoval(coreRemoved, 1, removeStep, null);
+  await tab.keyboard.press("Control+z");
+  await settled();
+  await checkVariableRemoval(coreLive, 2, null, removeStep);
+  await tab.keyboard.press("Control+Shift+z");
+  await settled();
+  await checkVariableRemoval(coreRemoved, 3, removeStep, null);
+  for (let copy = 1; copy <= 2; copy++) {
+    await reopenFig(copy);
+    await select("Child");
+    await checkVariableRemoval(coreRemoved, 0, null, null);
+  }
+  await openAddFixture("rename-variables.fig");
+  await browseForRename("920:7");
+  await removeVariable.click();
+  await settled();
+  assert.equal((await removeRequests()).at(-1).intent.variableId, "920:7");
+  assert.equal(await documentPicker.locator('option[value="920:7"]').count(), 0);
+  assert.equal(await documentPicker.locator('option[value="920:3"]').count(), 1);
+  assert.deepEqual(await tokenState(), { browsedVariable: null, revision: 1, undo: removeStep, redo: null, selection: [] });
+  console.log("Remove variable matched pinned Core through keyboard history and two FIG reopens; library, read-only and queued edits checked");
 
   await openAddFixture("rename-variables.fig");
   await browseForRename(coreRename.id);
