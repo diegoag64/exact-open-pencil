@@ -22,12 +22,13 @@
 | `0402/browser-cluster-activation` | Clicking or pressing Enter on a count fits its pins in that pane. Focus follows the first pin or its new cluster unless the user moves it. Other cameras and comment drafts survive on both WebRTC peers. (Step 13) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-pin-threads` | Click, Enter or Space opens the pin's thread and focuses Reply. The active pin stays separate in its pane. A reply draft survives closing and remote resolution. Both WebRTC peers save the posted reply. (Step 14) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-pin-drag` | Dragging an individual pin 3 px or more previews locally. Release re-anchors the tip at the pane zoom on both WebRTC peers and in both FIGs. Escape and pointer cancellation discard the preview. (Step 15) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
-| `0402/browser-share-thread` | Click, Enter or Space on a Share thread centers its tip at the active pane's zoom and focuses Reply. Other cameras and drafts survive. Escape returns focus to the pin or cluster. (Step 16) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-share-thread` | With pins visible, click, Enter or Space on a Share thread centers its tip at the active pane's zoom and focuses Reply. Other cameras and drafts survive. Escape returns focus to the pin or cluster. (Step 16) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-comment-search` | Each WebRTC peer filters Share by thread, reply, author or anchor name on the current page. Search respects resolved visibility and preserves pins, focus and drafts across incoming replies. (Step 17) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-my-threads` | Only my threads in Share lists current-page conversations the guest started or replied to under their current name. The local filter follows renames, search and resolved visibility while preserving drafts and canvas pins on two WebRTC peers. (Step 18) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-thread-sort` | Share lists current-page threads newest first by default and restores oldest first locally. Equal start times keep input order. Two WebRTC peers retain independent orders and drafts through replies, filters and live edits. (Step 19) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-thread-numbers` | Share labels threads by document-wide creation order and page name. Deleted threads keep their slots. The numbers survive page changes, independent sorts and filters on two peers, and a FIG round trip. (Step 20) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/browser-thread-pages` | Share lists threads across pages by default and restores Only current page locally. Opening a result on another page clears selection and centers its pin at the destination zoom in the active pane. Page and reply drafts survive the round trip. (Step 21) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/browser-hide-comments` | Hide comments persists locally and hides pins and clusters across panes. Share still centers results and receives replies and resolution. Showing pins restores the selected visible thread and draft. The other peer keeps its own visibility. (Step 22) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 
 ## Implementation
 
@@ -197,8 +198,15 @@ stored page name while the label uses the current one. Forcing the old
 filter or skipping centering failed the probe. Hostless verification
 reports the same control and reachability failures on base and head.
 
-Next, port the local Hide comments action from `CommentActionsMenu.vue`
-and `CommentsLayer.vue`. Check pin and cluster visibility, opening a
-thread from Share, drafts and independent preferences on two peers.
+[Step 22 evidence](../evidence/0402.md#step-22-web-room-hide-comments)
+covers Hide comments in Share, the pin menu and Shift+C on the canvas.
+The base lacked the control. With pins hidden, Enter centered a result
+at 200% and kept Share focused. Showing pins restored Reply with its
+draft. A peer's reply and resolution reached the hidden list. Removing
+the visibility guard or preference write failed the probe.
+
+Next, port Resolve and Reopen to the pin menu from
+`CommentActionsMenu.vue`. Check a remote change while the menu is open,
+focus after resolution and independent resolved filters on two peers.
 Native room controls, LLP 0202 and LLP 0301 are still open.
 Cloud and S3 remain deferred to LLP 0403.
