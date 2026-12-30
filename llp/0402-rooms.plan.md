@@ -192,8 +192,9 @@ the probe. The hostless provider limit persists.
 [Step 21 evidence](../evidence/0402.md#step-21-web-room-threads-across-pages)
 covers the move from a page-only list to all pages and a local Only
 current page filter. Opening #3 on Second cleared selection and centered
-the pin at 200%. Both drafts and the other pane survived. Forcing the
-old filter or skipping centering failed the probe. Hostless verification
+the pin at 200%. Both drafts and the other pane survived. Search uses the
+stored page name while the label uses the current one. Forcing the old
+filter or skipping centering failed the probe. Hostless verification
 reports the same control and reachability failures on base and head.
 
 Next, port the local Hide comments action from `CommentActionsMenu.vue`

@@ -7116,7 +7116,7 @@ class Workspace {
       const place = document.createElement("small");
       place.id = `room-place-${index}`;
       place.dir = "ltr";
-      place.textContent = `#${thread.number} · ${thread.pageName ?? ""}`;
+      place.textContent = `#${thread.number} · ${thread.displayPageName ?? ""}`;
       open.setAttribute("aria-describedby", place.id);
       open.append(place, name, body);
       // Inline edits require the active visit. Other pages offer them on the opened card.

@@ -144,6 +144,9 @@ async function checkCrossPageThread(host, guest) {
   await expect(host.getByText("No comments match.")).toBeVisible();
   await onlyPage(host).press("Space");
   await expect(threadPlaces(host)).toHaveText(["#3 · Second"]);
+  // The source searches the stored page name but displays the current one.
+  await searchComments(host).fill("Former name");
+  await expect(threadPlaces(host)).toHaveText(["#3 · Second"]);
   await expect(comments(host).getByRole("button")).toHaveCount(1);
   await expect(onlyPage(guest)).toBeChecked();
   await expect(comments(guest)).toHaveCount(3);

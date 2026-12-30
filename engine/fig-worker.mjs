@@ -68,6 +68,7 @@ function attachRoom(module, { roomId, seed, guestName }, port) {
         roomState.comments = threads.map(thread => ({
           id: thread.id, pageId: thread.pageId, author: thread.author, text: thread.text, resolved: thread.resolved,
           number: thread.number, createdAt: thread.createdAt, pageName: thread.pageName, nodeName: thread.nodeName,
+          displayPageName: thread.displayPageName,
           ...room.commentPosition(thread), fill: pinFill(thread.authorColor),
           replies: liveReplies(thread).map(({ author, text }) => ({ author, text })),
         }));

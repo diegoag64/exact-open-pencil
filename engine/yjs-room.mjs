@@ -234,7 +234,8 @@ export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMi
         const numbers = commentThreadNumbers(all);
         for (const thread of threads) {
           thread.number = numbers.get(thread.id);
-          thread.pageName = document.editor.graph.getNode(thread.pageId)?.name ?? thread.pageName;
+          // listCommentThreads searches the original pageName stored in the FIG.
+          thread.displayPageName = document.editor.graph.getNode(thread.pageId)?.name ?? thread.pageName;
         }
       }
       return threads;
