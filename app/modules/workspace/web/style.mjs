@@ -436,7 +436,7 @@ input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums
 .variable-browser label,.variable-browser select {display:block}
 .variable-browser label + label,.variable-browser select {margin-top:4px}
 .variable-browser select {text-overflow:ellipsis}
-.variable-remove {display:block;max-width:100%;margin-top:4px;overflow-wrap:anywhere}
+.variable-duplicate,.variable-remove {display:block;max-width:100%;margin-top:4px;overflow-wrap:anywhere}
 .variable-alias,.variable-expression {min-width:0;overflow-wrap:anywhere;color:var(--muted);font-size:12px}
 .variable-expression label {display:block}
 .variable-easing {grid-column:1/-1}

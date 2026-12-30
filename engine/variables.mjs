@@ -313,11 +313,12 @@ export function layerVariableValues(graph, node, bindings = layerVariableBinding
 function projectVariableValue(graph, variable, live) {
   const { id } = variable;
   const collection = graph.variableCollections.get(variable.collectionId);
-  const readOnly = Boolean(variable.key) && isLibraryCollection(collection);
+  const libraryCollection = isLibraryCollection(collection);
+  const readOnly = Boolean(variable.key) && libraryCollection;
   let targets;
   return {
     id, name: variable.name, type: variable.type, collectionName: collection.name,
-    readOnly,
+    readOnly, libraryCollection,
     modes: collection.modes.map(({ modeId, name }) => {
       const value = variable.valuesByMode[modeId];
       const references = variableValueReferences(value);
