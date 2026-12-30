@@ -9434,37 +9434,67 @@ extension Board {
     try await settle()
     guard board.data(forType: .html) != nil else { throw Failure("Missing Kiwi clipboard") }
     var views = [String: [String: CGFloat]]()
-    for name in ["Near", "Far"] {
+    for name in ["Near", "Far", "Center", "Offset", "Inset"] {
       try await page(true)
+      let inFrame = name != "Near" && name != "Far"
+      guard let frame = state?.rows.first, state?.selection.isEmpty == true else {
+        throw Failure("Destination on " + name)
+      }
+      if inFrame {
+        selectAll(nil)
+        try await settle()
+      }
       let pane = singlePane
       let center = pane.unproject(CGPoint(x: pane.bounds.midX, y: pane.bounds.midY))
       views[name] = ["width": pane.bounds.width, "height": pane.bounds.height,
                      "zoom": pane.scale, "panX": pane.origin.x, "panY": pane.origin.y]
       guard let before = state, before.pageName == name, before.rows.count == 1,
-            before.selection.isEmpty, shortcut("v", code: 9) else { throw Failure("Paste on " + name) }
+            before.selection == (inFrame ? [frame.id] : []), shortcut("v", code: 9) else {
+        throw Failure("Paste on " + name)
+      }
       try await settle()
+      let original = before.rows.flatMap(\.selectionRows)
       guard let pasted = state, pasted.page == before.page, pasted.revision == before.revision + 1,
-            pasted.undo == "Paste", pasted.rows.map(\.name) == ["Board", "Blue", "Orange"],
-            pasted.selection == pasted.rows.dropFirst().map(\.id) else {
+            pasted.undo == "Paste", pasted.rows.count == (inFrame ? 1 : 3) else {
         throw Failure("Pasted layers on " + name + " " + notice.stringValue)
       }
-      let positions = pasted.rows.dropFirst().map { $0.box.origin }
-      let expected = name == "Near" ? [CGPoint(x: 12, y: 30), CGPoint(x: 152, y: 50)]
-                                    : [CGPoint(x: center.x - 100, y: center.y - 50),
-                                       CGPoint(x: center.x + 40, y: center.y - 30)]
+      let rows = pasted.rows.flatMap(\.selectionRows)
+      let added = rows.suffix(2)
+      guard rows.dropLast(2).map(\.id) == original.map(\.id), added.map(\.name) == ["Blue", "Orange"],
+            pasted.selection == added.map(\.id), !inFrame || added.allSatisfy({ $0.parentId == frame.id })
+      else { throw Failure("Paste parent or order on " + name) }
+      let positions = added.map { $0.box.origin }
+      let blue: CGPoint
+      switch name {
+      case "Near": blue = CGPoint(x: 12, y: 30)
+      case "Far": blue = CGPoint(x: center.x - 100, y: center.y - 50)
+      case "Center": blue = CGPoint(x: frame.x + 100, y: frame.y + 100)
+      default: blue = CGPoint(x: frame.x + 40, y: frame.y + 100)
+      }
+      let expected = [blue, CGPoint(x: blue.x + 140, y: blue.y + 20)]
       guard positions == expected else { throw Failure("Paste on \(name) at \(positions)") }
       guard shortcut() else { throw Failure("Paste Undo shortcut") }
       try await settle()
-      guard state?.page == before.page, state?.rows.map(\.id) == before.rows.map(\.id),
-            state?.selection.isEmpty == true, state?.dirty == before.dirty, state?.redo == "Paste",
+      guard state?.page == before.page, state?.rows.flatMap(\.selectionRows).map(\.id) == original.map(\.id),
+            state?.selection == before.selection, state?.dirty == before.dirty, state?.redo == "Paste",
             state?.revision == before.revision + 2, shortcut(flags: [.command, .shift]) else {
         throw Failure("Paste Undo on " + name)
       }
       try await settle()
-      guard state?.page == pasted.page, state?.selection == pasted.selection, state?.undo == "Paste",
-            state?.rows.map(\.id) == pasted.rows.map(\.id), state?.rows.map(\.box) == pasted.rows.map(\.box),
+      guard let restored = state?.rows.flatMap(\.selectionRows),
+            state?.page == pasted.page, state?.selection == pasted.selection, state?.undo == "Paste",
+            restored.map(\.id) == rows.map(\.id), restored.map(\.box) == rows.map(\.box),
+            restored.map(\.parentId) == rows.map(\.parentId),
             state?.revision == before.revision + 3 else { throw Failure("Paste Redo on " + name) }
       print("Paste Undo Redo", name, positions)
+      if name == "Offset" {
+        let change = board.changeCount
+        guard shortcut("c", code: 8) else { throw Failure("Copy from Board") }
+        try await settle()
+        guard board.changeCount != change, board.data(forType: .html) != nil else {
+          throw Failure("Copy from Board did not replace the clipboard")
+        }
+      }
     }
     try JSONEncoder().encode(views).write(to: folder.appendingPathComponent("views.json"))
     save(to: folder.appendingPathComponent("saved.fig"))

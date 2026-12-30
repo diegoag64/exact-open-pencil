@@ -15,7 +15,10 @@ if (!saved) {
   graph.createNode("RECTANGLE", source.id, {
     name: "Orange", x: 152, y: 50, width: 60, height: 80, fills: solid(1, 0.48, 0.12),
   });
-  for (const [name, x, y] of [["Near", 12, 30], ["Far", 6000, 4000]]) {
+  for (const [name, x, y] of [
+    ["Near", 12, 30], ["Far", 6000, 4000],
+    ["Center", 6000, 4000], ["Offset", -28, 4000], ["Inset", 7000, 2000],
+  ]) {
     const frame = graph.createNode("FRAME", graph.addPage(name).id, {
       name: "Board", x, y, width: 400, height: 300, fills: solid(0.91, 0.95, 1),
     });
@@ -34,13 +37,18 @@ const graph = await read(input);
 const views = cameras && await Bun.file(cameras).json();
 let size = { width: 800, height: 600 };
 const editor = createEditor({ graph, getViewportSize: () => size });
-const [source, near, far] = graph.getPages();
+const [source, ...destinations] = graph.getPages();
 editor.select(source.childIds);
-const { snapshot } = await editor.prepareCopy();
-assert.ok(snapshot);
-for (const page of [near, far]) {
+let { snapshot } = await editor.prepareCopy();
+for (const page of destinations) {
+  assert.ok(snapshot);
   await editor.switchPage(page.id);
   const [board] = graph.getChildren(page.id);
+  const inFrame = !["Near", "Far"].includes(page.name);
+  const parent = inFrame ? board : page;
+  const original = [...parent.childIds];
+  if (inFrame) editor.select([board.id]);
+  const selection = [...editor.state.selectedIds];
   const { width, height, zoom, panX, panY } = views?.[page.name] ?? {
     width: 800, height: 600, zoom: 1, panX: 200 - board.x, panY: 150 - board.y,
   };
@@ -48,19 +56,30 @@ for (const page of [near, far]) {
   Object.assign(editor.state, { zoom, panX, panY });
   await editor.pasteSnapshot(snapshot);
   const ids = [...editor.state.selectedIds];
-  const positions = () => graph.getChildren(page.id).slice(1).map(({ x, y }) => [x, y]);
+  const positions = () => graph.getChildren(parent.id).slice(1).map(({ x, y }) => [x, y]);
   const cx = (width / 2 - panX) / zoom, cy = (height / 2 - panY) / zoom;
-  const expected = page === near ? [[12, 30], [152, 50]] : [[cx - 100, cy - 50], [cx + 40, cy - 30]];
-  assert.deepEqual(positions(), expected);
-  assert.deepEqual(page.childIds, [board.id, ...ids]);
+  const expected = {
+    Near: [[12, 30], [152, 50]],
+    Far: [[cx - 100, cy - 50], [cx + 40, cy - 30]],
+    Center: [[100, 100], [240, 120]],
+    Offset: [[40, 100], [180, 120]],
+    Inset: [[40, 100], [180, 120]],
+  };
+  function checkPaste() {
+    assert.deepEqual(parent.childIds, [...original, ...ids]);
+    if (inFrame) assert.deepEqual(page.childIds, [board.id]);
+    assert.deepEqual([...editor.state.selectedIds], ids);
+    assert.deepEqual(positions(), expected[page.name]);
+  }
+  checkPaste();
   editor.undo.undo();
-  assert.deepEqual(page.childIds, [board.id]);
-  assert.equal(editor.state.selectedIds.size, 0);
+  assert.deepEqual(parent.childIds, original);
+  assert.deepEqual([...editor.state.selectedIds], selection);
   editor.undo.redo();
-  assert.deepEqual(page.childIds, [board.id, ...ids]);
-  assert.deepEqual([...editor.state.selectedIds], ids);
-  assert.deepEqual(positions(), expected);
+  checkPaste();
   console.log("Core Paste, Undo, Redo", page.name, positions());
+  // Inset receives the same two layers copied out of Offset's Board.
+  if (page.name === "Offset") snapshot = (await editor.prepareCopy()).snapshot;
 }
 
 if (saved) {
@@ -76,6 +95,6 @@ if (saved) {
     return scene.getPages().map(page => [page.id, tree(page)]);
   }
   assert.deepEqual(pages(actual), pages(graph));
-  console.log("Core reopened all three pages with matching order, names and geometry");
+  console.log("Core reopened all six pages with matching order, names and geometry");
 }
 editor.dispose();
