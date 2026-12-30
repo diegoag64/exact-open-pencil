@@ -147,6 +147,7 @@ async function checkCrossPageThread(host, guest) {
   const draft = host.getByRole("textbox", { name: "Add a comment" });
   await host.waitForFunction(() => !workspace.busy);
   await host.evaluate(() => workspace.command("selectAll"));
+  await host.waitForFunction(() => !workspace.busy);
   const { revision, visit } = await host.evaluate(() => ({
     revision: workspace.state.revision, visit: workspace.state.visit,
   }));
@@ -958,6 +959,33 @@ async function checkClusters(host, guest) {
   console.log("PASS WebRTC bridge cluster, bubble center, independent pane and peer zoom, zoom separation");
 }
 
+async function checkHiddenPane(guest, share) {
+  const selectHidden = async () => {
+    await share.click();
+    await hideComments(guest).check();
+    await openSpacing(guest).click();
+    await guest.waitForFunction(() => !workspace.busy);
+    await share.click();
+  };
+  const closeLeftAndShow = async () => {
+    await guest.evaluate(() => workspace.command("closePane", { index: 0 }));
+    await guest.keyboard.press("Shift+c");
+    await expect(pins(guest)).toHaveCount(2);
+  };
+  // The right pane keeps the selection when it becomes the only pane.
+  await guest.evaluate(() => workspace.command("splitRight"));
+  await selectHidden();
+  await closeLeftAndShow();
+  await expect(cardReply(guest)).toBeFocused();
+  await expect(cardReply(guest)).toHaveValue("Draft from Share");
+  await guest.keyboard.press("Escape");
+  // A new pane at the same index must not inherit a closed pane's card.
+  await selectHidden();
+  await guest.evaluate(() => workspace.command("splitRight"));
+  await closeLeftAndShow();
+  await expect(card(guest)).toHaveCount(0);
+}
+
 async function checkShareThread(host, guest) {
   const share = guest.getByRole("button", { name: "Share", exact: true });
   const draft = guest.getByRole("textbox", { name: "Add a comment" });
@@ -984,6 +1012,7 @@ async function checkShareThread(host, guest) {
   await expect(cardReply(guest)).toHaveValue("Draft from Share");
   await tip(guest, 0, 0);
   await guest.keyboard.press("Escape");
+  await checkHiddenPane(guest, share);
   await guest.evaluate(() => workspace.navigate(0, { x: -900, y: 500, zoom: 2 }));
   await share.click();
   await openSpacing(guest).click();

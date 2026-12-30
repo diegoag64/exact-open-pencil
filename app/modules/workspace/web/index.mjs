@@ -6541,10 +6541,12 @@ class Workspace {
       const target = this.hiddenPin;
       this.hiddenPin = null;
       if (!this.hideComments.checked && target?.room === room && target.visit === this.state.visit &&
-          target.index === (this.state.activePane ?? 0) && !this.presentation) {
+          target.view === this.state.view && !this.presentation) {
+        // Closing a sibling can change the index of the selected view.
+        const index = this.state.activePane ?? 0;
         const thread = room.comments.find(item => item.id === target.id && item.pageId === this.state.page);
         if (thread && (!thread.resolved || this.find(".room-show-resolved input").checked))
-          this.showPinThread(this.panes[target.index], target.index, room, thread);
+          this.showPinThread(this.panes[index], index, room, thread);
       }
     });
     const sort = this.find(".room-sort");
@@ -6943,7 +6945,7 @@ class Workspace {
     }
     // Like focusThread, center even while hidden. The card needs a visible pin.
     if (this.hideComments.checked) {
-      this.hiddenPin = { room, index, id, visit: this.state.visit };
+      this.hiddenPin = { room, id, view: this.state.view, visit: this.state.visit };
       return;
     }
     this.showPinThread(pane, index, room, thread);
