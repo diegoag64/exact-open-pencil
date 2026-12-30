@@ -12,6 +12,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
+import { watchUpdates } from "./updates.mjs";
 import { Statuses } from "./statuses.mjs";
 import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, maxWidthLabels, minHeightLabels, maxHeightLabels, currentSizeLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableCollectionLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
 import { styleBindingLabels } from "./locale.mjs";
@@ -3470,6 +3471,7 @@ class Workspace {
     this.refreshShelf();
     this.beforeUnload = this.beforeUnload.bind(this);
     window.addEventListener("beforeunload", this.beforeUnload);
+    this.updates = watchUpdates(root, confirm => this.prepareReload(confirm));
     this.releaseHand = () => {
       if (this.hand && this.drag?.canvas !== this.hand) this.hand.style.cursor = "";
       this.hand = null;
@@ -3580,13 +3582,36 @@ class Workspace {
     });
     for (const { canvas } of this.panes) this.observer.observe(canvas);
   }
-  beforeUnload(event) {
+  pendingInput() {
     // A submitted spacing edit can still be waiting for the camera reply.
     const working = this.pendingEdits.some(edit => edit.spacing) ||
       (this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit));
     const label = this.textSelection;
     const notesDraft = this.slideNotesTarget && !this.presentation && !this.slideNotesField?.disabled && this.slideNotesField.value !== this.slideNotesTarget.notes;
-    if (working || notesDraft || label?.point?.edits.length || (label?.changed && (label.rich?.steps.length || label.input.value !== label.text)) || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
+    return working || notesDraft || label?.point?.edits.length ||
+      (label?.changed && (label.rich?.steps.length || label.input.value !== label.text));
+  }
+  prepareReload(confirm) {
+    const overlay = "dialog[open], :popover-open";
+    if (this.closed || this.early || this.busy || this.drag || this.resizing || this.pendingInput() ||
+        this.pendingEdits.length || this.pendingClose || this.inspectorBlocksNavigation() ||
+        this.find(overlay) || document.querySelector(overlay)) return false;
+    // A dismissed composer keeps its drafts in memory, even on other tabs.
+    // Check them before Save Copy or Discard could close the owning tab.
+    if ([...this.tabs.values()].some(tab => tab.room?.drafts.size)) {
+      this.updates.unsentComments();
+      return false;
+    }
+    for (const [id, tab] of this.tabs) {
+      if (tab.state?.dirty) {
+        if (confirm && !tab.automationRefresh) this.closeTab(id, false, false, true);
+        return false;
+      }
+    }
+    return true;
+  }
+  beforeUnload(event) {
+    if (this.pendingInput() || [...this.tabs.values()].some(tab => tab.state?.dirty)) {
       event.preventDefault();
       event.returnValue = true;
       // Bring drafts up to date in case the person leaves anyway.
@@ -5175,6 +5200,7 @@ class Workspace {
   }
   publishLanguage(code) {
     this.language = code;
+    this.updates?.translate(code);
     this.find("#room-comments-title").textContent = roomCommentLabels[code][0];
     const sort = this.find(".room-sort");
     const [sortLabel, newest, oldest] = roomSortLabels[code];
@@ -7291,7 +7317,7 @@ class Workspace {
     });
     tab.draft.changed();
   }
-  closeTab(id, fromMenu = false, middle = false) {
+  closeTab(id, fromMenu = false, middle = false, reload = false) {
     const tab = this.tabs.get(id);
     if (!tab) return;
     if (tab.automationRefresh) {
@@ -7299,7 +7325,7 @@ class Workspace {
       return;
     }
     if (tab.state?.dirty) {
-      this.pendingClose = { id, middle, owner: this.active, revision: tab.state.revision };
+      this.pendingClose = { id, middle, reload, owner: this.active, revision: tab.state.revision };
       // Chromium can restore focus but leave the selection in the closed dialog.
       const input = document.activeElement;
       if (input?.id === "file-search") {
@@ -7310,7 +7336,7 @@ class Workspace {
     }
     this.removeTab(id, middle);
   }
-  resolveClose(choice) {
+  async resolveClose(choice) {
     const pending = this.pendingClose;
     this.pendingClose = null;
     const tab = this.tabs.get(pending?.id);
@@ -7319,18 +7345,27 @@ class Workspace {
       const { input, start, end, direction } = pending.search;
       if (document.activeElement === input) input.setSelectionRange(start, end, direction);
     }
-    if (choice === "discard") return this.removeTab(pending.id, pending.middle);
-    if (choice === "save") return void this.run(async () => {
-      await this.save(pending.id, pending.middle);
-      if (!this.closed && this.active === pending.id && this.state.revision === pending.revision && !this.state.dirty)
-        this.removeTab(pending.id);
-    });
+    if (choice === "cancel") return;
+    if (choice === "discard") {
+      this.removeTab(pending.id, pending.middle);
+    } else if (choice === "save") {
+      await this.run(async () => {
+        await this.save(pending.id, pending.middle);
+        if (!this.closed && this.active === pending.id && this.state.revision === pending.revision && !this.state.dirty)
+          this.removeTab(pending.id);
+      });
+    }
+    // Wait for removal of the old recovery copy before opening the new shell.
+    if (pending.reload && await tab.discarded && !this.closed) this.updates.take();
   }
   removeTab(id, middle = false) {
     const keys = [...this.tabs.keys()];
     const index = keys.indexOf(id);
     const tab = this.tabs.get(id);
-    tab.draft?.discard().catch(error => this.notice(new DocumentFailure("write", error), true));
+    tab.discarded = tab.draft?.discard().then(() => true, error => {
+      this.notice(new DocumentFailure("write", error), true);
+      return false;
+    });
     this.release(tab);
     this.previews.removed(id);
     this.tabs.delete(id);
@@ -13344,6 +13379,7 @@ class Workspace {
     window.removeEventListener("dragover", this.dragFiles);
     window.removeEventListener("drop", this.dropFiles);
     window.removeEventListener("beforeunload", this.beforeUnload);
+    this.updates?.destroy();
     window.removeEventListener("pagehide", this.roomPageHide);
     window.removeEventListener("pageshow", this.roomPageShow);
     this.cancelDrawer();

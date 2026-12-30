@@ -238,7 +238,7 @@ def publish_entries(dist, offline):
     # Give the router only the canonical path so it keeps the original URL.
     address = "routeAddress=()=>location.pathname+location.search"
     canonical = r'routeAddress=()=>location.pathname.replace(/\/(index\.html)?$/, "") || "/"'
-    registration = """<script>
+    registration = """<script data-pencil-offline>
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" })
     .catch(() => console.warn("Offline workspace unavailable"));

@@ -34,7 +34,20 @@ async function retire() {
   }
 }
 
-// Let the browser wait for open editors to close before retiring their files.
+// The engine URL isn't fingerprinted. Switching a second open editor to a
+// new cache could load a mismatched worker on its next File > Open.
+self.addEventListener("message", event => {
+  if (event.data?.type !== "SKIP_WAITING" || event.source?.type !== "window") return;
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    if (windows.some(client => client.id !== event.source.id)) {
+      event.source.postMessage({ type: "OTHER_EDITORS" });
+      return;
+    }
+    await self.skipWaiting();
+  })());
+});
+
 self.addEventListener("install", event => event.waitUntil(install()));
 self.addEventListener("activate", event => event.waitUntil(retire()));
 self.addEventListener("fetch", event => {

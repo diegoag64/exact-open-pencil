@@ -1,6 +1,16 @@
 export const style = `
 * { box-sizing:border-box }
 .shell {position:relative}
+.update-prompt:not([hidden]) {
+  position:fixed; bottom:24px; left:50%; transform:translateX(-50%); z-index:10;
+  display:flex; align-items:center; gap:8px; width:max-content; max-width:calc(100% - 24px);
+  background:var(--panel); border:1px solid var(--border); border-radius:12px;
+  box-shadow:0 4px 20px #0002; padding:8px 8px 8px 16px; font-size:14px
+}
+.update-prompt span {overflow-wrap:anywhere}
+.update-prompt button {flex-shrink:0}
+.update-prompt button:first-of-type {background:var(--primary);color:var(--panel);padding:8px 14px;font-weight:600}
+.update-prompt button:last-child {font-size:20px;line-height:1;background:transparent}
 .room-controls {
   position:absolute; inset-block-start:8px; inset-inline-end:8px; z-index:2;
   display:flex; gap:4px; padding:4px; font-size:13px; background:var(--panel);
