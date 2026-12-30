@@ -256,6 +256,40 @@ await Bun.write(join(work, "remove-collections.json"),
   JSON.stringify({ initial: initialCollection, removed: removedCollection }));
 console.log("Core collection removal soft-deleted its records but kept values, alias resolution, bindings and overrides through history and two FIG reopens");
 
+const libraryOnly = new SceneGraph();
+const library = graph.variableCollections.get("920:1");
+libraryOnly.addCollection({ ...structuredClone(library), variableIds: [] });
+for (const id of library.variableIds) libraryOnly.addVariable(structuredClone(graph.variables.get(id)));
+await Bun.write(join(work, "library-collections.fig"), (await figFormat.writeDocument(libraryOnly)).data);
+
+const { graph: addGraph } = await figFormat.readDocument({ name: "Values.fig", data });
+const addEditor = createEditor({ graph: addGraph });
+const newCollection = { id: "950:1", name: "New collection", defaultModeId: "950:2",
+  modes: [{ modeId: "950:2", name: "Mode 1" }], variableIds: [] };
+const beforeAdd = structuredClone([...addGraph.getLiveCollections()]);
+addEditor.addCollection(newCollection);
+const afterAdd = () => {
+  assert.deepEqual(addGraph.getLiveCollections(), [...beforeAdd, newCollection]);
+  return { name: newCollection.name, mode: newCollection.modes[0].name, variables: newCollection.variableIds };
+};
+const expectedAdd = afterAdd();
+addEditor.undo.undo();
+assert.deepEqual(addGraph.getLiveCollections(), beforeAdd);
+addEditor.undo.redo();
+afterAdd();
+let reopenedAdd = addGraph;
+for (let i = 0; i < 2; i++) {
+  const saved = await figFormat.writeDocument(reopenedAdd);
+  reopenedAdd = (await figFormat.readDocument({ name: "Added collection.fig", data: saved.data })).graph;
+  const created = reopenedAdd.variableCollections.get(newCollection.id);
+  assert.deepEqual({ name: created.name, modes: created.modes.map(({ modeId, name }) => ({ modeId, name })),
+    defaultModeId: created.defaultModeId,
+    variableIds: created.variableIds }, { name: expectedAdd.name, modes: newCollection.modes,
+    defaultModeId: newCollection.defaultModeId, variableIds: expectedAdd.variables });
+}
+await Bun.write(join(work, "add-collections.json"), JSON.stringify(expectedAdd));
+console.log("Core added an empty local collection with one default mode through history and two FIG reopens");
+
 // Compare the complete collection and variable map through Core history.
 const editor = createEditor({ graph });
 const original = structuredClone(graph.variableCollections.get(theme));

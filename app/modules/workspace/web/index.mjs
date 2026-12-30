@@ -1787,6 +1787,7 @@ class Workspace {
               <div class="grid-track-list"></div>
             </div>`).join("")}
           </div>
+          <button type="button" class="variable-collection-add" hidden disabled></button>
           <div class="fields variable-collections" hidden></div>
           <div class="fields variable-modes" hidden></div>
           <div class="fields variable-bindings" hidden></div>
@@ -3225,6 +3226,11 @@ class Workspace {
     };
     this.autoGap = this.find(".auto-gap");
     this.autoGap.onclick = () => this.setFlexAlignment({ auto: true });
+    this.addVariableCollection = this.find(".variable-collection-add");
+    this.addVariableCollection.onclick = () => {
+      this.activeCanvas().focus({ preventScroll: true });
+      this.editVariableCollection({ kind: "variableCollectionAdd" });
+    };
     this.variableCollectionGroup = this.find(".variable-collections");
     this.variableCollectionGroup.onkeydown = event => {
       if (!event.target.matches("input") || event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
@@ -4832,6 +4838,7 @@ class Workspace {
       for (const menu of this.sizingMenus) menu.disabled = true;
       for (const menu of this.limitMenus) menu.disabled = true;
       for (const control of this.gridTracks.querySelectorAll("button, input, select")) control.disabled = true;
+      this.addVariableCollection.disabled = true;
       for (const field of this.variableCollectionGroup.querySelectorAll("input, button")) field.disabled = true;
       this.paddingToggle.disabled = true;
       for (const button of this.flexAlignButtons) button.disabled = true;
@@ -9060,8 +9067,12 @@ class Workspace {
   inspectVariableCollections() {
     const group = this.variableCollectionGroup;
     const collections = this.state?.variableCollections ?? [];
-    const [title, renameMode, addMode, duplicateMode, setDefault, defaultMode, removeMode, , removeCollection] =
+    const [title, renameMode, addMode, duplicateMode, setDefault, defaultMode, removeMode, , removeCollection, addCollection] =
       variableCollectionLabels[this.language] ?? variableCollectionLabels.en;
+    const locked = this.state?.access !== "edit" || !!this.textSelection || (this.busy && !this.editing);
+    this.addVariableCollection.hidden = !this.state?.variableCollections;
+    this.addVariableCollection.disabled = locked;
+    this.addVariableCollection.textContent = addCollection;
     if (group.dataset.tab !== this.active) {
       group.dataset.tab = this.active;
       group.replaceChildren();
@@ -9078,7 +9089,7 @@ class Workspace {
     group.hidden = !collections.length;
     collections.forEach(({ id, name, readOnly, modes, defaultModeId }, index) => {
       const section = group.children[index];
-      const disabled = readOnly || !!this.textSelection || (this.busy && !this.editing);
+      const disabled = readOnly || locked;
       const heading = section.firstElementChild;
       this.updateCollectionField(heading, title, addMode, name, name, disabled);
       const remove = heading.lastElementChild;

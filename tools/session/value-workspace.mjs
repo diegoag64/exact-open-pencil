@@ -17,6 +17,7 @@ const { values } = parseArgs({ args, options: {
   "write-default-mode-visual": { type: "string" },
   "write-remove-mode-visual": { type: "string" },
   "write-remove-collection-visual": { type: "string" },
+  "write-add-collection-visual": { type: "string" },
 } });
 const { chromium, webkit } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const useWebKit = process.env.PORT_VALUES_BROWSER === "webkit";
@@ -833,6 +834,134 @@ try {
   assert.equal(await tab.locator(".variable-collections").isVisible(), false, "removing the last collection hides the editor");
   assert.equal(await tab.evaluate(() => workspace.state.revision), 2);
   console.log("Remove collection matched Core through keyboard history and two FIG reopens; bindings, modes, aliases and drafts checked");
+
+  const addCollection = tab.getByRole("button", { name: "Add collection", exact: true });
+  assert.equal(await addCollection.count(), 1, "Add collection with no collections or selection");
+  await assert.rejects(tab.evaluate(() => {
+    const { visit, revision } = workspace.state;
+    return workspace.ask(workspace.worker, { op: "apply", visit, revision, requestId: crypto.randomUUID(),
+      intent: { kind: "variableCollectionAdd", name: "   " } });
+  }), /invalid/);
+  assert.equal(await tab.evaluate(() => workspace.state.revision), 2);
+
+  const coreAdd = JSON.parse(await readFile(join(work, "add-collections.json"), "utf8"));
+  async function checkAddedCollection(existing, revision, undo, redo, selection) {
+    const { variableCollections, variableCatalog, ...state } = await tab.evaluate(() => {
+      const { variableCollections, variableCatalog, revision, undo, redo, selection } = workspace.state;
+      return { variableCollections, variableCatalog, revision, undo, redo, selection };
+    });
+    assert.deepEqual(state, { revision, undo, redo, selection });
+    assert.equal(variableCollections.length, existing.length + 1);
+    assert.deepEqual(variableCollections.filter(row => row.name !== coreAdd.name), existing);
+    const added = variableCollections.find(row => row.name === coreAdd.name);
+    assert.ok(added.id && added.defaultModeId && added.id !== added.defaultModeId);
+    assert.equal(added.readOnly, false);
+    assert.deepEqual(added.modes, [{ id: added.defaultModeId, name: coreAdd.mode }]);
+    assert.deepEqual(variableCatalog.filter(row => row.collectionName === added.name), coreAdd.variables);
+    assert.equal(await collection(added.name).inputValue(), coreAdd.name);
+    assert.equal(await modeName(added.name, coreAdd.mode).getAttribute("aria-description"), "Default");
+    return added;
+  }
+  await addCollection.press("Enter");
+  await settled();
+  await checkAddedCollection([], 3, "Add collection", null, []);
+  assert.ok(await tab.evaluate(() => workspace.activeCanvas().matches(":focus")));
+
+  const openAddFixture = name => tab.evaluate(async name => {
+    const file = new File([await (await fetch("/" + name)).arrayBuffer()], name);
+    const active = await workspace.open(file);
+    for (const [id, tab] of workspace.tabs) {
+      if (id === active || !tab.worker) continue;
+      workspace.closeTab(id);
+      await workspace.resolveClose("discard");
+    }
+  }, name);
+  const collections = () => tab.evaluate(() => workspace.state.variableCollections);
+  await openAddFixture("library-collections.fig");
+  const libraries = await collections();
+  assert.deepEqual(libraries.map(({ name, readOnly }) => [name, readOnly]), [["Library", true]]);
+  await addCollection.click();
+  await settled();
+  await checkAddedCollection(libraries, 1, "Add collection", null, []);
+  assert.ok(await collection("Library").isDisabled());
+  await tab.evaluate(async () => {
+    await workspace.ask(workspace.worker, { op: "widgetMode", mode: "read" });
+    await workspace.apply({ kind: "select", ids: [] });
+  });
+  assert.equal(await tab.evaluate(() => workspace.state.access), "read");
+  assert.ok(await addCollection.isDisabled(), "read-only view cannot add a collection");
+  await assert.rejects(tab.evaluate(() => {
+    const { visit, revision } = workspace.state;
+    return workspace.ask(workspace.worker, { op: "apply", visit, revision, requestId: crypto.randomUUID(),
+      intent: { kind: "variableCollectionAdd" } });
+  }), /forbidden/);
+  assert.equal(await tab.evaluate(() => workspace.state.revision), 1);
+
+  await openAddFixture("values.fig");
+  await select("Label");
+  await tab.evaluate(() => workspace.activeCanvas().focus());
+  await tab.keyboard.press("Enter");
+  await tab.waitForFunction(() => !!workspace.textSelection && !workspace.busy);
+  assert.ok(await addCollection.isDisabled(), "active text editing cannot add a collection");
+  await tab.keyboard.press("Escape");
+  await settled();
+  assert.ok(await addCollection.isEnabled());
+  await select("Child");
+  const beforeAdd = await childCollection();
+  const beforeCollections = await collections();
+  await addCollection.click();
+  await settled();
+  const created = await checkAddedCollection(beforeCollections, 1, "Add collection", null, beforeAdd.selection);
+  const newModePicker = tab.getByRole("combobox", { name: "Variable mode: New collection", exact: true });
+  assert.equal(await newModePicker.locator("option:checked").textContent(), "Inherit");
+  assert.equal(await tab.evaluate(id =>
+    workspace.state.variableModes.find(mode => mode.collectionId === id).effectiveModeId, created.id), created.defaultModeId);
+  assert.deepEqual(await childCollection(), { ...beforeAdd, dirty: true, undo: "Add collection" });
+  if (values["write-add-collection-visual"]) {
+    await modeName(coreAdd.name, coreAdd.mode).evaluate(input => input.scrollIntoView({ block: "end" }));
+    await tab.screenshot({ path: values["write-add-collection-visual"] });
+  }
+  await tab.keyboard.press("Control+z");
+  await settled();
+  assert.deepEqual(await collections(), beforeCollections);
+  assert.deepEqual(await childCollection(), { ...beforeAdd, redo: "Add collection" });
+  assert.equal(await tab.evaluate(() => workspace.state.revision), 2);
+  await tab.keyboard.press("Control+Shift+z");
+  await settled();
+  assert.deepEqual(await checkAddedCollection(beforeCollections, 3, "Add collection", null, beforeAdd.selection), created);
+  for (const copy of [16, 17]) {
+    await reopenFig(copy);
+    await select("Child");
+    assert.deepEqual(await checkAddedCollection(beforeCollections, 0, null, null, beforeAdd.selection), created);
+    assert.deepEqual(await childCollection(), beforeAdd);
+  }
+  for (const [input, draft, key, request, label] of [
+    [async () => collection("Theme"), "Colors", "Enter", "variableCollectionRename", () => collection("Colors")],
+    [async () => modeName("Theme", "Day"), "Morning", "Enter", "variableCollectionModeRename", () => modeName("Theme", "Morning")],
+    [() => field("CardWidth", "Night", "input"), "46", null, "variableValue", () => field("CardWidth", "Night", "input")],
+  ]) {
+    await openAddFixture("values.fig");
+    await select("Child");
+    const draftField = await input();
+    await tab.evaluate(() => {
+      window.collectionDraftRequests.length = 0;
+      workspace.worker.draftReply = new Promise(resolve => { window.releaseAdd = resolve; });
+    });
+    await addCollection.click();
+    await draftField.fill(draft);
+    await tab.evaluate(() => window.releaseAdd());
+    await settled();
+    assert.equal(await draftField.and(tab.locator(":focus")).count(), 1, "adding keeps a surviving draft focused");
+    assert.equal(await draftField.inputValue(), draft);
+    assert.deepEqual(await tab.evaluate(() => window.collectionDraftRequests), []);
+    if (key) await draftField.press(key);
+    else await draftField.blur();
+    await settled();
+    assert.equal(await (await label()).inputValue(), draft);
+    assert.deepEqual(await tab.evaluate(() => window.collectionDraftRequests), [request]);
+    assert.equal(await tab.evaluate(() => workspace.state.revision), 2);
+  }
+  console.log("Add collection matched Core through keyboard history and two FIG reopens; empty, library, read-only, text and surviving drafts checked");
 
   await tab.evaluate(async () => workspace.open(new File([await (await fetch("/values.fig")).arrayBuffer()], "Original.fig")));
   await select("Child");

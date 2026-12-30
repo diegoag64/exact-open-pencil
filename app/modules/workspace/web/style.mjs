@@ -412,6 +412,7 @@ button:disabled {cursor:default;color:var(--muted)}
 .padding-toggle[aria-pressed=true] {background:var(--selected);color:var(--surface)}
 input:enabled {color:var(--surface)}
 input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums}
+.variable-collection-add {margin-block-start:12px;max-inline-size:100%;overflow-wrap:anywhere}
 .variable-collections {margin-block:12px;grid-template-columns:minmax(0,1fr);gap:12px}
 .variable-collections .fields {align-items:end}
 .variable-collections label {min-width:0;overflow-wrap:anywhere}
