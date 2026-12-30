@@ -40,7 +40,7 @@ import { placementApplied, TransferError } from "./transfer.mjs";
 const containers = new Set(["FRAME", "SECTION", "COMPONENT", "INSTANCE"]);
 const vectorTypes = new Set(["VECTOR", "BOOLEAN_OPERATION"]);
 const shapeTypes = new Set(["ELLIPSE", "LINE", "POLYGON", "STAR"]);
-const types = new Set(["RECTANGLE", "TEXT", ...vectorTypes, ...shapeTypes, ...containers]);
+const types = new Set(["RECTANGLE", "TEXT", "GROUP", ...vectorTypes, ...shapeTypes, ...containers]);
 const pageContainers = new Set([...containers, "COMPONENT_SET"]);
 const booleanOperations = new Set(["UNION", "SUBTRACT", "INTERSECT", "EXCLUDE"]);
 const booleanOperand = type => types.has(type) && type !== "SECTION";
@@ -54,6 +54,9 @@ const imageScaleModes = new Set(["FILL", "FIT", "CROP", "TILE"]);
 const handleMirrorings = new Set(["NONE", "ANGLE", "ANGLE_AND_LENGTH"]);
 const windingRules = new Set(["NONZERO", "EVENODD"]);
 const constraints = new Set(["MIN", "CENTER", "MAX", "STRETCH", "SCALE"]);
+const groupBlendModes = new Set(["PASS_THROUGH", "NORMAL", "DARKEN", "MULTIPLY", "LINEAR_BURN",
+  "COLOR_BURN", "LIGHTEN", "SCREEN", "LINEAR_DODGE", "COLOR_DODGE", "OVERLAY", "SOFT_LIGHT",
+  "HARD_LIGHT", "DIFFERENCE", "EXCLUSION", "HUE", "SATURATION", "COLOR", "LUMINOSITY"]);
 const vertexKeys = new Set(["x", "y", "strokeCap", "strokeJoin", "cornerRadius", "handleMirroring"]);
 const segmentKeys = new Set(["start", "end", "tangentStart", "tangentEnd"]);
 const regionKeys = new Set(["windingRule", "loops", "fills"]);
@@ -134,6 +137,30 @@ function validateWireShape(type, node) {
       node.strokeWeight !== undefined && (!finiteFloat(node.strokeWeight) || node.strokeWeight < 0) ||
       node.miterLimit !== undefined && (!finiteFloat(node.miterLimit) || node.miterLimit <= 0) ||
       node.dashPattern !== undefined && !dashPattern(node.dashPattern)) throw bad();
+}
+
+function isWireGroup(node) {
+  return node.type === "GROUP" || (node.type === "FRAME" && node.resizeToFit === true &&
+    (!Object.hasOwn(node, "stackMode") || node.stackMode === "NONE"));
+}
+
+function validateWireGroup(node) {
+  const { x, y } = node.size ?? {};
+  if (!fitsVector(x, y) ||
+      Object.hasOwn(node, "opacity") && !unitFloat(node.opacity) ||
+      Object.hasOwn(node, "blendMode") && !groupBlendModes.has(node.blendMode) ||
+      ["horizontalConstraint", "verticalConstraint"].some(key =>
+        Object.hasOwn(node, key) && !constraints.has(node[key]))) throw bad();
+  if (node.frameMaskDisabled === false ||
+      Object.hasOwn(node, "stackMode") && node.stackMode !== "NONE" ||
+      node.vectorData?.vectorNetworkBlob !== undefined) throw unsupported();
+  if (node.transform) {
+    const { m00, m01, m10, m11 } = node.transform;
+    if (![...matrixKeys].every(key => finiteFloat(node.transform[key]))) throw bad();
+    // The scene reader would discard scale or a degenerate basis.
+    if ([m00 * m00 + m10 * m10 - 1, m01 * m01 + m11 * m11 - 1, m00 * m01 + m10 * m11]
+      .some(error => Math.abs(error) > 1e-5)) throw unsupported();
+  }
 }
 
 export function isClipboardShape(type) {
@@ -306,8 +333,14 @@ function layer(node) {
   };
   const vector = vectorTypes.has(node.type);
   const shape = shapeTypes.has(node.type);
-  const withinBounds = node.type === "LINE" ? fitsLine : vector ? fitsVector : fits;
+  const group = node.type === "GROUP";
+  const withinBounds = node.type === "LINE" ? fitsLine : vector || group ? fitsVector : fits;
   if (!withinBounds(result.width, result.height) || !Array.isArray(node.fills)) throw bad();
+  if (group) {
+    if (!groupBlendModes.has(node.blendMode)) throw bad();
+    if (node.clipsContent) throw unsupported();
+    result.blendMode = node.blendMode;
+  }
   if (shape) Object.assign(result, shapeFields(node.type, node));
   if (node.type === "BOOLEAN_OPERATION") {
     if (node.booleanOperation !== undefined && !booleanOperations.has(node.booleanOperation)) throw bad();
@@ -370,6 +403,7 @@ function layer(node) {
 
 function capture(node, graph) {
   const props = layer(node);
+  if (node.type === "GROUP" && ![node.x, node.y].every(finiteFloat)) throw bad();
   if (node.type === "BOOLEAN_OPERATION" && graph.getChildren(node.id).some(child => !booleanOperand(child.type)))
     throw unsupported();
   if (node.type === "INSTANCE" && graph.getNode(props.componentId)?.type !== "COMPONENT") throw bad();
@@ -619,6 +653,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
           !variableTypes.has(change.type) && !["SYMBOL", "DOCUMENT", "CANVAS"].includes(change.type))
         throw unsupported();
       if (shapeTypes.has(type)) validateWireShape(type, change);
+      if (isWireGroup(change)) validateWireGroup(change);
       if (change.type === "INSTANCE" && !change.symbolData?.symbolID) throw bad();
       for (const item of change.fillPaints ?? []) validateWirePaint(item, false, blobs);
       for (const item of change.strokePaints ?? []) validateWirePaint(item, true, blobs);
@@ -642,7 +677,9 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     const { graph, sources } = fragment;
     for (const change of message.nodeChanges) {
       const node = graph.getNode(sources.get(guidToString(change.guid)));
-      if (!node || (!shapeTypes.has(node.type) && !graph.closest(node.id, item => item.type === "BOOLEAN_OPERATION"))) continue;
+      if (isWireGroup(change) && node?.type !== "GROUP") throw bad();
+      if (!node || (!shapeTypes.has(node.type) &&
+          !graph.closest(node.id, item => item.type === "BOOLEAN_OPERATION" || item.type === "GROUP"))) continue;
       if (change.vectorData?.vectorNetworkBlob !== undefined && !node.vectorNetwork) throw bad();
       for (const field of ["fillGeometry", "strokeGeometry"]) {
         if (change[field]?.length && change[field].length !== node[field].length) throw bad();
@@ -678,7 +715,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
         getNodeEditCapability(destination, targetId).editable &&
         rootIds.every(id => {
           const { type } = graph.getNode(id);
-          return shapeTypes.has(type) || ["RECTANGLE", "FRAME", "TEXT", "BOOLEAN_OPERATION"].includes(type);
+          return shapeTypes.has(type) || ["RECTANGLE", "FRAME", "GROUP", "TEXT", "BOOLEAN_OPERATION"].includes(type);
         })
       ? target : undefined;
     frameId = placeFragment(fragment, viewport, frame, sources, returningTo === targetId, pasteInPlace);
@@ -973,6 +1010,7 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
         const parent = node.parentId ?? page;
         const parentType = created.get(parent)?.type;
         if (parent !== page && !containers.has(parentType) &&
+            !(parentType === "GROUP" && node.kind === "layer") &&
             !(parentType === "BOOLEAN_OPERATION" && node.kind === "layer" && booleanOperand(node.type)) &&
             !(parentType === "CANVAS" && node.type === "COMPONENT")) throw bad();
         if (parent === page) roots.push(node.id);

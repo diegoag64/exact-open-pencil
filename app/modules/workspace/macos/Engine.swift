@@ -57,7 +57,7 @@ struct Layer: Decodable {
   let p3Blend: String?
   let guides: [CanvasGuide]?
   let id, name: String
-  let parentId: String?
+  let parentId, type: String?
   let hidden, unpainted, locked, textBox, editableText: Bool?
   let boxHit: Bool?
   struct LetterPath: Decodable {
@@ -276,6 +276,9 @@ struct Layer: Decodable {
   func hit(at point: CGPoint, scale: CGFloat, secondary: Bool = false, guide: Bool = false,
            deep: Bool = false, drill: Bool = false, selected: [String] = []) -> Layer? {
     guard hidden != true, secondary || locked != true, unpainted != true else { return nil }
+    if type == "GROUP", let coverage {
+      return coverage.contains { $0.hit(at: point, scale: scale, secondary: secondary, guide: guide) != nil } ? self : nil
+    }
     if !guide, !(secondary && boundTextContents == true), nested != true, let contents {
       let pad = clip == true ? 0 : 3.5 / scale
       if (clip != true && childrenInside != true) ||

@@ -394,7 +394,7 @@ function supported(page, scene = graph, { widget = false } = {}) {
     !layers ||
     layers.some(
       (n, i) =>
-        (n.type !== "SLIDE_GRID" && !pageLeaf(n) && !clipboardPageShape(n) && !vectorArtworkChildren(scene, n) &&
+        (n.type !== "SLIDE_GRID" && !pageLeaf(n) && !clipboardPageShape(n) && !clipboardPageGroup(n) && !vectorArtworkChildren(scene, n) &&
           !wholePageFrame(n, scene) && !shapeFrame(n, scene) &&
           (!container(n) ||
             (n.type === "SECTION" && (!n.visible || (!widget && i !== 0 && !container(layers[0])))) ||
@@ -406,6 +406,14 @@ function supported(page, scene = graph, { widget = false } = {}) {
 
 function clipboardPageShape(node) {
   return isClipboardShape(node.type) && !node.internalOnly && !node.isMask && !node.skew;
+}
+
+function clipboardPageGroup(node) {
+  return node.type === "GROUP" && !node.internalOnly && !node.isMask && !node.skew && node.layoutMode === "NONE";
+}
+
+function clipboardFrameChild(node) {
+  return clipboardPageShape(node) || clipboardPageGroup(node);
 }
 
 function projectComponentProperties(node) {
@@ -649,7 +657,7 @@ function movableFrame(node, scene) {
 
 function shapeFrame(node, scene) {
   return simpleFrame(node) && node.visible && node.layoutMode === "NONE" &&
-    scene.getChildren(node.id).every(child => frameShape(child) || clipboardPageShape(child));
+    scene.getChildren(node.id).every(child => frameShape(child) || clipboardFrameChild(child));
 }
 
 function drawFrames(page) {
@@ -900,6 +908,17 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       hitRows(children, 0, false, world);
       continue;
     }
+    if (clipboardPageGroup(n)) {
+      const transformedGroup = world || isTransformed(n);
+      if (!world && transformedGroup) Object.assign(row, projectedBox(n, graph, row));
+      row.hidden = row.hidden || !n.visible;
+      row.coverage = graph.getChildren(n.id).filter(child => child.visible && !child.isMask && !child.internalOnly).map(child => ({
+        id: child.id, parentId: n.id, name: child.name, type: child.type, nested: true, locked: child.locked,
+        x: row.x + child.x, y: row.y + child.y, width: child.width, height: child.height,
+      }));
+      hitRows(row.coverage, 0, true, transformedGroup);
+      continue;
+    }
     if (n.type === "SECTION") {
       // Open a simple frame row for navigation only. More complex sections
       // retain the atomic cover fallback and no section owns frame guides.
@@ -924,14 +943,14 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       const auto = n.layoutMode !== "NONE";
       const children = graph.getChildren(n.id);
       if (children.length && (auto ? supportedCardChildren(children, true, true) : children.every(c =>
-        frameShape(c) || (plainFrame(n) && clipboardPageShape(c)) ||
+        frameShape(c) || (plainFrame(n) && clipboardFrameChild(c)) ||
         (plainFrame(n) && c.type === "TEXT" && !c.skew && !c.isMask && !c.internalOnly) ||
         (c.type === "FRAME" && vectorArtworkChildren(graph, c))))) {
         row.clip = clipsChildren(n);
         row.ownsGaps = auto;
         if (!auto) row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
         // Skip whole cards on misses only when no paint can escape the box.
-        row.childrenInside = children.every(c => !c.visible || (!c.rotation && !c.skew &&
+        row.childrenInside = children.every(c => !c.visible || (c.type !== "GROUP" && !c.rotation && !c.skew &&
           !c.strokes.some(paintShows) && c.x >= 0 && c.y >= 0 &&
           c.x + c.width <= n.width && c.y + c.height <= n.height));
         row.firstOnTop = auto && n.itemReverseZIndex;
@@ -955,7 +974,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       // Keep deeper or unsupported subtrees atomic.
       const enclosing = root ?? n;
       const supportedChild = c => !c.isMask && !c.internalOnly && (frameShape(c) ||
-        (!row.nested && plainFrame(n) && clipboardPageShape(c)) ||
+        (!row.nested && plainFrame(n) && clipboardFrameChild(c)) ||
         (c.type === "FRAME" && vectorArtworkChildren(graph, c)) ||
         (c.type === "TEXT" && !c.skew && (sectionDepth || (!row.nested && simpleFrame(n)))) ||
         (simpleFrame(c) && (sectionDepth ? sectionDepth < 3 :
@@ -1012,7 +1031,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     }
     const polygonal = simplePolygonalShape(n) && graph.getNode(n.parentId)?.type === "CANVAS";
     if (!ellipse && !line && !polygonal && !circle && clipboardPageShape(n) &&
-        (graph.getNode(n.parentId)?.type === "CANVAS" || (row.nested && plainFrame(graph.getNode(n.parentId))))) {
+        (coverage || graph.getNode(n.parentId)?.type === "CANVAS" || (row.nested && plainFrame(graph.getNode(n.parentId))))) {
       if (!n.visible) row.hidden = true;
       else {
         if (!world && (n.rotation || n.flipX || n.flipY)) Object.assign(row, projectedBox(n, graph, row));
@@ -1903,7 +1922,7 @@ async function render(rows, scene = graph) {
           clearedImages.push(row.id);
           return;
         }
-        if (!bounds && (pageLeaf(node) || clipboardPageShape(node) || container(node) || (node.type === "GROUP" && vectorArtworkChildren(scene, node)))) {
+        if (!bounds && (pageLeaf(node) || clipboardFrameChild(node) || container(node) || (node.type === "GROUP" && vectorArtworkChildren(scene, node)))) {
           // The host may still hold the layer's previous painted image.
           clearedImages.push(row.id);
           return;

@@ -171,7 +171,83 @@ try {
   else if (mode === "--boolean") await verifyBoolean();
   else if (mode === "--strokes") await verifyStrokes();
   else if (mode === "--shapes") await verifyShapes();
+  else if (mode === "--groups") await verifyGroups();
   else await verifyTransfer();
+
+  async function verifyGroups() {
+    const input = resolve(".parity/groups.fig");
+    execFileSync(process.env.BUN || "bun", ["-e", `
+      import { figFormat } from "@open-pencil/core/io";
+      import { SceneGraph } from "@open-pencil/scene-graph";
+      const graph = new SceneGraph();
+      const [page] = graph.getPages();
+      const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, visible: true, opacity: 1 }];
+      graph.createNode("FRAME", page.id, { name: "Leading frame", x: -180, width: 140, height: 170 });
+      const host = graph.createNode("FRAME", page.id, {
+        name: "Mixed frame", x: 210, width: 238, height: 186, fills: fill(1, 1, 1),
+      });
+      graph.createNode("RECTANGLE", host.id, { name: "Under group", width: 238, height: 186, fills: fill(0.86, 0.9, 0.93) });
+      graph.createNode("TEXT", host.id, { name: "Frame label", x: 8, y: 8, width: 95, height: 20,
+        text: "Frame label" });
+      const group = graph.createNode("GROUP", page.id, { name: "Grouped design", x: 18, y: 38, width: 152, height: 76 });
+      graph.createNode("RECTANGLE", group.id, { name: "Coral tile", width: 72, height: 76, fills: fill(1, 0.25, 0.25) });
+      const nested = graph.createNode("GROUP", group.id, { name: "Finish", x: 98, y: 10, width: 54, height: 54 });
+      graph.createNode("ELLIPSE", nested.id, { name: "Blue dot", width: 54, height: 54, fills: fill(0, 0.5, 1) });
+      await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
+    `, input], { cwd: source, stdio: "inherit" });
+    await drop([{ name: "Groups.fig", bytes: await readFile(input, "base64") }]);
+    await page.locator("#workspace-tabs").getByRole("button", { name: /^Groups\.fig/ }).waitFor();
+    const initial = await snapshot(0);
+    const [leading, frame, original] = initial.children.split(",");
+    const layer = id => page.locator(`button[data-layer="${id}"]`);
+    await layer(original).click();
+    await expect(board).toHaveAttribute("data-selection", original);
+    await canvas.press(mod + "+c");
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("Blue dot");
+    await canvas.press(mod + "+x");
+    assert.equal((await snapshot(1)).children, [leading, frame].join(","));
+    assert.equal(await layer(original).count(), 0);
+    await layer(frame).click();
+    await expect(board).toHaveAttribute("data-selection", frame);
+    await canvas.focus();
+    await page.keyboard.press(mod + "+v");
+    const pasted = await snapshot(2);
+    assert.ok(pasted.selection && pasted.selection !== original);
+    assert.equal(pasted.children, [leading, frame].join(","));
+    assert.equal(pasted.undo, "Paste");
+    await expect(layer(pasted.selection)).toHaveAttribute("data-parent", frame);
+    await expect(page.locator(`button[data-parent="${frame}"]`).filter({ hasText: "Frame label" })).toBeVisible();
+    await canvas.press(mod + "+z");
+    assert.equal((await snapshot(3)).selection, frame);
+    assert.equal(await layer(pasted.selection).count(), 0);
+    await canvas.press(mod + "+Shift+z");
+    assert.equal((await snapshot(4)).selection, pasted.selection);
+    const [x, y] = await Promise.all(["X", "Y"].map(name => page.getByLabel(name, { exact: true }).inputValue()));
+    const points = [[210 + Number(x) + 32, Number(y) + 38], [210 + Number(x) + 125, Number(y) + 37],
+      [210 + Number(x) + 85, Number(y) + 37]];
+    await expect.poll(() => canvas.evaluate((element, points) => {
+      const ctx = element.getContext("2d");
+      return points.map(([x, y]) => {
+        const point = new DOMPoint(x, y).matrixTransform(ctx.getTransform());
+        return [...ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data];
+      });
+    }, points)).toEqual([[255, 64, 64, 255], [0, 128, 255, 255], [219, 230, 237, 255]]);
+    const clickAt = async coordinates => {
+      const { x, y } = await canvas.evaluate((element, [x, y]) => {
+        const box = element.getBoundingClientRect();
+        const point = new DOMPoint(x, y).matrixTransform(element.getContext("2d").getTransform());
+        return { x: box.x + point.x * box.width / element.width, y: box.y + point.y * box.height / element.height };
+      }, coordinates);
+      await page.mouse.click(x, y);
+    };
+    await canvas.press("Escape");
+    await expect(board).toHaveAttribute("data-selection", "");
+    await clickAt(points[1]);
+    await expect(board).toHaveAttribute("data-selection", pasted.selection);
+    await page.screenshot({ path: proof, animations: "disabled" });
+    assert.deepEqual(errors, []);
+    console.log("PASS shipped Chromium group Copy/Cut/Paste, mixed frame Layers, canvas selection, Undo/Redo and nested pixels");
+  }
 
   async function verifyShapes() {
     const input = resolve(".parity/shapes.fig");

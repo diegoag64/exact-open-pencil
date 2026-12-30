@@ -11470,6 +11470,7 @@ class Workspace {
     const pad = guide ? 0 : LAYER_HIT_PAD / pane.scale;
     const hits = r => {
       if (r.hidden || (!includeLocked && r.locked)) return false;
+      if (r.type === "GROUP" && r.coverage) return r.coverage.some(hits);
       if (r.connector) {
         if (skipConnectors) return false;
         const { path, weight, label } = r.connector;
