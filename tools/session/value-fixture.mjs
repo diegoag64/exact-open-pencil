@@ -114,6 +114,10 @@ const override = removal.createNode("RECTANGLE", removal.getPages()[0].id, {
 });
 removal.bindVariable(override.id, "fills/0/color", "910:4");
 removal.addMode("920:1", "920:7", "Alternate");
+removal.addCollection({ id: "930:1", name: "Sparse", defaultModeId: "930:2",
+  modes: [{ modeId: "930:2", name: "Populated" }, { modeId: "930:3", name: "Empty" }], variableIds: [] });
+removal.addVariable({ id: "930:4", name: "Sparse width", type: "FLOAT", collectionId: "930:1",
+  valuesByMode: { "930:2": 17 } });
 const removeData = (await figFormat.writeDocument(removal)).data;
 await Bun.write(join(work, "remove-modes.fig"), removeData);
 const { graph: removeGraph } = await figFormat.readDocument({ name: "Removal.fig", data: removeData });
@@ -188,6 +192,13 @@ for (let i = 0; i < 2; i++) {
 }
 await Bun.write(join(work, "remove-modes.json"), JSON.stringify(removalStates));
 console.log("Core Remove mode kept stale overrides, resolved distinct ancestor and default fallbacks, and matched undo, redo and two FIG reopens");
+assert.deepEqual(removeGraph.variables.get("930:4").valuesByMode, { "930:2": 17 });
+removeEditor.removeMode("930:1", "930:2");
+assert.deepEqual(removeGraph.variables.get("930:4").valuesByMode, {});
+const sparseWithoutValue = (await figFormat.writeDocument(removeGraph)).data;
+await assert.rejects(figFormat.readDocument({ name: "Empty variable.fig", data: sparseWithoutValue }),
+  /Unsupported document resource VARIABLE: Missing mode values/);
+console.log("Core saves a variable emptied by mode removal, but its FIG reader rejects the copy");
 
 // Compare the complete collection and variable map through Core history.
 const editor = createEditor({ graph });

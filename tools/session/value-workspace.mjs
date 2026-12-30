@@ -515,6 +515,33 @@ try {
   }, [collectionId, modeId]), reason);
   await refuseRemoval("920:1", "920:7", /read-only/);
   await refuseRemoval("910:1", "unknown", /unknown-mode/);
+  await refuseRemoval("930:1", "930:2", /last-mode-value/);
+  await removeMode("Sparse", "Populated").click();
+  await settled();
+  assert.match(await tab.locator("output.error").textContent(), /holds a variable’s only value/);
+  assert.equal(await removeMode("Sparse", "Populated").count(), 1);
+  assert.deepEqual(await tab.evaluate(() => {
+    const { revision, dirty, undo } = workspace.state;
+    return [revision, dirty, undo];
+  }), [0, false, null]);
+  await removeMode("Sparse", "Empty").click();
+  await settled();
+  assert.equal(await removeMode("Sparse", "Empty").count(), 0);
+  assert.ok(await removeMode("Sparse", "Populated").isDisabled());
+  await tab.evaluate(() => workspace.command("saveCopy"));
+  await settled();
+  await tab.evaluate(async () => {
+    const { keys, getCopy } = await import("/copies.mjs");
+    await workspace.command("closeTab");
+    await workspace.open(await getCopy((await keys()).at(-1)));
+  });
+  assert.ok(await removeMode("Sparse", "Populated").isDisabled());
+  await tab.getByRole("combobox", { name: "Document variable", exact: true }).selectOption("930:4");
+  await settled();
+  assert.equal(await tab.locator('.variable-values input[data-variable-id="930:4"][data-mode-id="930:2"]').inputValue(), "17");
+  console.log("Refusing removal of a variable’s only populated mode kept Save Copy reopenable");
+  await tab.evaluate(() => workspace.command("closeTab"));
+  await openModes();
   async function checkRemoval(expected, revision, undo, redo) {
     const { modes, defaultModeId } = await tab.evaluate(() => workspace.state.variableCollections
       .find(collection => collection.id === "910:1"));

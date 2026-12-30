@@ -7748,6 +7748,10 @@ class Workspace {
     try {
       reply = await this.ask(this.worker, message);
     } catch (error) {
+      if (intent?.kind === "variableCollectionModeRemove" && error.message === "last-mode-value") {
+        this.notice((variableCollectionLabels[this.language] ?? variableCollectionLabels.en)[7], true);
+        return;
+      }
       if (intent?.kind !== "variableValue" || typeof intent.value?.formulaSource !== "string" ||
           !["invalid", "type", "cycle", "depth", "missing-value", "missing-variable", "non-finite", "formula", "read-only"]
             .includes(error.message)) throw error;
