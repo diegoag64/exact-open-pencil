@@ -12,8 +12,9 @@
 |---|---|---|---|
 | `0404/embed-protocol` | The standalone host and frame exchange local files and enforce protocol, peer, edit mode and teardown boundaries without Cloud. (Step 1) | `python3 tools/parity/scratch.py run python3 tools/embed.py` | holds |
 | `0404/local-widget` | A host mounts a read-only first-page FIG preview, can retrieve its original File, rejects other origins and windows, keeps documents separate and closes pending work on teardown. (Step 1) | `python3 tools/parity/scratch.py run python3 tools/widget.py` | holds |
-| `0404/offline-reload` | After activation the static workspace reloads offline, restores a local edit, rejects stale engine bytes and retires the previous cache after controlled editors close or the sole editor accepts the update. (Steps 1, 3 and 4) | `python3 tools/parity/scratch.py run python3 tools/offline.py` | holds |
+| `0404/offline-reload` | After activation the static workspace reloads offline, restores a local edit, rejects stale engine bytes and retires the previous cache after controlled editors close or the sole editor takes the update. (Steps 1, 3–5) | `python3 tools/parity/scratch.py run python3 tools/offline.py` | holds |
 | `0404/offline-update` | The static workspace checks hourly and on return, offers an installed update and keeps an unsaved FIG across Cancel and failed Save Copy. The saved edit reopens after offline activation. (Step 4) | `python3 tools/parity/scratch.py run python3 tools/offline.py` | holds |
+| `0404/background-reload` | A sole hidden editor reloads once into an installed update when clean. A dirty tab, open dialog, pending coordinate or comment draft blocks it. Returning or editing during activation prevents automatic navigation. (Step 5) | `python3 tools/parity/scratch.py run python3 tools/offline.py` | holds |
 | `0404/reference-consent` | In the pinned reference, local logging defaults on, the official anonymous ping is independent of opt-in usage and explicit reports carry only the selected data and consented ID. (Step 2) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs` | holds |
 | `0404/editable-frame` | A local FIG frame switches between edit and view, keeps newer edits dirty across host saves, refuses unsaved replacement and tears down outstanding work. (Step 3) | `python3 tools/parity/scratch.py run python3 tools/widget.py` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
@@ -36,8 +37,8 @@ OpenPencil's public embed API.
 
 [Offline reload and cache upgrades](../evidence/0404.md#offline-reload-and-cache-upgrades)
 covers the root-hosted static editor in headless Chromium and WebKit.
-The first visit requires connectivity. Without explicit acceptance,
-updates wait for controlled editors to close.
+The first visit requires connectivity. The sole editor can take an
+update explicitly or automatically when hidden and safe to reload.
 
 [Local widget and host lifecycle](../evidence/0404.md#local-widget-and-host-lifecycle)
 uses the pinned public embed package with the published web worker in
@@ -73,5 +74,13 @@ Exact Contract, web,
 macOS and test passed. Hostless verify still reported the unnamed
 combobox, occluded control and unknown termination on base and head.
 
-Next open step: exercise the reference's automatic background reload for
-a clean editor, including the overlay and pending-input guards (Step 5).
+[Background reload](../evidence/0404.md#step-5-background-reload) covers
+the hidden editor that stayed on the old version after Commands closed.
+Chromium and WebKit reloaded offline once, waited for unsaved edits and
+reopened the saved rectangle at X = 24. Removing the dirty check or
+ignoring a foreground return failed the replay. The capture shows the
+reopened copy. Exact Contract, web, macOS and test passed. Hostless
+verification retained the same three findings as Step 4.
+
+Next open step: port the local diagnostics preference and verify that
+disabling it stops recording, using the Step 2 local sink (Step 6).
