@@ -1925,7 +1925,7 @@ function draftNestedMove(current, intent) {
   return withEditTrial(root, current.page, move, (preview, frame) => render([frame], preview), current.selection);
 }
 
-const previewSizeLimits = new Set(["minWidth", "minHeight", "maxHeight"]);
+const previewSizeLimits = new Set(["minWidth", "maxWidth", "minHeight", "maxHeight"]);
 
 function draftSizeLimit(current, { id, field, value }, rasterizer) {
   const node = graph.getNode(id);
