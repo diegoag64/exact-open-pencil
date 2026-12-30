@@ -726,19 +726,23 @@ function sectionBounds(graph, row) {
   return computeBounds([row, ...children]);
 }
 
-// A new section spans the grid. Growing an existing section only needs
-// space below its own horizontal extent, including overhanging slides.
+// A new section spans the grid. For a wrapping row, follow the affected
+// columns down the canvas. A displaced wider row can reach another column.
 function manualSectionSpace(graph, grid, row, anchorY, growing) {
   let bottom = -Infinity, top = Infinity, end = -Infinity;
   const following = [];
-  for (const sibling of graph.getChildren(grid.id)) {
-    if (sibling.id === row.id) continue;
-    const bounds = sectionBounds(graph, sibling);
-    if (growing && (bounds.x + bounds.width <= growing.x || bounds.x >= growing.x + growing.width)) continue;
+  const sections = graph.getChildren(grid.id).filter(node => node.id !== row.id)
+    .map(node => ({ node, bounds: sectionBounds(graph, node) }));
+  if (growing) sections.sort((a, b) => a.bounds.y - b.bounds.y);
+  for (const { node, bounds } of sections) {
     const maxY = bounds.y + bounds.height;
-    if (sibling.y < anchorY) bottom = Math.max(bottom, maxY);
+    if (node.y < anchorY) bottom = Math.max(bottom, maxY);
     else {
-      following.push(sibling);
+      if (growing) {
+        if (bounds.x + bounds.width <= growing.x || bounds.x >= growing.x + growing.width) continue;
+        growing = computeBounds([growing, bounds]);
+      }
+      following.push(node);
       top = Math.min(top, bounds.y);
       end = Math.max(end, maxY);
     }

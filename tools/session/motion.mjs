@@ -273,8 +273,11 @@ export function motionCases(test, equal, ids, send) {
     graph.createNode("SLIDE", left.id, { width: 200, height: 100 });
     const right = graph.createNode("SLIDE_ROW", grid.id, { x: 400, width: 200, height: 100, locked: true });
     graph.createNode("SLIDE", right.id, { width: 200, height: 100 });
-    const below = graph.createNode("SLIDE_ROW", grid.id, { x: 200, y: 130, width: 200, height: 100 });
-    graph.createNode("SLIDE", below.id, { width: 200, height: 100 });
+    // This wider row would land on the lower right section when pushed.
+    const lowerRight = graph.createNode("SLIDE_ROW", grid.id, { x: 400, y: 250, width: 200, height: 100 });
+    graph.createNode("SLIDE", lowerRight.id, { width: 200, height: 100 });
+    const below = graph.createNode("SLIDE_ROW", grid.id, { x: 200, y: 130, width: 400, height: 100 });
+    graph.createNode("SLIDE", below.id, { width: 400, height: 100 });
     // Only this section's overhanging slide reaches the growing column.
     const last = graph.createNode("SLIDE_ROW", grid.id, { y: 250, width: 200, height: 100 });
     graph.createNode("SLIDE", last.id, { x: 200, width: 200, height: 100 });
@@ -287,11 +290,14 @@ export function motionCases(test, equal, ids, send) {
     equal(graph.getNode(created).y, 100);
     equal([left.y, right.y], [0, 0]);
     equal(geometry(), [200, 200, 320, 420]);
+    equal(lowerRight.y, 320);
     send(writer, { kind: "undo" });
     equal(geometry(), [100, 130, 250, 350]);
+    equal(lowerRight.y, 250);
     send(writer, { kind: "redo" });
     equal(geometry(), [200, 200, 320, 420]);
-    graph.updateNode(last.id, { locked: true });
+    equal(lowerRight.y, 320);
+    graph.updateNode(lowerRight.id, { locked: true });
     equal(writer.apply(writer.request(add)).reason, "locked");
     equal(geometry(), [200, 200, 320, 420]);
     equal([writer.snapshot().revision, row.childIds.length], [3, 2]);
