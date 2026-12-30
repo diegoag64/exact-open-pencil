@@ -10550,11 +10550,15 @@ class Workspace {
           mark.textContent = skippedLabel;
           item.append(mark);
         }
-        item.onclick = () => {
-          if (!strip.hidden && !this.busy && this.slideFilmstripItems[index] === item) {
-            item.focus();
-            this.syncSlideNotesEditor(id);
-          }
+        item.onclick = async () => {
+          if (strip.hidden || this.slideFilmstripItems?.[index] !== item ||
+              (this.busy && !this.slideNotesCommit)) return;
+          const tab = this.active, { page, visit } = this.state;
+          item.focus();
+          if (this.slideNotesCommit) await this.slideNotesCommit;
+          if (this.closed || this.busy || strip.hidden || this.slideFilmstripItems?.[index] !== item ||
+              tab !== this.active || page !== this.state?.page || visit !== this.state.visit) return;
+          this.syncSlideNotesEditor(id);
         };
         item.onkeydown = event => {
           if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;

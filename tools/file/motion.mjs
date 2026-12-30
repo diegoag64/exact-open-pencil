@@ -353,6 +353,17 @@ async function checkSlideFilmstrip(browser, name, screenshot) {
   }
   await page.keyboard.press("Escape");
   assert.deepEqual(await workspaceState(board), before);
+  await slides.nth(0).click();
+  await picked(0, "Blue", blueNotes);
+  const editedBlueNotes = blueNotes + "\nEdited before picking Green";
+  await notes.fill(editedBlueNotes);
+  await slides.nth(2).click();
+  await picked(2, "Green", greenNotes);
+  await expect(board).toHaveAttribute("data-revision", "1");
+  await slides.nth(0).click();
+  await picked(0, "Blue", editedBlueNotes);
+  await expect(board).toHaveAttribute("data-revision", "1");
+  console.log("PASS", name, "one filmstrip click picks Green while edited speaker notes save to Blue");
   assert.deepEqual(errors, []);
   await page.close();
   console.log("PASS", name, "DECK filmstrip row order, skipped marker, pointer and keyboard picks, unchanged revision and presenter order");
