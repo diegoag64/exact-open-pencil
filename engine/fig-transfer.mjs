@@ -13,6 +13,7 @@ import { parseFigmaClipboard } from "@open-pencil/fig/clipboard";
 import { convertFontFeatures, FONT_FEATURE_DEFAULTS, forEachImageReference } from "@open-pencil/fig/node-change";
 import { initCodec } from "@open-pencil/kiwi/fig/codec";
 import { figFileKind, decompressFigKiwiDataAsync } from "@open-pencil/kiwi/fig/container";
+import { guidToString } from "@open-pencil/kiwi/fig/guid";
 import { ByteBuffer, compileSchema, decodeBinarySchema } from "@open-pencil/kiwi/schema-runtime";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { collectionAssetKey, variableAssetKey } from "@open-pencil/scene-graph/asset-keys";
@@ -36,8 +37,11 @@ import { fetchIconSet, visibleImageFillIndex } from "./transfer-media.mjs";
 import { placementApplied, TransferError } from "./transfer.mjs";
 
 const containers = new Set(["FRAME", "SECTION", "COMPONENT", "INSTANCE"]);
-const types = new Set(["RECTANGLE", "TEXT", "VECTOR", ...containers]);
+const vectorTypes = new Set(["VECTOR", "BOOLEAN_OPERATION"]);
+const types = new Set(["RECTANGLE", "TEXT", ...vectorTypes, ...containers]);
 const pageContainers = new Set([...containers, "COMPONENT_SET"]);
+const booleanOperations = new Set(["UNION", "SUBTRACT", "INTERSECT", "EXCLUDE"]);
+const booleanOperand = type => types.has(type) && type !== "SECTION";
 const variableTypes = new Set(["VARIABLE", "VARIABLE_SET"]);
 const strokeAligns = new Set(["INSIDE", "CENTER", "OUTSIDE"]);
 const strokeCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
@@ -217,8 +221,13 @@ function layer(node) {
     ...fields(node, ["boundVariables", "variableModes"], referenceRecord),
     ...fields(node, ["variableBindingScales"], recordOf(Number.isFinite)),
   };
-  const withinBounds = node.type === "VECTOR" ? fitsVector : fits;
+  const vector = vectorTypes.has(node.type);
+  const withinBounds = vector ? fitsVector : fits;
   if (!withinBounds(result.width, result.height) || !Array.isArray(node.fills)) throw bad();
+  if (node.type === "BOOLEAN_OPERATION") {
+    if (node.booleanOperation !== undefined && !booleanOperations.has(node.booleanOperation)) throw bad();
+    result.booleanOperation = node.booleanOperation ?? "UNION";
+  }
   if (result.opacity !== undefined && (result.opacity < 0 || result.opacity > 1)) throw bad();
   if (result.fontSize !== undefined && (result.fontSize <= 0 || result.fontSize > 512)) throw bad();
   if (result.strokeWeight !== undefined && result.strokeWeight < 0) throw bad();
@@ -244,12 +253,12 @@ function layer(node) {
   }
   if (node.fillGeometry !== undefined) {
     const paths = geometryPaths(node.fillGeometry);
-    if (paths.length && node.type !== "VECTOR") throw unsupported();
+    if (paths.length && !vector) throw unsupported();
     if (paths.length) result.fillGeometry = paths;
   }
   if (node.strokeGeometry !== undefined) {
     const paths = geometryPaths(node.strokeGeometry);
-    if (paths.length && node.type !== "VECTOR") throw unsupported();
+    if (paths.length && !vector) throw unsupported();
     if (paths.length) result.strokeGeometry = paths;
   }
   if (node.pluginData !== undefined) {
@@ -269,6 +278,8 @@ function layer(node) {
 
 function capture(node, graph) {
   const props = layer(node);
+  if (node.type === "BOOLEAN_OPERATION" && graph.getChildren(node.id).some(child => !booleanOperand(child.type)))
+    throw unsupported();
   if (node.type === "INSTANCE" && graph.getNode(props.componentId)?.type !== "COMPONENT") throw bad();
   if (graph.getNode(node.parentId)?.type === "INSTANCE" && !parseInstanceLayerId(node.id))
     throw unsupported();
@@ -494,6 +505,12 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
           !variableTypes.has(change.type) && !["SYMBOL", "DOCUMENT", "CANVAS"].includes(change.type))
         throw unsupported();
       if (change.type === "INSTANCE" && !change.symbolData?.symbolID) throw bad();
+      // Core maps unknown operations to UNION, so validate the wire value first.
+      if (change.type === "BOOLEAN_OPERATION") {
+        if (Object.hasOwn(change, "booleanOperation") && change.booleanOperation !== "XOR" &&
+            !booleanOperations.has(change.booleanOperation)) throw bad();
+        if (change.vectorData?.vectorNetworkBlob !== undefined) throw unsupported();
+      }
     }
     const blobs = (message.blobs ?? []).map(blob => blob.bytes);
     const images = new Map();
@@ -506,6 +523,15 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     fragment = materializeFigFragment(message.nodeChanges, blobs, {
       images, onCyclicComponent() { throw bad(); },
     });
+    const { graph, sources } = fragment;
+    for (const change of message.nodeChanges) {
+      const node = graph.getNode(sources.get(guidToString(change.guid)));
+      if (!node || !graph.closest(node.id, item => item.type === "BOOLEAN_OPERATION")) continue;
+      if (change.vectorData?.vectorNetworkBlob !== undefined && !node.vectorNetwork) throw bad();
+      for (const field of ["fillGeometry", "strokeGeometry"]) {
+        if (change[field]?.length && change[field].length !== node[field].length) throw bad();
+      }
+    }
   } catch (error) {
     if (signal?.aborted) throw new TransferError("CANCELLED");
     if (error instanceof TransferError) throw error;
@@ -534,7 +560,8 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     const frame = target?.parentId === state.page && plainFrame(target) &&
         !readPluginData(target.pluginData, OPEN_PENCIL_PLUGIN_DATA.icon) &&
         getNodeEditCapability(destination, targetId).editable &&
-        rootIds.every(id => ["RECTANGLE", "FRAME", "TEXT"].includes(graph.getNode(id).type)) ? target : undefined;
+        rootIds.every(id => ["RECTANGLE", "FRAME", "TEXT", "BOOLEAN_OPERATION"].includes(graph.getNode(id).type))
+      ? target : undefined;
     frameId = placeFragment(fragment, viewport, frame, sources, returningTo === targetId, pasteInPlace);
   }
   const nodes = [], seen = new Set();
@@ -815,6 +842,7 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
         const parent = node.parentId ?? page;
         const parentType = created.get(parent)?.type;
         if (parent !== page && !containers.has(parentType) &&
+            !(parentType === "BOOLEAN_OPERATION" && node.kind === "layer" && booleanOperand(node.type)) &&
             !(parentType === "CANVAS" && node.type === "COMPONENT")) throw bad();
         if (parent === page) roots.push(node.id);
         const file = node.kind === "file" && node.assets?.length === 1 && node.assets[0];

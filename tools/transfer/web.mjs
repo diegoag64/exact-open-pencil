@@ -168,7 +168,65 @@ try {
   else if (mode === "--insert-icon") await verifyIcon();
   else if (mode === "--insert-photo") await verifyPhoto();
   else if (mode === "--pages") await verifyPages();
+  else if (mode === "--boolean") await verifyBoolean();
   else await verifyTransfer();
+
+  async function verifyBoolean() {
+    const input = resolve(".parity/boolean.fig");
+    execFileSync(process.env.BUN || "bun", ["-e", `
+      import { figFormat } from "@open-pencil/core/io";
+      import { SceneGraph } from "@open-pencil/scene-graph";
+      const graph = new SceneGraph();
+      const [page] = graph.getPages();
+      const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, visible: true, opacity: 1 }];
+      graph.createNode("FRAME", page.id, {
+        name: "Host", x: 320, y: 0, width: 300, height: 240, fills: fill(0.91, 0.95, 1),
+      });
+      const mark = graph.createNode("BOOLEAN_OPERATION", page.id, {
+        name: "Subtract", booleanOperation: "SUBTRACT", x: 30, y: 40,
+        width: 160, height: 160, fills: fill(0.15, 0.30, 0.82),
+      });
+      graph.createNode("RECTANGLE", mark.id, { name: "Base", width: 160, height: 160, fills: mark.fills });
+      graph.createNode("RECTANGLE", mark.id, {
+        name: "Cutter", x: 48, y: 48, width: 64, height: 64, fills: mark.fills,
+      });
+      await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
+    `, input], { cwd: source, stdio: "inherit" });
+    await drop([{ name: "Boolean.fig", bytes: await readFile(input, "base64") }]);
+    await page.locator("#workspace-tabs").getByRole("button", { name: /^Boolean\.fig/ }).waitFor();
+    const initial = await snapshot(0);
+    const [frame, original] = initial.children.split(",");
+    const layer = id => page.locator(`button[data-layer="${id}"]`);
+    await layer(original).click();
+    await expect(board).toHaveAttribute("data-selection", original);
+    await canvas.press(mod + "+c");
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("Subtract");
+    await layer(frame).click();
+    await expect(board).toHaveAttribute("data-selection", frame);
+    await canvas.press(mod + "+v");
+    const pasted = await snapshot(1);
+    assert.ok(pasted.selection && pasted.selection !== original);
+    assert.equal(pasted.children, initial.children);
+    assert.equal(pasted.undo, "Paste");
+    await expect(layer(pasted.selection)).toHaveAttribute("data-parent", frame);
+    await canvas.press(mod + "+z");
+    assert.equal((await snapshot(2)).selection, frame);
+    assert.equal(await layer(pasted.selection).count(), 0);
+    await canvas.press(mod + "+Shift+z");
+    assert.equal((await snapshot(3)).selection, pasted.selection);
+    await expect(layer(pasted.selection)).toHaveAttribute("data-parent", frame);
+    const [x, y] = await Promise.all(["X", "Y"].map(name => page.getByLabel(name, { exact: true }).inputValue()));
+    await expect.poll(() => canvas.evaluate((element, [x, y]) => {
+      const ctx = element.getContext("2d");
+      return [[x + 24, y + 24], [x + 80, y + 80]].map(([x, y]) => {
+        const point = new DOMPoint(x, y).matrixTransform(ctx.getTransform());
+        return [...ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data];
+      });
+    }, [320 + Number(x), Number(y)])).toEqual([[38, 77, 209, 255], [232, 242, 255, 255]]);
+    await page.screenshot({ path: proof, animations: "disabled" });
+    assert.deepEqual(errors, []);
+    console.log("PASS shipped Chromium Boolean Copy/Paste, frame placement, Undo/Redo and cutout pixels");
+  }
 
   async function verifyPages() {
     const input = resolve(".parity/pages.fig");
