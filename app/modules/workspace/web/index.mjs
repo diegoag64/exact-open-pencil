@@ -7281,9 +7281,11 @@ class Workspace {
     let { clientX: x, clientY: y } = event;
     if (card) {
       source.setAttribute("aria-expanded", "true");
-      const { left, right, bottom } = source.getBoundingClientRect();
+      const { left, right, top, bottom } = source.getBoundingClientRect();
       x = getComputedStyle(source).direction === "rtl" ? left : right - menu.offsetWidth;
       y = bottom + 4;
+      const above = top - menu.offsetHeight - 4;
+      if (y + menu.offsetHeight > innerHeight - 4 && above >= 4) y = above;
     }
     menu.style.left = Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4)) + "px";
     menu.style.top = Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4)) + "px";

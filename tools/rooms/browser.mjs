@@ -1937,6 +1937,33 @@ async function checkPinCardMenu(host, guest) {
   await expect(menu(host)).toHaveCount(0);
   await expect(more(host)).toBeFocused();
 
+  const viewport = host.viewportSize();
+  const shortHeight = 320;
+  await host.setViewportSize({ width: viewport.width, height: shortHeight });
+  const placement = await card(host).evaluateHandle(element => {
+    const style = document.createElement("style");
+    style.textContent = ".thread-card:popover-open { top: calc(100dvh - 100px) !important }";
+    element.getRootNode().append(style);
+    return style;
+  });
+  const trigger = await more(host).boundingBox();
+  const x = trigger.x + trigger.width / 2, y = trigger.y + trigger.height / 2;
+  await host.mouse.click(x, y);
+  await expect(menu(host)).toHaveCount(1);
+  const dropdown = await menu(host).boundingBox();
+  assert.ok(trigger.y + trigger.height + dropdown.height + 8 > shortHeight, "The menu must not fit below the trigger");
+  assert.ok(dropdown.y >= 4 && dropdown.y + dropdown.height <= trigger.y - 4,
+    "The menu must fit above the trigger without overlapping it");
+  await host.mouse.click(x, y);
+  await expect(menu(host)).toHaveCount(0);
+  await expect(more(host)).toBeFocused();
+  for (const page of peers) await expect(pin(page)).not.toHaveAttribute("data-resolved", "");
+  assert.equal(await revision(host), before, "Clicking More actions again must not resolve the thread");
+  await expect(cardReply(host)).toHaveValue(draft);
+  await placement.evaluate(style => style.remove());
+  await placement.dispose();
+  await host.setViewportSize(viewport);
+
   await host.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(host.url()).origin });
   await host.evaluate(() => navigator.clipboard.writeText("Not the comment"));
   await more(host).press("Enter");
