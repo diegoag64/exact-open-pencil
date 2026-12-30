@@ -115,7 +115,7 @@ export function motionCases(test, equal, ids, send) {
       const grid = createSlideGrid(graph, page.id);
       const row = createSlideRow(graph, grid.id);
       const slide = createSlide(graph, row.id);
-      graph.updateNode(slide.id, { name: "Original", width: 320, height: 180 });
+      graph.updateNode(slide.id, { name: "1", width: 320, height: 180 });
       computeAllLayouts(graph);
       return { graph, page, grid, slide };
     }
@@ -151,6 +151,7 @@ export function motionCases(test, equal, ids, send) {
     const added = core.addSlide();
     equal([result.created, result.pickedSlide, writer.apply(request).created], [added, added, added]);
     equal(writer.snapshot().selection, [added]);
+    equal([...core.state.selectedIds], [added]);
     equal(tree(graph), tree(core.graph));
     equal(refuse(writer), "invalid");
     equal(send(writer, { kind: "undo" }).pickedSlide, undefined);

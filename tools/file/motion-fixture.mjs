@@ -61,7 +61,8 @@ if (process.argv.includes("compare")) {
     assert.ok(!originalLast.layers.some(node => node.id === newRow.id || node.id === newSlide.id));
     assert.deepEqual(newSlide.childIds, []);
     assert.deepEqual([newSlide.name, newSlide.width, newSlide.height, newSlide.clipsContent], ["1", 1920, 1080, true]);
-    assert.deepEqual(newSlide.fills, [{ type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 }, opacity: 1, visible: true }]);
+    assert.deepEqual(newSlide.fills, [{ type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 },
+      opacity: 1, visible: true, blendMode: "NORMAL" }]);
     assert.deepEqual(newSlide.slide, defaultSlideSettings());
     console.log("PASS Core reopens", first, "with stable new IDs, default slide fields and exact last-slide restoration");
   }

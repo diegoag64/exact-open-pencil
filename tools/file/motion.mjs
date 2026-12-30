@@ -521,6 +521,7 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
   await expect(board).toHaveAttribute("aria-busy", "false");
   const firstId = await slideOption.getAttribute("value");
   assert.notEqual(firstId, lastId);
+  await expect(board).toHaveAttribute("data-selection", firstId);
   await expect(addFirst).toBeHidden();
   await save(first, "deck", 2, page);
   await page.getByTestId("undo").click();
@@ -535,6 +536,7 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
   await page.getByTestId("redo").click();
   await expect(slideOption).toHaveText("1");
   await expect(slideOption).toHaveAttribute("value", firstId);
+  await expect(board).toHaveAttribute("data-selection", firstId);
   await expect(board).toHaveAttribute("aria-busy", "false");
   await captureFirst("after");
   await checkPresenter([""]);
