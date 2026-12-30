@@ -4,6 +4,7 @@ import { createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { createShaderEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
+import { defaultVariableValue } from "@open-pencil/scene-graph/variables";
 
 const [, work] = process.argv;
 const graph = new SceneGraph();
@@ -289,6 +290,40 @@ for (let i = 0; i < 2; i++) {
 }
 await Bun.write(join(work, "add-collections.json"), JSON.stringify(expectedAdd));
 console.log("Core added an empty local collection with one default mode through history and two FIG reopens");
+
+const { graph: tokenGraph } = await figFormat.readDocument({ name: "Values.fig", data });
+const tokenEditor = createEditor({ graph: tokenGraph });
+const tokenCollection = { id: "951:1", name: "New tokens", defaultModeId: "951:2", variableIds: [],
+  modes: [{ modeId: "951:2", name: "Light" }, { modeId: "951:3", name: "Dark" }] };
+tokenGraph.addCollection(tokenCollection);
+await Bun.write(join(work, "add-variables.fig"), (await figFormat.writeDocument(tokenGraph)).data);
+const tokenTypes = [["COLOR", "Color", "New color"], ["FLOAT", "Number", "New number"],
+  ["STRING", "Text", "New text"], ["BOOLEAN", "Boolean", "New boolean"],
+  ["EASING", "Easing", "New easing"], ["TIMING", "Timing", "New timing"]];
+const tokenSnapshot = scene => scene.variableCollections.get(tokenCollection.id).variableIds.map(id => {
+  const { name, type, valuesByMode } = scene.variables.get(id);
+  return { name, type, valuesByMode };
+});
+for (const [type, , name] of tokenTypes) {
+  const valuesByMode = Object.fromEntries(tokenCollection.modes.map(({ modeId }) => [modeId, defaultVariableValue(type)]));
+  tokenEditor.addVariable({ id: tokenGraph.nextNodeId(), collectionId: tokenCollection.id, name, type, valuesByMode,
+    description: "", hiddenFromPublishing: false });
+}
+const expectedTokens = tokenSnapshot(tokenGraph);
+tokenEditor.undo.undo();
+assert.deepEqual(tokenSnapshot(tokenGraph), expectedTokens.slice(0, -1));
+tokenEditor.undo.redo();
+assert.deepEqual(tokenSnapshot(tokenGraph), expectedTokens);
+let reopenedTokens = tokenGraph;
+for (let i = 0; i < 2; i++) {
+  const saved = await figFormat.writeDocument(reopenedTokens);
+  reopenedTokens = (await figFormat.readDocument({ name: "Tokens.fig", data: saved.data })).graph;
+  assert.deepEqual(tokenSnapshot(reopenedTokens), expectedTokens);
+}
+await Bun.write(join(work, "add-variables.json"),
+  JSON.stringify({ collection: tokenCollection.name, types: tokenTypes.map(([type, label]) => [type, label]),
+    tokens: expectedTokens }));
+console.log("Core added all six types to an empty two-mode collection through history and two FIG reopens");
 
 // Compare the complete collection and variable map through Core history.
 const editor = createEditor({ graph });
