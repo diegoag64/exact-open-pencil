@@ -15,8 +15,10 @@ const { values } = parseArgs({ args, options: {
   "write-add-mode-visual": { type: "string" },
   "write-duplicate-mode-visual": { type: "string" },
   "write-default-mode-visual": { type: "string" },
+  "write-remove-mode-visual": { type: "string" },
 } });
-const { chromium } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
+const { chromium, webkit } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
+const useWebKit = process.env.PORT_VALUES_BROWSER === "webkit";
 const mime = { ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm",
   ".ttf": "font/ttf", ".woff2": "font/woff2", ".fig": "application/octet-stream" };
 const server = createServer(async (req, res) => {
@@ -30,12 +32,13 @@ const server = createServer(async (req, res) => {
     res.writeHead(404).end();
   }
 });
-const browser = await chromium.launch();
+const viewport = { width: 1100, height: 900 };
+const browser = useWebKit ? await webkit.launchPersistentContext(join(work, "profile"), { viewport }) : await chromium.launch();
 try {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const origin = "http://127.0.0.1:" + server.address().port;
-  const tab = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+  const tab = useWebKit ? await browser.newPage() : await browser.newPage({ viewport });
   const external = [], errors = [];
   tab.on("pageerror", error => { errors.push(error.message); });
   await tab.route("**/*", route => {
@@ -47,11 +50,16 @@ try {
     // The workspace asks for shader effects only where WebGPU exists.
     if (!navigator.gpu) Object.defineProperty(navigator, "gpu", { value: {} });
     window.effectRequests = [];
+    window.modeValueRequests = [];
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (message, ...rest) {
       if (message?.intent?.kind === "variableValue") window.effectRequests.push(message.effectInput === true);
       if (message?.intent?.kind === "variableCollectionModeDefault" && message.intent.modeId === "910:3")
         window.defaultEffectInput = message.effectInput === true;
+      if (message?.intent?.kind === "variableCollectionModeRemove")
+        window.removeEffectInput = message.effectInput === true;
+      if (["variableCollectionModeRename", "variableValue"].includes(message?.intent?.kind))
+        window.modeValueRequests.push(message.intent.modeId);
       return post.call(this, message, ...rest);
     };
   });
@@ -133,6 +141,9 @@ try {
     tab.getByRole("button", { name: `Duplicate mode: ${collection} / ${mode}`, exact: true });
   const setDefault = (collection, mode) =>
     tab.getByRole("button", { name: `Set as default: ${collection} / ${mode}`, exact: true });
+  const removeMode = (collection, mode) =>
+    tab.getByRole("button", { name: `Remove mode: ${collection} / ${mode}`, exact: true });
+  assert.equal(await removeMode("Theme", "Night").count(), 1, "Remove mode without a layer selection");
   assert.equal(await setDefault("Theme", "Night").count(), 1, "Set as default without a layer selection");
   assert.equal(await setDefault("Theme", "Day").count(), 0, "no action on the current default");
   assert.equal(await duplicateMode("Theme", "Night").count(), 1, "Duplicate mode without a layer selection");
@@ -492,6 +503,159 @@ try {
   assert.equal((await snapshot()).childWidth, 36);
   assert.equal((await snapshot()).revision, 5);
   console.log("Set as default changed Label and kept explicit and inherited Day through history and two FIG reopens");
+  const coreRemoval = JSON.parse(await readFile(join(work, "remove-modes.json"), "utf8"));
+  const openModes = () => tab.evaluate(async () =>
+    workspace.open(new File([await (await fetch("/remove-modes.fig")).arrayBuffer()], "Remove modes.fig")));
+  await openModes();
+  assert.ok(await removeMode("Library", "Alternate").isDisabled());
+  const refuseRemoval = (collectionId, modeId, reason) => assert.rejects(tab.evaluate(([collectionId, modeId]) => {
+    const { visit, revision } = workspace.state;
+    return workspace.ask(workspace.worker, { op: "apply", visit, revision, requestId: crypto.randomUUID(),
+      intent: { kind: "variableCollectionModeRemove", collectionId, modeId } });
+  }, [collectionId, modeId]), reason);
+  await refuseRemoval("920:1", "920:7", /read-only/);
+  await refuseRemoval("910:1", "unknown", /unknown-mode/);
+  await refuseRemoval("930:1", "930:2", /last-mode-value/);
+  await removeMode("Sparse", "Populated").click();
+  await settled();
+  assert.match(await tab.locator("output.error").textContent(), /holds a variable’s only value/);
+  assert.equal(await removeMode("Sparse", "Populated").count(), 1);
+  assert.deepEqual(await tab.evaluate(() => {
+    const { revision, dirty, undo } = workspace.state;
+    return [revision, dirty, undo];
+  }), [0, false, null]);
+  await removeMode("Sparse", "Empty").click();
+  await settled();
+  assert.equal(await removeMode("Sparse", "Empty").count(), 0);
+  assert.ok(await removeMode("Sparse", "Populated").isDisabled());
+  await tab.evaluate(() => workspace.command("saveCopy"));
+  await settled();
+  await tab.evaluate(async () => {
+    const { keys, getCopy } = await import("/copies.mjs");
+    await workspace.command("closeTab");
+    await workspace.open(await getCopy((await keys()).at(-1)));
+  });
+  assert.ok(await removeMode("Sparse", "Populated").isDisabled());
+  await tab.getByRole("combobox", { name: "Document variable", exact: true }).selectOption("930:4");
+  await settled();
+  assert.equal(await tab.locator('.variable-values input[data-variable-id="930:4"][data-mode-id="930:2"]').inputValue(), "17");
+  console.log("Refusing removal of a variable’s only populated mode kept Save Copy reopenable");
+  await tab.evaluate(() => workspace.command("closeTab"));
+  await openModes();
+  async function checkRemoval(expected, revision, undo, redo) {
+    const { modes, defaultModeId } = await tab.evaluate(() => workspace.state.variableCollections
+      .find(collection => collection.id === "910:1"));
+    assert.deepEqual({ modes, defaultModeId }, { modes: expected.modes, defaultModeId: expected.defaultModeId });
+    for (const mode of modes) {
+      assert.equal(await modeName("Theme", mode.name).getAttribute("aria-description"),
+        mode.id === defaultModeId ? "Default" : null);
+      assert.equal(await removeMode("Theme", mode.name).isEnabled(), modes.length > 1);
+    }
+    for (const [name, mode] of Object.entries(expected.layers)) {
+      await select(name);
+      const actual = await tab.evaluate(() => workspace.state.variableModes.find(mode => mode.collectionId === "910:1"));
+      assert.deepEqual([actual.explicitModeId, actual.effectiveModeId], mode, name);
+      assert.equal(await themePicker.inputValue(), mode[0] ?? "");
+      if (mode[0] && !modes.some(({ id }) => id === mode[0])) {
+        const stale = themePicker.locator("option:checked");
+        assert.equal(await stale.textContent(), "Unavailable mode");
+        assert.ok(await stale.isDisabled());
+      }
+    }
+    const label = await tab.evaluate(async () => {
+      const { selection, revision, visit } = workspace.state;
+      const { text } = await workspace.ask(workspace.worker, { op: "selectText", id: selection[0], revision, visit });
+      return text;
+    });
+    assert.equal(label, expected.label);
+    await select("Child");
+    const state = await childCollection();
+    assert.deepEqual(state.aliases, expected.aliases);
+    assert.deepEqual(state.bound, expected.bindings);
+    assert.deepEqual([state.dirty, state.undo, state.redo], [!!undo, undo, redo]);
+    const picture = await snapshot();
+    assert.deepEqual([picture.revision, picture.child, picture.childWidth],
+      [revision, expected.childColor, expected.childWidth]);
+  }
+  const removalStep = "Remove mode";
+  await checkRemoval(coreRemoval.initial, 0, null, null);
+  await removeMode("Theme", "Night").press("Enter");
+  await settled();
+  assert.ok(await tab.evaluate(() => workspace.activeCanvas().matches(":focus")));
+  assert.equal(await removeMode("Theme", "Night").count(), 0);
+  await checkRemoval(coreRemoval.nonDefault, 1, removalStep, null);
+  if (values["write-remove-mode-visual"]) {
+    await removeMode("Theme", "Day").evaluate(button => button.scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-remove-mode-visual"] });
+  }
+  await tab.keyboard.press("Control+z");
+  await settled();
+  await checkRemoval(coreRemoval.initial, 2, null, removalStep);
+  await tab.keyboard.press("Control+Shift+z");
+  await settled();
+  await checkRemoval(coreRemoval.nonDefault, 3, removalStep, null);
+  await openModes();
+  await removeMode("Theme", "Day").click();
+  await settled();
+  await checkRemoval(coreRemoval.defaultOnly, 1, removalStep, null);
+  await removeMode("Theme", "Night").click();
+  await settled();
+  await refuseRemoval("910:1", "910:20", /last-mode/);
+  await checkRemoval(coreRemoval.removedDefault, 2, removalStep, null);
+  for (const [key, expected, revision, undo, redo] of [
+    ["Control+z", coreRemoval.defaultOnly, 3, removalStep, removalStep],
+    ["Control+z", coreRemoval.initial, 4, null, removalStep],
+    ["Control+Shift+z", coreRemoval.defaultOnly, 5, removalStep, removalStep],
+    ["Control+Shift+z", coreRemoval.removedDefault, 6, removalStep, null],
+  ]) {
+    await tab.keyboard.press(key);
+    await settled();
+    await checkRemoval(expected, revision, undo, redo);
+  }
+  for (const copy of [12, 13]) {
+    await reopenFig(copy);
+    await checkRemoval(coreRemoval.removedDefault, 0, null, null);
+  }
+  async function draftDuringRemoval(input, draft, { blur = false, survives = true } = {}) {
+    await tab.evaluate(() => {
+      window.modeValueRequests.length = 0;
+      workspace.worker.draftReply = new Promise(resolve => { window.releaseRemoval = resolve; });
+    });
+    await removeMode("Theme", "Night").click();
+    await input.fill(draft);
+    if (blur) await input.blur();
+    await tab.evaluate(() => { window.releaseRemoval(); delete window.releaseRemoval; });
+    await settled();
+    assert.deepEqual(await tab.evaluate(() => window.modeValueRequests), [], "no mode draft sent during removal");
+    assert.equal((await snapshot()).revision, 1);
+    if (survives) {
+      assert.equal(await input.and(tab.locator(":focus")).count(), 1, "surviving mode draft retains focus");
+      assert.equal(await input.inputValue(), draft);
+    } else {
+      assert.equal(await input.count(), 0);
+      assert.ok(await tab.evaluate(() => workspace.valueDraft == null));
+    }
+  }
+  await openModes();
+  const dayDraft = modeName("Theme", "Day");
+  await draftDuringRemoval(dayDraft, "Sunrise");
+  await dayDraft.press("Escape");
+  assert.equal(await dayDraft.inputValue(), "Day");
+  await openModes();
+  await select("Child");
+  const contrastDraft = await field("CardWidth", "Contrast");
+  await draftDuringRemoval(contrastDraft, "48");
+  await contrastDraft.blur();
+  await settled();
+  assert.equal((await snapshot()).childWidth, 48);
+  assert.equal((await snapshot()).revision, 2);
+  await openModes();
+  await draftDuringRemoval(modeName("Theme", "Night"), "Gone", { survives: false });
+  assert.ok(await tab.evaluate(() => workspace.activeCanvas().matches(":focus")));
+  await openModes();
+  await select("Child");
+  await draftDuringRemoval(await field("CardWidth", "Night"), "52", { blur: true, survives: false });
+  console.log("Remove mode matched Core for stale overrides, ancestor and default fallback, history and two FIG reopens; kept surviving drafts and dropped removed drafts");
   await tab.evaluate(async () => workspace.open(new File([await (await fetch("/values.fig")).arrayBuffer()], "Original.fig")));
   await select("Child");
   const labels = await tab.locator(".variable-values span").allTextContents();
@@ -1015,10 +1179,13 @@ try {
         { kind: "undo" }, { kind: "redo" },
         { kind: "variableValue", id: "910:7", modeId: "910:2", value: false },
         { kind: "variableCollectionModeDefault", collectionId: "910:1", modeId: "910:3" },
+        { kind: "undo" },
+        { kind: "variableCollectionModeRemove", collectionId: "910:1", modeId: "910:2" },
       ]) {
         const before = draws;
-        // Replay the inspector's redraw flag when Night makes Corner visible again.
-        const effectInput = intent.kind === "variableCollectionModeDefault" ? window.defaultEffectInput : true;
+        // Replay the inspector's flags when changing or removing the default reveals Corner.
+        const effectInput = intent.kind === "variableCollectionModeDefault" ? window.defaultEffectInput :
+          intent.kind === "variableCollectionModeRemove" ? window.removeEffectInput : true;
         state = await ask("apply", { intent, effectInput });
         counts.push(draws - before);
       }
@@ -1027,11 +1194,12 @@ try {
       worker.terminate();
     }
   });
-  assert.deepEqual(redraws, [1, 1, 1, 1, 1], "radius, visibility and default edits redraw the enclosing shader effect");
-  console.log("Radius, undo, redo, visibility and default edits redrew the enclosing shader effect");
+  assert.deepEqual(redraws, [1, 1, 1, 1, 1, 1, 1], "radius, visibility, default and removal edits redraw the enclosing shader effect");
+  console.log("Radius, undo, redo, visibility, default and removal edits redrew the enclosing shader effect");
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
-  console.log("Chromium", browser.version(), "· web workspace variable value editing passed");
+  console.log(useWebKit ? "WebKit" : "Chromium", (useWebKit ? browser.browser() : browser).version(),
+    "· web workspace variable value editing passed");
 } finally {
   await browser.close();
   server.close();

@@ -2,7 +2,7 @@ import { isEqual } from "es-toolkit/predicate";
 import { filename } from "pathe/utils";
 import { getNodeEditCapability } from "@open-pencil/core";
 import { buildFigmaClipboardHTML } from "@open-pencil/core/clipboard";
-import { resolvePasteTarget } from "../node_modules/@open-pencil/core/dist/editor/clipboard/paste/target.js";
+import { requestedPasteTarget } from "../node_modules/@open-pencil/core/dist/editor/clipboard/paste/target.js";
 import { clipboardPlacement, createClipboardPlacementActions } from "../node_modules/@open-pencil/core/dist/editor/clipboard/placement.js";
 import { createSVGNodes, loadSVGStyles } from "@open-pencil/core/io/formats/svg";
 // The icons barrel also loads symbol fonts, which this worker does not use.
@@ -251,19 +251,18 @@ async function checkClipboardExpansion(binary, maxBytes, signal) {
   }
 }
 
-// Only the current selection can supply a destination. Serialized clipboard
-// data (including the legacy JSON format) cannot name a live parent.
+// The decoder resolves a live parent; the transaction never uses raw clipboard IDs as parents.
 const destinationFrame = Symbol("destinationFrame");
 
-function placeFragment({ graph, rootIds }, viewport, frame, sources = []) {
+function placeFragment({ graph, rootIds }, viewport, frame, sources = [], returning = false) {
   if (!rootIds.length) return;
   const { x, y, width, height } = viewport ?? { x: 0, y: 0 };
   const visible = [x, y, width, height].every(Number.isFinite) && width > 0 && height > 0;
+  const page = graph.getNode(rootIds[0]).parentId;
   const placement = createClipboardPlacementActions({
-    graph, state: { zoom: 1, panX: -x, panY: -y },
+    graph, state: { currentPageId: page, zoom: 1, panX: -x, panY: -y },
     getViewportSize: () => visible ? viewport : { width: 0, height: 0 },
   });
-  const page = graph.getNode(rootIds[0]).parentId;
   if (!frame) {
     placement.placePasted(rootIds, { sources: [] }, page);
     return;
@@ -274,16 +273,22 @@ function placeFragment({ graph, rootIds }, viewport, frame, sources = []) {
         ![source.box?.x, source.box?.y].every(Number.isFinite)))
       throw bad();
   }
-  // Copy writes canvas coordinates. Fit each source group against the
-  // destination in that space before converting just the roots to local XY.
   const target = graph.createNode("FRAME", page, {
     x: frame.x, y: frame.y, width: frame.width, height: frame.height,
   });
+  if (returning) {
+    for (const id of rootIds) graph.reparentNode(id, target.id);
+    placement.placeReturned(rootIds);
+    return graph.getNode(rootIds[0]).parentId === target.id ? frame.id : undefined;
+  }
+  // Copy writes canvas coordinates. Fit each source group against the
+  // destination in that space before converting just the roots to local XY.
   placement.placePasted(rootIds, { sources }, target.id);
   for (const id of rootIds) {
     const node = graph.getNode(id);
     graph.updateNode(id, { x: node.x - frame.x, y: node.y - frame.y });
   }
+  return frame.id;
 }
 
 async function decodeClipboard({ meta, binary }, { maxBytes, signal }, destination, state, viewport) {
@@ -330,22 +335,24 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }, destinati
   const sourceDocId = typeof source?.doc === "string" ? source.doc : undefined;
   const sourcePageId = typeof source?.page === "string" ? source.page : undefined;
   // Translate the detached fragment once, before allocating IDs and recording Paste.
-  let frame;
+  let frameId;
   const sameDocument = sourceDocId === state.doc && !!sourcePageId;
   if (sameDocument) {
     // Recompute on every Paste. A single selected leaf targets its parent,
     // while a multi-selection targets the page.
-    const targetId = resolvePasteTarget({
+    const sources = source.sources;
+    const sourceIds = sourcePageId === state.page && Array.isArray(sources) && sources.length === rootIds.length
+      ? sources.map(entry => typeof entry?.id === "string" ? entry.id : null) : [];
+    const { requestedTarget: targetId, returningTo } = requestedPasteTarget({
       graph: destination, state: { currentPageId: state.page, selectedIds: new Set(state.selection) },
-    });
+    }, sourceIds, null, false);
     const target = destination.getNode(targetId);
     // Keep the batch on the page if a root would lose its selection
     // inside a frame (sections, components or ordinary instances).
-    if (target?.parentId === state.page && plainFrame(target) &&
+    const frame = target?.parentId === state.page && plainFrame(target) &&
         getNodeEditCapability(destination, targetId).editable &&
-        rootIds.every(id => ["RECTANGLE", "FRAME", "TEXT"].includes(graph.getNode(id).type)))
-      frame = target;
-    placeFragment(fragment, viewport, frame, source.sources);
+        rootIds.every(id => ["RECTANGLE", "FRAME", "TEXT"].includes(graph.getNode(id).type)) ? target : undefined;
+    frameId = placeFragment(fragment, viewport, frame, sources, returningTo === targetId);
   }
   const nodes = [], seen = new Set();
   const pending = rootIds.map(id => [id, sourcePageId]).reverse();
@@ -376,7 +383,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal }, destinati
     collections: [...graph.variableCollections.values()], variables: [...graph.variables.values()],
   } : undefined;
   return { sourcePageId, sourceDocId, nodes, variableResources,
-    [placementApplied]: sameDocument, [destinationFrame]: frame?.id };
+    [placementApplied]: sameDocument, [destinationFrame]: frameId };
 }
 
 export function editableImageFillIndex(graph, node, page) {
