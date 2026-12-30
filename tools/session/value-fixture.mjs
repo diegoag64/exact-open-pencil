@@ -100,6 +100,106 @@ const saved = await figFormat.writeDocument(defaults);
 checkDefault((await figFormat.readDocument({ name: "Defaults.fig", data: saved.data })).graph, night);
 console.log("Core Set as default reordered modes, switched Label and kept explicit and inherited Day through history and FIG reopen");
 
+const { graph: removal } = await figFormat.readDocument({ name: "Values.fig", data });
+const contrast = "910:20";
+const green = { r: 0, g: 1, b: 0, a: 1 };
+removal.addMode(theme, contrast, "Contrast");
+removal.variables.get("910:4").valuesByMode[contrast] = green;
+removal.variables.get("910:6").valuesByMode[contrast] = 40;
+removal.variables.get("910:8").valuesByMode[contrast] = "On";
+removal.updateNode(frame.id, { variableModes: { [theme]: contrast } });
+removal.updateNode(child.id, { variableModes: { [theme]: night } });
+const override = removal.createNode("RECTANGLE", removal.getPages()[0].id, {
+  name: "Override", x: 130, y: 20, width: 20, height: 20, variableModes: { [theme]: night }, fills: solid(gray),
+});
+removal.bindVariable(override.id, "fills/0/color", "910:4");
+removal.addMode("920:1", "920:7", "Alternate");
+removal.addCollection({ id: "930:1", name: "Sparse", defaultModeId: "930:2",
+  modes: [{ modeId: "930:2", name: "Populated" }, { modeId: "930:3", name: "Empty" }], variableIds: [] });
+removal.addVariable({ id: "930:4", name: "Sparse width", type: "FLOAT", collectionId: "930:1",
+  valuesByMode: { "930:2": 17 } });
+const removeData = (await figFormat.writeDocument(removal)).data;
+await Bun.write(join(work, "remove-modes.fig"), removeData);
+const { graph: removeGraph } = await figFormat.readDocument({ name: "Removal.fig", data: removeData });
+const removeEditor = createEditor({ graph: removeGraph });
+const modeSnapshot = (scene, id) => [
+  scene.getNode(id).variableModes[theme] ?? null, scene.getNodeVariableModeId(id, theme),
+];
+function removalSnapshot(scene) {
+  const collection = scene.variableCollections.get(theme);
+  const tint = scene.resolveVariableForNode(child.id, "910:5");
+  return {
+    modes: collection.modes.map(({ modeId, name }) => ({ id: modeId, name })),
+    defaultModeId: collection.defaultModeId,
+    layers: Object.fromEntries([["Parent", frame.id], ["Child", child.id], ["Sibling", sibling.id],
+      ["Override", override.id], ["Label", text.id]].map(([name, id]) => [name, modeSnapshot(scene, id)])),
+    label: scene.resolveVariableForNode(text.id, "910:8"),
+    childColor: [tint.r, tint.g, tint.b].map(channel => Math.round(channel * 255)).join(","),
+    childWidth: scene.resolveVariableForNode(child.id, "910:6"),
+    bindings: scene.getNode(child.id).boundVariables,
+    aliases: collection.modes.map(({ modeId }) => [modeId, scene.variables.get("910:5").valuesByMode[modeId]?.aliasId]),
+  };
+}
+const removalStates = { initial: removalSnapshot(removeGraph) };
+const allValues = structuredClone(removeGraph.variables);
+function checkRemovedValues(...removed) {
+  const expected = structuredClone(allValues);
+  for (const variable of expected.values()) {
+    if (variable.collectionId === theme)
+      for (const id of removed) delete variable.valuesByMode[id];
+  }
+  assert.deepEqual(removeGraph.variables, expected);
+}
+removeEditor.removeMode(theme, night);
+checkRemovedValues(night);
+removalStates.nonDefault = removalSnapshot(removeGraph);
+assert.deepEqual(removalStates.nonDefault.layers.Child, [night, contrast]);
+assert.deepEqual(removalStates.nonDefault.layers.Override, [night, day]);
+removeEditor.undo.undo();
+checkRemovedValues();
+assert.deepEqual(removalSnapshot(removeGraph), removalStates.initial);
+removeEditor.undo.redo();
+checkRemovedValues(night);
+assert.deepEqual(removalSnapshot(removeGraph), removalStates.nonDefault);
+removeEditor.undo.undo();
+removeEditor.removeMode(theme, day);
+checkRemovedValues(day);
+removalStates.defaultOnly = removalSnapshot(removeGraph);
+assert.equal(removalStates.defaultOnly.defaultModeId, night);
+assert.equal(removalStates.defaultOnly.label, "Go");
+assert.deepEqual(removalStates.defaultOnly.layers.Parent, [contrast, contrast]);
+assert.deepEqual(removalStates.defaultOnly.layers.Sibling, [null, contrast]);
+removeEditor.removeMode(theme, night);
+checkRemovedValues(night, day);
+removalStates.removedDefault = removalSnapshot(removeGraph);
+assert.equal(removalStates.removedDefault.defaultModeId, contrast);
+assert.equal(removalStates.removedDefault.label, "On");
+removeEditor.removeMode(theme, contrast);
+assert.deepEqual(removalSnapshot(removeGraph), removalStates.removedDefault);
+for (const [action, expected, removed] of [
+  ["undo", "defaultOnly", [day]], ["undo", "initial", []],
+  ["redo", "defaultOnly", [day]], ["redo", "removedDefault", [night, day]],
+]) {
+  removeEditor.undo[action]();
+  checkRemovedValues(...removed);
+  assert.deepEqual(removalSnapshot(removeGraph), removalStates[expected]);
+}
+let reopenedRemoval = removeGraph;
+for (let i = 0; i < 2; i++) {
+  const saved = await figFormat.writeDocument(reopenedRemoval);
+  reopenedRemoval = (await figFormat.readDocument({ name: "Removal.fig", data: saved.data })).graph;
+  assert.deepEqual(removalSnapshot(reopenedRemoval), removalStates.removedDefault);
+}
+await Bun.write(join(work, "remove-modes.json"), JSON.stringify(removalStates));
+console.log("Core Remove mode kept stale overrides, resolved distinct ancestor and default fallbacks, and matched undo, redo and two FIG reopens");
+assert.deepEqual(removeGraph.variables.get("930:4").valuesByMode, { "930:2": 17 });
+removeEditor.removeMode("930:1", "930:2");
+assert.deepEqual(removeGraph.variables.get("930:4").valuesByMode, {});
+const sparseWithoutValue = (await figFormat.writeDocument(removeGraph)).data;
+await assert.rejects(figFormat.readDocument({ name: "Empty variable.fig", data: sparseWithoutValue }),
+  /Unsupported document resource VARIABLE: Missing mode values/);
+console.log("Core saves a variable emptied by mode removal, but its FIG reader rejects the copy");
+
 // Compare the complete collection and variable map through Core history.
 const editor = createEditor({ graph });
 const original = structuredClone(graph.variableCollections.get(theme));
