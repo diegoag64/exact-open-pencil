@@ -241,7 +241,7 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
     await expect(previous).toBeEnabled({ enabled: row > 1 });
     await expect(next).toBeEnabled({ enabled: row < rowCount });
   }
-  async function checkPresenter(cues = [greenNotes, "", blueNotes]) {
+  async function checkPresenter(cues = [greenNotes, "", blueNotes], expectBlank = true) {
     await page.getByRole("button", { name: "Present", exact: true }).click();
     for (const [index, notes] of cues.entries()) {
       if (index) await page.keyboard.press("ArrowRight");
@@ -251,7 +251,7 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
       // slide to finish painting before the next key can interrupt it.
       await expect(bar).toHaveAttribute("data-slide", String(index + 1));
       await expect(bar).not.toHaveAttribute("data-transition-time", /.+/);
-      if (cues.length === 4 && index === 1) {
+      if (expectBlank && cues.length === 4 && index === 1) {
         const canvas = page.getByLabel("Drawing", { exact: true });
         await expect.poll(() => canvas.evaluate(c =>
           [...c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data])).toEqual([255, 255, 255, 255]);
@@ -404,6 +404,49 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
   await expect(board).toHaveAttribute("data-dirty", "false");
   await save(blank + "-resaved", "deck", 0, page);
   console.log("PASS", name, "blank slide after Skipped, history, presenter pixels and clean reopen");
+  const duplicate = editor.getByRole("button", { name: "Duplicate slide", exact: true });
+  const duplicated = name + "-duplicate";
+  const duplicatedOrder = ["Blue", "Blue", "Skipped", "Green", "Red"];
+  await open("new-row", "deck");
+  await checkPosition(1, initial);
+  const sourceId = await picker.inputValue();
+  async function captureDuplicate(stage) {
+    if (!screenshot) return;
+    await editor.evaluate(element => element.scrollIntoView({ block: "center" }));
+    await page.screenshot({ path: screenshot + ".duplicate-" + stage + ".png" });
+  }
+  await captureDuplicate("before");
+  if (name === "deck-rows") await duplicate.press("Enter");
+  else await duplicate.click();
+  await expect(picker.locator("option")).toHaveText(duplicatedOrder);
+  const duplicateId = await picker.inputValue();
+  assert.notEqual(duplicateId, sourceId);
+  await expect(editor.getByText("Row 1 · Slide 2 / 5")).toBeVisible();
+  await expect(editor.getByRole("textbox")).toHaveValue(blueNotes);
+  await save(duplicated, "deck", 1, page);
+  await page.getByTestId("undo").click();
+  await expect(picker.locator("option")).toHaveText(initial);
+  await expect(picker).toHaveValue(sourceId);
+  await save(duplicated + "-undo", "deck", 2, page);
+  await page.getByTestId("redo").click();
+  await expect(picker.locator("option")).toHaveText(duplicatedOrder);
+  await expect(picker).toHaveValue(duplicateId);
+  await captureDuplicate("after");
+  await save(duplicated + "-redo", "deck", 3, page);
+  await open(duplicated + "-redo", "deck");
+  await expect(board).toHaveAttribute("data-revision", "0");
+  await expect(board).toHaveAttribute("data-dirty", "false");
+  await picker.selectOption(duplicateId);
+  await expect(editor.getByRole("textbox")).toHaveValue(blueNotes);
+  const cue = editor.getByRole("textbox");
+  await cue.fill("Copy-only cue");
+  await cue.press("Tab");
+  await expect(board).toHaveAttribute("data-revision", "1");
+  await picker.selectOption(sourceId);
+  await expect(cue).toHaveValue(blueNotes);
+  await checkPresenter([blueNotes, "Copy-only cue", greenNotes, ""], false);
+  await save(duplicated + "-resaved", "deck", 1, page);
+  console.log("PASS", name, "slide copy, Undo/Redo, clean reopen and independent presenter cues");
   await open("new-row", "deck");
   const newRow = editor.getByRole("button", { name: "Move to new row" });
   await checkPosition(1, initial);
@@ -503,6 +546,13 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
   await open("wide-deck", "deck");
   await checkPosition(1, initial);
   await add.click();
+  await expect(page.locator("output.error")).toHaveText("This page has unsupported layers.");
+  await checkPosition(1, initial);
+  await expect(board).toHaveAttribute("data-revision", "0");
+  await expect(board).toHaveAttribute("data-dirty", "false");
+  await open("wide-deck", "deck");
+  await expect(page.locator("output.error")).toBeHidden();
+  await duplicate.click();
   await expect(page.locator("output.error")).toHaveText("This page has unsupported layers.");
   await checkPosition(1, initial);
   await expect(board).toHaveAttribute("data-revision", "0");

@@ -1883,6 +1883,21 @@ export const slideAddLabels = {
   "zh-CN": "在后面添加幻灯片",
 };
 
+export const slideDuplicateLabels = {
+  en: "Duplicate slide",
+  ar: "تكرار الشريحة",
+  de: "Folie duplizieren",
+  es: "Duplicar diapositiva",
+  fr: "Dupliquer la diapositive",
+  it: "Duplica diapositiva",
+  ja: "スライドを複製",
+  ko: "슬라이드 복제",
+  pl: "Duplikuj slajd",
+  "pt-BR": "Duplicar slide",
+  ru: "Дублировать слайд",
+  "zh-CN": "复制幻灯片",
+};
+
 export const slideDestinationLabels = {
   en: ["Choose destination", "Move before", "Move after"],
   ar: ["اختر الوجهة", "نقل إلى ما قبلها", "نقل إلى ما بعدها"],
