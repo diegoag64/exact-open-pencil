@@ -13,6 +13,7 @@ const { values } = parseArgs({ args, options: {
   "write-collection-visual": { type: "string" },
   "write-mode-visual": { type: "string" },
   "write-add-mode-visual": { type: "string" },
+  "write-duplicate-mode-visual": { type: "string" },
 } });
 const { chromium } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const mime = { ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm",
@@ -125,17 +126,21 @@ try {
     tab.getByRole("textbox", { name: `Rename mode: ${collection} / ${mode}`, exact: true });
   const theme = collection("Theme");
   const addMode = name => tab.getByRole("button", { name: "Add mode: " + name, exact: true });
+  const duplicateMode = (collection, mode) =>
+    tab.getByRole("button", { name: `Duplicate mode: ${collection} / ${mode}`, exact: true });
+  assert.equal(await duplicateMode("Theme", "Night").count(), 1, "Duplicate mode without a layer selection");
+  assert.ok(await duplicateMode("Library", "Default").isDisabled());
   assert.equal(await addMode("Theme").count(), 1, "Add mode without a layer selection");
   assert.ok(await addMode("Library").isDisabled());
   assert.equal(await theme.count(), 1, "local collection name without a layer selection");
   assert.ok(await collection("Library").isDisabled());
-  for (const kind of ["variableCollectionRename", "variableCollectionModeAdd"]) {
+  for (const kind of ["variableCollectionRename", "variableCollectionModeAdd", "variableCollectionModeDuplicate"]) {
     await assert.rejects(tab.evaluate(kind => {
       const { workspace } = window;
       return workspace.ask(workspace.worker, {
         op: "apply", visit: workspace.state.visit, revision: workspace.state.revision,
         requestId: crypto.randomUUID(),
-        intent: { kind, collectionId: "920:1", name: "Private" },
+        intent: { kind, collectionId: "920:1", modeId: "920:2", name: "Private" },
       });
     }, kind), /read-only/);
   }
@@ -155,7 +160,7 @@ try {
     assert.equal(await nightField.inputValue(), "Night");
   }
   await select("Child");
-  async function checkCollection(name, revision, undo, redo, nightName = "Night", addedId) {
+  async function childCollection() {
     const state = await tab.evaluate(() => {
       const { selection, variableModes, variableBindings, variableValues, dirty, undo, redo } = workspace.state;
       const accent = variableValues.find(variable => variable.name === "Accent");
@@ -165,11 +170,15 @@ try {
         aliases: accent.modes.map(mode => [mode.id, mode.alias.id]), dirty, undo, redo };
     });
     assert.deepEqual(state.selection, [(await layer("Child")).id]);
+    assert.deepEqual(state.bound, { "fills/0/color": "910:5", width: "910:6", visible: "910:7" });
+    return state;
+  }
+  async function checkCollection(name, revision, undo, redo, nightName = "Night", addedId) {
+    const state = await childCollection();
     const modes = [{ id: "910:2", name: "Day" }, { id: "910:3", name: nightName }];
     if (addedId) modes.push({ id: addedId, name: "Mode 3" });
     assert.deepEqual(state.mode, { collectionId: "910:1", collectionName: name, modes,
       explicitModeId: null, effectiveModeId: "910:3" });
-    assert.deepEqual(state.bound, { "fills/0/color": "910:5", width: "910:6", visible: "910:7" });
     assert.deepEqual(state.aliases, modes.map(({ id }) => [id, "910:4"]));
     if (addedId) {
       assert.equal(await (await field("Brand", "Mode 3")).inputValue(), "#FF0000");
@@ -198,13 +207,16 @@ try {
   await tab.keyboard.press("Control+Shift+z");
   await settled();
   await checkCollection(renamed, 3, step, null);
-  async function reopenCollection(copy, nightName, addedId) {
+  async function reopenFig(copy) {
     await tab.evaluate(async copy => {
       const { workspace } = window;
       const { data } = await workspace.ask(workspace.worker,
         { op: "save", visit: workspace.state.visit, revision: workspace.state.revision });
       await workspace.open(new File([data], "Collection " + copy + ".fig"));
     }, copy);
+  }
+  async function reopenCollection(copy, nightName, addedId) {
+    await reopenFig(copy);
     await select("Parent");
     const picker = tab.getByRole("combobox", { name: "Variable mode: " + renamed });
     assert.equal(await picker.inputValue(), "910:3");
@@ -316,6 +328,79 @@ try {
   assert.equal(await (await field("CardWidth", "Mode 4")).inputValue(), "24");
   assert.equal(await (await field("Accent", "Afternoon")).inputValue(), "910:4");
   console.log("Collection rename kept modes, bindings and aliases through undo, redo and two FIG reopens");
+  await modeName("Saved", "Afternoon").fill("Twilight");
+  await duplicateMode("Saved", "Afternoon").click();
+  await settled();
+  assert.equal(await modeName("Saved", "Twilight copy").count(), 1, "commit the focused rename before duplicating");
+  assert.equal(await (await field("CardWidth", "Twilight copy")).inputValue(), "44");
+  assert.equal(await (await field("CardWidth", "Mode 4")).inputValue(), "24");
+
+  await tab.evaluate(async () => workspace.open(new File([await (await fetch("/values.fig")).arrayBuffer()], "Duplicate.fig")));
+  await select("Child");
+  // Give Night a different alias target from Day before copying it.
+  await (await field("Accent", "Night", "select")).selectOption("910:10");
+  await settled();
+  await reopenFig(7);
+  await select("Child");
+  await duplicateMode("Theme", "Night").press("Enter");
+  await settled();
+  assert.ok(await tab.evaluate(() => workspace.activeCanvas().matches(":focus")));
+  const copied = modeName("Theme", "Night copy");
+  assert.equal(await copied.count(), 1);
+  const copyId = await copied.getAttribute("data-mode-id");
+  assert.ok(copyId && !["910:2", "910:3"].includes(copyId));
+  async function checkDuplicate(revision, undo, redo, duplicateId, edited = false) {
+    const state = await childCollection();
+    const modes = [{ id: "910:2", name: "Day" }, { id: "910:3", name: "Night" }];
+    const aliases = [["910:2", "910:4"], ["910:3", "910:10"]];
+    if (duplicateId) {
+      modes.push({ id: duplicateId, name: "Night copy" });
+      aliases.push([duplicateId, edited ? "910:4" : "910:10"]);
+      assert.equal(await (await field("CardWidth", "Night copy")).inputValue(), edited ? "48" : "32");
+      assert.equal(await (await field("Brand", "Night copy")).inputValue(), "#0000FF");
+      assert.ok(await (await field("Shown", "Night copy")).isChecked());
+    }
+    assert.deepEqual(state.aliases, aliases);
+    assert.deepEqual(state.mode, { collectionId: "910:1", collectionName: "Theme", modes,
+      explicitModeId: edited ? duplicateId : null, effectiveModeId: edited ? duplicateId : "910:3" });
+    assert.deepEqual([state.dirty, state.undo, state.redo], [!!undo, undo, redo]);
+    assert.equal(await (await field("CardWidth", "Night")).inputValue(), "32");
+    const picture = await snapshot();
+    assert.deepEqual([picture.revision, picture.child, picture.childWidth, picture.sibling],
+      [revision, edited ? "0,0,255" : "0,255,255", edited ? 48 : 32, "0,0,255"]);
+  }
+  await checkDuplicate(1, "Duplicate mode", null, copyId);
+  await tab.keyboard.press("Control+z");
+  await settled();
+  await checkDuplicate(2, null, "Duplicate mode");
+  assert.equal(await copied.count(), 0);
+  await tab.keyboard.press("Control+Shift+z");
+  await settled();
+  await checkDuplicate(3, "Duplicate mode", null, copyId);
+  await reopenFig(8);
+  await select("Child");
+  await checkDuplicate(0, null, null, copyId);
+  const themePicker = tab.getByRole("combobox", { name: "Variable mode: Theme", exact: true });
+  await themePicker.selectOption(copyId);
+  await settled();
+  assert.equal((await snapshot()).child, "0,255,255");
+  if (values["write-duplicate-mode-visual"]) {
+    await copied.evaluate(input => input.scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-duplicate-mode-visual"] });
+  }
+  await type("CardWidth", "Night copy", "48");
+  await (await field("Accent", "Night copy", "select")).selectOption("910:4");
+  await settled();
+  await reopenFig(9);
+  await select("Parent");
+  assert.equal(await themePicker.inputValue(), "910:3");
+  await select("Label");
+  assert.equal(await (await field("Title", "Night copy")).inputValue(), "Go");
+  assert.equal(await tab.evaluate(() => workspace.state.variableModes
+    .find(mode => mode.collectionId === "910:1").effectiveModeId), "910:2");
+  await select("Child");
+  await checkDuplicate(0, null, null, copyId, true);
+  console.log("Duplicate mode preserved Night values, bindings and aliases through history, independent edits and FIG reopen");
   await tab.evaluate(async () => workspace.open(new File([await (await fetch("/values.fig")).arrayBuffer()], "Original.fig")));
   await select("Child");
   const labels = await tab.locator(".variable-values span").allTextContents();
