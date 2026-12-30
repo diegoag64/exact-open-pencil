@@ -243,11 +243,16 @@ test("a fresh Exact guest takes a reference document and edits it both ways", ()
   assert.deepEqual(guest.view.snapshot().rows.map(row => row.name), source.getChildren(page).map(node => node.name));
   assert.equal(guest.view.snapshot().undo, null);
   assert.equal(guest.view.snapshot().dirty, false);
+  const saving = guest.session.beginSave();
   const stale = guest.view.request({ kind: "move", id: named(source, "Left").id, x: 1, y: 1 });
   owner.editor.updateNodeWithUndo(named(source, "Left").id, { x: 40 }, "Move");
   await f.relay.settle();
   assert.equal(guest.view.apply(stale).reason, "stale");
   assert.equal(guest.view.snapshot().undo, null, "a peer's history reached Exact");
+  saving.complete(true);
+  assert.equal(guest.view.snapshot().dirty, true, "a remote layer edit escaped the save checkpoint");
+  guest.session.beginSave().complete(true);
+  assert.equal(guest.view.snapshot().dirty, false);
   const made = apply(guest.view, { kind: "create", x: 1, y: 2, width: 30, height: 30, name: "From Exact" }).created;
   await f.relay.settle();
   assert.equal(source.getNode(made)?.name, "From Exact");

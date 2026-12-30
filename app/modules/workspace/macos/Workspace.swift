@@ -4,6 +4,165 @@ import ExactAppModules
 
 typealias VectorizeProvider = @MainActor (Data) async throws -> String
 
+final class RoomControls: NSView, NSTextFieldDelegate {
+  private unowned let board: Board
+  private let toggle = RoomButton(title: "Share", target: nil, action: nil)
+  private let share = RoomButton(title: "", target: nil, action: nil)
+  private let copy = RoomButton(title: "", target: nil, action: nil)
+  private let leave = RoomButton(title: "", target: nil, action: nil)
+  private let join = RoomButton(title: "", target: nil, action: nil)
+  private let input = NSTextField()
+  private let link = NSTextField(labelWithString: "")
+  private let disclosure = NSTextField(wrappingLabelWithString: "")
+  private let status = NSTextField(labelWithString: "")
+  private lazy var roomRow = NSStackView(views: [share, link, copy, leave, status])
+  private lazy var joinRow = NSStackView(views: [input, join])
+  private lazy var details = NSStackView(views: [disclosure, roomRow, joinRow])
+  private var open = false
+  private var labels = [String: String]()
+  var layoutChanged: (() -> Void)?
+  var traverse: ((NSEvent, NSView) -> Bool)?
+
+  init(board: Board) {
+    self.board = board
+    super.init(frame: .zero)
+    setAccessibilityIdentifier("room-controls")
+    toggle.identifier = .init("room-panel")
+    share.identifier = .init("room-share")
+    copy.identifier = .init("room-copy")
+    leave.identifier = .init("room-leave")
+    join.identifier = .init("room-join")
+    input.identifier = .init("room-input")
+    link.identifier = .init("room-link")
+    disclosure.identifier = .init("room-disclosure")
+    for (button, action) in [(toggle, #selector(toggleDetails)), (share, #selector(shareRoom)),
+                             (copy, #selector(copyRoom)), (leave, #selector(leaveRoom)), (join, #selector(joinRoom))] {
+      button.setAccessibilityIdentifier(button.identifier!.rawValue)
+      button.target = self
+      button.action = action
+      button.traverse = { [weak self, weak button] event in
+        guard let self, let button else { return false }
+        return traverse?(event, button) ?? false
+      }
+    }
+    input.setAccessibilityIdentifier("room-input")
+    input.delegate = self
+    input.target = self
+    input.action = #selector(joinRoom)
+    input.widthAnchor.constraint(equalToConstant: 230).isActive = true
+    link.isSelectable = true
+    link.lineBreakMode = .byTruncatingMiddle
+    link.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    disclosure.textColor = .secondaryLabelColor
+    details.orientation = .vertical
+    details.alignment = .leading
+    details.spacing = 4
+    [roomRow, joinRow].forEach { $0.spacing = 8 }
+    addSubview(toggle)
+    addSubview(details)
+    configure([:], arabic: false)
+  }
+
+  required init?(coder: NSCoder) { nil }
+  override var isFlipped: Bool { true }
+
+  var stops: [NSView] {
+    guard !isHidden else { return [] }
+    return [toggle] + (open ? ([share, copy, leave, input, join] as [NSControl]).filter { !$0.isHidden && $0.isEnabled } : [])
+  }
+
+  func configure(_ labels: [String: String], arabic: Bool) {
+    self.labels = labels
+    board.roomLabels = labels
+    userInterfaceLayoutDirection = arabic ? .rightToLeft : .leftToRight
+    toggle.title = labels["share"] ?? "Share"
+    share.title = labels["shareThisFile"] ?? "Share this file"
+    copy.title = labels["copyLink"] ?? "Copy link"
+    leave.title = labels["leaveRoom"] ?? "Leave room"
+    join.title = labels["join"] ?? "Join"
+    let hint = labels["pasteRoomLinkOrId"] ?? "Paste room link or ID"
+    input.placeholderString = hint
+    input.setAccessibilityLabel(hint)
+    link.setAccessibilityLabel(labels["roomLink"] ?? "Room link")
+    disclosure.stringValue = labels["disclosure"] ?? "Anyone holding this link can edit this document."
+    refresh()
+  }
+
+  func refresh() {
+    let room = board.room
+    isHidden = board.state?.tour == true
+    details.isHidden = !open
+    share.isHidden = room != nil
+    share.isEnabled = board.canShareRoom
+    link.isHidden = room == nil
+    link.stringValue = room?.link ?? ""
+    copy.isHidden = room == nil
+    leave.isHidden = room == nil
+    leave.isEnabled = board.canShareRoom
+    join.isEnabled = board.canJoinRoom
+    status.isHidden = room?.hasDocument != false
+    status.stringValue = labels["joiningTitle"] ?? "Joining the room…"
+    needsLayout = true
+    layoutChanged?()
+  }
+
+  func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+    if command == #selector(NSResponder.insertTab(_:)), join.isEnabled {
+      return window?.makeFirstResponder(join) == true
+    }
+    if command == #selector(NSResponder.insertBacktab(_:)),
+       let previous = stops.prefix(while: { $0 !== input }).last {
+      return window?.makeFirstResponder(previous) == true
+    }
+    return false
+  }
+
+  func height(for width: CGFloat) -> CGFloat {
+    guard !isHidden else { return 0 }
+    return open ? 102 + disclosure.cell!.cellSize(forBounds: CGRect(x: 0, y: 0, width: max(1, width - 24), height: 100)).height : 32
+  }
+
+  override func layout() {
+    super.layout()
+    let width = max(0, bounds.width - 24)
+    let size = toggle.fittingSize
+    toggle.frame = CGRect(x: userInterfaceLayoutDirection == .rightToLeft ? 12 : max(12, bounds.width - size.width - 12),
+                          y: 4, width: size.width, height: size.height)
+    details.frame = CGRect(x: 12, y: 30, width: width, height: max(0, bounds.height - 34))
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
+    NSColor.windowBackgroundColor.setFill()
+    dirtyRect.intersection(bounds).fill()
+  }
+
+  @objc private func toggleDetails() {
+    open.toggle()
+    refresh()
+    if !open { window?.makeFirstResponder(toggle) }
+  }
+  @objc private func shareRoom() { board.shareRoom() }
+  @objc private func copyRoom() {
+    guard let room = board.room else { return }
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(room.link, forType: .string)
+  }
+  @objc private func leaveRoom() { board.leaveRoom() }
+  @objc private func joinRoom() {
+    board.joinRoom(input.stringValue) { [weak self] in
+      self?.input.stringValue = ""
+    }
+  }
+}
+
+private final class RoomButton: NSButton {
+  var traverse: ((NSEvent) -> Bool)?
+  override var acceptsFirstResponder: Bool { true }
+  override func keyDown(with event: NSEvent) {
+    if traverse?(event) != true { super.keyDown(with: event) }
+  }
+}
+
 final class WorkspaceModule: ExactModule {
   @MainActor static var vectorizeProvider: VectorizeProvider?
 
@@ -165,6 +324,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
             let text = json.toString() else { return nil }
       return try? JSONDecoder().decode(FontNoticeText.self, from: Data(text.utf8))
     }
+    let rooms = module.forProperty("nativeRoomLabels")?.forProperty(code)?.toDictionary() as? [String: String] ?? [:]
+    workspace.rooms.configure(rooms, arabic: code == "ar")
     let names = module.forProperty("paneNames")
     board.paneNames = { path in
       names?.call(withArguments: [code, path])?.toDictionary() as? [String: String] ?? [:]

@@ -1,0 +1,362 @@
+@MainActor let roomWitnessPasteboard = NSPasteboard.withUniqueName()
+
+extension Board {
+  private static var roomSavePanel: ((URL?) -> Void)?
+  private static var roomSaveName = "native-room-live.fig"
+
+  private var trial: String { ProcessInfo.processInfo.environment["TRIAL"] ?? "" }
+  private var folder: URL { URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS"]!) }
+
+  func testFieldTraversal() {}
+  func reportEditorStatus() { print("editor-status", notice.stringValue) }
+  func testSave() { saveCopy() }
+  func testSaveURL(_ completion: @escaping (URL?) -> Void) {
+    if Self.roomSaveName != "native-room-copy.fig" { Self.roomSavePanel = completion }
+    else { completion(folder.appendingPathComponent(Self.roomSaveName)) }
+  }
+  private func holdDialogSave() async throws {}
+
+  func testOpen() {
+    Task { @MainActor in
+      do { try await testRooms() }
+      catch { print("FAIL native rooms:", error.localizedDescription) }
+    }
+  }
+
+  private func untilRoom(_ message: String, timeout: Duration = .seconds(12),
+                         _ ready: () async throws -> Bool) async throws {
+    let clock = ContinuousClock(), deadline = clock.now + timeout
+    while !(try await ready()) {
+      guard clock.now < deadline else { throw Failure(message) }
+      try await Task.sleep(for: .milliseconds(40))
+    }
+  }
+
+  private func testRooms() async throws {
+    try await untilRoom("Missing background workspace") { window != nil && superview is WorkspaceView }
+    guard let content = window?.contentView, let controls = (superview as? WorkspaceView)?.rooms else {
+      throw Failure("Missing native room controls")
+    }
+    func find(_ view: NSView, _ id: String) -> NSView? {
+      if view.identifier?.rawValue == id { return view }
+      return view.subviews.lazy.compactMap { find($0, id) }.first
+    }
+    func button(_ id: String) throws -> NSButton {
+      guard let button = find(controls, id) as? NSButton, button.isEnabled, !button.isHiddenOrHasHiddenAncestor else {
+        throw Failure("Missing enabled native control: " + id)
+      }
+      return button
+    }
+    func peerState(_ peer: Engine) async throws -> Snapshot {
+      try await peer.request(["op": "automationSnapshot"])
+    }
+    func edit(_ peer: Engine, _ intent: [String: Any]) async throws -> Snapshot {
+      let state = try await peerState(peer)
+      return try await peer.request(["op": "apply", "intent": intent, "revision": state.revision,
+                                     "visit": state.visit, "requestId": UUID().uuidString])
+    }
+
+    newDesign()
+    try await untilRoom("Could not open original native tab") { !busy && state != nil }
+    insert()
+    try await untilRoom("Missing original native edit") { !busy && state?.rows.contains { $0.name == "Port witness" } == true }
+    guard let original = state?.rows.first(where: { $0.name == "Port witness" }) else { throw Failure("Missing original") }
+    let originalTab = active
+    try button("room-panel").performClick(nil)
+    try button("room-share").performClick(nil)
+    try await untilRoom("Share did not attach the active file") { !busy && room?.hasDocument == true }
+    try button("room-copy").performClick(nil)
+    guard let share = room, roomWitnessPasteboard.string(forType: .string) == share.link,
+          let input = find(controls, "room-input") as? NSTextField else {
+      throw Failure("Missing copied share link or join input")
+    }
+
+    let peer = Engine()
+    defer { peer.close() }
+    try await peer.start()
+    let pending: Snapshot = try await peer.request(["op": "new", "name": "Room peer.fig"])
+    let waiting: RoomStatus = try await peer.request(["op": "roomAttach", "roomId": UUID().uuidString, "seed": false])
+    guard !waiting.hasDocument else { throw Failure("Empty room unexpectedly contained a document") }
+    let blank = folder.appendingPathComponent("waiting-room.fig")
+    let grant = ScopedFile(blank, access: .create)
+    peer.scopedFiles.grant(grant)
+    do {
+      let _: Snapshot = try await peer.request(["op": "scopedSave", "id": grant.id, "roomId": waiting.id,
+                                                "revision": pending.revision, "visit": pending.visit])
+      throw Failure("Save Copy accepted a missing room document")
+    } catch {
+      guard error.localizedDescription.contains("Room document unavailable"),
+            !FileManager.default.fileExists(atPath: blank.path) else { throw error }
+    }
+    peer.scopedFiles.revoke(grant.id)
+    let _: Bool = try await peer.request(["op": "roomLeave"])
+    print("PASS room Save Copy refused the empty guest placeholder")
+    let _: RoomStatus = try await peer.request(["op": "roomAttach", "roomId": share.link, "seed": false])
+    try await untilRoom("Share did not deliver the original file to the peer") {
+      try await peerState(peer).rows.contains { $0.name == original.name && $0.x == original.x }
+    }
+    let _: Bool = try await peer.request(["op": "roomLeave"])
+    let created = try await edit(peer, ["kind": "create", "name": "Room badge", "x": 40, "y": 80,
+                                        "width": 80, "height": 60])
+    guard let rectangle = created.selection.first else { throw Failure("Peer could not create shape") }
+    let converted = try await edit(peer, ["kind": "componentCreate", "ids": [rectangle]])
+    guard let component = converted.selection.first else { throw Failure("Peer could not create component") }
+    let instanceState = try await edit(peer, ["kind": "instanceCreate", "componentId": component, "x": 140, "y": 80])
+    guard let instance = instanceState.rows.first(where: { $0.componentId == component }) else {
+      throw Failure("Peer could not create the component instance")
+    }
+    let alternate = try await edit(peer, ["kind": "create", "shape": "FRAME", "name": "Alternate badge",
+                                          "x": 40, "y": 180, "width": 80, "height": 60])
+    guard let frame = alternate.selection.first else { throw Failure("Peer could not create alternate frame") }
+    let alternateComponent = try await edit(peer, ["kind": "componentCreate", "ids": [frame]])
+    guard let replacement = alternateComponent.selection.first else { throw Failure("Missing alternate component") }
+    let remote: RoomStatus = try await peer.request(["op": "roomAttach", "seed": true])
+    for value in [remote.id, "openpencil://join?room=" + remote.id, "https://example.test/?room=" + remote.id] {
+      let parsed: String? = try await peer.request(["op": "roomParse", "value": value])
+      guard parsed == remote.id else { throw Failure("A supported room invitation was rejected") }
+    }
+    for value in ["", remote.link + "?room=" + remote.id, "openpencil://other?room=" + remote.id] {
+      let parsed: String? = try await peer.request(["op": "roomParse", "value": value])
+      guard parsed == nil else { throw Failure("An empty or ambiguous room invitation was accepted") }
+    }
+
+    let previousOrder = order
+    input.stringValue = "not a room"
+    try button("room-join").performClick(nil)
+    try await untilRoom("Invalid room link did not stop the join") {
+      !busy && notice.stringValue == (roomLabels["invalidRoomLink"] ?? "Enter a valid room link or ID.")
+    }
+    guard active == originalTab, order == previousOrder, room == share else {
+      throw Failure("Invalid room link changed an open tab")
+    }
+    input.stringValue = remote.link
+    try button("room-join").performClick(nil)
+    try await untilRoom("Join did not open and project the peer document") {
+      !busy && room?.id == remote.id && room?.hasDocument == true &&
+        state?.rows.contains { $0.id == instance.id && $0.componentId == component } == true
+    }
+    let joinedTab = active
+    guard joinedTab != originalTab, order == previousOrder + [joinedTab],
+          tabs[originalTab]?.state.rows.contains(where: { $0.id == original.id && $0.x == original.x }) == true else {
+      throw Failure("Join did not preserve the original open file")
+    }
+    apply(["kind": "create", "name": "Native room edit", "x": 16, "y": 110, "width": 80, "height": 60])
+    try await untilRoom("Native edit did not reach the peer") {
+      try await peerState(peer).rows.contains { $0.name == "Native room edit" && $0.x == 16 }
+    }
+    print("PASS native Share, copy link, invalid join, new tab and edit to peer")
+
+    if trial.hasSuffix("negative") {
+      let _: Bool = try await peer.request(["op": "testDropRoomUpdates"])
+    }
+    let updated = try await edit(peer, ["kind": "instanceSwap", "id": instance.id, "componentId": replacement])
+    guard updated.rows.contains(where: { $0.id == instance.id && $0.componentId == replacement }) else {
+      throw Failure("Peer could not swap the instance component")
+    }
+    if trial.hasSuffix("negative") {
+      try await untilRoom("Negative control did not drop a Yjs update") {
+        let drops: Int = try await peer.request(["op": "testDroppedRoomUpdates"])
+        return drops > 0
+      }
+    }
+    do {
+      try await untilRoom("peer instance swap did not reach native") {
+        !busy && state?.rows.contains { $0.id == instance.id && $0.componentId == replacement } == true
+      }
+    } catch {
+      if trial.hasSuffix("negative"),
+         state?.rows.contains(where: { $0.id == instance.id && $0.componentId == component }) == true {
+        print("PASS negative-control baseline retained the original component")
+      }
+      throw error
+    }
+    print("PASS peer component instance swap projected in native")
+    content.layoutSubtreeIfNeeded()
+    guard let link = find(controls, "room-link") as? NSTextField,
+          let disclosure = find(controls, "room-disclosure") as? NSTextField,
+          link.stringValue == remote.link, !link.isHiddenOrHasHiddenAncestor,
+          disclosure.stringValue == "Anyone holding this link can edit this document.",
+          !disclosure.isHiddenOrHasHiddenAncestor else {
+      throw Failure("Missing visible room link or edit warning")
+    }
+    guard let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
+      throw Failure("Missing native room capture")
+    }
+    content.cacheDisplay(in: content.bounds, to: bitmap)
+    guard let png = bitmap.representation(using: .png, properties: [:]) else {
+      throw Failure("Missing native room PNG")
+    }
+    try png.write(to: folder.appendingPathComponent("native-rooms.png"))
+
+    let text = try await edit(peer, ["kind": "create", "shape": "TEXT", "name": "Room text",
+                                     "x": 260, "y": 180, "width": 100, "height": 40])
+    guard let label = text.selection.first else { throw Failure("Peer could not create text") }
+    try await untilRoom("Room text layer did not reach native") { !busy && state?.rows.contains { $0.id == label } == true }
+    let beforeSeed = state?.revision ?? 0
+    _ = try await edit(peer, ["kind": "replaceText", "id": label, "start": 0, "end": 0, "text": "ABCD"])
+    try await untilRoom("Room text did not reach native") { !busy && (state?.revision ?? 0) > beforeSeed }
+    apply(["kind": "select", "ids": [label]])
+    try await untilRoom("Native could not select room text") { !busy && state?.labelTarget == label }
+    window?.makeFirstResponder(self)
+    openLabel(label, in: state?.activePane ?? 0)
+    try await untilRoom("Native could not select text characters") { !busy && selectedRange().length > 0 }
+    guard let native = engine else { throw Failure("Missing native text engine") }
+    requestLabelSelection(label, engine: native, edit: .move("right", false))
+    for _ in 0..<2 { requestLabelSelection(label, engine: native, edit: .move("left", true)) }
+    let suffix = NSRange(location: 2, length: 2)
+    try await untilRoom("Native could not select the text suffix") { !busy && selectedRange() == suffix }
+    guard let layerSize = state?.fontSize, selectedText?.caseStyle?.fontSize != 32 else {
+      throw Failure("Font-size fixture did not start with a distinct size")
+    }
+    let beforeFormat = state?.revision ?? 0
+    _ = try await edit(peer, ["kind": "formatText", "id": label, "toggle": "fontSize", "input": 32,
+                              "start": 2, "end": 4])
+    try await untilRoom("Peer formatting did not reach native") { !busy && (state?.revision ?? 0) > beforeFormat }
+    let size = lengthFields[sizeField]
+    guard selectedRange() == suffix, state?.fontSize == layerSize, Double(size.stringValue) == 32 else {
+      throw Failure("Peer formatting left the retained range's size inspector stale")
+    }
+    size.selectText(nil)
+    guard let sizeEditor = size.currentEditor() as? NSTextView else { throw Failure("Missing range size editor") }
+    sizeEditor.insertText("*2", replacementRange: sizeEditor.selectedRange())
+    sizeEditor.doCommand(by: #selector(NSResponder.moveUp(_:)))
+    sizeEditor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    try await untilRoom("Relative size step did not use the peer's range size") {
+      !busy && selectedRange() == suffix && selectedText?.caseStyle?.fontSize == 65 && state?.fontSize == layerSize
+    }
+    print("PASS peer range formatting refreshed the font size inspector and relative step")
+    requestLabelSelection(label, engine: native, edit: .move("all", false))
+    try await untilRoom("Native could not reselect the full label") { !busy && selectedRange().length == 4 }
+    let range = selectedRange()
+    var raceFailure: Error?
+    var intervening: String?
+    native.witnessNativeReply = { request in
+      guard request["op"] as? String == "automationSnapshot" else { return }
+      native.witnessNativeReply = nil
+      let notify = native.onRoomDocumentChanged
+      var arrived = false
+      native.onRoomDocumentChanged = {
+        arrived = true
+        notify?()
+      }
+      defer { native.onRoomDocumentChanged = notify }
+      do {
+        let next = try await edit(peer, ["kind": "create", "name": "Intervening peer edit",
+                                         "x": 360, "y": 230, "width": 80, "height": 40])
+        try await self.untilRoom("Peer edit did not arrive before range measurement") { arrived }
+        intervening = next.selection.first
+      } catch {
+        raceFailure = error
+      }
+    }
+    let unrelated = try await edit(peer, ["kind": "create", "name": "Unrelated peer edit",
+                                         "x": 360, "y": 180, "width": 80, "height": 40])
+    try await untilRoom("Unrelated peer edit did not reach native") {
+      !busy && state?.rows.contains { $0.name == "Unrelated peer edit" } == true
+    }
+    if let raceFailure { throw raceFailure }
+    guard let firstRaster = unrelated.selection.first, let intervening,
+          state?.rows.contains(where: { $0.id == intervening }) == true,
+          state?.images.contains(where: { $0.id == firstRaster }) == false,
+          pictures[firstRaster] != nil, pictures[intervening] != nil else {
+      throw Failure("A stale range measurement lost a raster from the earlier snapshot")
+    }
+    print("PASS peer edit between snapshot and range measurement retained both rasters")
+    guard selectedRange() == range, let window,
+          let backspace = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{7f}",
+            charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: 51) else {
+      throw Failure("Unrelated peer edit ended native text editing")
+    }
+    keyDown(with: backspace)
+    try await untilRoom("Backspace did not edit the text in place") {
+      !busy && state?.labelTarget == label && state?.labelText == "" && selectedRange().location == 0
+    }
+    print("PASS unrelated peer edit preserved the text range and Backspace kept the layer")
+
+    _ = try await edit(peer, ["kind": "select", "ids": [label]])
+    try await untilRoom("Backspace did not sync to the peer") { try await peerState(peer).labelText == "" }
+    _ = try await edit(peer, ["kind": "replaceText", "id": label, "start": 0, "end": 0, "text": "ABCD"])
+    try await untilRoom("Peer text refill did not reach native") { !busy && state?.labelText == "ABCD" }
+    openLabel(label, in: state?.activePane ?? 0)
+    try await untilRoom("Native could not reselect text characters") { !busy && selectedRange().length > 0 }
+    let beforePrefix = state?.revision ?? 0
+    _ = try await edit(peer, ["kind": "replaceText", "id": label, "start": 0, "end": 0, "text": "peer "])
+    try await untilRoom("Peer text refresh retained stale character offsets") {
+      !busy && (state?.revision ?? 0) > beforePrefix && selectedRange().location == NSNotFound
+    }
+    print("PASS native peer text refresh discarded stale character offsets")
+    let removable = try await edit(peer, ["kind": "create", "shape": "TEXT", "name": "Removable text",
+                                          "x": 260, "y": 250, "width": 100, "height": 40])
+    guard let removed = removable.selection.first else { throw Failure("Peer could not create removable text") }
+    try await untilRoom("Removable text did not reach native") { !busy && state?.rows.contains { $0.id == removed } == true }
+    apply(["kind": "select", "ids": [removed]])
+    try await untilRoom("Native could not select removable text") { !busy && state?.labelTarget == removed }
+    openLabel(removed, in: state?.activePane ?? 0)
+    try await untilRoom("Native could not enter editing before removal") { !busy && selectedRange().location == 0 }
+    _ = try await edit(peer, ["kind": "undo"])
+    try await untilRoom("Removing the peer text layer did not end native editing") {
+      !busy && state?.rows.contains { $0.id == removed } == false && selectedRange().location == NSNotFound
+    }
+    print("PASS removing the peer text layer ended native editing")
+
+    saveCopy()
+    guard let accept = Self.roomSavePanel else { throw Failure("Missing live room Save Copy panel") }
+    Self.roomSavePanel = nil
+    _ = try await edit(peer, ["kind": "create", "name": "Edit during Save Copy",
+                              "x": 260, "y": 80, "width": 80, "height": 60])
+    try await untilRoom("Peer edit did not arrive while Save Copy was open") {
+      !busy && state?.rows.contains { $0.name == "Edit during Save Copy" } == true
+    }
+    let live = folder.appendingPathComponent(Self.roomSaveName)
+    accept(live)
+    try await untilRoom("Save Copy silently lost the destination after a peer edit") {
+      !busy && state?.dirty == false && FileManager.default.fileExists(atPath: live.path)
+    }
+    print("PASS room Save Copy retained the destination after a peer edit")
+    Self.roomSaveName = "native-room-copy.fig"
+
+    try button("room-leave").performClick(nil)
+    try await untilRoom("Leave did not detach the native copy") { !busy && room == nil }
+    let latest = try await edit(peer, ["kind": "instanceSwap", "id": instance.id, "componentId": component])
+    guard latest.rows.contains(where: { $0.id == instance.id && $0.componentId == component }) else {
+      throw Failure("Peer could not edit after native leave")
+    }
+    try await Task.sleep(for: .milliseconds(600))
+    guard active == joinedTab,
+          state?.rows.contains(where: { $0.id == instance.id && $0.componentId == replacement }) == true else {
+      throw Failure("Detached copy accepted a later peer update")
+    }
+    let url = folder.appendingPathComponent("native-room-copy.fig")
+    saveCopy()
+    try await untilRoom("Scoped Save Copy did not acknowledge the detached FIG") {
+      !busy && state?.dirty == false && FileManager.default.fileExists(atPath: url.path)
+    }
+    print("PASS native leave retained the swapped component while the peer reverted; scoped save acknowledged")
+
+    input.stringValue = remote.id
+    try button("room-join").performClick(nil)
+    try await untilRoom("Second join did not reopen the room", timeout: .seconds(24)) {
+      !busy && room?.id == remote.id && room?.hasDocument == true
+    }
+    let closingTab = active
+    _ = try await edit(peer, ["kind": "create", "name": "Edit before closing",
+                              "x": 370, "y": 80, "width": 70, "height": 60])
+    try await untilRoom("Peer edit did not dirty the new tab") { !busy && state?.dirty == true }
+    Self.roomSaveName = "native-room-close.fig"
+    saveCopy(closeAfter: true)
+    guard let closeAccept = Self.roomSavePanel else { throw Failure("Missing Save and Close panel") }
+    Self.roomSavePanel = nil
+    _ = try await edit(peer, ["kind": "create", "name": "Edit during Save and Close",
+                              "x": 450, "y": 80, "width": 70, "height": 60])
+    try await untilRoom("Peer edit did not arrive while Save and Close was open") {
+      !busy && state?.rows.contains { $0.name == "Edit during Save and Close" } == true
+    }
+    let closeCopy = folder.appendingPathComponent(Self.roomSaveName)
+    closeAccept(closeCopy)
+    try await untilRoom("Save and Close lost its destination or did not close the tab") {
+      !busy && !order.contains(closingTab) && FileManager.default.fileExists(atPath: closeCopy.path)
+    }
+    print("PASS room Save and Close wrote the copy after a peer edit and closed the tab")
+  }
+}

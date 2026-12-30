@@ -12,6 +12,7 @@ struct FontNoticeText: Decodable, Equatable {
 final class WorkspaceView: NSView {
   private let board: Board
   private let notice = FontNotice()
+  let rooms: RoomControls
   private var issues = [FontIssue]()
   private var text: FontNoticeText?
   var describe: (([FontIssue]) -> FontNoticeText?)? {
@@ -20,16 +21,22 @@ final class WorkspaceView: NSView {
 
   init(board: Board) {
     self.board = board
+    rooms = RoomControls(board: board)
     super.init(frame: .zero)
+    addSubview(rooms)
     addSubview(notice)
     addSubview(board)
     notice.isHidden = true
     notice.select = { [weak board] in board?.selectFontLayers() }
     notice.retry = { [weak board] in board?.retryFonts() }
     notice.toggle = { [weak board] in board?.toggleFonts() }
-    board.noticeStops = { [weak notice] in
-      guard let notice, !notice.isHidden else { return [] }
-      return notice.buttons
+    rooms.layoutChanged = { [weak self] in self?.needsLayout = true }
+    rooms.traverse = { [weak board] event, view in board?.traverseStops(event, from: view) ?? false }
+    board.roomsChanged = { [weak rooms] in rooms?.refresh() }
+    board.noticeStops = { [weak notice, weak rooms] in
+      let stops = rooms?.stops ?? []
+      guard let notice, !notice.isHidden else { return stops }
+      return stops + notice.buttons
     }
     for button in notice.buttons {
       button.traverse = { [weak board, weak button] event in
@@ -74,9 +81,12 @@ final class WorkspaceView: NSView {
 
   override func layout() {
     super.layout()
+    let roomHeight = rooms.height(for: bounds.width)
+    rooms.frame = CGRect(x: 0, y: 0, width: bounds.width, height: roomHeight)
     let height = notice.isHidden ? 0 : min(notice.height(for: bounds.width), (bounds.height * 0.35).rounded())
-    notice.frame = CGRect(x: 0, y: 0, width: bounds.width, height: height)
-    board.frame = CGRect(x: 0, y: height, width: bounds.width, height: max(0, bounds.height - height))
+    notice.frame = CGRect(x: 0, y: roomHeight, width: bounds.width, height: height)
+    let top = roomHeight + height
+    board.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
   }
 }
 

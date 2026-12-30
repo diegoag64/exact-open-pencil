@@ -39,7 +39,7 @@ import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { bindingError, collectionEdits, collectionError, editCollection, importedTokenIds, losesPathLettering, modeError, needsTextMeasurer,
   onPage, planDesignTokens, remapVariableValue, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, validDesignTokenFiles,
-  variableDefinition, variableTargetError, variableRenameError } from "./variables.mjs";
+  variableDefinition, variableTargetError, variableRenameError, variableDuplicateError } from "./variables.mjs";
 import { editStyle, styleEdits, styleError, unchangedStyle } from "./styles.mjs";
 import { editStatus, projectStatuses, statusEdits, statusError, statusReview, unchangedStatus } from "./statuses.mjs";
 import {
@@ -300,7 +300,7 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "variableRename", "variableRemove", "designTokensImport", ...collectionEdits, ...styleEdits]);
+export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "variableRename", "variableDuplicate", "variableRemove", "designTokensImport", ...collectionEdits, ...styleEdits]);
 const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "slideAddFirst", "slideAdd", "slideDuplicate", "slideDelete", "slideResize", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
@@ -720,6 +720,14 @@ function avoidSlideOverlap(graph, slide, destination) {
   graph.updateNode(slide.id, { x: slide.x + (bounds.x + bounds.width - moving.minX) });
 }
 
+function slideBesideIndex(graph, row, id, anchor, side) {
+  const children = row.childIds.filter(child => child !== id);
+  let index = children.indexOf(anchor);
+  if (side !== "before") return index + 1;
+  while (index > 0 && graph.getNode(children[index - 1]).type !== "SLIDE") index--;
+  return index;
+}
+
 function sectionBounds(graph, row) {
   const children = graph.getChildren(row.id).map(child => {
     const bounds = getNodeWorldBounds(child);
@@ -848,7 +856,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     saving = null;
   let shaderDrawQueue = Promise.resolve();
   let specWork, documentReaders = 0;
-  let roomBinding, commentEdits = 0, savedCommentEdits = 0;
+  let roomBinding, roomEdits = 0, savedRoomEdits = 0;
   // After Core trims history, undoing every remaining step no longer
   // returns to the original document.
   let floor = null,
@@ -967,7 +975,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       exportSettings: exportSettings(view),
       ...projectStatuses(graph, view.page, view.selection, selectable),
       camera: { ...view.camera },
-      dirty: cursor() !== saved || commentEdits !== savedCommentEdits,
+      dirty: cursor() !== saved || roomEdits !== savedRoomEdits,
       undo: allowed(view, "undo") ? history.undoLabel : null,
       redo: allowed(view, "redo") ? history.redoLabel : null,
     };
@@ -1310,9 +1318,13 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         const slide = deckSlideTarget(graph, page, id);
         const anchor = deckSlideTarget(graph, page, besideId ?? afterId);
         if (!slide || !anchor) return "unknown-layer";
-        if (slide.parentId === anchor.parentId) return "invalid";
+        if (slide.id === anchor.id || (afterId && slide.parentId === anchor.parentId)) return "invalid";
         if (graph.closest(id, node => node.id !== page && node.locked) ||
             graph.closest(anchor.id, node => node.id !== page && node.locked)) return "locked";
+        if (slide.parentId === anchor.parentId) {
+          const row = graph.getNode(slide.parentId);
+          if (slideBesideIndex(graph, row, id, anchor.id, side) === row.childIds.indexOf(id)) return "invalid";
+        }
         if (afterId) {
           const target = deckSlideEditorRows(graph, page).find(entry => entry.id === id);
           if (target?.previousRowEndId !== afterId && target?.nextRowEndId !== afterId) return "invalid";
@@ -1393,6 +1405,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return variableDefinition(graph, intent).reason ?? null;
       case "variableRename":
         return variableRenameError(graph, intent);
+      case "variableDuplicate":
+        return variableDuplicateError(graph, intent);
       case "variableRemove":
         return variableTargetError(graph, intent.variableId);
       case "variableBinding":
@@ -2179,13 +2193,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           } else {
             const anchor = graph.getNode(intent.besideId ?? intent.afterId);
             const row = graph.getNode(anchor.parentId);
-            avoidSlideOverlap(graph, slide, row);
+            if (row !== source) avoidSlideOverlap(graph, slide, row);
             // Core places "before" after the preceding slide, even when
             // imported rows contain other kinds of children in between.
-            let index = row.childIds.indexOf(anchor.id);
-            if (intent.side === "before") {
-              while (index > 0 && graph.getNode(row.childIds[index - 1]).type !== "SLIDE") index--;
-            } else index++;
+            const index = slideBesideIndex(graph, row, id, anchor.id, intent.side);
             graph.insertChildAt(id, row.id, index);
           }
           if (!source.childIds.length) graph.deleteNode(source.id);
@@ -2196,6 +2207,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           }
           editor.runLayoutForNode(grid.id);
         });
+        if (kind === "slideMoveRow" && intent.besideId && cursor() !== before) pickedSlide = id;
         break;
       }
       case "slideReorder": {
@@ -2213,6 +2225,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         break;
       case "variableRename":
         editor.renameVariable(intent.variableId, intent.name.trim());
+        break;
+      case "variableDuplicate":
+        created = editor.duplicateVariable(intent.variableId, intent.name.trim());
         break;
       case "variableRemove":
         editor.removeVariable(intent.variableId);
@@ -2268,12 +2283,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       if (kind === "slideAdd" || kind === "slideDuplicate") slidePicks.set(step, { undo: id, redo: created });
       if (kind === "slideAddFirst") slidePicks.set(step, { redo: created });
       if (kind === "slideDelete") slidePicks.set(step, { undo: id, redo: pickedSlide });
-      if (kind === "slideResize") slidePicks.set(step, { undo: id, redo: id });
+      if (kind === "slideResize" || (kind === "slideMoveRow" && pickedSlide)) slidePicks.set(step, { undo: id, redo: id });
       if ((kind === "move" || kind === "batch") && step &&
           (!gesturedMove || step.coalesceKey === moveGesture.key)) {
         moveOwners.set(step, view.token);
       }
-      if (variableEdits.has(kind)) variableEntries.add(history.peekUndo());
+      if (variableEdits.has(kind) && kind !== "variableDuplicate") variableEntries.add(history.peekUndo());
       if (findReplaceMeasured) measuredEntries.add(history.peekUndo());
       emptied = removed;
       updateRevision(view, previous, kind === "undo" || kind === "redo" ? null : oldest);
@@ -2375,7 +2390,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   }
 
   function laysVariables(kind) {
-    return (kind !== "variableRename" && variableEdits.has(kind)) || kind === "replaceFindMatches" ||
+    return (kind !== "variableRename" && kind !== "variableDuplicate" && variableEdits.has(kind)) || kind === "replaceFindMatches" ||
       (kind === "undo" && (variableEntries.has(history.peekUndo()) || measuredEntries.has(history.peekUndo()))) ||
       (kind === "redo" && (variableEntries.has(history.peekRedo()) || measuredEntries.has(history.peekRedo())));
   }
@@ -2681,7 +2696,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     else if (isEqual(comments[existing], thread)) return;
     else comments[existing] = thread;
     graph.runOutsideEdits(() => writeComments(graph, comments));
-    commentEdits++;
+    roomEdits++;
     revision++;
     delta = null;
     roomBinding.onEdit(LOCAL_ORIGIN);
@@ -2726,9 +2741,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         assertReadable();
         return readComments(graph);
       },
-      adopt({ commentsChanged } = {}) {
+      adopt({ changed } = {}) {
         active();
-        if (commentsChanged) commentEdits++;
+        if (changed) roomEdits++;
         adoptRoomChanges();
       },
       setComment(thread) {
@@ -2782,7 +2797,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       typing = null;
       moveGesture = null;
       journal.push({ save: "begin" });
-      const ticket = { ...header(), cursor: cursor(), commentEdits };
+      const ticket = { ...header(), cursor: cursor(), roomEdits };
       saving = ticket;
       return {
         ...header(),
@@ -2792,7 +2807,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           journal.push({ save: ok === true ? "written" : "failed" });
           if (ok === true) {
             saved = ticket.cursor;
-            savedCommentEdits = ticket.commentEdits;
+            savedRoomEdits = ticket.roomEdits;
             sequence++;
           }
           return true;
