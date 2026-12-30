@@ -8180,7 +8180,10 @@ class Workspace {
     if (state.pickedSlide) this.syncSlideNotesEditor(state.pickedSlide, intent?.kind !== "slideResize");
     else if (request?.op === "revealFind") {
       const { nodeId } = request.match;
-      if (state.deckSlideEditorRows?.some(slide => slide.id === nodeId)) this.syncSlideNotesEditor(nodeId);
+      const staged = this.stagedSlide();
+      const slide = state.deckSlideEditorRows?.find(slide => slide.id === nodeId ||
+        (staged && slide.stage && findLayer([slide.stage], nodeId)));
+      if (slide) this.syncSlideNotesEditor(slide.id);
     }
     if (decodeError) throw decodeError;
     return mark;

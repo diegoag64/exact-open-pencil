@@ -1697,6 +1697,16 @@ picker.value = "green";
 picker.onchange();
 assert.equal(stage(), "green", "the inspector can stage a folded, skipped slide");
 assert.equal(stageOptions()[1].hidden, false, "picking the hidden slide reopens its row");
+const findChild = { ...match, nodeId: "red-frame-child", pageId: ws.state.page };
+const findingChild = applyOnce(null, { op: "revealFind", revision: ws.state.revision, match: findChild,
+  size: { width: 640, height: 480 }, zoom: 2 });
+await settle();
+assert.deepEqual(requests.at(-1).message.match, findChild);
+ws.worker.onmessage({ data: { result: { ...ws.state, clearedImages: [], selection: [findChild.nodeId] } } });
+await findingChild;
+await settle();
+assert.equal(stage(), "red", "Find switches the stage to the matching layer's slide");
+assert.deepEqual(ws.state.selection, [findChild.nodeId], "Find's revealed descendant stays selected");
 picker.value = "blue";
 picker.onchange();
 assert.equal(stage(), "blue");
