@@ -195,6 +195,18 @@ try {
       graph.createNode("RECTANGLE", group.id, { name: "Coral tile", width: 72, height: 76, fills: fill(1, 0.25, 0.25) });
       const nested = graph.createNode("GROUP", group.id, { name: "Finish", x: 98, y: 10, width: 54, height: 54 });
       graph.createNode("ELLIPSE", nested.id, { name: "Blue dot", width: 54, height: 54, fills: fill(0, 0.5, 1) });
+      const open = graph.createNode("FRAME", group.id, {
+        name: "Clear frame", x: 74, width: 16, height: 76, fills: [], clipsContent: false,
+      });
+      graph.createNode("RECTANGLE", open.id, {
+        name: "Overflow tile", x: 18, y: 55, width: 22, height: 17, fills: fill(0, 0.75, 0),
+      });
+      const clipped = graph.createNode("FRAME", group.id, {
+        name: "Clipped frame", x: 120, y: 65, width: 10, height: 10, fills: [], clipsContent: true,
+      });
+      graph.createNode("RECTANGLE", clipped.id, {
+        name: "Clipped tile", x: 13, width: 15, height: 10, fills: fill(0, 0.75, 0),
+      });
       await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
     `, input], { cwd: source, stdio: "inherit" });
     await drop([{ name: "Groups.fig", bytes: await readFile(input, "base64") }]);
@@ -225,15 +237,16 @@ try {
     await canvas.press(mod + "+Shift+z");
     assert.equal((await snapshot(4)).selection, pasted.selection);
     const [x, y] = await Promise.all(["X", "Y"].map(name => page.getByLabel(name, { exact: true }).inputValue()));
-    const points = [[210 + Number(x) + 32, Number(y) + 38], [210 + Number(x) + 125, Number(y) + 37],
-      [210 + Number(x) + 85, Number(y) + 37]];
+    const points = [[32, 38], [125, 37], [85, 37], [95, 68], [141, 70]].map(([dx, dy]) =>
+      [210 + Number(x) + dx, Number(y) + dy]);
     await expect.poll(() => canvas.evaluate((element, points) => {
       const ctx = element.getContext("2d");
       return points.map(([x, y]) => {
         const point = new DOMPoint(x, y).matrixTransform(ctx.getTransform());
         return [...ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data];
       });
-    }, points)).toEqual([[255, 64, 64, 255], [0, 128, 255, 255], [219, 230, 237, 255]]);
+    }, points)).toEqual([[255, 64, 64, 255], [0, 128, 255, 255], [219, 230, 237, 255],
+      [0, 191, 0, 255], [219, 230, 237, 255]]);
     const clickAt = async coordinates => {
       const { x, y } = await canvas.evaluate((element, [x, y]) => {
         const box = element.getBoundingClientRect();
@@ -250,6 +263,14 @@ try {
     await expect(board).toHaveAttribute("data-selection", "");
     await clickAt(points[1]);
     await expect(board).toHaveAttribute("data-selection", pasted.selection);
+    const under = await page.locator(`button[data-parent="${frame}"]`).filter({ hasText: "Under group" }).getAttribute("data-layer");
+    for (const [point, selected] of [[points[2], under], [points[3], pasted.selection], [points[4], under]]) {
+      await canvas.press("Escape");
+      await expect(board).toHaveAttribute("data-selection", "");
+      await clickAt(point);
+      await expect(board).toHaveAttribute("data-selection", selected);
+    }
+    await layer(pasted.selection).click();
     await page.screenshot({ path: proof, animations: "disabled" });
     assert.deepEqual(errors, []);
     console.log("PASS shipped Chromium group Copy/Cut/Paste, mixed frame Layers, canvas selection, Undo/Redo and nested pixels");

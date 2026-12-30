@@ -893,7 +893,8 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       const label = frameLabelPlacement(n, graph, undefined, { x: 0.5, y: 1 });
       row.sizeAnchor = [label.x - row.x, label.y - row.y, label.rotation];
     }
-    if (artwork && (n.type !== "FRAME" || !artwork.every(frameShape))) {
+    const coveredFrame = coverage && n.type === "FRAME";
+    if (artwork && !coveredFrame && (n.type !== "FRAME" || !artwork.every(frameShape))) {
       row.frame = true;
       row.hidden = row.hidden || !n.visible;
       row.clip = clipsChildren(n);
@@ -908,15 +909,21 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       hitRows(children, 0, false, world);
       continue;
     }
-    if (clipboardPageGroup(n)) {
-      const transformedGroup = world || isTransformed(n);
-      if (!world && transformedGroup) Object.assign(row, projectedBox(n, graph, row));
+    if (clipboardPageGroup(n) || coveredFrame) {
+      const projected = world || isTransformed(n);
+      if (!world && projected) Object.assign(row, projectedBox(n, graph, row));
       row.hidden = row.hidden || !n.visible;
-      row.coverage = graph.getChildren(n.id).filter(child => child.visible && !child.isMask && !child.internalOnly).map(child => ({
+      if (coveredFrame) {
+        row.clip = clipsChildren(n);
+        row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
+      }
+      const children = graph.getChildren(n.id).filter(child => child.visible && !child.isMask && !child.internalOnly).map(child => ({
         id: child.id, parentId: n.id, name: child.name, type: child.type, nested: true, locked: child.locked,
         x: row.x + child.x, y: row.y + child.y, width: child.width, height: child.height,
       }));
-      hitRows(row.coverage, 0, true, transformedGroup);
+      if (coveredFrame) row.frameCoverage = children;
+      else row.coverage = children;
+      hitRows(children, 0, true, projected);
       continue;
     }
     if (n.type === "SECTION") {
