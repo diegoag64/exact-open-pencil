@@ -82,11 +82,26 @@ if (process.argv.includes("compare")) {
     node.width *= 0.8;
     node.height *= 0.8;
   }
+  const presetExpected = structuredClone(resizeExpected);
+  const presetTarget = presetExpected.layers.find(node => node.id === resizeTarget.id);
+  const factor = 1080 / presetTarget.width;
+  const shift = (1080 - presetTarget.height * factor) / 2;
+  presetTarget.width = presetTarget.height = 1080;
+  for (const node of presetExpected.layers.filter(node => node.parentId === presetTarget.id)) {
+    node.x *= factor;
+    node.y = node.y * factor + shift;
+    node.width *= factor;
+    node.height *= factor;
+  }
   for (const name of ["deck-resize", "deck-resize-webkit"]) {
     assert.deepEqual(await savedDeck(name + "-undo"), resizeBefore);
     for (const suffix of ["", "-redo", "-resaved"])
       assert.deepEqual(await savedDeck(name + suffix), resizeExpected);
     console.log("PASS Core reopens", name, "with only the picked slide and its scaled content changed");
+    assert.deepEqual(await savedDeck(name + "-preset-undo"), resizeExpected);
+    for (const suffix of ["-preset", "-preset-redo", "-preset-resaved"])
+      assert.deepEqual(await savedDeck(name + suffix), presetExpected);
+    console.log("PASS Core reopens", name, "with only the picked slide and its scaled content changed by the square preset");
   }
   const editedDeck = await savedDeck("deck");
   editedDeck.layers.find(layer => layer.type === "SLIDE" && layer.name === "Blue").slide.notes = "Edited speaker cue\n第二行";
