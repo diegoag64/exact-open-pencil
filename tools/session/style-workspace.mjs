@@ -661,6 +661,8 @@ try {
   const collection = tab.getByRole("textbox", { name: "Collection: Type scale", exact: true });
   const mode = tab.getByRole("textbox", { name: "Rename mode: Type scale / Roomy", exact: true });
   const addMode = tab.getByRole("button", { name: "Add mode: Type scale", exact: true });
+  const duplicate = tab.getByRole("button", { name: "Duplicate mode: Type scale / Roomy", exact: true });
+  assert.ok(await duplicate.isDisabled(), "no duplication in a text draft");
   assert.ok(await addMode.isDisabled(), "no mode creation in a text draft");
   assert.ok(await collection.isDisabled(), "no collection rename in a text draft");
   assert.ok(await mode.isDisabled(), "no mode rename in a text draft");
@@ -669,6 +671,7 @@ try {
   assert.ok(await collection.isEnabled(), "collection rename returns after Escape");
   assert.ok(await mode.isEnabled(), "mode rename returns after Escape");
   assert.ok(await addMode.isEnabled(), "mode creation returns after Escape");
+  assert.ok(await duplicate.isEnabled(), "duplication returns after Escape");
   await tab.evaluate(() => workspace.command("nextPage"));
   await settled();
   await checkHeading("Later title", 30, titleSize, renamed);
@@ -677,6 +680,7 @@ try {
   await apply({ kind: "variableCollectionRemove", collectionId: "920:1" });
   assert.equal(await mode.count(), 0, "removed collections expose no mode fields");
   assert.equal(await addMode.count(), 0, "removed collections expose no Add mode button");
+  assert.equal(await duplicate.count(), 0, "removed collections expose no Duplicate mode button");
   const stale = styleSize.locator("option:checked");
   assert.deepEqual([await stale.textContent(), await stale.isDisabled()], ["Unavailable variable", true]);
   await styleSize.selectOption("");
