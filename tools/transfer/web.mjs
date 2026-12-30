@@ -176,11 +176,12 @@ try {
     await verifyVectors();
     await verifyVectors("Bound");
     await verifyVectors("Rotated");
+    await verifyVectors("Leading");
   }
   else await verifyTransfer();
 
   async function verifyVectors(variant = "") {
-    const boundText = variant === "Bound", rotated = variant === "Rotated";
+    const boundText = variant === "Bound", rotated = variant === "Rotated", leading = variant === "Leading";
     const title = (variant ? variant + " " : "") + "Vectors.fig";
     const tab = title => page.locator("#workspace-tabs").getByRole("button", { name: new RegExp("^" + title.replace(".", "\\.")) });
     const input = resolve(".parity/vectors.fig");
@@ -191,16 +192,18 @@ try {
       const graph = new SceneGraph();
       const [page] = graph.getPages();
       const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
-      graph.createNode("FRAME", page.id, { name: "Leading frame", x: -180, width: 140, height: 170 });
+      if (!${leading}) graph.createNode("FRAME", page.id, { name: "Leading frame", x: -180, width: 140, height: 170 });
       const host = graph.createNode("FRAME", page.id, {
         name: ${rotated} ? "Empty frame" : "Mixed frame", x: 210, width: 240, height: 186,
-        fills: ${rotated} ? fill(0.86, 0.9, 0.93) : fill(1, 1, 1), clipsContent: true,
+        fills: ${rotated || leading} ? fill(0.86, 0.9, 0.93) : fill(1, 1, 1), clipsContent: true,
       });
       if (!${rotated}) {
-        graph.createNode("RECTANGLE", host.id, { name: "Backdrop", width: 240, height: 186, fills: fill(0.86, 0.9, 0.93) });
+        if (!${leading})
+          graph.createNode("RECTANGLE", host.id, { name: "Backdrop", width: 240, height: 186, fills: fill(0.86, 0.9, 0.93) });
         const inset = graph.createNode("FRAME", host.id, { name: "Inset", x: 190, y: 124,
-          width: 36, height: 42, fills: [] });
-        graph.createNode("RECTANGLE", inset.id, { name: "Inset tile", width: 15, height: 15 });
+          width: 36, height: 42, fills: [], clipsContent: false });
+        graph.createNode("RECTANGLE", inset.id, { name: "Inset tile", width: 15, height: 15,
+          ...(${leading} ? { fills: fill(0, 0, 1) } : {}) });
       }
       if (${boundText}) {
         const component = graph.createNode("COMPONENT", page.id, {
@@ -230,7 +233,7 @@ try {
     await tab(title).waitFor();
     const initial = (await snapshot(0)).children;
     const ids = initial.split(",");
-    const frame = ids[1], sourceVector = ids.at(-1);
+    const frame = ids[leading ? 0 : 1], sourceVector = ids.at(-1);
     const caption = board.locator(`button[data-parent="${frame}"]`).filter({ hasText: "Bound caption" });
     if (boundText) await expect(caption).toBeVisible();
     const layer = id => page.locator(`button[data-layer="${id}"]`);
@@ -242,29 +245,41 @@ try {
       await canvas.press("Escape");
       await expect(board).toHaveAttribute("data-selection", "");
     };
+    const clickAt = async point => {
+      const { x, y } = await canvas.evaluate((element, [x, y]) => {
+        const box = element.getBoundingClientRect();
+        const point = new DOMPoint(x, y).matrixTransform(element.getContext("2d").getTransform());
+        return { x: box.x + point.x * box.width / element.width, y: box.y + point.y * box.height / element.height };
+      }, point);
+      await page.mouse.click(x, y);
+    };
+    const pixels = points => canvas.evaluate((element, points) => {
+      const ctx = element.getContext("2d");
+      return points.map(([x, y]) => {
+        const point = new DOMPoint(x, y).matrixTransform(ctx.getTransform());
+        return [...ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data];
+      });
+    }, points);
+    const checkFrameHit = async () => {
+      const tile = [405, 129];
+      await expect.poll(() => pixels([tile])).toEqual([[0, 0, 255, 255]]);
+      await clear();
+      await clickAt(tile);
+      await expect(board).toHaveAttribute("data-selection", frame);
+    };
     const checkVector = async (id, parent) => {
       await expect(layer(id)).toHaveAttribute("data-parent", parent);
       const [x, y] = await Promise.all(["X", "Y"].map(name => page.getByLabel(name, { exact: true }).inputValue()));
       const points = (rotated ? [[8, 20], [55, 20]] : [[50, 40], [6, 8]])
         .map(([dx, dy]) => [210 + Number(x) + dx, Number(y) + dy]);
-      await expect.poll(() => canvas.evaluate((element, points) => {
-        const ctx = element.getContext("2d");
-        return points.map(([x, y]) => {
-          const point = new DOMPoint(x, y).matrixTransform(ctx.getTransform());
-          return [...ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data];
-        });
-      }, points)).toEqual([[255, 64, 64, 255], [219, 230, 237, 255]]);
+      await expect.poll(() => pixels(points)).toEqual([[255, 64, 64, 255], [219, 230, 237, 255]]);
       await clear();
       await select(id);
       await clear();
-      const point = await canvas.evaluate((element, [x, y]) => {
-        const box = element.getBoundingClientRect();
-        const point = new DOMPoint(x, y).matrixTransform(element.getContext("2d").getTransform());
-        return { x: box.x + point.x * box.width / element.width, y: box.y + point.y * box.height / element.height };
-      }, points[0]);
-      await page.mouse.click(point.x, point.y);
+      await clickAt(points[0]);
       await expect(board).toHaveAttribute("data-selection", id);
     };
+    if (leading) await checkFrameHit();
     await select(sourceVector);
     await canvas.press(mod + "+c");
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("Coral vector");
@@ -276,6 +291,10 @@ try {
     assert.equal(pasted.undo, "Paste");
     if (boundText) await expect(caption).toBeVisible();
     await checkVector(pasted.selection, frame);
+    if (leading) {
+      await checkFrameHit();
+      await select(pasted.selection);
+    }
     await canvas.press(mod + "+x");
     assert.equal((await snapshot(2)).undo, "Cut");
     await expect(layer(pasted.selection)).toHaveCount(0);
@@ -297,7 +316,7 @@ try {
     await page.getByRole("link", { name: "Download FIG" }).click();
     await drop([{ name: "Reopened " + title, bytes: await readFile(await (await pending).path(), "base64") }]);
     await tab("Reopened " + title).waitFor();
-    const [, reopenedFrame] = (await snapshot(0)).children.split(",");
+    const reopenedFrame = (await snapshot(0)).children.split(",")[leading ? 0 : 1];
     const reopenedVector = await page.locator(`button[data-parent="${reopenedFrame}"]`)
       .filter({ hasText: "Coral vector" }).getAttribute("data-layer");
     await select(reopenedVector);
@@ -305,6 +324,7 @@ try {
     assert.deepEqual(errors, []);
     if (boundText) console.log("PASS shipped Chromium vector selection alongside editable bound text");
     if (rotated) console.log("PASS shipped Chromium rotated vector hit outside its unrotated box");
+    if (leading) console.log("PASS shipped Chromium leading frame hit over unprojected nested content after vector Paste");
     console.log("PASS shipped Chromium VECTOR Copy/Cut/Paste, mixed frame Layers, canvas selection, Undo/Redo, pixels and FIG reopen");
   }
 

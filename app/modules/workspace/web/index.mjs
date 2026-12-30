@@ -11860,7 +11860,7 @@ class Workspace {
           if (includeLocked || e.metaKey || e.ctrlKey) return row;
           return background ? { ...row, parts: row.contents } : undefined;
         }
-        if (row.parts && (!row.hasPaint || (!background && !e.metaKey && !e.ctrlKey))) continue;
+        if (row.parts && !row.ownsGaps && (!row.hasPaint || (!background && !e.metaKey && !e.ctrlKey))) continue;
         return row;
       }
     }
@@ -13126,7 +13126,7 @@ class Workspace {
           return pressCheckbox(tick, tab, page);
         }
       }
-      const scope = target?.parts;
+      const scope = target?.ownsGaps && !target.section ? undefined : target?.parts;
       const prior = this.state.paneSelections?.[index] ?? this.state.selection;
       // A pen tap still uses the normal selection path. A second touch
       // can replace a live marquee with a pinch before selection commits.

@@ -1030,6 +1030,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         }
         else {
           row.clip = clipsChildren(n);
+          if (!supported) row.ownsGaps = true;
           row.parts = parts;
         }
         for (let i = 0; i < parts.length; i++) {

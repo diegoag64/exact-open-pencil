@@ -344,6 +344,7 @@ struct Layer: Decodable {
         return locked == true ? self : hit
       }
       if let empty { return locked == true ? self : empty }
+      if ownsGaps == true && containsPoint(point) { return self }
       guard secondary || guide || deep, hasPaint == true else { return nil }
     }
     let placement = transform(at: box.origin)
