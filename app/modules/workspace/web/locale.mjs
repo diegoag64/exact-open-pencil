@@ -1898,6 +1898,21 @@ export const slideDuplicateLabels = {
   "zh-CN": "复制幻灯片",
 };
 
+export const slideDeleteLabels = {
+  en: "Delete slide",
+  ar: "حذف الشريحة",
+  de: "Folie löschen",
+  es: "Eliminar diapositiva",
+  fr: "Supprimer la diapositive",
+  it: "Elimina diapositiva",
+  ja: "スライドを削除",
+  ko: "슬라이드 삭제",
+  pl: "Usuń slajd",
+  "pt-BR": "Excluir slide",
+  ru: "Удалить слайд",
+  "zh-CN": "删除幻灯片",
+};
+
 export const slideDestinationLabels = {
   en: ["Choose destination", "Move before", "Move after"],
   ar: ["اختر الوجهة", "نقل إلى ما قبلها", "نقل إلى ما بعدها"],
