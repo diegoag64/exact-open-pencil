@@ -232,7 +232,11 @@ export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMi
       if (numbered) {
         // Deleted threads reserve their numbers. Only annotate the live copies sent to Share.
         const numbers = commentThreadNumbers(all);
-        for (const thread of threads) thread.number = numbers.get(thread.id);
+        for (const thread of threads) {
+          thread.number = numbers.get(thread.id);
+          // listCommentThreads searches the original pageName stored in the FIG.
+          thread.displayPageName = document.editor.graph.getNode(thread.pageId)?.name ?? thread.pageName;
+        }
       }
       return threads;
     },
