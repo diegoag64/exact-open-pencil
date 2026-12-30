@@ -942,21 +942,22 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (!sectionDepth && !row.nested && simpleFrame(n) && (n.layoutMode !== "NONE" || row !== rows[0])) {
       const auto = n.layoutMode !== "NONE";
       const children = graph.getChildren(n.id);
-      if (children.length && (auto ? supportedCardChildren(children, true, true) : children.every(c =>
+      const contents = auto ? (supportedCardChildren(children, true, true) ? children : []) : children.filter(c =>
         frameShape(c) || (plainFrame(n) && clipboardFrameChild(c)) ||
         (plainFrame(n) && c.type === "TEXT" && !c.skew && !c.isMask && !c.internalOnly) ||
-        (c.type === "FRAME" && vectorArtworkChildren(graph, c))))) {
+        (c.type === "FRAME" && vectorArtworkChildren(graph, c)));
+      if (contents.length && (contents.length === children.length || (!auto && contents.some(clipboardPageGroup)))) {
         row.clip = clipsChildren(n);
-        row.ownsGaps = auto;
+        row.ownsGaps = auto || contents.length !== children.length;
         if (!auto) row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
         // Skip whole cards on misses only when no paint can escape the box.
-        row.childrenInside = children.every(c => !c.visible || (c.type !== "GROUP" && !c.rotation && !c.skew &&
+        row.childrenInside = contents.every(c => !c.visible || (c.type !== "GROUP" && !c.rotation && !c.skew &&
           !c.strokes.some(paintShows) && c.x >= 0 && c.y >= 0 &&
           c.x + c.width <= n.width && c.y + c.height <= n.height));
         row.firstOnTop = auto && n.itemReverseZIndex;
         if (row.layoutMode === "HORIZONTAL" && row.layoutRTL === undefined)
           row.layoutRTL = resolveNodeLayoutDirection(n, resolveNodeLayoutDirection(graph.getNode(n.parentId))) === "RTL";
-        row.contents = children.map(c => ({
+        row.contents = contents.map(c => ({
           id: c.id, parentId: c.parentId, name: c.name, nested: true, locked: c.locked, hidden: !c.visible,
           x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
           ...(row.flexLayout && c.layoutPositioning === "ABSOLUTE" && { absolute: true }),

@@ -189,6 +189,8 @@ try {
       graph.createNode("RECTANGLE", host.id, { name: "Under group", width: 238, height: 186, fills: fill(0.86, 0.9, 0.93) });
       graph.createNode("TEXT", host.id, { name: "Frame label", x: 8, y: 8, width: 95, height: 20,
         text: "Frame label" });
+      const inset = graph.createNode("FRAME", host.id, { name: "Inset", x: 192, y: 124, width: 35, height: 42 });
+      graph.createNode("RECTANGLE", inset.id, { name: "Inset tile", width: 15, height: 15 });
       const group = graph.createNode("GROUP", page.id, { name: "Grouped design", x: 18, y: 38, width: 152, height: 76 });
       graph.createNode("RECTANGLE", group.id, { name: "Coral tile", width: 72, height: 76, fills: fill(1, 0.25, 0.25) });
       const nested = graph.createNode("GROUP", group.id, { name: "Finish", x: 98, y: 10, width: 54, height: 54 });
@@ -240,6 +242,10 @@ try {
       }, coordinates);
       await page.mouse.click(x, y);
     };
+    await canvas.press("Escape");
+    await expect(board).toHaveAttribute("data-selection", "");
+    await layer(pasted.selection).click();
+    await expect(board).toHaveAttribute("data-selection", pasted.selection);
     await canvas.press("Escape");
     await expect(board).toHaveAttribute("data-selection", "");
     await clickAt(points[1]);
