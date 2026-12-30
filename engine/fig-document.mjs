@@ -1242,9 +1242,11 @@ async function projection(index = chapter, prepared) {
       }
     }
     const textTarget = selectedTextTarget(graph, state.selection, state.page);
+    if (replaceablePath(single, state.page)) state.labelText = single.text;
     if (textTarget) {
       state.textTarget = textTarget;
       const node = graph.getNode(state.textTarget);
+      state.labelText = node.text;
       state.textLink = textLinkAt(node, 0);
       Object.assign(state, await caseAt(node, 0));
       // A keyboard commit can beat the draft's first layout reply.

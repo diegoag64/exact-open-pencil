@@ -856,7 +856,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     saving = null;
   let shaderDrawQueue = Promise.resolve();
   let specWork, documentReaders = 0;
-  let roomBinding, commentEdits = 0, savedCommentEdits = 0;
+  let roomBinding, roomEdits = 0, savedRoomEdits = 0;
   // After Core trims history, undoing every remaining step no longer
   // returns to the original document.
   let floor = null,
@@ -975,7 +975,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       exportSettings: exportSettings(view),
       ...projectStatuses(graph, view.page, view.selection, selectable),
       camera: { ...view.camera },
-      dirty: cursor() !== saved || commentEdits !== savedCommentEdits,
+      dirty: cursor() !== saved || roomEdits !== savedRoomEdits,
       undo: allowed(view, "undo") ? history.undoLabel : null,
       redo: allowed(view, "redo") ? history.redoLabel : null,
     };
@@ -2696,7 +2696,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     else if (isEqual(comments[existing], thread)) return;
     else comments[existing] = thread;
     graph.runOutsideEdits(() => writeComments(graph, comments));
-    commentEdits++;
+    roomEdits++;
     revision++;
     delta = null;
     roomBinding.onEdit(LOCAL_ORIGIN);
@@ -2741,9 +2741,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         assertReadable();
         return readComments(graph);
       },
-      adopt({ commentsChanged } = {}) {
+      adopt({ changed } = {}) {
         active();
-        if (commentsChanged) commentEdits++;
+        if (changed) roomEdits++;
         adoptRoomChanges();
       },
       setComment(thread) {
@@ -2797,7 +2797,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       typing = null;
       moveGesture = null;
       journal.push({ save: "begin" });
-      const ticket = { ...header(), cursor: cursor(), commentEdits };
+      const ticket = { ...header(), cursor: cursor(), roomEdits };
       saving = ticket;
       return {
         ...header(),
@@ -2807,7 +2807,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           journal.push({ save: ok === true ? "written" : "failed" });
           if (ok === true) {
             saved = ticket.cursor;
-            savedCommentEdits = ticket.commentEdits;
+            savedRoomEdits = ticket.roomEdits;
             sequence++;
           }
           return true;

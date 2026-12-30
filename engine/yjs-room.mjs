@@ -1,5 +1,5 @@
 // An account-free room on the pinned OpenPencil Yjs protocol and shared tree.
-import { openCollabRoom, roomDocumentData } from "@open-pencil/collab";
+import { openCollabRoom } from "@open-pencil/collab";
 import {
   byCreatedAt, commentAnchor, commentPosition, commentThreadNumbers, commentTimestamp, createCommentReply,
   createCommentThread, deleteCommentReply, deleteCommentThread, findLiveCommentThread, replyToCommentThread, resolveCommentThread,
@@ -154,15 +154,14 @@ export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMi
       followViewport();
       onPresenceChange?.();
     });
-    const { threads } = roomDocumentData(room.ydoc);
     room.ydoc.on("beforeTransaction", transaction => {
-      // Existing threads in the initial guest document are its clean baseline.
+      // The initial guest document is its clean baseline.
       if (!transaction.local && available()) transaction.meta.set(document, true);
     });
     room.ydoc.on("afterTransaction", transaction => {
       if (!left && !transaction.local && transaction.changed.size) {
         loadGeneration++;
-        document.adopt({ commentsChanged: transaction.meta.has(document) && transaction.changedParentTypes.has(threads) });
+        document.adopt({ changed: transaction.meta.has(document) });
         onDocumentChange?.();
       }
     });

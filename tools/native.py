@@ -2,8 +2,10 @@
 import argparse
 import base64
 import file as web
+import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import plistlib
 import shutil
@@ -48,7 +50,7 @@ def package(work, out, test, scoped_files=False, automation=False, vectors=False
             icon_picker=False, icon_picker_negative_control=False,
             photo_picker=False, photo_picker_negative_control=False,
             nested_placement=False, shift_resize=False, alt_duplicate=False,
-            app_id=None, launch_control=False, file_associations=False):
+            app_id=None, launch_control=False, file_associations=False, rooms=False):
     app = work / "app"
     shutil.copytree(ROOT / "app", app)
     if app_id or file_associations:
@@ -70,15 +72,42 @@ def package(work, out, test, scoped_files=False, automation=False, vectors=False
         workspace.write_text(source.replace("board.openLaunch(props.launch)", "_ = props.launch"))
     module = app / "modules/workspace/macos"
     assets = module / "Resources/Engine.bundle"
-    bundle(work, assets, test, "mac-host.mjs", "engine.js", constant_credential=automation_reopen_control)
+    bundle(work, assets, test, "mac-host.mjs", "engine.js", constant_credential=automation_reopen_control,
+           native_room_fixture=rooms)
     web.bundle_web_helpers(app / "modules/workspace/web")
     for cursor in ("hand", "hand-grab", "zoom-in", "zoom-out"):
         shutil.copy(SOURCE / "packages/vue/src/shared/assets/cursors" / (cursor + ".svg"), assets)
     web.bundle_palette(assets / "palette.js", native=True)
+    room_keys = {"share", "shareThisFile", "copyLink", "leaveRoom", "join", "pasteRoomLinkOrId",
+                 "roomLink", "joiningTitle", "invalidRoomLink", "sharedFile"}
+    locales = SOURCE / "packages/vue/src/i18n/locales"
+    room_labels = {path.parent.name: {key: value for key, value in json.loads(path.read_text()).items()
+                                    if key in room_keys}
+                   for path in sorted(locales.glob("*/collaboration.json"))}
+    room_disclosure = {
+        "ar": "يمكن لأي شخص لديه هذا الرابط تعديل هذا المستند.",
+        "de": "Alle, die diesen Link haben, können dieses Dokument bearbeiten.",
+        "es": "Cualquiera que tenga este enlace puede editar este documento.",
+        "fr": "Toute personne disposant de ce lien peut modifier ce document.",
+        "it": "Chiunque abbia questo link può modificare il documento.",
+        "ja": "このリンクを知っている人は誰でもこのドキュメントを編集できます。",
+        "ko": "이 링크가 있는 사람은 누구나 이 문서를 편집할 수 있습니다.",
+        "pl": "Każda osoba mająca ten link może edytować ten dokument.",
+        "pt-br": "Qualquer pessoa com este link pode editar este documento.",
+        "ru": "Любой, у кого есть эта ссылка, может редактировать документ.",
+        "zh-cn": "知道此链接的任何人都可以编辑此文档。",
+    }
+    for code, disclosure in room_disclosure.items():
+        room_labels[code]["disclosure"] = disclosure
+    room_labels["pt-BR"] = room_labels.pop("pt-br")
+    room_labels["zh-CN"] = room_labels.pop("zh-cn")
     subprocess.run([SOURCE / "node_modules/.bin/esbuild",
                     "--bundle", "--format=iife", "--global-name=PencilLocale",
                     "--outfile=" + str(assets / "locale.js")], check=True, cwd=module.parent / "web",
-                   input=b'export * from "./locale.mjs"; export { channelValues, channelPaint } from "./paint-channels.mjs"; export { parseColor, tryParseColor, linkFromInput, evaluateNumberExpression, normalizeNumberValue, stepNumberValue } from "./text-input.mjs";')
+                   input=('export * from "./locale.mjs"; export { channelValues, channelPaint } from "./paint-channels.mjs";'
+                          'export { parseColor, tryParseColor, linkFromInput, evaluateNumberExpression, '
+                          'normalizeNumberValue, stepNumberValue } from "./text-input.mjs";'
+                          'export const nativeRoomLabels = ' + json.dumps(room_labels)).encode())
     web.palette_notices(assets)
     if test and board_specs:
         with (assets / "engine.js").open("a") as script:
@@ -216,7 +245,10 @@ window.exchange = async message => {
         if board.read_text().count(call) != 1:
             raise RuntimeError("Expected one save panel call to replace in the test board")
         witness_source = (ROOT / "tools/native/Witness.swift").read_text()
-        if scoped_files or automation:
+        if rooms:
+            witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
+                              (ROOT / "tools/native/RoomWitness.swift").read_text())
+        elif scoped_files or automation:
             focused = "AutomationWitness.swift" if automation else "ScopedFilesWitness.swift"
             witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
                               (ROOT / "tools/native" / focused).read_text())
@@ -253,7 +285,7 @@ window.exchange = async message => {
             anchor = 'let next: Snapshot = try await target.request(["op": "automationSnapshot"])'
             assert board_source.count(anchor) == 1
             board_source = board_source.replace(anchor, anchor + "\n        if next.revision == 6 { return }")
-        if not (scoped_files or automation or board_specs or icon_picker or photo_picker):
+        if not (scoped_files or automation or board_specs or icon_picker or photo_picker or rooms):
             witness_source += "\n" + (ROOT / "tools/native/SVGPlacementWitness.swift").read_text()
             board_source = board_source.replace("chooseSVGExportURL(window, name: name) {", "testSVGExportURL(name: name) {")
         board.write_text(board_source.replace(call, "testSaveURL {")
@@ -316,7 +348,7 @@ window.exchange = async message => {
         if engine.read_text().count(address) != 1:
             raise RuntimeError("Expected one font download to replace in the test engine")
         transfer_write = "replyHandler(writer.board.writeObjects([item]), nil)"
-        if not (scoped_files or automation or vectors or board_specs or image_replace or icon_picker or photo_picker):
+        if not (scoped_files or automation or vectors or board_specs or image_replace or icon_picker or photo_picker or rooms):
             engine.write_text(engine.read_text().replace(transfer_write,
                               "replyHandler(!denyWitnessTransfer() && writer.board.writeObjects([item]), nil)"))
         engine.write_text(engine.read_text().replace(address, "URLRequest(url: testOnline(url))")
@@ -337,6 +369,20 @@ window.exchange = async message => {
         return await reply;
       }"""))
         provider = module / "Workspace.swift"
+        if rooms:
+            source = engine.read_text()
+            csp = re.search(r"connect-src pencil:.*?;", source, re.S).group()
+            request = "    var message = request"
+            assert source.count(csp) == source.count(request) == 1
+            engine.write_text(source.replace(csp, "connect-src pencil: ws://127.0.0.1:*;").replace(request, request + """
+    if message["op"] as? String == "roomAttach" {
+      message["witnessRelay"] = ProcessInfo.processInfo.environment["NATIVE_ROOM_RELAY"]!
+      message["witnessStun"] = ProcessInfo.processInfo.environment["NATIVE_ROOM_STUN"]!
+    }
+"""))
+            source = provider.read_text()
+            assert source.count("NSPasteboard.general") == 2
+            provider.write_text(source.replace("NSPasteboard.general", "roomWitnessPasteboard"))
         if automation:
             consent = "try? self?.emitAutomationConsent(value)"
             assert provider.read_text().count(consent) == 1
@@ -372,7 +418,7 @@ window.exchange = async message => {
             assert source.count(drop) == 1, drop
             source = source.replace(drop, '"parentId": target.layerID, "index": 1')
             board.write_text(source.replace(position, frozen))
-        elif negative_control:
+        elif negative_control and not rooms:
             target_line = 'case .booleanUnion: board.vectorBoolean("UNION")'
             if provider_text.count(target_line) != 1:
                 raise RuntimeError("Expected one booleanUnion dispatch to mutate for negative control")
@@ -509,7 +555,7 @@ def launch_files(negative, visual_out):
                     shutil.copy(capture, visual_out / ("launch-files-" + capture.name))
 
 
-def launch(product, folder, trial, script, appearance=None, *, timeout=40):
+def launch(product, folder, trial, script, appearance=None, *, timeout=40, environment=None):
     report = folder / (trial + ".json")
     opening = "" if trial.startswith("welcome") or (trial.startswith("scoped-files-") and trial.endswith("-relaunch")) else "press:open;"
     panel = trial == "close-real-panel" or trial.startswith("commands-panel-")
@@ -525,7 +571,8 @@ def launch(product, folder, trial, script, appearance=None, *, timeout=40):
                              "--exact-probe", report, "--exact-exit-after-probe", "--exact-script",
                              "resize:1540:960;wait:200;" + opening + script],
                             cwd=folder, capture_output=True, text=True, timeout=timeout,
-                            env={**os.environ, "TRIAL": trial, "WITNESS": str(folder), "WITNESS_RECORDS": str(records)})
+                            env={**os.environ, **(environment or {}),
+                                 "TRIAL": trial, "WITNESS": str(folder), "WITNESS_RECORDS": str(records)})
     print(result.stderr, result.stdout, flush=True)
     result.check_returncode()
     data = json.loads(report.read_text())
@@ -533,6 +580,68 @@ def launch(product, folder, trial, script, appearance=None, *, timeout=40):
     print(trial, data["launch_ms"], data["texts"])
     assert "retired true" in result.stdout
     return result.stdout
+
+
+def verify_rooms(product, folder, bun, negative, visual_out):
+    (folder / "welcome.done").touch()
+    relay = subprocess.Popen(["node", "--input-type=module", "-e", """
+      import { once } from "node:events";
+      import { createServer } from "node:http";
+      import { attachMqttRelay } from "./mqtt-relay.mjs";
+      import { startStunServer } from "./stun-server.mjs";
+      const server = createServer();
+      attachMqttRelay(server);
+      const stun = await startStunServer();
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      console.log(JSON.stringify({
+        NATIVE_ROOM_RELAY: "ws://127.0.0.1:" + server.address().port + "/mqtt",
+        NATIVE_ROOM_STUN: stun.url
+      }));
+    """], cwd=ROOT / "tools/rooms", stdout=subprocess.PIPE, text=True)
+    try:
+        environment = json.loads(relay.stdout.readline())
+        output = launch(product, folder, "native-rooms-negative" if negative else "native-rooms",
+                        "wait:60000", "light", timeout=75, environment=environment)
+    finally:
+        relay.terminate()
+        relay.wait(timeout=10)
+    if negative:
+        assert "PASS native Share, copy link, invalid join, new tab and edit to peer" in output, output
+        assert "PASS negative-control baseline retained the original component" in output, output
+        assert "FAIL native rooms: peer instance swap did not reach native" in output, output
+        raise SystemExit("Negative control: blocked Yjs update left the native instance linked to the original component")
+    assert "PASS native leave retained the swapped component while the peer reverted; scoped save acknowledged" in output, output
+    assert "PASS room Save Copy retained the destination after a peer edit" in output, output
+    assert "PASS room Save and Close wrote the copy after a peer edit and closed the tab" in output, output
+    subprocess.run([bun, "-e", """
+      import assert from "node:assert/strict";
+      import { parseFigFile } from "@open-pencil/core/io/formats/fig";
+      async function page(path) {
+        const graph = await parseFigFile(await Bun.file(path).arrayBuffer());
+        return graph.getChildren(graph.getPages()[0].id);
+      }
+      const nodes = await page(process.argv[1]);
+      const live = await page(process.argv[2]);
+      const closing = await page(process.argv[3]);
+      assert.ok(live.some(node => node.name === "Edit during Save Copy" && node.x === 260));
+      assert.ok(closing.some(node => node.name === "Edit during Save and Close" && node.x === 450));
+      const component = nodes.find(node => node.type === "COMPONENT" && node.name === "Alternate badge");
+      const instance = nodes.find(node => node.type === "INSTANCE");
+      assert.ok(component && instance);
+      assert.equal(instance.componentId, component.id);
+      assert.equal(instance.x, 140);
+      assert.ok(nodes.some(node => node.name === "Native room edit" && node.x === 16));
+      console.log("PASS decoded FIG: saved native edit and instance linked to Alternate badge");
+    """, folder / "native-room-copy.fig", folder / "native-room-live.fig",
+         folder / "native-room-close.fig"], cwd=SOURCE, check=True)
+    png = (folder / "native-rooms.png").read_bytes()
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    if visual_out:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        capture = visual_out / "0402-step30-native-rooms.png"
+        capture.write_bytes(png)
+        print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
 
 
 def verify_scoped_files(product, folder):
@@ -3789,6 +3898,7 @@ if __name__ == "__main__":
     mode.add_argument("--workspace-scenario", action="store_true", help="run the background two-document workspace scenario")
     mode.add_argument("--board-specs", action="store_true", help="run the background board and Markdown spec workflows")
     mode.add_argument("--scoped-files", action="store_true", help="run the background macOS storage workflow")
+    mode.add_argument("--rooms", action="store_true", help="verify account-free rooms in background AppKit")
     mode.add_argument("--automation", action="store_true", help="verify background macOS automation")
     mode.add_argument("--launch-files", action="store_true",
                       help="open files in the packaged app through LaunchServices, hidden")
@@ -3836,7 +3946,7 @@ if __name__ == "__main__":
                 or args.alt_duplicate or args.vectors
                 or args.workspace_keys or args.workspace_scenario
                 or args.board_specs or args.scoped_files or args.transfer or automation or image_crop or image_replace
-                or icon_picker or photo_picker):
+                or icon_picker or photo_picker or args.rooms):
             target = Path(tmp) / "scoped-test"
         product = package(Path(tmp), target, not out, scoped_files=args.scoped_files, automation=automation,
                           vectors=args.vectors, board_specs=args.board_specs, negative_control=args.negative_control,
@@ -3847,11 +3957,13 @@ if __name__ == "__main__":
                           icon_picker=icon_picker, icon_picker_negative_control=args.icon_picker_negative_control,
                           photo_picker=photo_picker, photo_picker_negative_control=args.photo_picker_negative_control,
                           nested_placement=args.nested_placement, shift_resize=args.shift_resize,
-                          alt_duplicate=args.alt_duplicate)
+                          alt_duplicate=args.alt_duplicate, rooms=args.rooms)
         if not out:
             folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
             print("Capture", folder, flush=True)
-            if args.scoped_files:
+            if args.rooms:
+                verify_rooms(product, folder, bun, args.negative_control, args.visual_out)
+            elif args.scoped_files:
                 verify_scoped_files(product, folder)
             elif automation:
                 verify_automation(product, folder, args.automation_negative_control, args.automation_projection_control,

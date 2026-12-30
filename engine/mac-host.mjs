@@ -14,6 +14,9 @@ import { imageHeader } from "@open-pencil/scene-graph/images";
 import { acquireIcon, fetchStockPhotoBytes, ICONIFY_ORIGIN, iconPreviewUrl, MAX_ICON_BYTES,
   reportStockPhotoUse, searchIcons, searchStockPhotos } from "./transfer-media.mjs";
 import { decodeBase64, DEFAULT_MAX_PAYLOAD_BYTES } from "./transfer-format.mjs";
+import { attachWindowRoomTransport, createPortRoomTransport, createTrysteroRoomTransport } from "./room-browser-transport.mjs";
+import { createRoomId, isRoomId, parseRoomLink } from "./room-info.mjs";
+import { openYjsRoom } from "./yjs-room.mjs";
 
 // The private WebKit engine has no worker URL. Run Core’s compressor in this context.
 setFigCanvasCompressor(buildFigCanvas);
@@ -94,6 +97,74 @@ function enqueue(run) {
   const reply = pending.then(run);
   pending = reply.then(() => {}, () => {});
   return reply;
+}
+let room;
+let closingRoom = false;
+window.closeRoom = () => {
+  closingRoom = true;
+  return enqueue(() => room?.leave());
+};
+
+const nativeShareLink = id => `https://app.openpencil.dev/rooms/${id}`;
+
+function parseNativeRoomLink(value) {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new URL(value);
+    const params = url.searchParams.getAll("room");
+    const fragment = new URLSearchParams(url.hash.slice(1)).has("room");
+    if (url.protocol === "openpencil:") {
+      const [id] = params;
+      return url.host === "join" && !url.pathname && !url.username && !url.password &&
+        params.length === 1 && !fragment && isRoomId(id) ? id : null;
+    }
+    const path = /^\/rooms\/([^/]+)\/?$/.exec(url.pathname);
+    if (path && ["http:", "https:"].includes(url.protocol)) {
+      const id = path[1];
+      return !url.username && !url.password && !params.length && !fragment && isRoomId(id) ? id : null;
+    }
+  } catch {}
+  return parseRoomLink(value);
+}
+
+function attachRoom({ roomId, seed }) {
+  const session = automationSession();
+  if (!session || room || closingRoom) throw Error("Cannot attach room to this document");
+  const id = seed ? createRoomId() : parseNativeRoomLink(roomId);
+  if (!id) throw Error("Invalid room link or ID");
+  const link = nativeShareLink(id);
+  const { port1, port2 } = new MessageChannel();
+  const dispose = attachWindowRoomTransport(port1, createTrysteroRoomTransport, id);
+  const post = message => {
+    if (!closingRoom) window.webkit.messageHandlers.roomChanged.postMessage(message);
+  };
+  const publish = () => queueMicrotask(() => {
+    if (room === attached) post({ id, link, hasDocument: attached.hasDocument() });
+  });
+  let attached;
+  try {
+    attached = openYjsRoom({
+      roomId: id, seed, session, joinRoom: () => createPortRoomTransport(port2, enqueue),
+      onDocumentChange() {
+        post({ id, documentChanged: true });
+        publish();
+      },
+      onLeave() {
+        dispose();
+        port2.close();
+        if (room === attached) {
+          room = undefined;
+          post({ id, left: true });
+        }
+      },
+    });
+    room = attached;
+    return { id, link, hasDocument: attached.hasDocument() };
+  } catch (error) {
+    dispose();
+    port2.close();
+    throw error;
+  }
 }
 const transfers = new Map();
 window.cancelTransfer = id => transfers.get(id)?.abort();
@@ -233,6 +304,15 @@ function bindPasteboard(message, signal) {
 }
 
 async function exchange(message, signal) {
+  if (message.op === "roomParse") return JSON.stringify(parseNativeRoomLink(message.value));
+  if (message.op === "roomAttach") return JSON.stringify(attachRoom(message));
+  if (message.op === "roomStatus") return JSON.stringify(room ? {
+    id: room.roomId, link: nativeShareLink(room.roomId), hasDocument: room.hasDocument(),
+  } : null);
+  if (message.op === "roomLeave") {
+    room?.leave();
+    return "true";
+  }
   useFontCache(message.fontCacheVersion);
   if (message.op === "fallbacks") {
     if (!message.onlineFonts) return "false";
@@ -252,8 +332,15 @@ async function exchange(message, signal) {
   }
   let result;
   try {
-    if (message.op === "scopedSave") result = await storage.save(message);
-    else if (message.op === "scopedDiscard") return JSON.stringify(await storage.discard());
+    if (message.op === "scopedSave") {
+      if (room && !room.hasDocument()) throw Error("Room document unavailable");
+      if (message.roomId !== undefined) {
+        if (room?.roomId !== message.roomId) throw Error("Document changed");
+        const { revision, visit } = nativeDocumentStorage().state();
+        message = { ...message, revision, visit };
+      }
+      result = await storage.save(message);
+    } else if (message.op === "scopedDiscard") return JSON.stringify(await storage.discard());
     else {
       const nativeTransfer = signal && bindPasteboard(message, signal);
       if (nativeTransfer && message.action === "replaceImage") {
