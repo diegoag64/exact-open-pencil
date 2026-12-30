@@ -170,7 +170,117 @@ try {
   else if (mode === "--pages") await verifyPages();
   else if (mode === "--boolean") await verifyBoolean();
   else if (mode === "--strokes") await verifyStrokes();
+  else if (mode === "--shapes") await verifyShapes();
   else await verifyTransfer();
+
+  async function verifyShapes() {
+    const input = resolve(".parity/shapes.fig");
+    const mixed = resolve(".parity/shapes-and-text.fig");
+    const shapes = [
+      ["RECTANGLE", { name: "Behind arc", x: 32, y: 32, width: 20, height: 20 }, [80, 110, 140]],
+      ["ELLIPSE", { name: "Arc", x: 0, y: 0, width: 84, height: 84,
+        arcData: { startingAngle: 0, endingAngle: Math.PI * 1.5, innerRadius: 0.5 } }, [230, 35, 65]],
+      ["POLYGON", { name: "Heptagon", x: 112, y: 0, width: 84, height: 84, pointCount: 7 }, [25, 145, 90]],
+      ["STAR", { name: "Star", x: 224, y: 0, width: 84, height: 84, pointCount: 6, starInnerRadius: 0.375 },
+        [120, 64, 205]],
+      ["LINE", { name: "Dash", x: 0, y: 120, width: 308, height: 0 }, [40, 100, 220]],
+    ];
+    execFileSync(process.env.BUN || "bun", ["-e", `
+      import { figFormat } from "@open-pencil/core/io";
+      import { SceneGraph } from "@open-pencil/scene-graph";
+      const graph = new SceneGraph();
+      const [page] = graph.getPages();
+      for (const [type, props, [r, g, b]] of JSON.parse(process.argv[2])) {
+        const paint = { type: "SOLID", color: { r: r / 255, g: g / 255, b: b / 255, a: 1 },
+          opacity: 1, visible: true };
+        graph.createNode(type, page.id, { ...props, fills: type === "LINE" ? [] : [paint],
+          ...(type === "LINE" && { strokes: [{ ...paint, weight: 8, align: "CENTER", cap: "ROUND",
+            join: "BEVEL", dashPattern: [18, 14] }] }) });
+      }
+      await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
+      const frame = graph.createNode("FRAME", page.id, { name: "Mixed frame", x: 350, y: 0, width: 200, height: 160 });
+      graph.createNode("TEXT", frame.id, { name: "Frame label", x: 10, y: 10, width: 90, height: 20,
+        text: "Frame label" });
+      await Bun.write(process.argv[3], (await figFormat.writeDocument(graph)).data);
+    `, input, JSON.stringify(shapes), mixed], { cwd: source, stdio: "inherit" });
+    await drop([{ name: "Shapes.fig", bytes: await readFile(input, "base64") }]);
+    await page.locator("#workspace-tabs").getByRole("button", { name: /^Shapes\.fig/ }).waitFor();
+    const initial = await snapshot(0);
+    await canvas.press(mod + "+a");
+    await expect(board).toHaveAttribute("data-selection", initial.children);
+    await canvas.press(mod + "+c");
+    await expect.poll(() => page.evaluate(async () => {
+      const [item] = await navigator.clipboard.read();
+      return item?.types.includes("text/html") && (await (await item.getType("text/html")).text()).includes("figma");
+    })).toBe(true);
+    await canvas.press(mod + "+x");
+    const cut = await snapshot(1);
+    assert.equal(cut.children, "");
+    assert.equal(cut.undo, "Cut");
+    await canvas.press(mod + "+v");
+    const pasted = await snapshot(2);
+    assert.equal(pasted.selection, pasted.children);
+    assert.equal(pasted.children.split(",").length, shapes.length);
+    assert.notEqual(pasted.children, initial.children);
+    assert.equal(pasted.undo, "Paste");
+    await canvas.press(mod + "+z");
+    assert.equal((await snapshot(3)).children, "");
+    await canvas.press(mod + "+Shift+z");
+    assert.equal((await snapshot(4)).selection, pasted.selection);
+    const [underlay, first] = pasted.children.split(",");
+    await page.locator(`button[data-layer="${first}"]`).click();
+    await expect(board).toHaveAttribute("data-selection", first);
+    const [x, y] = await Promise.all(["X", "Y"].map(name => page.getByLabel(name, { exact: true }).inputValue()));
+    await canvas.press("Escape");
+    await expect(board).toHaveAttribute("data-selection", "");
+    const samples = [[42, 72], [42, 42], [72, 12], [154, 42], [266, 42], [10, 116], [20, 116]];
+    await expect.poll(() => canvas.evaluate((element, { x, y, samples, colors }) => {
+      const ctx = element.getContext("2d");
+      return samples.map(([dx, dy], index) => {
+        const point = new DOMPoint(x + dx, y + dy).matrixTransform(ctx.getTransform());
+        const rgb = [...ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data].slice(0, 3);
+        const matches = rgb.every((channel, i) => Math.abs(channel - colors[index][i]) <= 4);
+        return matches;
+      });
+    }, { x: Number(x), y: Number(y), samples,
+      colors: [shapes[1][2], shapes[1][2], shapes[1][2], shapes[2][2], shapes[3][2], shapes[4][2], shapes[4][2]],
+    })).toEqual([true, false, false, true, true, true, false]);
+    const clickShape = async (dx, dy, id) => {
+      const screen = await canvas.evaluate((element, [x, y]) => {
+        const { x: left, y: top, width, height } = element.getBoundingClientRect();
+        const point = new DOMPoint(x, y).matrixTransform(element.getContext("2d").getTransform());
+        return { x: left + point.x * width / element.width, y: top + point.y * height / element.height };
+      }, [Number(x) + dx, Number(y) + dy]);
+      await page.mouse.click(screen.x, screen.y);
+      await expect(board).toHaveAttribute("data-selection", id);
+    };
+    await clickShape(42, 42, underlay);
+    await clickShape(42, 72, first);
+    await clickShape(10, 113, pasted.children.split(",").at(-1));
+    await canvas.press("Escape");
+    await expect(board).toHaveAttribute("data-selection", "");
+    await page.screenshot({ path: proof, animations: "disabled" });
+    await drop([{ name: "Mixed.fig", bytes: await readFile(mixed, "base64") }]);
+    await page.locator("#workspace-tabs").getByRole("button", { name: /^Mixed\.fig/ }).waitFor();
+    const mixedState = await snapshot(0);
+    const mixedIds = mixedState.children.split(",");
+    const frame = mixedIds.at(-1);
+    const layer = id => page.locator(`button[data-layer="${id}"]`);
+    await layer(mixedIds[1]).click();
+    await expect(board).toHaveAttribute("data-selection", mixedIds[1]);
+    await page.evaluate(() => navigator.clipboard.writeText("Awaiting Arc copy"));
+    await canvas.press(mod + "+c");
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("Arc");
+    await layer(frame).click();
+    await expect(board).toHaveAttribute("data-selection", frame);
+    await canvas.press(mod + "+v");
+    const nested = await snapshot(1);
+    await expect(layer(nested.selection)).toHaveAttribute("data-parent", frame);
+    await expect(page.locator(`button[data-parent="${frame}"]`).filter({ hasText: "Frame label" })).toBeVisible();
+    assert.deepEqual(errors, []);
+    console.log("PASS shipped Chromium keeps text and pasted shape exposed in a non-leading plain frame");
+    console.log("PASS shipped Chromium shape Copy/Cut/Paste, Undo/Redo, painted shape picks, ring-hole click-through, and sampled pixels");
+  }
 
   async function verifyStrokes() {
     const input = resolve(".parity/strokes.fig");

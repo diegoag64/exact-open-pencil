@@ -30,6 +30,7 @@ import { instanceMainComponent } from "@open-pencil/scene-graph/instances";
 import { slotPropertyId } from "@open-pencil/scene-graph/slots";
 import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
 import { isWholeEllipse } from "@open-pencil/scene-graph/outline";
+import { arcOutline } from "@open-pencil/scene-graph/paths";
 import { connectorSublayers } from "@open-pencil/scene-graph/connectors";
 import { createStillPaint, paintShows, patternSourceIds, stillFramePixels } from "@open-pencil/scene-graph/paints";
 import { OPEN_PENCIL_PLUGIN_DATA, readPluginData, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
@@ -69,10 +70,10 @@ import { drawableEffects } from "./layer-effects.mjs";
 import { keepFonts } from "./kept-fonts.mjs";
 import { resolvePresentationTransition } from "./motion.mjs";
 import { deckRowTargets, deckSlideEditorRows, emptyDeckTarget, presentationSlides, slideNotesTarget } from "./presentation.mjs";
-import { editableImageFillIndex, figTransferDocument, imageCropWindow } from "./fig-transfer.mjs";
+import { editableImageFillIndex, figTransferDocument, imageCropWindow, isClipboardShape } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
-import { childOrderParent, movableNestedFrame, movableNestedRectangle, nestedSizingParent, resizableLayer, selectionTranslation, transformedSection } from "./session.mjs";
+import { childOrderParent, movableNestedFrame, movableNestedRectangle, nestedSizingParent, plainFrame, resizableLayer, selectionTranslation, transformedSection } from "./session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
 import { layerSharedStyles } from "./styles.mjs";
@@ -372,7 +373,7 @@ function motionTarget(state) {
 function supportedBox(n) {
   if (n.type === "SLIDE_GRID")
     return [n.width, n.height].every(size => Number.isFinite(size) && size >= 0);
-  if (simpleLine(n)) return n.width > 0 && n.width <= 4096;
+  if (n.type === "LINE") return n.height === 0 && n.width > 0 && n.width <= 4096;
   if (n.type === "SHAPE_WITH_TEXT") return supportedShapeWithTextSize(n.width, n.height);
   // A zero maximum can collapse either axis. Overflowing children still
   // go through the actual ink budget in render().
@@ -393,7 +394,7 @@ function supported(page, scene = graph, { widget = false } = {}) {
     !layers ||
     layers.some(
       (n, i) =>
-        (n.type !== "SLIDE_GRID" && !pageLeaf(n) && !vectorArtworkChildren(scene, n) &&
+        (n.type !== "SLIDE_GRID" && !pageLeaf(n) && !clipboardPageShape(n) && !vectorArtworkChildren(scene, n) &&
           !wholePageFrame(n, scene) && !shapeFrame(n, scene) &&
           (!container(n) ||
             (n.type === "SECTION" && (!n.visible || (!widget && i !== 0 && !container(layers[0])))) ||
@@ -401,6 +402,10 @@ function supported(page, scene = graph, { widget = false } = {}) {
         !checkBox(n),
     )
   );
+}
+
+function clipboardPageShape(node) {
+  return isClipboardShape(node.type) && !node.internalOnly && !node.isMask && !node.skew;
 }
 
 function projectComponentProperties(node) {
@@ -644,7 +649,7 @@ function movableFrame(node, scene) {
 
 function shapeFrame(node, scene) {
   return simpleFrame(node) && node.visible && node.layoutMode === "NONE" &&
-    scene.getChildren(node.id).every(frameShape);
+    scene.getChildren(node.id).every(child => frameShape(child) || clipboardPageShape(child));
 }
 
 function drawFrames(page) {
@@ -919,7 +924,9 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       const auto = n.layoutMode !== "NONE";
       const children = graph.getChildren(n.id);
       if (children.length && (auto ? supportedCardChildren(children, true, true) : children.every(c =>
-        frameShape(c) || (c.type === "FRAME" && vectorArtworkChildren(graph, c))))) {
+        frameShape(c) || (plainFrame(n) && clipboardPageShape(c)) ||
+        (plainFrame(n) && c.type === "TEXT" && !c.skew && !c.isMask && !c.internalOnly) ||
+        (c.type === "FRAME" && vectorArtworkChildren(graph, c))))) {
         row.clip = clipsChildren(n);
         row.ownsGaps = auto;
         if (!auto) row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
@@ -948,6 +955,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       // Keep deeper or unsupported subtrees atomic.
       const enclosing = root ?? n;
       const supportedChild = c => !c.isMask && !c.internalOnly && (frameShape(c) ||
+        (!row.nested && plainFrame(n) && clipboardPageShape(c)) ||
         (c.type === "FRAME" && vectorArtworkChildren(graph, c)) ||
         (c.type === "TEXT" && !c.skew && (sectionDepth || (!row.nested && simpleFrame(n)))) ||
         (simpleFrame(c) && (sectionDepth ? sectionDepth < 3 :
@@ -1003,6 +1011,23 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       continue;
     }
     const polygonal = simplePolygonalShape(n) && graph.getNode(n.parentId)?.type === "CANVAS";
+    if (!ellipse && !line && !polygonal && !circle && clipboardPageShape(n) &&
+        (graph.getNode(n.parentId)?.type === "CANVAS" || (row.nested && plainFrame(graph.getNode(n.parentId))))) {
+      if (!n.visible) row.hidden = true;
+      else {
+        if (!world && (n.rotation || n.flipX || n.flipY)) Object.assign(row, projectedBox(n, graph, row));
+        const visible = { visible: true, opacity: 1 };
+        row.outline = { ...outlineShape(n), strokeWeight: n.strokeWeight, strokeCap: n.strokeCap,
+          fills: n.type !== "LINE" && n.fills.some(paintShows) ? [visible] : [],
+          strokes: n.strokes.filter(paintShows).map(({ weight, align, cap }) => ({ ...visible, weight, align, cap })),
+          ...(n.type === "ELLIPSE" ? { arcData: n.arcData, fillGeometry: [], strokeGeometry: [],
+            ...(n.arcData && { ellipseContours: arcOutline(n).contours }) } :
+            n.type !== "LINE" ? { pointCount: n.pointCount, starInnerRadius: n.starInnerRadius } : {}),
+        };
+        if (world) row.worldOutline = true;
+      }
+      continue;
+    }
     if (n.type !== "RECTANGLE" && n.type !== "TEXT" && !generatedLeaves.has(n.type) && !circle && !ellipse && !line && !polygonal) continue;
     if (!world && (line || n.rotation || n.skew || ((circle || ellipse || polygonal || n.type === "TEXT") && (n.flipX || n.flipY)))) {
       // Core has already transformed the raster. Project the same local
@@ -1878,7 +1903,7 @@ async function render(rows, scene = graph) {
           clearedImages.push(row.id);
           return;
         }
-        if (!bounds && (pageLeaf(node) || container(node) || (node.type === "GROUP" && vectorArtworkChildren(scene, node)))) {
+        if (!bounds && (pageLeaf(node) || clipboardPageShape(node) || container(node) || (node.type === "GROUP" && vectorArtworkChildren(scene, node)))) {
           // The host may still hold the layer's previous painted image.
           clearedImages.push(row.id);
           return;

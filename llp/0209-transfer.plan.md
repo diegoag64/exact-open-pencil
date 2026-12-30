@@ -211,6 +211,13 @@ image strokes share their embedded bytes with image fills. The transfer
 rejects malformed paints and missing stroke assets before recording the
 batch.
 
+[Step 29 geometric shape clipboard](../evidence/0209.md#step-29)
+extends Kiwi Copy, Cut and Paste to editable ellipses (including arcs
+and rings), zero-height lines, polygons and stars. Shapes keep their
+geometry and strokes, including as Boolean operands and when pasted into
+a selected plain page frame. Invalid geometry is refused before the
+source or destination changes.
+
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
 keys are available.
