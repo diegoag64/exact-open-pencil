@@ -3,6 +3,30 @@
   "bun": "1.5.0",
   "tests": [
     {
+      "id": "workspace.background-update",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/app/shell/updater/web.test.ts::reload a page in the background only while nothing is unsaved",
+      "owner": "0404",
+      "fixture": "tests/fixtures/gold-preview.fig",
+      "expected": "A hidden editor keeps unsaved edits and reloads once after Save Copy.",
+      "evidence": "evidence/0404.md#step-5-background-reload",
+      "target": "python3 tools/offline.py",
+      "result": "matched"
+    },
+    {
+      "id": "workspace.background-dialog",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/app/shell/updater/web.test.ts::leave a page in the background alone while a dialog may hold a draft",
+      "owner": "0404",
+      "fixture": "tests/fixtures/gold-preview.fig",
+      "expected": "An open dialog delays the hidden editor's reload until dismissal.",
+      "evidence": "evidence/0404.md#step-5-background-reload",
+      "target": "python3 tools/offline.py",
+      "result": "matched"
+    },
+    {
       "id": "workspace.welcome",
       "host": "web",
       "mode": "browser",
