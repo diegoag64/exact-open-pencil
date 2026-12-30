@@ -107,6 +107,84 @@ function rowDocument(ids) {
 }
 
 export function motionCases(test, equal, ids, send) {
+  test("DECK duplicates the picked slide tree with Core's order, layout and one-step history", () => {
+    function deck(seed) {
+      const graph = new SceneGraph(seed);
+      graph.documentKind = "slides";
+      const [page] = graph.getPages();
+      const grid = createSlideGrid(graph, page.id);
+      const row = createSlideRow(graph, grid.id);
+      const source = createSlide(graph, row.id);
+      createSlide(graph, row.id);
+      graph.updateNode(source.id, { name: "Imported title", width: 320, height: 240,
+        slide: { ...defaultSlideSettings(), skipped: true, notes: "Keep this cue",
+          transition: defaultSlideTransition() } });
+      const frame = graph.createNode("FRAME", source.id, { x: 5, y: 7, width: 160, height: 90 });
+      graph.createNode("RECTANGLE", frame.id, { width: 20, height: 40,
+        fills: [{ type: "SOLID", color: { r: 0, g: 0, b: 0, a: 1 }, opacity: 1, visible: true }],
+        animation: defaultLayerAnimation(0), keyframeTracks: { opacity: linear(0, 1) } });
+      computeAllLayouts(graph);
+      return { graph, page, grid, row, source };
+    }
+    const { graph, page, grid, row, source } = deck(ids());
+    const core = createEditor({ graph: deck(ids()).graph });
+    const session = bindDocument("slide-copy", graph);
+    const writer = session.attach("writer");
+    const duplicate = { kind: "slideDuplicate", id: source.id };
+    const refuse = (view, intent) => view.apply(view.request(intent)).reason;
+    equal(refuse(session.attach("reader", "read"), duplicate), "forbidden");
+    equal(refuse(session.attach("mover", "move"), duplicate), "forbidden");
+    equal(refuse(writer, { kind: duplicate.kind }), "invalid");
+    equal(refuse(writer, { ...duplicate, id: row.id }), "unknown-layer");
+    for (const node of [source, row, grid]) {
+      graph.updateNode(node.id, { locked: true });
+      equal(refuse(writer, duplicate), "locked");
+      graph.updateNode(node.id, { locked: false });
+    }
+    const stale = writer.request(duplicate);
+    const request = writer.request(duplicate);
+    const reply = writer.apply(request);
+    const copy = reply.created;
+    equal(reply.pickedSlide, copy);
+    equal(writer.apply(request).created, copy);
+    equal(writer.apply(stale).reason, "stale");
+    core.duplicateSlides([source.id]);
+    equal([...core.state.selectedIds], [copy]);
+    const tree = (scene, root) => scene.flattenTree(root).map(({ node }) =>
+      [node.id, node.parentId, node.childIds, node.x, node.y, node.width, node.height,
+        node.fills, node.clipsContent, node.slide, node.animation, node.keyframeTracks]);
+    function check() {
+      equal(tree(graph, page.id), tree(core.graph, page.id));
+      equal(writer.presentationSlides().slides.map(slide => slide.id), presentedSlides(core.graph, page.id));
+      equal(source.name, "Imported title");
+    }
+    check();
+    equal(graph.getNode(copy).name, source.name);
+    equal(send(writer, { kind: "undo" }).pickedSlide, source.id);
+    core.undo.undo();
+    check();
+    equal(writer.snapshot().dirty, false);
+    equal(send(writer, { kind: "redo" }).pickedSlide, copy);
+    core.undo.redo();
+    check();
+    send(writer, { kind: "slideNotes", id: copy, notes: "Copy only" });
+    const layer = graph.flattenTree(copy).at(-1).node;
+    send(writer, { kind: "setShaderPaint", id: layer.id, list: "fills", index: 0,
+      preset: { components: [{ type: "Aurora" }] } });
+    let nextId = ids();
+    const fresh = deck(() => nextId());
+    nextId = ids(5272);
+    const replayed = replay("slide-copy-replay", session.log(), ids(5272), fresh.graph);
+    const nextCopy = fresh.graph.getChildren(fresh.row.id)[1];
+    equal(nextCopy.id === copy, false);
+    equal([fresh.source.slide.notes, nextCopy.slide.notes], ["Keep this cue", "Copy only"]);
+    equal([fresh.graph.flattenTree(fresh.source.id).at(-1).node.fills[0].type,
+      fresh.graph.flattenTree(nextCopy.id).at(-1).node.fills[0].type], ["SOLID", "IMAGE"]);
+    replayed.session.close();
+    core.dispose();
+    session.close();
+  });
+
   test("DECK New slide matches Core size, defaults, layout, numbering and one-step history", () => {
     function deck() {
       const graph = new SceneGraph(ids());

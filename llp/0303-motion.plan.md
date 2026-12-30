@@ -70,7 +70,9 @@ Step 25 adds **Choose destination**, **Move before** and **Move after** to the w
 
 Step 26 adds **Add slide after** to the web DECK inspector. It inserts one blank slide after the picked slide, including a skipped one, with the same dimensions and Core's default fill, clipping and slide settings. Only the new slide takes its presentation number as its name. Automatic rows reflow. If a row wraps in a manual grid, sections it reaches shift together to clear it. The shift stops at the first sufficient gap. In a manual row the new slide starts at the picked slide's right edge and clears occupied space. Undo restores the original pick and Redo picks the same new slide again.
 
-Next open step: duplicate one picked slide in an imported DECK using Core's `duplicateSlides`. Verify distinct layer IDs, contents, notes, builds, placement, presenter order and one-step history through save and reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
+Step 27 adds **Duplicate slide** to the web DECK inspector. It clones the picked slide and its descendants with fresh IDs, inserts the copy after its source and picks it. It uses the same Core clone primitive as `duplicateSlides`, but preserves imported titles and uses Step 26's manual layout and raster guards. Undo picks the source; Redo picks the same copy again.
+
+Next open step: delete one picked slide, restoring its tree and pick on Undo, and verify presenter order and section placement through reopen. Native presenter keyboard parity awaits a native presenter route. Interactive states, overlays, Lottie, remaining DECK authoring, the filmstrip and the separate speaker window remain open.
 
 ## Verification
 
@@ -103,3 +105,4 @@ Next open step: duplicate one picked slide in an imported DECK using Core's `dup
 - [Step 24: inserting a DECK row before a section](../evidence/0303.md#step-24-inserting-a-deck-row-before-a-section)
 - [Step 25: moving beside a chosen DECK slide](../evidence/0303.md#step-25-moving-beside-a-chosen-deck-slide)
 - [Step 26: inserting a blank DECK slide](../evidence/0303.md#step-26-inserting-a-blank-deck-slide)
+- [Step 27: duplicating the picked DECK slide](../evidence/0303.md#step-27-duplicating-the-picked-deck-slide)

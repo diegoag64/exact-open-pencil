@@ -29,6 +29,7 @@ const mutations = {
   "before-row": ["beforeId: target.beforeId", "beforeId: target.id"],
   "beside-anchor": ["besideId: target.besideId", "besideId: target.id"],
   "add-slide": ['kind: "slideAdd", id: target.id', 'kind: "slideAdd", id: target.earlierId'],
+  "duplicate-slide": ['kind: "slideDuplicate", id: target.id', 'kind: "slideDuplicate", id: target.earlierId'],
   "beside-side": ['this.slideBefore, "besideId", "before"', 'this.slideBefore, "besideId", "after"'],
 };
 assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
@@ -106,7 +107,7 @@ const els = new Map([".presentation-control", "#presentation-bar", ".shell", ".r
   ".slide-notes-editor label:first-child", ".slide-notes-editor label:first-child span",
   ".slide-notes-editor label:nth-child(2) span", ".slide-skip", ".slide-moves", ".slide-earlier", ".slide-later",
   ".slide-previous-row", ".slide-next-row", ".slide-new-row", ".slide-row-position",
-  ".slide-destination", ".slide-before", ".slide-after", ".slide-add",
+  ".slide-destination", ".slide-before", ".slide-after", ".slide-add", ".slide-duplicate",
   ".room-share", ".room-details"]
   .map(key => [key, element()]));
 const find = key => els.get(key);
@@ -886,6 +887,9 @@ console.log("PASS inspector notes editor submits through applyOnce, hides during
 
 const skip = find(".slide-skip"), earlier = find(".slide-earlier"), later = find(".slide-later");
 const addSlide = find(".slide-add");
+const duplicateSlide = find(".slide-duplicate");
+assert(source.includes('class="slide-duplicate"'), "missing Duplicate slide button");
+assert.equal(duplicateSlide.hidden, true, "non-DECK notes editor has no Duplicate slide action");
 assert(source.includes('class="slide-add"'), "missing Add slide button");
 assert.equal(addSlide.hidden, true, "non-DECK notes editor has no Add slide action");
 assert.equal(find(".slide-moves").hidden, true, "non-DECK notes editor has no reorder buttons");
@@ -915,6 +919,7 @@ toggle.onclick();
 assert.equal(editor.hidden, true);
 const beforeBlockedSkip = edits.length;
 await addSlide.onclick();
+await duplicateSlide.onclick();
 await skip.onclick();
 await earlier.onclick();
 assert.equal(edits.length, beforeBlockedSkip);
@@ -979,12 +984,20 @@ ws.update(choices);
 picker.value = "locked";
 picker.onchange();
 assert.equal(addSlide.disabled, true);
+assert.equal(duplicateSlide.disabled, true);
 picker.value = "green";
 picker.onchange();
 assert.equal(addSlide.disabled, false);
 await addSlide.onclick();
 assert.deepEqual(edits.at(-1), { kind: "slideAdd", id: "green" });
 console.log("PASS Add slide targets the picked skipped slide and respects locked rows");
+ws.update(choices);
+picker.value = "green";
+picker.onchange();
+assert.equal(duplicateSlide.disabled, false);
+await duplicateSlide.onclick();
+assert.deepEqual(edits.at(-1), { kind: "slideDuplicate", id: "green" });
+console.log("PASS Duplicate slide targets the picked skipped slide and respects locked rows");
 ws.update({ ...projection([]), page: "empty", deckSlideEditorRows: [] });
 assert.equal(editor.hidden, true);
 console.log("PASS DECK inspector can unskip, refreshes on history and page change, and is read-only during playback");
