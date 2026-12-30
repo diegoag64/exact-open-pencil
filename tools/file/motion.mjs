@@ -333,7 +333,7 @@ async function checkSlideRowMove(browser, save, name, screenshot) {
   await page.getByTestId("undo").click();
   await checkPosition(2, moved);
   await expect(board).toHaveAttribute("data-revision", "5");
-  if (screenshot) await page.screenshot({ path: screenshot });
+  if (screenshot) await page.screenshot({ path: extname(screenshot) ? screenshot : screenshot + ".png" });
   await checkPresenter();
   await save(name, "deck", 5, page);
   await open(name, "deck");
