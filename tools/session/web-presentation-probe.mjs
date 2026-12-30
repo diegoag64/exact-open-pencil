@@ -36,6 +36,8 @@ const mutations = {
   "resize-preset": ['width: preset.width, height: preset.height, fit', 'width: preset.width + 1, height: preset.height, fit'],
   "filmstrip-presenter-order": ['this.syncSlideFilmstrip(deck ?? [], slide.id);',
     'this.syncSlideFilmstrip(deck?.length ? state.presentationSlides.slides.map(({ id }) => deck.find(slide => slide.id === id)) : [], slide.id);'],
+  "filmstrip-stale-thumbnail": ["Object.keys(scope).every(key => scope[key] === previous[key])",
+    'Object.keys(scope).every(key => key === "page" || scope[key] === previous[key])'],
   "beside-side": ['this.slideBefore, "besideId", "before"', 'this.slideBefore, "besideId", "after"'],
 };
 assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
@@ -103,6 +105,7 @@ const clock = {
 };
 function element() {
   return { dataset: {}, attrs: {}, textContent: "", children: [], classList: { toggle: noOp, remove: noOp },
+    get lastElementChild() { return this.children.at(-1); },
     append(...children) { this.children.push(...children); },
     replaceChildren(...children) { this.children = children; },
     setAttribute(name, value) { this.attrs[name] = value; }, querySelector: () => null, focus() { focused = this; } };
@@ -164,6 +167,16 @@ const ws = Object.assign(Object.create(roster["drawing-view"].view.prototype), {
   closePhotoPicker() {}, statuses: { close: noOp }, renderRoom: noOp,
   notice: (message, error) => notices.push({ message, error }),
 });
+const thumbnailRequests = [];
+let holdThumbnails = false;
+const ask = ws.ask.bind(ws);
+ws.ask = (worker, message) => {
+  if (message.op !== "slideThumbnail") return ask(worker, message);
+  const result = { ...message, data: new Uint8Array([1]) };
+  if (!holdThumbnails) return Promise.resolve(result);
+  return new Promise((resolve, reject) => thumbnailRequests.push({ worker, message, resolve, reject, result }));
+};
+const canvases = new Map();
 ws.bindPresentationControl();
 const { presentationBar: bar, presentationButton: toggle, presentationControl: control,
   presentationPrev: prev, presentationNext: next, presentationRange: range, presentationPlay: play } = ws;
@@ -434,7 +447,15 @@ const deckWorkspace = Object.assign(Object.create(Object.getPrototypeOf(ws)), {
     return projection(presentationSlides({ getNode: id => deckNodes[id] }, "page"));
   },
 });
-globalThis.document = { baseURI: "https://workspace.invalid/", createElement: element };
+globalThis.document = { baseURI: "https://workspace.invalid/", createElement(tag) {
+  const el = element();
+  if (tag === "canvas") {
+    const draws = [];
+    el.getContext = () => ({ drawImage: bitmap => draws.push(bitmap) });
+    canvases.set(el, draws);
+  }
+  return el;
+} };
 globalThis.Worker = class { constructor() { return deckWorker; } };
 await deckWorkspace.open(dropped.deferredDocuments[0]);
 assert.deepEqual(openRequests, [{ op: "open", name: "Roadmap.DECK", data: new ArrayBuffer(1) }]);
@@ -922,6 +943,7 @@ const filmstrip = find(".slide-filmstrip");
 assert.equal(filmstrip.hidden, true, "not a DECK");
 const filmstripDeck = deckProjection([...deckRows, { ...deckRows[0], id: "red", name: "Red", rowNumber: 2 }]);
 const requestsBeforeFilmstrip = requests.length;
+holdThumbnails = true;
 ws.update(filmstripDeck);
 assert.equal(filmstrip.hidden, false);
 assert.deepEqual(filmstrip.children.map(group => group.attrs["aria-label"]), ["Row 1", "Row 2"]);
@@ -929,7 +951,24 @@ const [blueOption, greenOption, redOption] = filmstrip.children.flatMap(group =>
 assert.deepEqual([blueOption?.dataset.slideId, greenOption?.dataset.slideId, redOption?.dataset.slideId],
   ["blue", "green", "red"], "filmstrip retains skipped slides in editor row order");
 assert.equal(greenOption.children[1].textContent, "Skipped");
-assert.equal(blueOption.children.length, 1);
+assert.equal(blueOption.children.length, 2, "filmstrip option includes a thumbnail");
+const [bluePreview, greenPreview, redPreview] = [blueOption, greenOption, redOption].map(option => option.lastElementChild);
+for (const preview of [bluePreview, greenPreview, redPreview]) assert.equal(preview.attrs["aria-hidden"], "true");
+async function thumbnail(slideId, { page = "page", visit = 2, revision = 9, worker = firstWorker, error } = {}) {
+  assert.equal(thumbnailRequests.length, 1, "only one thumbnail request is in flight");
+  const sample = thumbnailRequests.shift();
+  assert.equal(sample.worker, worker);
+  assert.deepEqual(sample.message, { op: "slideThumbnail", slideId, page, visit, revision, activePane: 0 });
+  if (error) sample.reject(Error(error));
+  else sample.resolve(sample.result);
+  await settle();
+}
+await thumbnail("blue");
+assert.equal(canvases.get(bluePreview).length, 1);
+assert(canvases.get(bluePreview)[0].closed);
+await thumbnail("green");
+assert.equal(canvases.get(greenPreview).length, 1, "the skipped slide has a rendered preview");
+await thumbnail("red");
 function filmstripPick(option) {
   assert.equal(focused, option);
   assert.equal(option.attrs["aria-selected"], "true");
@@ -954,13 +993,22 @@ assert.equal(ws.state.revision, 9);
 assert.equal(ws.state.dirty, false);
 assert.deepEqual(ws.state.presentationSlides.slides.map(({ id }) => id), ["blue", "red"]);
 assert.equal(requests.length, requestsBeforeFilmstrip, "picking is local to the inspector");
+assert.equal(thumbnailRequests.length, 0, "picking does not rerender thumbnails");
+ws.update({ ...filmstripDeck, revision: 10 });
+await thumbnail("blue", { revision: 10, error: "Cannot render thumbnail" });
+assert.equal(canvases.get(bluePreview).length, 1, "a failed preview did not paint");
+await thumbnail("green", { revision: 10 });
+assert.equal(canvases.get(greenPreview).length, 2, "a new revision repaints the skipped thumbnail too");
 let finishFilmstripNotes;
 ws.slideNotesCommit = new Promise(resolve => { finishFilmstripNotes = resolve; });
 const pendingFilmstripPick = redOption.onclick();
 assert.equal(picker.value, "green", "wait for the notes commit before picking");
-ws.update({ ...filmstripDeck, page: "other", visit: 2 });
+ws.update({ ...filmstripDeck, page: "other", visit: 2, revision: 10 });
 assert.equal(filmstrip.children[1].children[1], redOption, "same filmstrip options on the new page");
 assert.equal(picker.value, "blue");
+await thumbnail("red", { revision: 10 });
+assert.equal(canvases.get(redPreview).length, 1, "a previous page's reply did not repaint the reused option");
+await thumbnail("blue", { page: "other", revision: 10 });
 finishFilmstripNotes();
 await pendingFilmstripPick;
 ws.slideNotesCommit = null;
@@ -971,11 +1019,17 @@ greenOption.onclick();
 assert.equal(picker.value, "red", "detached option cannot change a different page's pick");
 ws.activate("two", true);
 assert.equal(filmstrip.hidden, true);
+await thumbnail("green", { page: "other", revision: 10 });
+assert.equal(canvases.get(greenPreview).length, 2, "a previous tab's reply did not repaint");
 ws.activate("one", true);
 ws.update({ ...projection([]), page: "empty", visit: 4, canAddFirstSlide: true, deckSlideEditorRows: [] });
 assert.equal(filmstrip.hidden, true);
 assert.equal(filmstrip.children.length, 0);
 assert.equal(find(".slide-add-first").hidden, false);
+await thumbnail("red", { page: "other", visit: 3 });
+assert.equal(thumbnailRequests.length, 0, "empty decks request no thumbnails");
+holdThumbnails = false;
+console.log("PASS DECK filmstrip thumbnails include skipped slides, update by revision, and ignore stale replies");
 console.log("PASS DECK filmstrip uses editor row order, marks skipped slides, picks locally and clears on empty, page and tab changes");
 ws.update(deckProjection(deckRows));
 assert.deepEqual(picker.children.map(option => option.value), ["blue", "green"]);

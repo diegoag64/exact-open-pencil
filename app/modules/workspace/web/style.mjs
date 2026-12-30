@@ -501,7 +501,8 @@ a {display:inline-block;margin:10px 0;color:var(--primary)}
 .slide-filmstrip [role=group] {display:grid;gap:4px;min-width:0}
 .slide-filmstrip [role=group] > span,.slide-filmstrip-skipped {font-size:.85em}
 .slide-filmstrip [role=option] {display:flex;align-items:center;justify-content:space-between;gap:6px;text-align:start}
-.slide-filmstrip [role=option] bdi {overflow-wrap:anywhere;min-width:0}
+.slide-filmstrip [role=option] bdi {flex:1;overflow-wrap:anywhere;min-width:0}
+.slide-filmstrip-thumbnail {order:-1;flex:none;width:64px;height:36px;border-radius:3px;background:var(--selected);pointer-events:none}
 .slide-filmstrip [aria-selected=true] {color:var(--primary);background:var(--selected)}
 .slide-filmstrip [role=option]:focus-visible {outline:2px solid var(--primary);outline-offset:-2px}
 .slide-notes-editor {display:grid;gap:6px;margin-block:8px}
