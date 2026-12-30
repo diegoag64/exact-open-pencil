@@ -855,6 +855,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (!row.nested && row.type && !generatedLeaves.has(n.type)) {
       const page = graph.pageOf(n.id);
       const targets = [];
+      const vectorHost = n.parentId === page && plainFrame(n);
       const collect = parent => {
         const children = graph.getChildren(parent.id);
         if (parent.itemReverseZIndex) children.reverse();
@@ -864,13 +865,18 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
             targets.push({ id: child.id, name: child.name, parentId: child.parentId, nested: true,
               editableText: true, textBox: true, x, y, width: child.width, height: child.height,
               axes: [a, b, c, d, 0, 0], bounds: getAxisAlignedWorldBounds(child, graph) });
+          } else if (vectorHost && parent === n && clipboardFrameVector(child)) {
+            const target = { id: child.id, name: child.name, parentId: child.parentId, nested: true,
+              locked: child.locked, x: row.x + child.x, y: row.y + child.y, width: child.width, height: child.height };
+            hitRows([target], 0, false, true);
+            targets.push(target);
           } else if (child.childIds.length && child.visible && !child.locked && !child.internalOnly && !child.isMask) {
             collect(child);
           }
         }
       };
       if (n.visible && !n.locked && !n.internalOnly && !n.isMask) collect(n);
-      if (targets.length) {
+      if (targets.some(target => target.editableText)) {
         row.contents = targets;
         row.boundTextContents = true;
         row.clip = clipsChildren(n);

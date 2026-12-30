@@ -172,13 +172,18 @@ try {
   else if (mode === "--strokes") await verifyStrokes();
   else if (mode === "--shapes") await verifyShapes();
   else if (mode === "--groups") await verifyGroups();
-  else if (mode === "--vectors") await verifyVectors();
+  else if (mode === "--vectors") {
+    await verifyVectors();
+    await verifyVectors(true);
+  }
   else await verifyTransfer();
 
-  async function verifyVectors() {
+  async function verifyVectors(boundText = false) {
+    const title = boundText ? "Bound Vectors.fig" : "Vectors.fig";
     const input = resolve(".parity/vectors.fig");
     execFileSync(process.env.BUN || "bun", ["-e", `
       import { figFormat } from "@open-pencil/core/io";
+      import { createEditor } from "@open-pencil/core";
       import { SceneGraph } from "@open-pencil/scene-graph";
       const graph = new SceneGraph();
       const [page] = graph.getPages();
@@ -191,6 +196,20 @@ try {
       const inset = graph.createNode("FRAME", host.id, { name: "Inset", x: 190, y: 124,
         width: 36, height: 42, fills: [] });
       graph.createNode("RECTANGLE", inset.id, { name: "Inset tile", width: 15, height: 15 });
+      if (${boundText}) {
+        const component = graph.createNode("COMPONENT", page.id, {
+          name: "Label component", x: -180, y: 210, width: 80, height: 22, fills: [],
+        });
+        const label = graph.createNode("TEXT", component.id, {
+          name: "Bound caption", text: "Caption", width: 80, height: 22, fontSize: 14, textAutoResize: "NONE",
+        });
+        const editor = createEditor({ graph });
+        if (!editor.exposeComponentProperty(label.id, "TEXT", "Caption")) throw Error("Missing text binding");
+        const instance = graph.createInstance(component.id, host.id);
+        graph.updateNode(instance.id, { x: 10, y: 140 });
+        editor.flushComponentSync();
+        editor.dispose();
+      }
       const zero = { x: 0, y: 0 };
       graph.createNode("VECTOR", page.id, { name: "Coral vector", x: 18, y: 38, width: 100, height: 70,
         fills: fill(1, 0.25, 0.25), vectorNetwork: {
@@ -200,9 +219,13 @@ try {
         } });
       await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
     `, input], { cwd: source, stdio: "inherit" });
-    await drop([{ name: "Vectors.fig", bytes: await readFile(input, "base64") }]);
-    await page.locator("#workspace-tabs").getByRole("button", { name: /^Vectors\.fig/ }).waitFor();
-    const [leading, frame, sourceVector] = (await snapshot(0)).children.split(",");
+    await drop([{ name: title, bytes: await readFile(input, "base64") }]);
+    await page.locator("#workspace-tabs").getByRole("button", { name: boundText ? /^Bound Vectors\.fig/ : /^Vectors\.fig/ }).waitFor();
+    const initial = (await snapshot(0)).children;
+    const ids = initial.split(",");
+    const frame = ids[1], sourceVector = ids.at(-1);
+    const caption = board.locator(`button[data-parent="${frame}"]`).filter({ hasText: "Bound caption" });
+    if (boundText) await expect(caption).toBeVisible();
     const layer = id => page.locator(`button[data-layer="${id}"]`);
     const select = async id => {
       await layer(id).click();
@@ -241,8 +264,9 @@ try {
     await canvas.press(mod + "+v");
     const pasted = await snapshot(1);
     assert.ok(pasted.selection && pasted.selection !== sourceVector);
-    assert.equal(pasted.children, [leading, frame, sourceVector].join(","));
+    assert.equal(pasted.children, initial);
     assert.equal(pasted.undo, "Paste");
+    if (boundText) await expect(caption).toBeVisible();
     await checkVector(pasted.selection, frame);
     await canvas.press(mod + "+x");
     assert.equal((await snapshot(2)).undo, "Cut");
@@ -258,19 +282,20 @@ try {
     const restored = await snapshot(5);
     assert.ok(restored.selection && restored.selection !== pasted.selection);
     await checkVector(restored.selection, frame);
-    await page.screenshot({ path: proof, animations: "disabled" });
+    if (!boundText) await page.screenshot({ path: proof, animations: "disabled" });
     await page.getByTestId("save").click();
     await expect(board).toHaveAttribute("data-saved", "5");
     const pending = page.waitForEvent("download");
     await page.getByRole("link", { name: "Download FIG" }).click();
-    await drop([{ name: "Reopened Vectors.fig", bytes: await readFile(await (await pending).path(), "base64") }]);
-    await page.locator("#workspace-tabs").getByRole("button", { name: /^Reopened Vectors\.fig/ }).waitFor();
+    await drop([{ name: "Reopened " + title, bytes: await readFile(await (await pending).path(), "base64") }]);
+    await page.locator("#workspace-tabs").getByRole("button", { name: boundText ? /^Reopened Bound Vectors\.fig/ : /^Reopened Vectors\.fig/ }).waitFor();
     const [, reopenedFrame] = (await snapshot(0)).children.split(",");
     const reopenedVector = await page.locator(`button[data-parent="${reopenedFrame}"]`)
       .filter({ hasText: "Coral vector" }).getAttribute("data-layer");
     await select(reopenedVector);
     await checkVector(reopenedVector, reopenedFrame);
     assert.deepEqual(errors, []);
+    if (boundText) console.log("PASS shipped Chromium vector selection alongside editable bound text");
     console.log("PASS shipped Chromium VECTOR Copy/Cut/Paste, mixed frame Layers, canvas selection, Undo/Redo, pixels and FIG reopen");
   }
 
