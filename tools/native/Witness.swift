@@ -9496,11 +9496,54 @@ extension Board {
         }
       }
     }
+    try await verifyRepeatedPaste()
     try JSONEncoder().encode(views).write(to: folder.appendingPathComponent("views.json"))
     save(to: folder.appendingPathComponent("saved.fig"))
     try await settle()
     guard state?.dirty == false else { throw Failure("Save cross-page Paste") }
     print("Passed cross-page Paste")
+  }
+
+  private func verifyRepeatedPaste() async throws {
+    try await page(true)
+    guard let before = state, before.pageName == "Repeat", before.rows.count == 2,
+          let tile = before.rows.first?.selectionRows.first(where: { $0.name == "Tile" }),
+          let right = before.rows.last else { throw Failure("Repeat fixture") }
+    let original = before.rows.flatMap(\.selectionRows).map(\.id)
+    for id in [tile.id, right.id] {
+      try layerMouse(.leftMouseDown, id)
+      try layerMouse(.leftMouseUp, id)
+      try await settle()
+      guard state?.selection == [id] else { throw Failure("Select \(id) on Repeat") }
+      if id == tile.id {
+        guard shortcut("c", code: 8) else { throw Failure("Copy Tile") }
+        try await settle()
+      }
+    }
+    var copies = [String]()
+    for (step, count) in [1, 2, 1, 0, 1, 2].enumerated() {
+      if step < 2 {
+        guard shortcut("v", code: 9) else { throw Failure("Repeat Paste") }
+      } else {
+        guard shortcut(flags: step < 4 ? .command : [.command, .shift]) else {
+          throw Failure("Repeat history")
+        }
+      }
+      try await settle()
+      guard let current = state, current.revision == before.revision + step + 1,
+            current.undo == (count == 0 ? before.undo : "Paste"),
+            step != 2 && step != 3 || current.redo == "Paste",
+            current.page == before.page else { throw Failure("Repeat step \(step): \(notice.stringValue)") }
+      let rows = current.rows.flatMap(\.selectionRows)
+      if step < 2, let id = current.selection.first { copies.append(id) }
+      let expected = copies.prefix(count)
+      guard Set(expected).count == count, rows.map(\.id) == original + expected,
+            current.selection == [expected.last ?? right.id],
+            rows.suffix(count).allSatisfy({ $0.name == "Tile" && $0.parentId == right.id &&
+              $0.box.origin == CGPoint(x: right.x + 40, y: right.y + 100) })
+      else { throw Failure("Repeat placement or selection at step \(step)") }
+    }
+    print("Passed repeated Paste into Right, two Undos and two Redos")
   }
 
   private func testPages() async throws {

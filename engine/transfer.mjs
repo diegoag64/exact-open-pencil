@@ -188,6 +188,9 @@ export function planPastePlacement({
   });
 }
 
+// A format-specific decoder can finish placement before ID remapping.
+export const placementApplied = Symbol("placementApplied");
+
 export class TransferSession {
   constructor({ provider, handleStore, maxBytes = DEFAULT_MAX_PAYLOAD_BYTES, allowPartialOnError = false }) {
     this.provider = provider;
@@ -274,6 +277,7 @@ export class TransferSession {
       return { bypassed: false, flavor, ...await this.dropFiles({ targetDoc, targetPageId, files: payload, signal }) };
     }
     if (!isObject(payload) || !Array.isArray(payload.nodes)) throw malformed();
+    pasteInPlace ||= payload[placementApplied] === true;
     const owned = [], nodes = [], ids = new Set();
     let deduplicatedAssets = 0;
     try {

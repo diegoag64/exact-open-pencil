@@ -4748,11 +4748,12 @@ test("FIG guide identities stay distinct after transfer", () => {
   equal(canvas.snapshot().revision, 0);
   const paste = await controller.paste({ ...options(), clipboardData: data() });
   const [copiedFrame, copiedChild] = paste.inserted.map(node => graph.getNode(node.id));
-  equal([copiedFrame.x, copiedFrame.y, copiedChild.parentId, copiedChild.x, copiedChild.y],
-    [28, 46, copiedFrame.id, 5, 8]);
+  equal([copiedFrame.parentId, copiedFrame.x, copiedFrame.y, copiedChild.parentId, copiedChild.x, copiedChild.y],
+    [frame.id, 0, 0, copiedFrame.id, 5, 8]);
   equal(receive(peer.snapshot(), peer.sync(0)).rows, canvas.snapshot().rows);
   equal(canvas.snapshot().undo, "Paste");
   send(canvas, undo);
+  equal(graph.getChildren(frame.id).map(node => node.id), [child.id]);
   equal(graph.getChildren(page.id).map(node => node.id), [frame.id]);
   equal(await controller.copy({ ...options(), selectionIds: [] }), { bypassed: false, copied: [], undoGroupId: null });
   refuseWrite = true;

@@ -219,15 +219,58 @@ try {
         await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("Blue");
       }
     }
+    const revision = pages.length * 3;
+    await canvas.press("PageDown");
+    await expect(page.locator("#page")).toHaveText("Repeat");
+    const initial = await snapshot(revision);
+    const [, right] = initial.children.split(",");
+    const tile = page.locator("button[data-layer]").filter({ hasText: /^Tile$/ });
+    await tile.click();
+    await expect(board).toHaveAttribute("data-selection", await tile.getAttribute("data-layer"));
+    await canvas.press(mod + "+c");
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("Tile");
+    await page.locator(`button[data-layer="${right}"]`).click();
+    await expect(board).toHaveAttribute("data-selection", right);
+    const copies = page.locator(`button[data-parent="${right}"]`).filter({ hasText: /^Tile$/ });
+    async function checkRepeat(state, ...ids) {
+      assert.equal(state.page, initial.page);
+      assert.equal(state.children, initial.children);
+      assert.equal(state.selection, ids.at(-1) ?? right);
+      assert.equal(state.undo, ids.length ? "Paste" : initial.undo);
+      assert.deepEqual(await copies.evaluateAll(rows => rows.map(row => row.dataset.layer)), ids);
+      if (ids.length) {
+        await expect(page.getByLabel("X", { exact: true })).toHaveValue("40");
+        await expect(page.getByLabel("Y", { exact: true })).toHaveValue("100");
+      }
+    }
+    await canvas.press(mod + "+v");
+    const first = await snapshot(revision + 1);
+    await checkRepeat(first, first.selection);
+    await canvas.press(mod + "+v");
+    const second = await snapshot(revision + 2);
+    assert.notEqual(first.selection, second.selection);
+    await checkRepeat(second, first.selection, second.selection);
+    await canvas.press(mod + "+z");
+    const undone = await snapshot(revision + 3);
+    assert.equal(undone.redo, "Paste");
+    await checkRepeat(undone, first.selection);
+    await canvas.press(mod + "+z");
+    const bothUndone = await snapshot(revision + 4);
+    assert.equal(bothUndone.redo, "Paste");
+    await checkRepeat(bothUndone);
+    await canvas.press(mod + "+Shift+z");
+    await checkRepeat(await snapshot(revision + 5), first.selection);
+    await canvas.press(mod + "+Shift+z");
+    await checkRepeat(await snapshot(revision + 6), first.selection, second.selection);
     await page.screenshot({ path: proof, animations: "disabled" });
     await page.getByTestId("save").click();
-    await expect(board).toHaveAttribute("data-saved", String(pages.length * 3));
+    await expect(board).toHaveAttribute("data-saved", String(revision + 6));
     await expect(board).toHaveAttribute("data-dirty", "false");
     const pending = page.waitForEvent("download");
     await page.getByRole("link", { name: "Download FIG" }).click();
     runCore(await (await pending).path());
     assert.deepEqual(errors, []);
-    console.log("PASS cross-page clipboard, placement, Undo, Redo and saved FIG");
+    console.log("PASS cross-page and repeated same-page Paste, placement, Undo, Redo and saved FIG");
   }
 
   async function verifyPhoto() {
