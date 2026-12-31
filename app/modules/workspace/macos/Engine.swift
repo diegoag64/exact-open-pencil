@@ -1290,14 +1290,15 @@ struct RoomComment: Decodable, Equatable {
   struct Reply: Decodable, Equatable {
     let id, author, text: String
   }
-  let id, author, text: String
+  let id, pageId, author, text: String
+  let x, y: CGFloat
+  let fill: DecorationColor
   let resolved: Bool
   let replies: [Reply]
 }
 
 struct RoomStatus: Decodable, Equatable {
   struct Comments: Decodable, Equatable {
-    let pageId: String
     let threads: [RoomComment]
   }
   let id: String

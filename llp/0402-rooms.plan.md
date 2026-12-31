@@ -43,6 +43,7 @@
 | `0402/native-room-comments` | Native Share rejects blank page comments. Both room peers receive the posted author and text, and their saved FIGs retain the same comment records. (Step 34) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-comments` | holds |
 | `0402/native-room-replies` | Native Share keeps reply drafts per thread and rejects blank and stale submissions. Both room peers see replies under the selected thread and their scoped FIGs retain the same threads and replies. (Step 35) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-replies` | holds |
 | `0402/native-room-resolution` | Native Share can resolve and reopen a thread. The local Show resolved filter defaults off, deselects hidden threads and preserves reply drafts. Both room peers retain matching resolved and reopened threads in their scoped FIGs. (Step 36) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-resolution` | holds |
+| `0402/native-room-pins` | Native room pins follow their layer on both peers, stay 32 points at the displayed pan and zoom, and respect each pane's page and the local resolved filter. Leaving removes the pins from the detached canvas. (Step 37) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pins` | holds |
 
 ## Implementation
 
@@ -333,3 +334,10 @@ draft behavior, and matching decoded scoped FIGs. The Step 35 overlay
 joined but lacked the resolution controls; a dropped outbound update
 left the host thread open. Next, qualify native canvas pins separately
 from Share. Cloud and S3 stay deferred.
+
+[Step 37 evidence](../evidence/0402.md#step-37-native-canvas-comment-pins)
+records two native peers drawing 32-point pins through layer moves, zoom
+and live pan, pane-specific page filtering, local resolved visibility,
+reopening, and leave. The Step 36 overlay lacked the pin; a dropped update
+left the peer's pin at the old tip. Next, qualify native pin selection and
+thread opening. Cloud and S3 stay deferred.

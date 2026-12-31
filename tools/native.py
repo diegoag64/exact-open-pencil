@@ -816,6 +816,45 @@ def verify_rooms_resolution(folder, bun, negative, visual_out, output):
         print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
 
 
+def verify_rooms_pins(product, folder, bun, negative, visual_out):
+    (folder / "welcome.done").touch()
+    subprocess.run([bun, "-e", """
+      import { SceneGraph } from "@open-pencil/scene-graph";
+      import { figFormat } from "@open-pencil/core/io";
+      const graph = new SceneGraph();
+      const first = graph.getPages()[0];
+      first.name = "Anchor review";
+      const second = graph.addPage("Second page");
+      for (const page of [first, second]) {
+        graph.createNode("RECTANGLE", page.id, { name: "Anchor layer", x: 80, y: 80, width: 260, height: 190,
+          fills: [{ type: "SOLID", color: { r: 0.08, g: 0.15, b: 0.23, a: 1 }, opacity: 1, visible: true }] });
+      }
+      await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
+    """, folder / "Room pins.fig"], cwd=SOURCE, check=True)
+    relay = native_room_relay()
+    try:
+        environment = json.loads(relay.stdout.readline())
+        trial = "native-rooms-pins-negative" if negative else "native-rooms-pins"
+        output = launch(product, folder, trial, "wait:45000", "light", timeout=65, environment=environment)
+    finally:
+        relay.terminate()
+        relay.wait(timeout=10)
+    lines = output.splitlines()
+    assert "PASS native room pins followed the layer on the author board" in lines, output
+    if negative:
+        assert "FAIL native rooms: dropped Yjs update left the peer pin at the old tip" in lines, output
+        raise SystemExit("Negative control: dropped Yjs update left the peer pin at the old tip")
+    assert "PASS native room pins cleared on leave" in lines, output
+    assert not any(line.startswith("FAIL native rooms:") for line in lines), output
+    png = (folder / "native-rooms-pins.png").read_bytes()
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    if visual_out:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        capture = visual_out / "0402-step37-native-room-pins.png"
+        capture.write_bytes(png)
+        print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
+
+
 def verify_rooms_presence(product, folder, bun, negative, visual_out):
     (folder / "welcome.done").touch()
     fixture = folder / "Presence.fig"
@@ -4194,6 +4233,8 @@ if __name__ == "__main__":
                       help="verify native room replies in background AppKit")
     mode.add_argument("--rooms-resolution", action="store_true",
                       help="verify native room comment resolution and reopening in background AppKit")
+    mode.add_argument("--rooms-pins", action="store_true",
+                      help="verify native room canvas comment pins in background AppKit")
     mode.add_argument("--automation", action="store_true", help="verify background macOS automation")
     mode.add_argument("--launch-files", action="store_true",
                       help="open files in the packaged app through LaunchServices, hidden")
@@ -4230,7 +4271,7 @@ if __name__ == "__main__":
     icon_picker = args.icon_picker or args.icon_picker_negative_control
     photo_picker = args.photo_picker or args.photo_picker_negative_control
     rooms = (args.rooms or args.rooms_interop or args.rooms_presence or args.rooms_comments
-             or args.rooms_replies or args.rooms_resolution)
+             or args.rooms_replies or args.rooms_resolution or args.rooms_pins)
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
         raise SystemExit("Wrong SDK")
     os.environ["EXACT_ROOT"] = str(SDK)
@@ -4270,6 +4311,8 @@ if __name__ == "__main__":
                 verify_rooms_interop(product, folder, bun, args.negative_control, args.visual_out)
             elif args.rooms_presence:
                 verify_rooms_presence(product, folder, bun, args.negative_control, args.visual_out)
+            elif args.rooms_pins:
+                verify_rooms_pins(product, folder, bun, args.negative_control, args.visual_out)
             elif args.rooms_comments or args.rooms_replies or args.rooms_resolution:
                 verify_rooms_comments(product, folder, bun, args.negative_control, args.visual_out,
                                       replies=args.rooms_replies, resolution=args.rooms_resolution)

@@ -686,10 +686,16 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   var openTabIds: Set<String> { Set(order) }
   var roomCommentTab: String { active }
   var roomCommentPage: String? { state?.page }
-  var showResolvedRoomComments = false
+  var showResolvedRoomComments = false {
+    didSet { if oldValue != showResolvedRoomComments { needsDisplay = true } }
+  }
   var roomComments: [RoomComment] {
-    guard let comments = room?.comments, comments.pageId == state?.page else { return [] }
-    return comments.threads.filter { showResolvedRoomComments || !$0.resolved }
+    guard let page = state?.page else { return [] }
+    return roomComments(on: page)
+  }
+
+  private func roomComments(on page: String) -> [RoomComment] {
+    (room?.comments?.threads ?? []).filter { $0.pageId == page && (showResolvedRoomComments || !$0.resolved) }
   }
   var canPostRoomComment: Bool { canShareRoom && room?.hasDocument == true && state != nil }
   var canShareRoom: Bool { !busy && state?.tour == false && engine != nil }
@@ -4736,6 +4742,65 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
 
+  private struct RoomPin {
+    let thread: RoomComment
+    let frame: CGRect
+  }
+
+  private func roomPins(in pane: Pane, page: String, pan: CGPoint) -> [RoomPin] {
+    roomComments(on: page).compactMap { thread in
+      let x = pane.origin.x + thread.x * pane.scale + pan.x
+      let y = pane.origin.y + thread.y * pane.scale + pan.y
+      let frame = CGRect(x: x, y: y - 32, width: 32, height: 32)
+      return pane.bounds.intersects(frame) ? RoomPin(thread: thread, frame: frame) : nil
+    }
+  }
+
+  private func drawRoomPins(in pane: Pane, page: String, pan: CGPoint) {
+    let pins = roomPins(in: pane, page: page, pan: pan)
+    guard !pins.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return }
+    context.saveGState()
+    context.clip(to: pane.bounds)
+    for pin in pins {
+      let box = pin.frame
+      let path = CGMutablePath()
+      path.move(to: CGPoint(x: box.minX, y: box.maxY))
+      path.addArc(tangent1End: box.origin, tangent2End: CGPoint(x: box.maxX, y: box.minY), radius: 16)
+      path.addArc(tangent1End: CGPoint(x: box.maxX, y: box.minY),
+                  tangent2End: CGPoint(x: box.maxX, y: box.maxY), radius: 16)
+      path.addArc(tangent1End: CGPoint(x: box.maxX, y: box.maxY),
+                  tangent2End: CGPoint(x: box.minX, y: box.maxY), radius: 16)
+      path.closeSubpath()
+      context.saveGState()
+      context.setShadow(offset: CGSize(width: 0, height: -1), blur: 3,
+                        color: NSColor.black.withAlphaComponent(0.28).cgColor)
+      context.setFillColor(NSColor.windowBackgroundColor.cgColor)
+      context.addPath(path)
+      context.fillPath()
+      context.restoreGState()
+      context.setStrokeColor(NSColor.separatorColor.cgColor)
+      context.setLineWidth(1)
+      context.addPath(path)
+      context.strokePath()
+
+      let thread = pin.thread
+      let rgb = thread.fill
+      let gray = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b
+      let fill = thread.resolved ? NSColor(srgbRed: gray, green: gray, blue: gray, alpha: 1)
+        : NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
+      fill.setFill()
+      NSBezierPath(ovalIn: box.insetBy(dx: 4, dy: 4)).fill()
+      let initials = thread.author.split(whereSeparator: \.isWhitespace).prefix(2)
+        .compactMap(\.first).map(String.init).joined().uppercased()
+      let text = NSAttributedString(string: initials.isEmpty ? "?" : initials, attributes: [
+        .font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: NSColor.white
+      ])
+      let size = text.size()
+      text.draw(at: CGPoint(x: box.midX - size.width / 2, y: box.midY - size.height / 2))
+    }
+    context.restoreGState()
+  }
+
   override func draw(_ dirtyRect: NSRect) {
     guard let state else {
       // Match the Forma canvas behind the Home footer.
@@ -5000,8 +5065,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           drawGuidePositions(in: pane, delta: delta, state: state)
         }
       }
-      drawRoomCursors(in: pane, page: state.panePages?[index].page ?? state.page)
+      let page = state.panePages?[index].page ?? state.page
+      drawRoomCursors(in: pane, page: page)
       NSGraphicsContext.restoreGraphicsState()
+      if !state.tour { drawRoomPins(in: pane, page: page, pan: delta) }
       if let view = overview(pane, index, state) { drawOverview(view, index, state) }
     }
     if panelsHidden || state.tour {

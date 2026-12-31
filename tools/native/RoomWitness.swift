@@ -29,6 +29,7 @@ extension Board {
         else if trial.hasPrefix("native-rooms-comments") { try await testRoomsComments() }
         else if trial.hasPrefix("native-rooms-replies") { try await testRoomsComments(replies: true) }
         else if trial.hasPrefix("native-rooms-resolution") { try await testRoomsComments(resolution: true) }
+        else if trial.hasPrefix("native-rooms-pins") { try await testRoomsPins() }
         else { try await testRooms() }
       } catch {
         print("FAIL native rooms:", error.localizedDescription)
@@ -43,6 +44,203 @@ extension Board {
       guard clock.now < deadline else { throw Failure(message) }
       try await Task.sleep(for: .milliseconds(40))
     }
+  }
+
+  private func testRoomsPins() async throws {
+    try await untilRoom("Missing background workspace") { window != nil && superview is WorkspaceView }
+    guard let window, let content = window.contentView, let host = superview as? WorkspaceView else {
+      throw Failure("Missing background canvas")
+    }
+    let peerWindow = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1000, height: 720),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+    let peer = Board(frame: .zero)
+    peerWindow.appearance = window.effectiveAppearance
+    peerWindow.contentView = WorkspaceView(board: peer)
+    defer {
+      peer.dispose()
+      peerWindow.contentView = nil
+    }
+
+    func find(_ view: NSView, _ id: String) -> NSView? {
+      if view.identifier?.rawValue == id { return view }
+      return view.subviews.lazy.compactMap { find($0, id) }.first
+    }
+    func click(_ id: String) throws {
+      guard let button = find(host.rooms, id) as? NSButton, button.isEnabled, !button.isHiddenOrHasHiddenAncestor else {
+        throw Failure("Missing room control: " + id)
+      }
+      button.performClick(nil)
+    }
+    func capture(_ view: NSView, _ rect: CGRect) throws -> NSBitmapImageRep {
+      guard let bitmap = view.bitmapImageRepForCachingDisplay(in: rect) else { throw Failure("Missing canvas bitmap") }
+      view.cacheDisplay(in: rect, to: bitmap)
+      return bitmap
+    }
+    func tip(on board: Board, at point: CGPoint, pane index: Int = 0, pan: CGPoint = .zero) -> CGPoint {
+      board.window?.contentView?.layoutSubtreeIfNeeded()
+      let pane = board.panes.isEmpty ? board.singlePane : board.panes[index]
+      return CGPoint(x: pane.origin.x + point.x * pane.scale + pan.x,
+                     y: pane.origin.y + point.y * pane.scale + pan.y)
+    }
+    func hasPin(_ board: Board, tip: CGPoint, resolved: Bool = false) throws -> Bool {
+      let area = CGRect(x: floor(tip.x) - 4, y: floor(tip.y) - 36, width: 42, height: 42)
+      let bitmap = try capture(board, area)
+      func color(_ x: CGFloat, _ y: CGFloat) throws -> NSColor {
+        let px = Int((tip.x + x - area.minX) * CGFloat(bitmap.pixelsWide) / area.width)
+        let py = Int((tip.y + y - area.minY) * CGFloat(bitmap.pixelsHigh) / area.height)
+        guard let value = bitmap.colorAt(x: px, y: py)?.usingColorSpace(.sRGB) else { throw Failure("Missing pin pixel") }
+        return value
+      }
+      func light(_ color: NSColor) -> Bool { color.redComponent > 0.74 && color.greenComponent > 0.74 }
+      let avatar = try color(16, -23)
+      let correctAvatar = resolved
+        ? abs(avatar.redComponent - avatar.blueComponent) < 0.04 && (0.24...0.65).contains(avatar.redComponent)
+        : max(avatar.redComponent, avatar.greenComponent, avatar.blueComponent) -
+          min(avatar.redComponent, avatar.greenComponent, avatar.blueComponent) > 0.16
+      return try correctAvatar &&
+        light(color(1, -1)) && light(color(16, -31)) && light(color(31, -16)) &&
+        !light(color(1, 2)) && !light(color(16, -34)) && !light(color(34, -16))
+    }
+
+    open(folder.appendingPathComponent("Room pins.fig"))
+    try await untilRoom("Room pin fixture did not open") { !busy && state?.rows.contains { $0.name == "Anchor layer" } == true }
+    try click("room-panel")
+    try click("room-share")
+    try await untilRoom("Host did not share the canvas") { !busy && room?.hasDocument == true }
+    guard let roomId = room?.id, let link = room?.link, let engine, let page = state?.page,
+          let layer = state?.rows.first(where: { $0.name == "Anchor layer" }) else {
+      throw Failure("Missing seeded canvas layer")
+    }
+    peer.joinRoom(link) {}
+    try await untilRoom("Second native canvas did not join") {
+      !peer.busy && peer.room?.hasDocument == true && peer.state?.page == page &&
+        peer.state?.rows.contains { $0.id == layer.id } == true && room?.peers.count == 1
+    }
+    print("PASS native guest joined the host document")
+    let initial = CGPoint(x: 196, y: 176)
+    let moved = CGPoint(x: initial.x + 64, y: initial.y + 48)
+    guard try !hasPin(self, tip: tip(on: self, at: initial)),
+          try !hasPin(peer, tip: tip(on: peer, at: initial)) else { throw Failure("An empty room rendered a pin") }
+    let _: Bool = try await engine.request(["op": "roomSetGuestName", "roomId": roomId, "name": "Native Amber"])
+    guard let baseline = state,
+          try await engine.addRoomComment(text: "Check the anchor", roomId: roomId, pageId: page, visit: baseline.visit, at: initial)
+    else { throw Failure("Could not post anchored comment") }
+    try await untilRoom("Comment did not reach both canvases") {
+      !busy && (state?.revision ?? 0) > baseline.revision && roomComments.count == 1 && peer.roomComments.count == 1
+    }
+    guard let thread = roomComments.first,
+          try hasPin(self, tip: tip(on: self, at: initial)),
+          try hasPin(peer, tip: tip(on: peer, at: initial)) else {
+      throw Failure("Missing 32 pt native canvas pin at the posted tip")
+    }
+    print("PASS both native canvases drew a 32 pt pin at the anchor")
+
+    let negative = trial.hasSuffix("negative")
+    if negative { let _: Bool = try await engine.request(["op": "testDropRoomUpdates"]) }
+    try await untilRoom("Author canvas was not ready to move the layer") { !busy }
+    apply(["kind": "move", "id": layer.id, "x": layer.box.minX + 64, "y": layer.box.minY + 48])
+    try await untilRoom("Author pin did not follow the moved layer") {
+      try !busy && state?.rows.first(where: { $0.id == layer.id })?.box.minX == layer.box.minX + 64 &&
+        hasPin(self, tip: tip(on: self, at: moved))
+    }
+    guard try !hasPin(self, tip: tip(on: self, at: initial)) else { throw Failure("Author kept the old pin") }
+    print("PASS native room pins followed the layer on the author board")
+    if negative {
+      try await untilRoom("Negative control did not drop a Yjs update") {
+        let drops: Int = try await engine.request(["op": "testDroppedRoomUpdates"])
+        return drops > 0
+      }
+      do {
+        try await untilRoom("dropped Yjs update left the peer pin at the old tip", timeout: .seconds(2)) {
+          try hasPin(peer, tip: tip(on: peer, at: moved))
+        }
+      } catch {
+        guard try hasPin(peer, tip: tip(on: peer, at: initial)) else { throw Failure("Peer did not keep the old pin") }
+        throw error
+      }
+      throw Failure("Negative control delivered the dropped move")
+    }
+    try await untilRoom("Peer pin did not follow the moved layer") { try hasPin(peer, tip: tip(on: peer, at: moved)) }
+    guard try !hasPin(peer, tip: tip(on: peer, at: initial)) else { throw Failure("Peer kept the old pin") }
+
+    let beforeZoom = tip(on: self, at: moved)
+    wheelInput(at: CGPoint(x: beforeZoom.x + 80, y: beforeZoom.y + 44), dx: 0, dy: 24, flags: [.control])
+    try await untilRoom("Canvas zoom did not finish") { !busy && (state?.paneCameras?.first ?? nil)?.zoom ?? 1 > 1 }
+    let zoomed = tip(on: self, at: moved)
+    guard zoomed != beforeZoom, try hasPin(self, tip: zoomed) else { throw Failure("Zoom did not move a fixed-size pin") }
+    let pan = CGPoint(x: 60, y: 42)
+    panDrag = (0, pan, false)
+    needsDisplay = true
+    let preview = tip(on: self, at: moved, pan: pan)
+    guard try hasPin(self, tip: preview), try !hasPin(self, tip: zoomed) else {
+      throw Failure("Live pan preview did not move the pin")
+    }
+    finishPan()
+    try await untilRoom("Canvas pan did not finish") { !busy && tip(on: self, at: moved) != zoomed }
+    let panned = tip(on: self, at: moved)
+    guard abs(panned.x - preview.x) < 0.01, abs(panned.y - preview.y) < 0.01,
+          try hasPin(self, tip: panned), try hasPin(peer, tip: tip(on: peer, at: moved)) else {
+      throw Failure("Committed pan changed the pin size or the peer's projection")
+    }
+    print("PASS both peers' pins followed the layer and stayed 32 pt through zoom and live pan")
+    guard let png = try capture(content, content.bounds).representation(using: .png, properties: [:]) else {
+      throw Failure("Missing room pins PNG")
+    }
+    try png.write(to: folder.appendingPathComponent("native-rooms-pins.png"))
+
+    func setResolved(_ resolved: Bool) async throws {
+      guard let visit = state?.visit,
+            try await setRoomCommentResolved(resolved, tab: roomCommentTab, roomId: roomId,
+                                             pageId: page, visit: visit, threadId: thread.id) else {
+        throw Failure(resolved ? "Resolve was refused" : "Reopen was refused")
+      }
+    }
+    guard let openRevision = state?.revision else { throw Failure("Missing open canvas") }
+    try await setResolved(true)
+    try await untilRoom("Resolved pin did not disappear on both peers") {
+      !busy && (state?.revision ?? 0) > openRevision && roomComments.isEmpty && peer.roomComments.isEmpty
+    }
+    let resolvedTip = tip(on: self, at: moved)
+    let peerTip = tip(on: peer, at: moved)
+    guard try !hasPin(self, tip: resolvedTip), try !hasPin(self, tip: resolvedTip, resolved: true),
+          try !hasPin(peer, tip: peerTip), try !hasPin(peer, tip: peerTip, resolved: true) else {
+      throw Failure("Resolved pin still rendered with the filter off")
+    }
+    try click("room-show-resolved")
+    guard roomComments.first?.resolved == true, try hasPin(self, tip: tip(on: self, at: moved), resolved: true),
+          peer.roomComments.isEmpty, try !hasPin(peer, tip: tip(on: peer, at: moved), resolved: true) else {
+      throw Failure("Showing resolved pins was not local or did not use the resolved style")
+    }
+    guard let resolvedRevision = state?.revision else { throw Failure("Missing resolved canvas") }
+    try await setResolved(false)
+    try await untilRoom("Reopened pin did not return on both peers") {
+      !busy && (state?.revision ?? 0) > resolvedRevision &&
+        roomComments.first?.resolved == false && peer.roomComments.first?.resolved == false
+    }
+    guard try hasPin(self, tip: tip(on: self, at: moved)), try hasPin(peer, tip: tip(on: peer, at: moved)) else {
+      throw Failure("Reopened pin did not render on both peers")
+    }
+    print("PASS resolution hid both pins, Show resolved revealed one locally, and Reopen restored both")
+
+    guard let snapshot = state else { throw Failure("Missing room canvas before split") }
+    let centered: Snapshot = try await engine.request(["op": "zoomPane", "revision": snapshot.revision,
+      "visit": snapshot.visit, "index": 0, "camera": ["x": moved.x, "y": moved.y, "zoom": 1]])
+    anchors.removeValue(forKey: 0)
+    try show(centered)
+    split(down: false)
+    try await untilRoom("Canvas did not split") { !busy && state?.paneSelections?.count == 2 && state?.activePane == 1 }
+    changePage(next: true)
+    try await untilRoom("Split panes did not show separate pages") { !busy && state?.page != page }
+    guard roomComments.isEmpty, try hasPin(self, tip: tip(on: self, at: moved, pane: 0)),
+          try !hasPin(self, tip: tip(on: self, at: moved, pane: 1)) else {
+      throw Failure("Pin leaked to the other split page or the inactive pane lost its pin")
+    }
+    print("PASS native split panes paint pins only on their own page; Share follows the active page")
+    try click("room-leave")
+    try await untilRoom("Native canvas did not leave the room") { !busy && room == nil }
+    guard try !hasPin(self, tip: tip(on: self, at: moved, pane: 0)),
+          try hasPin(peer, tip: tip(on: peer, at: moved)) else { throw Failure("Leaving did not clear only the departing canvas") }
+    print("PASS native room pins cleared on leave")
   }
 
   private func testRoomsPresence() async throws {
