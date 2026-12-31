@@ -3,7 +3,7 @@ import { setFigCanvasCompressor } from "@open-pencil/core/io/formats/fig";
 import { buildFigCanvas } from "../node_modules/@open-pencil/core/dist/io/formats/fig/export/compress.js";
 import { estimateTextSize } from "@open-pencil/core/layout";
 import { traceSmoothRect } from "@open-pencil/scene-graph/paths";
-import { automationSession, canRunAutomation, dispatch, nativeDocumentStorage, UnsupportedPage, useInstalledFonts } from "./fig-document.mjs";
+import { automationSession, canRunAutomation, dispatch, editRoomComment, nativeDocumentStorage, UnsupportedPage, useInstalledFonts } from "./fig-document.mjs";
 import { createAutomationHost } from "./automation.mjs";
 import { fontFallbackEntry, fontManager } from "@open-pencil/core/text";
 import { allowOnlineFonts, downloadThroughHost } from "./online-fonts.mjs";
@@ -100,6 +100,9 @@ function enqueue(run) {
 }
 let room;
 let roomGuestName;
+let refreshRoomComments;
+let roomDocumentChanged;
+let publishedCommentPage;
 let closingRoom = false;
 window.closeRoom = () => {
   closingRoom = true;
@@ -109,11 +112,17 @@ window.closeRoom = () => {
 const nativeShareLink = id => `https://app.openpencil.dev/rooms/${id}`;
 const peerColors = [0x1764c0, 0x8338a6, 0x007a65, 0xb13755, 0x975209];
 
-function roomStatus() {
+function roomStatus(includeComments = false) {
   if (!room) return null;
   const id = room.roomId;
-  return { id, link: nativeShareLink(id), hasDocument: room.hasDocument(), guestName: roomGuestName,
+  const status = { id, link: nativeShareLink(id), hasDocument: room.hasDocument(), guestName: roomGuestName,
     peers: room.getPeers(), followedPeerId: room.getFollowingPeerId() };
+  if (includeComments && status.hasDocument) {
+    const pageId = nativeDocumentStorage().state().page;
+    status.comments = { pageId, threads: room.getComments({ pageId })
+      .map(({ id, author, text }) => ({ id, author, text })) };
+  }
+  return status;
 }
 
 function attachRoom({ roomId, seed }) {
@@ -127,13 +136,26 @@ function attachRoom({ roomId, seed }) {
     if (!closingRoom) window.webkit.messageHandlers.roomChanged.postMessage(message);
   };
   let scheduled = false;
+  let includeComments = true;
   const publish = () => {
     if (scheduled) return;
     scheduled = true;
     queueMicrotask(() => {
       scheduled = false;
-      if (room === attached) post(roomStatus());
+      if (room !== attached) return;
+      const status = roomStatus(includeComments);
+      if (includeComments) publishedCommentPage = status.comments?.pageId;
+      includeComments = false;
+      post(status);
     });
+  };
+  const commentsChanged = () => {
+    includeComments = true;
+    publish();
+  };
+  const documentChanged = () => {
+    post({ id, documentChanged: true });
+    commentsChanged();
   };
   let attached;
   try {
@@ -142,23 +164,23 @@ function attachRoom({ roomId, seed }) {
     attached = openYjsRoom({
       roomId: id, seed, session, guestColor, joinRoom: () => createPortRoomTransport(port2, enqueue),
       onPresenceChange: publish,
-      onDocumentChange() {
-        post({ id, documentChanged: true });
-        publish();
-      },
+      onDocumentChange: documentChanged,
       onLeave() {
         dispose();
         port2.close();
         if (room === attached) {
           room = undefined;
           roomGuestName = undefined;
+          refreshRoomComments = roomDocumentChanged = publishedCommentPage = undefined;
           post({ id, left: true });
         }
       },
     });
     room = attached;
+    refreshRoomComments = commentsChanged;
+    roomDocumentChanged = documentChanged;
     roomGuestName = attached.setGuestName("");
-    return roomStatus();
+    return roomStatus(true);
   } catch (error) {
     dispose();
     port2.close();
@@ -305,7 +327,14 @@ function bindPasteboard(message, signal) {
 async function exchange(message, signal) {
   if (message.op === "roomParse") return JSON.stringify(parseRoomLink(message.value));
   if (message.op === "roomAttach") return JSON.stringify(attachRoom(message));
-  if (message.op === "roomStatus") return JSON.stringify(roomStatus());
+  if (message.op === "roomStatus") return JSON.stringify(roomStatus(true));
+  if (message.op === "addRoomComment") {
+    if (!room?.hasDocument() || room.roomId !== message.roomId) throw Error("Room changed");
+    editRoomComment(room, { op: "roomAddComment", pageId: message.pageId, visit: message.visit,
+      x: message.x, y: message.y, text: message.text });
+    roomDocumentChanged();
+    return "true";
+  }
   if (message.op === "roomLeave") {
     room?.leave();
     return "true";
@@ -392,6 +421,7 @@ async function exchange(message, signal) {
   }
   const snapshot = message.op === "transfer" ? result.state : result;
   if (snapshot) {
+    if (room?.hasDocument() && snapshot.page && snapshot.page !== publishedCommentPage) refreshRoomComments();
     if (typeof snapshot.dirty === "boolean") await storage.changed(snapshot);
     if (snapshot.pixels instanceof Uint8Array) snapshot.pixels = Array.from(snapshot.pixels);
     if (snapshot.pngBytes instanceof Uint8Array) snapshot.pngBytes = encode(snapshot.pngBytes);

@@ -11,7 +11,8 @@ extension Board {
   func reportEditorStatus() { print("editor-status", notice.stringValue) }
   func testSave() { saveCopy() }
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
-    if !["native-room-copy.fig", "native-interop-copy.fig", "native-presence-copy.fig"].contains(Self.roomSaveName) {
+    if !["native-room-copy.fig", "native-interop-copy.fig", "native-presence-copy.fig",
+         "native-comments-copy.fig"].contains(Self.roomSaveName) {
       Self.roomSavePanel = completion
     } else {
       completion(folder.appendingPathComponent(Self.roomSaveName))
@@ -24,6 +25,7 @@ extension Board {
       do {
         if trial.hasPrefix("native-rooms-interop") { try await testRoomsInterop() }
         else if trial.hasPrefix("native-rooms-presence") { try await testRoomsPresence() }
+        else if trial.hasPrefix("native-rooms-comments") { try await testRoomsComments() }
         else { try await testRooms() }
       } catch {
         print("FAIL native rooms:", error.localizedDescription)
@@ -245,6 +247,170 @@ extension Board {
       !busy && state?.dirty == false && FileManager.default.fileExists(atPath: copy.path)
     }
     print("PASS native presence cleared and scoped FIG saved without document or history changes")
+  }
+
+  private func testRoomsComments() async throws {
+    struct Comment: Decodable, Equatable {
+      let author, text: String
+    }
+    struct Status: Decodable {
+      struct PageComments: Decodable { let threads: [Comment] }
+      let comments: PageComments?
+    }
+    try await untilRoom("Missing background workspace") { window != nil && superview is WorkspaceView }
+    guard let window, let content = window.contentView, let controls = (superview as? WorkspaceView)?.rooms else {
+      throw Failure("Missing native room controls")
+    }
+    func find(_ view: NSView, _ id: String) -> NSView? {
+      if view.identifier?.rawValue == id { return view }
+      return view.subviews.lazy.compactMap { find($0, id) }.first
+    }
+    func button(_ id: String) throws -> NSButton {
+      guard let button = find(controls, id) as? NSButton, button.isEnabled, !button.isHiddenOrHasHiddenAncestor else {
+        throw Failure("Missing enabled native control: " + id)
+      }
+      return button
+    }
+    let peer = Engine()
+    defer { peer.close() }
+    try await peer.start()
+    let _: Snapshot = try await peer.request(["op": "new", "name": "Room comments.fig"])
+    peer.room = try await peer.request(["op": "roomAttach", "seed": true])
+    guard let remote = peer.room else { throw Failure("Missing seeded room") }
+    let _: Bool = try await peer.request(["op": "roomSetGuestName", "roomId": remote.id, "name": "Peer Indigo"])
+    try button("room-panel").performClick(nil)
+    guard let link = find(controls, "room-input") as? NSTextField else { throw Failure("Missing join field") }
+    link.stringValue = remote.link
+    try button("room-join").performClick(nil)
+    try await untilRoom("Native guest did not join the host document") {
+      !busy && room?.id == remote.id && room?.hasDocument == true && room?.peers.count == 1
+    }
+    print("PASS native guest joined the host document")
+    guard let composer = find(controls, "room-comment-input") as? NSTextField,
+          let send = find(controls, "room-comment-send") as? NSButton,
+          let list = find(controls, "room-comment-list") as? NSTextView,
+          !composer.isHiddenOrHasHiddenAncestor, let native = engine, let baseline = state else {
+      throw Failure("Joined room is missing native comment controls")
+    }
+    func peerComments() async throws -> [Comment] {
+      let status: Status = try await peer.request(["op": "roomStatus"])
+      guard let comments = status.comments else { throw Failure("Peer is missing its comment projection") }
+      return comments.threads
+    }
+    func post(_ host: Engine, _ snapshot: Snapshot, text: String, visit: Int? = nil) async throws {
+      let accepted: Bool = try await host.request(["op": "addRoomComment", "roomId": remote.id,
+        "pageId": snapshot.page, "visit": visit ?? snapshot.visit, "text": text, "x": 10, "y": 20])
+      guard accepted else { throw Failure("Room refused comment") }
+    }
+    let _: Bool = try await native.request(["op": "roomSetGuestName", "roomId": remote.id, "name": "Native Amber"])
+    try await untilRoom("Guest name was not updated") { room?.guestName == "Native Amber" }
+    guard window.makeFirstResponder(composer), let editor = composer.currentEditor() as? NSTextView else {
+      throw Failure("Could not focus native comment composer")
+    }
+    func type(_ text: String) {
+      editor.selectAll(nil)
+      editor.insertText(text, replacementRange: editor.selectedRange())
+    }
+    func enter() { editor.doCommand(by: #selector(NSResponder.insertNewline(_:))) }
+    guard !send.isEnabled else { throw Failure("Empty comment enabled Send") }
+    type("   ")
+    guard !send.isEnabled else { throw Failure("Whitespace comment enabled Send") }
+    enter()
+    for (text, visit, reason) in [
+      ("  \n", baseline.visit, "invalid comment text"),
+      ("stale page", baseline.visit + 1, "Page changed"),
+    ] {
+      do {
+        try await post(native, baseline, text: text, visit: visit)
+        throw Failure("Invalid comment was accepted")
+      } catch {
+        guard error.localizedDescription.contains(reason) else { throw error }
+      }
+    }
+    let blankPeer = try await peerComments()
+    guard list.string.isEmpty, blankPeer.isEmpty, state?.revision == baseline.revision else {
+      throw Failure("A refused post changed the room document")
+    }
+    print("PASS native composer and engine rejected blank input and the engine refused a stale page visit")
+
+    let host: Snapshot = try await peer.request(["op": "automationSnapshot"])
+    let peerLine = "Peer Indigo\u{2069}: Check the layout"
+    try await post(peer, host, text: "Check the layout")
+    try await untilRoom("Host comment was not displayed in native Share") {
+      !list.isHiddenOrHasHiddenAncestor && list.string.contains(peerLine)
+    }
+    guard window.makeFirstResponder(composer), let field = composer.currentEditor() as? NSTextView else {
+      throw Failure("Could not refocus the native composer")
+    }
+    let negative = trial.hasSuffix("negative")
+    if negative {
+      let _: Bool = try await native.request(["op": "testDropRoomUpdates"])
+    }
+    field.selectAll(nil)
+    field.insertText("  Native review <24 px>  ", replacementRange: field.selectedRange())
+    guard send.isEnabled else { throw Failure("Nonblank comment did not enable Send") }
+    if negative { send.performClick(nil) }
+    else { field.doCommand(by: #selector(NSResponder.insertNewline(_:))) }
+    let nativeLine = "Native Amber\u{2069}: Native review <24 px>"
+    try await untilRoom("Native post did not appear locally") { list.string.contains(nativeLine) }
+    try await untilRoom("Native post did not clear its composer") {
+      (composer.currentEditor()?.string ?? composer.stringValue).isEmpty && !send.isEnabled
+    }
+    let expected = Comment(author: "Native Amber", text: "Native review <24 px>")
+    if negative {
+      try await untilRoom("Negative control did not drop a Yjs update") {
+        let drops: Int = try await native.request(["op": "testDroppedRoomUpdates"])
+        return drops > 0
+      }
+      do {
+        try await untilRoom("dropped Yjs update left the host without the native post", timeout: .seconds(2)) {
+          try await peerComments().contains(expected)
+        }
+      } catch {
+        guard try await peerComments() == [Comment(author: "Peer Indigo", text: "Check the layout")] else { throw error }
+        print("PASS negative control: native Share displayed its own post; relay peer retained only its original post")
+        throw error
+      }
+      throw Failure("Negative control delivered the dropped comment")
+    }
+    try await untilRoom("Native Enter post did not reach the host") { try await peerComments().contains(expected) }
+    guard window.makeFirstResponder(composer), let second = composer.currentEditor() as? NSTextView else {
+      throw Failure("Could not focus composer for the Send button")
+    }
+    second.insertText("Sent with the button", replacementRange: second.selectedRange())
+    send.performClick(nil)
+    let clicked = Comment(author: "Native Amber", text: "Sent with the button")
+    try await untilRoom("Native Send post did not reach both peers and clear its composer") {
+      guard list.string.contains("Native Amber\u{2069}: Sent with the button"),
+            (composer.currentEditor()?.string ?? composer.stringValue).isEmpty else { return false }
+      return try await peerComments().contains(clicked)
+    }
+    print("PASS native Share displayed both authors and bodies; Enter and Send posted and cleared the composer")
+    content.layoutSubtreeIfNeeded()
+    guard let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
+      throw Failure("Missing native comment capture")
+    }
+    content.cacheDisplay(in: content.bounds, to: bitmap)
+    guard let png = bitmap.representation(using: .png, properties: [:]) else {
+      throw Failure("Missing native comment PNG")
+    }
+    try png.write(to: folder.appendingPathComponent("native-rooms-comments.png"))
+
+    try await untilRoom("Native comments did not dirty the document") { !busy && state?.dirty == true }
+    Self.roomSaveName = "native-comments-copy.fig"
+    let copy = folder.appendingPathComponent(Self.roomSaveName)
+    saveCopy()
+    try await untilRoom("Native comment save was not acknowledged") {
+      !busy && state?.dirty == false && FileManager.default.fileExists(atPath: copy.path)
+    }
+    let peerSnapshot: Snapshot = try await peer.request(["op": "automationSnapshot"])
+    let grant = ScopedFile(folder.appendingPathComponent("peer-comments-copy.fig"), access: .create)
+    peer.scopedFiles.grant(grant)
+    defer { peer.scopedFiles.revoke(grant.id) }
+    let saved: Snapshot = try await peer.request(["op": "scopedSave", "id": grant.id, "roomId": remote.id,
+                                                  "revision": peerSnapshot.revision, "visit": peerSnapshot.visit])
+    guard !saved.dirty else { throw Failure("Peer comment save was not acknowledged") }
+    print("PASS both native room peers saved scoped FIG copies")
   }
 
   private func testRooms() async throws {

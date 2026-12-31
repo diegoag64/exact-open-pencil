@@ -40,6 +40,7 @@
 | `0402/native-browser-rooms` | Native macOS and browser peers share and join each other's room links in both directions, exchange live edits, survive a WebRTC partition with concurrent offline edits, reconnect on a new WebRTC connection and converge, and save matching detached FIG copies isolated from later peer edits. (Step 31) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-room-presence` | Native room peers exchange guest names, cursors and page/viewport presence; following tracks the peer until unfollow, local navigation or disconnect. Presence never enters the FIG or undo history. (Step 32) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-presence` | holds |
 | `0402/native-room-rejoin` | After leaving and saving a detached copy, a native guest can rejoin the same room in a new tab, receive the current document, and save and close after new peer edits. (Step 33) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms` | holds |
+| `0402/native-room-comments` | Native Share rejects blank page comments. Both room peers receive the posted author and text, and their saved FIGs retain the same comment records. (Step 34) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-comments` | holds |
 
 ## Implementation
 
@@ -311,5 +312,10 @@ the failure and keeps the detached native WebKit engine active on macOS 14
 and later so it can process unsolicited room signaling without a native
 request. The native witness opens a new tab with the host's current
 document after leaving and saving the detached copy, then saves and closes
-the new tab after more peer edits. Next, qualify native room comments.
-Cloud and S3 remain deferred to LLP 0403.
+the new tab after more peer edits.
+
+[Step 34 evidence](../evidence/0402.md#step-34-native-room-comment-creation)
+covers page comment creation and FIG persistence from native Share. The
+dropped-update control left the comment visible only to its author.
+Next, qualify native room replies; resolution and canvas pins remain
+separate. Cloud and S3 stay deferred to LLP 0403.
