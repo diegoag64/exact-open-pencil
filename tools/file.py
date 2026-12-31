@@ -66,7 +66,7 @@ function deleteFromStore(operation: () => Promise<void>) {
                        cwd=stage, check=True, env=dict(os.environ, NODE_PATH=str(SOURCE / "node_modules")),
                        input=(b'export { recordDocumentFailure } from "./events/document.ts";'
                               b'export { diagnostics } from "./recorder.ts";'
-                              b'export { diagnosticsKey, diagnosticsState, setDiagnostics, retentionKey,'
+                              b'export { diagnosticsChanges, diagnosticsKey, diagnosticsState, setDiagnostics, retentionKey,'
                               b' getDiagnosticsRetention, setDiagnosticsRetention } from "./settings.js";'))
 
 

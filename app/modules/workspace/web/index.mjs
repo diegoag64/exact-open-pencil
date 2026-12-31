@@ -14,7 +14,7 @@ import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterP
 import { tabPreviews } from "./previews.mjs";
 import { createChatPanel, drawAgentPreview } from "./chat.mjs";
 import { watchUpdates } from "./updates.mjs";
-import { diagnostics, diagnosticsKey, diagnosticsState, setDiagnostics, recordDocumentFailure,
+import { diagnostics, diagnosticsChanges, diagnosticsKey, diagnosticsState, setDiagnostics, recordDocumentFailure,
   retentionKey, getDiagnosticsRetention, setDiagnosticsRetention } from "./diagnostics.mjs";
 import { diagnosticsLabels } from "./locale.mjs";
 import { Statuses } from "./statuses.mjs";
@@ -6402,9 +6402,11 @@ class Workspace {
     this.events.emit("diagnosticsRetention", String(getDiagnosticsRetention()));
     const refresh = () => this.refreshDiagnostics();
     const unsubscribe = diagnostics.subscribe(refresh);
+    diagnosticsChanges?.addEventListener("message", refresh);
     window.addEventListener("focus", refresh);
     this.stopDiagnostics = () => {
       unsubscribe();
+      diagnosticsChanges?.removeEventListener("message", refresh);
       window.removeEventListener("focus", refresh);
     };
     refresh();
@@ -6425,18 +6427,23 @@ class Workspace {
     if (this.clearingDiagnostics || !this.stopDiagnostics) return;
     const read = diagnostics.list();
     this.diagnosticsRead = read;
-    let status;
+    let summary;
     try {
+      const events = await read;
+      if (read !== this.diagnosticsRead) return;
       // Offer the same retry after reload if the previous prune was interrupted.
-      const count = (await read).length;
-      status = count > getDiagnosticsRetention() ? "overflow" : count ? "ready" : empty;
+      const count = events.length;
+      const status = count > getDiagnosticsRetention() ? "overflow" : count ? "ready" : empty;
+      // Match DiagnosticsSettingsPanel's compact JSON length, including [].
+      const size = Math.ceil(JSON.stringify(events).length / 1024);
+      summary = [status, count, size].join("|");
     } catch {
       // Let the user try clearing even when the log cannot be read.
-      status = "ready";
+      summary = "ready";
     }
     if (read === this.diagnosticsRead) {
       this.diagnosticsRead = null;
-      this.events.emit("diagnosticsLog", status);
+      this.events.emit("diagnosticsLog", summary);
     }
   }
   async clearDiagnostics() {
