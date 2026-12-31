@@ -110,7 +110,7 @@ export async function events(page) {
 }
 
 // Use the same faults for the reference recorder and the published window.
-export async function runtimeBurst(reference) {
+export async function runtimeBurst(reference, native = false) {
   const failure = Object.assign(new TypeError("Cannot load https://example.test/app.js?q=PRIVATE_QUERY for PRIVATE_MAIL@example.test"), {
     code: 42, stack: "TypeError: Bearer PRIVATE_KEY\n    at draw (file:///Users/PRIVATE_USER/app.js:42:9)",
   });
@@ -137,7 +137,7 @@ export async function runtimeBurst(reference) {
     }, { once: true });
     Promise.reject(provider);
   });
-  await navigator.locks.request("open-pencil-diagnostics", () => {});
+  if (!native) await navigator.locks.request("open-pencil-diagnostics", () => {});
 }
 
 export function checkRuntime(log, appSession, appVersion) {

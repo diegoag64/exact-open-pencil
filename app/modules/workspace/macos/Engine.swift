@@ -1248,6 +1248,24 @@ struct CanvasTransferReply: Decodable {
       replyHandler(["approved": false], nil)
       return
     }
+    if message.name == "runtimeDiagnostics" {
+      guard engine.diagnosticsEnabled?() == true else { return replyHandler(false, nil) }
+      if body["op"] as? String == "check" {
+        return replyHandler(ScopedFileRecords.knownErrorNames, nil)
+      }
+      guard body["op"] as? String == "record",
+            let source = body["source"] as? String, ["window", "rejection"].contains(source),
+            let name = body["errorName"] as? String else { return replyHandler(false, nil) }
+      let code = body["errorCode"] as? String
+      Task {
+        guard engine.diagnosticsEnabled?() == true else { return replyHandler(false, nil) }
+        do {
+          try await ScopedFileRecords.shared.recordRuntimeFailure(source: source, name: name, code: code)
+          replyHandler(true, nil)
+        } catch { replyHandler(false, nil) }
+      }
+      return
+    }
     if message.name == "agentBegin" {
       replyHandler(engine.agent.begin(), nil)
       return
@@ -1329,6 +1347,7 @@ struct RoomStatus: Decodable, Equatable {
   private var ready: CheckedContinuation<Void, Error>?
   var onAutomationConsent: (@MainActor ([String: Any], @escaping ([String: Any]) -> Void) -> Void)?
   var onAutomationChanged: (@MainActor () -> Void)?
+  var diagnosticsEnabled: (@MainActor () -> Bool)?
   var onRoomDocumentChanged: (@MainActor () -> Void)?
   var onRoomChanged: (@MainActor () -> Void)?
   var room: RoomStatus? {
@@ -1346,6 +1365,7 @@ struct RoomStatus: Decodable, Equatable {
     config.userContentController.add(automation, name: "automationChanged")
     config.userContentController.add(automation, name: "roomChanged")
     config.userContentController.addScriptMessageHandler(automation, contentWorld: .page, name: "agentBegin")
+    config.userContentController.addScriptMessageHandler(automation, contentWorld: .page, name: "runtimeDiagnostics")
     for name in ["agentRequest", "agentState", "agentEnd"] {
       config.userContentController.add(automation, name: name)
     }
@@ -1385,6 +1405,7 @@ struct RoomStatus: Decodable, Equatable {
     self.webView(webView, didFail: navigation, withError: error)
   }
   func close() {
+    diagnosticsEnabled = nil
     agent.close()
     closeAutomation()
     onRoomChanged = nil

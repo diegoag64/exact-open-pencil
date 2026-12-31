@@ -1,5 +1,6 @@
 // Included only in the test app. The host supplies disposable URLs instead of panels.
 import AppKit
+import WebKit
 
 private final class TestRecents {
   private var marker: URL {
@@ -269,6 +270,16 @@ extension Board {
   }
 
   func testOpen() {
+    if trial.hasPrefix("welcome-diagnostics-runtime-") {
+      run { [self] in
+        try await loadDocument(nil, name: "Synthetic")
+        guard let web = engine?.agent.web else { return }
+        let burst = try String(contentsOf: folder.appendingPathComponent("burst.js"), encoding: .utf8)
+        let result = try await web.callAsyncJavaScript(burst, arguments: [:], in: nil, contentWorld: .page)
+        if let status = result as? String { print("runtime burst", status) }
+      }
+      return
+    }
     if trial.hasPrefix("welcome-diagnostics-") {
       let name = trial == "welcome-diagnostics-jam" ? "PRIVATE_NAME.jam" : "PRIVATE_NAME.fig"
       open(folder.appendingPathComponent(name))
