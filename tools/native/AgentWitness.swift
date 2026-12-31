@@ -1374,8 +1374,9 @@ extension Board {
     try await stopSecondPreview(.regenerate)
     try await stopSecondPreview(.editThenRegenerate)
 
-    func twoMoveReply() async throws {
+    func twoMoveReply(replaceSecond: Bool) async throws {
       mode = "pair"
+      let prefix = replaceSecond ? "pair-branch-" : "pair-"
       let (card, pair, pairBridge, panel, lookup) = try await holdRetry()
       defer { pair.close() }
       let tab = active
@@ -1385,16 +1386,16 @@ extension Board {
       let firstOnly = ["committed", "undone"]
       let neither = ["undone", "undone"]
       func checkPair(_ revision: Int, _ suffix: String, _ calls: [String], _ x: CGFloat, _ y: CGFloat,
-                     canUndo: Bool, canRestore: Bool) async throws {
+                     canUndo: Bool, canRestore: Bool, redo: String? = "Move") async throws {
         try await wait("two moves " + suffix) {
           state?.revision == revision && panel.status.stringValue == "Completed" && !pair.acting &&
-            pair.state?.conversation.last?.calls.map(\.state) == calls && panel.again.isEnabled
+            pair.state?.conversation.last?.calls.map(\.state) == calls && panel.again.isEnabled &&
+            pair.state?.canUndo == canUndo && pair.state?.canRestore == canRestore
         }
         try await checkTabHistory(tab, document, card, revision, x, y,
-                                  undo: x == 40 ? undone.undo : "Move", redo: x == 240 ? nil : "Move")
+                                  undo: x == 40 ? undone.undo : "Move", redo: redo)
         try expect(chat === panel && xField.doubleValue == Double(x) && pairBridge.opens == [lookup.id] &&
-                   pair.state?.conversation.map(\.state) == ["failed", "completed"] && pair.state?.preview == nil &&
-                   pair.state?.canUndo == canUndo && pair.state?.canRestore == canRestore,
+                   pair.state?.conversation.map(\.state) == ["failed", "completed"] && pair.state?.preview == nil,
                    "Wrong reply state after " + suffix)
         for (button, shown) in [(panel.undo, canUndo), (panel.restore, canRestore), (panel.again, true)] {
           try expect(button.isHidden == !shown && panel.stops.contains(button) == shown,
@@ -1407,19 +1408,32 @@ extension Board {
         }
         let moves = panel.transcript.string.components(separatedBy: "\n").filter { $0.hasPrefix("Move · ") }
         try expect(moves == calls.map { "Move · " + $0.capitalized }, "Wrong call labels after " + suffix)
-        try expect(panel.transcript.string.contains("1 of 2 changes undone") == (x == 180),
-                   "Wrong partial Undo count after " + suffix)
-        if canUndo && canRestore {
+        let counts = panel.transcript.string.components(separatedBy: "\n").filter { $0.hasSuffix("changes undone") }
+        try expect(counts == (calls == firstOnly ? ["1 of 2 changes undone"] : []), "Wrong partial Undo count after " + suffix)
+        if calls == firstOnly {
           try expect(panel.transcript.visibleRect.maxY >= panel.transcript.bounds.maxY - 2,
                      "Partial count scrolled out of view after " + suffix)
         }
-        try capture("pair-" + suffix, previewX: 240, scroll: false)
+        try capture(prefix + suffix, previewX: 240, scroll: false)
       }
-      try await checkPair(4, "committed", both, 240, 160, canUndo: true, canRestore: false)
+      try await checkPair(4, "committed", both, 240, 160, canUndo: true, canRestore: false, redo: nil)
       history("undo")
       try await checkPair(5, "partial", firstOnly, 180, 80, canUndo: true, canRestore: true)
+      if replaceSecond {
+        try editCardX("320", id: card.id)
+        try await checkPair(6, "edited", firstOnly, 320, 80, canUndo: false, canRestore: false, redo: nil)
+        history("undo")
+        try await checkPair(7, "edit-undo", firstOnly, 180, 80, canUndo: true, canRestore: false)
+        panel.undo.performClick(nil)
+        try await checkPair(8, "reply-undo", neither, 96, 40, canUndo: false, canRestore: false)
+        history("redo")
+        try await checkPair(9, "first-redo", firstOnly, 180, 80, canUndo: true, canRestore: false)
+        history("redo")
+        try await checkPair(10, "edit-redo", firstOnly, 320, 80, canUndo: false, canRestore: false, redo: nil)
+        return
+      }
       panel.restore.performClick(nil)
-      try await checkPair(6, "restored", both, 240, 160, canUndo: true, canRestore: false)
+      try await checkPair(6, "restored", both, 240, 160, canUndo: true, canRestore: false, redo: nil)
       panel.undo.performClick(nil)
       try await checkPair(8, "undone", neither, 96, 40, canUndo: false, canRestore: true)
       history("redo")
@@ -1429,6 +1443,7 @@ extension Board {
       history("undo")
       try await checkPair(11, "manual", neither, 40, 40, canUndo: false, canRestore: false)
     }
-    try await twoMoveReply()
+    try await twoMoveReply(replaceSecond: false)
+    try await twoMoveReply(replaceSecond: true)
   }
 }
