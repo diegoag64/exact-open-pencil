@@ -88,7 +88,8 @@ async function checkConversation(page, panel) {
   const snapshot = () => page.evaluate(() => {
     const { busy, state, tabs, active } = workspace;
     return { busy, dirty: state.dirty, revision: state.revision, comments: tabs.get(active).room.comments,
-      undo: state.undo, redo: state.redo, selection: state.selection, cameras: state.paneCameras };
+      undo: state.undo, redo: state.redo, selection: state.selection, cameras: state.paneCameras,
+      page: state.page, visit: state.visit };
   });
   async function save(stage, capture) {
     revision = await page.evaluate(() => workspace.state.revision);
@@ -230,6 +231,12 @@ async function checkConversation(page, panel) {
     busy: false, dirty: true, revision: revision + 1,
     comments: [{ text: "Move this pin", author: "Browser Indigo", x: 80, y: 110, nodeName: "Browser host layer" }],
   });
+  const pageDraft = panel.getByRole("textbox", { name: "Add a comment" });
+  await pageDraft.fill("Browser page draft");
+  await action("Reply").click();
+  const inlineReply = panel.getByRole("textbox", { name: "Reply" });
+  await expect(inlineReply).toHaveValue("");
+  await inlineReply.fill("Browser pin draft");
   await share.click();
   await expect(panel).toBeHidden();
   const pin = page.locator('[data-slot="comment-pin"]');
@@ -289,8 +296,39 @@ async function checkConversation(page, panel) {
   await waitForMarker("native-holding.txt");
   await page.mouse.up();
   await moved("pin-layer", 180, 100, "Native guest edit");
-  await share.click();
   console.error("PASS mixed room pin previews, pointer cancellation and both drops");
+
+  const saved = await snapshot();
+  const away = { x: 900, y: -500, zoom: 2 };
+  await page.evaluate(camera => workspace.navigate(0, camera), away);
+  await share.click();
+  const open = action("Browser Indigo: Move this pin");
+  await expect(open).toBeEnabled();
+  await writeMarker("browser-away.txt");
+  await waitForMarker("native-opened.txt");
+  assert.deepEqual(await snapshot(), { ...saved, cameras: [away] }, "Native Share changed the browser view");
+  await expect(card).toHaveCount(0);
+  await expect(inlineReply).toHaveValue("Browser pin draft");
+  await open.press("Enter");
+  await expect(card).toHaveAccessibleName("Browser Indigo: Move this pin");
+  await expect(draft).toBeFocused();
+  await expect(draft).toHaveValue("Browser pin draft");
+  await expect(pin).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(() => pin.boundingBox()).toEqual({ x: center.x, y: center.y - 32, width: 32, height: 32 });
+  const centered = { ...saved, cameras: [{ x: 180, y: 100, zoom: 2 }] };
+  await expect.poll(snapshot, { message: "Share must center the moved pin without editing" }).toEqual(centered);
+  assert.equal(await page.evaluate(() => workspace.openPin.thread.id), start.id);
+  assert.equal(await page.evaluate(() => workspace.panes[0].scale), 2);
+  await writeMarker("browser-opened.txt");
+  await save("share-moved", true);
+  await page.keyboard.press("Escape");
+  await expect(pin).toBeFocused();
+  await share.click();
+  await expect(inlineReply).toHaveValue("Browser pin draft");
+  await panel.getByRole("button", { name: "Cancel reply" }).click();
+  await expect(pageDraft).toHaveValue("Browser page draft");
+  assert.deepEqual(await snapshot(), centered);
+  console.error("PASS browser Share centered the moved pin at 200%, retained the local draft and restored focus");
 }
 
 const server = createServer(serveWorkspace);
