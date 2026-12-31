@@ -104,6 +104,12 @@ export async function nameDesignTable(graph, markdown) {
   if (data.name || !name || name === "Design") return markdown;
   const blocks = await parseSpecBlocks(content);
   if (!blocks.some(block => block.kind === "tokens" && block.node?.[1].collection === name)) return markdown;
+  // Core also reads names from fenced YAML, even when the writer left
+  // a metadata-only block in the body. A new front-matter name would win.
+  if (blocks.some(block => block.kind === "code")) {
+    const authored = await readDesignSpec(markdown);
+    if (authored.name || !authored.tokens) return markdown;
+  }
   const { version, ...fields } = data;
   return renderFrontmatter({ version, name, ...fields }, content) + "\n";
 }

@@ -389,6 +389,13 @@ export async function specArchiveCase(equal, ids, send) {
     const custom = await writeDesignSpec(imported, spec.id);
     equal((await readDesignSpec(custom.markdown)).name, "Brand");
     equal(custom.markdown.includes("description: Palette"), true);
+    const fenced = "```yaml\nname: Brand\n```\n\n" + token;
+    await sendSpec(view, replacement(spec.id, fenced));
+    const exported = await exportAssets(imported, target, [{ format: "design-md" }]);
+    const parsed = await readDesignSpec(exported.data);
+    equal(parsed.name, "Brand");
+    equal(parsed.issues, []);
+    equal(exported.data.endsWith(fenced), true);
     colors.createCollection("Other");
     equal((await readDesignSpec((await writeDesignSpec(colors, spec.id)).markdown)).name, undefined);
   } finally {
