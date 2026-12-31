@@ -1121,29 +1121,33 @@ extension Board {
     try await discardPreview(partial: true, survivorRevision: 5)
 
     func regenerateStoppedReply(_ card: Layer, _ client: NativeAgent, _ bridge: DelayedCompanion,
-                                _ panel: AgentChat, _ second: DelayedCompanion.Commit, _ document: Engine) async throws {
+                                _ panel: AgentChat, _ second: DelayedCompanion.Commit, _ document: Engine,
+                                prefix: String, manualMove: Bool) async throws {
       let tab = active
       let before = children.count
+      let baseX: CGFloat = manualMove ? 216 : 96
+      let baseY: CGFloat = manualMove ? 80 : 40
+      let firstCall = manualMove ? "committed" : "undone"
       try FileManager.default.removeItem(at: release)
       mode = "gated-second"
       panel.again.performClick(nil)
-      try await wait("rollback before fresh lookup resolves") {
+      try await wait("fresh lookup after Stop") {
         bridge.lookup?.id != second.id && state?.revision == 4 && panel.stop.isEnabled && !client.acting
       }
       guard let fresh = bridge.lookup, fresh.id > second.id else { throw Failure("Missing fresh lookup") }
-      func checkReply(_ state: String, calls: [String], canUndo: Bool = false) throws {
+      func checkReply(_ state: String, calls: [String], canUndo: Bool = false, stoppedCall: String) throws {
         guard let snapshot = client.state else { throw Failure("Missing regenerated chat") }
         try expect(active == tab && chat === panel && bridge.aborts == [second.id] && bridge.abortsAtClose == nil &&
                    snapshot.conversation.map(\.state) == ["failed", "stopped", state] &&
-                   snapshot.conversation[1].calls.map(\.state) == ["undone", "discarded"] &&
+                   snapshot.conversation[1].calls.map(\.state) == [stoppedCall, "discarded"] &&
                    snapshot.conversation.last?.calls.map(\.state) == calls &&
                    snapshot.canUndo == canUndo && panel.undo.isHidden == !canUndo, "Wrong regenerated reply")
       }
-      try checkReply("streaming", calls: [])
+      try checkReply("streaming", calls: [], stoppedCall: firstCall)
       try expect(children.count == before && bridge.opens == [second.id] && client.state?.preview == nil,
                  "Fresh child started before the lookup resolved")
-      try await checkTabHistory(tab, document, card, 4, 96, 40, undo: "Move", redo: "Move")
-      try capture("regenerate-second-rollback", previewX: 240)
+      try await checkTabHistory(tab, document, card, 4, baseX, baseY, undo: "Move", redo: manualMove ? nil : "Move")
+      try capture(prefix + (manualMove ? "-blocked" : "-rollback"), previewX: 240)
 
       try await fresh.reply(["type": "credential", "credential": current])
       try await wait("fresh preview after Stop") { client.state?.preview?.intent.x == 340 && !client.acting }
@@ -1155,35 +1159,50 @@ extension Board {
       try expect(bridge.observed?["id"] as? Int == second.id && bridge.observed?["callId"] as? String == "two" &&
                  bridge.observed?["x"] as? Int == 240 && bridge.observed?["revision"] as? Int == 4,
                  "Wrong late commit receipt")
-      try checkReply("streaming", calls: ["preview"])
+      try checkReply("streaming", calls: ["preview"], stoppedCall: firstCall)
       try expect(panel.transcript.string == transcript && panel.stop.isEnabled && !panel.stop.isHidden &&
                  client.state?.preview?.revision == 4 && client.state?.preview?.intent.id == card.id &&
                  client.state?.preview?.intent.x == 340 && client.state?.preview?.intent.y == 160 &&
                  children.count == before + 1 && children.last?.isRunning == true, "Late commit changed the preview")
-      try await checkTabHistory(tab, document, card, 4, 96, 40, undo: "Move", redo: "Move")
-      try capture("regenerate-second-late", preview: true)
+      try await checkTabHistory(tab, document, card, 4, baseX, baseY, undo: "Move", redo: manualMove ? nil : "Move")
+      try capture(prefix + "-late", preview: true)
 
       try Data().write(to: release)
       try await wait("fresh duplicate commits") {
         state?.revision == 5 && panel.status.stringValue == "Completed" && panel.undo.isEnabled && !client.acting
       }
-      try checkReply("completed", calls: ["committed"], canUndo: true)
+      try checkReply("completed", calls: ["committed"], canUndo: true, stoppedCall: firstCall)
       try expect(bridge.opens == [second.id, fresh.id] && client.state?.preview == nil, "Unexpected fresh stream")
       try await checkTabHistory(tab, document, card, 5, 340, 160, undo: "Move", redo: nil)
-      try capture("regenerate-second-commit")
+      try capture(prefix + "-commit")
       panel.undo.performClick(nil)
       try await wait("undo fresh reply") { state?.revision == 6 && panel.undo.isHidden && !client.acting }
-      try checkReply("completed", calls: ["undone"])
-      try await checkTabHistory(tab, document, card, 6, 96, 40, undo: "Move", redo: "Move")
-      try capture("regenerate-second-undo")
-      history("undo")
-      try await wait("undo manual move after Regenerate") { state?.revision == 7 }
-      try checkReply("completed", calls: ["undone"])
-      try await checkTabHistory(tab, document, card, 7, 40, 40, undo: undone.undo, redo: "Move")
-      try capture("regenerate-second-document")
+      try checkReply("completed", calls: ["undone"], stoppedCall: firstCall)
+      try await checkTabHistory(tab, document, card, 6, baseX, baseY, undo: "Move", redo: "Move")
+      try capture(prefix + "-undo")
+      func documentUndo(_ revision: Int, _ x: CGFloat, _ y: CGFloat, stoppedCall: String, suffix: String) async throws {
+        history("undo")
+        try await wait("document Undo to X \(x)") {
+          let stopped = client.state?.conversation.first { $0.state == "stopped" }
+          return state?.revision == revision && stopped?.calls.first?.state == stoppedCall && !client.acting
+        }
+        try checkReply("completed", calls: ["undone"], stoppedCall: stoppedCall)
+        try await checkTabHistory(tab, document, card, revision, x, y, undo: x == 40 ? undone.undo : "Move", redo: "Move")
+        try capture(prefix + suffix)
+      }
+      if manualMove {
+        try await documentUndo(7, 180, 80, stoppedCall: "committed", suffix: "-stopped")
+        try await documentUndo(8, 96, 40, stoppedCall: "undone", suffix: "-original")
+      }
+      try await documentUndo(manualMove ? 9 : 7, 40, 40, stoppedCall: "undone", suffix: "-document")
     }
 
-    func stopSecondPreview(regenerate: Bool) async throws {
+    enum AfterStop: String {
+      case undo = "stop-second"
+      case regenerate = "regenerate-second"
+      case editThenRegenerate = "regenerate-manual"
+    }
+    func stopSecondPreview(_ action: AfterStop) async throws {
       let (card, client, bridge, panel, second, document, child) = try await holdPreview(partial: true)
       defer { client.close() }
       let tab = active
@@ -1193,7 +1212,7 @@ extension Board {
                  client.state?.preview?.revision == 3 && client.state?.preview?.intent.id == card.id &&
                  client.state?.preview?.intent.y == 160 && panel.stop.isEnabled && panel.undo.isHidden,
                  "Expected a second preview over the committed move")
-      try capture(regenerate ? "regenerate-second-preview" : "stop-second-preview", preview: true, previewX: 240)
+      try capture(action.rawValue + "-preview", preview: true, previewX: 240)
       panel.stop.performClick(nil)
       try await wait("stop during second preview") {
         !child.isRunning && panel.status.stringValue == "Stopped" && panel.undo.isEnabled && !client.acting
@@ -1208,9 +1227,19 @@ extension Board {
                    panel.status.stringValue == "Stopped", "Wrong stopped retry or controls")
       }
       try checkStopped("committed", canUndo: true)
-      if regenerate {
+      if action != .undo {
         try await checkTabHistory(tab, document, card, 3, 180, 80, undo: "Move", redo: nil)
-        try await regenerateStoppedReply(card, client, bridge, panel, second, document)
+        if action == .editThenRegenerate {
+          try editCardX("216", id: card.id)
+          try await wait("manual move after Stop") {
+            state?.revision == 4 && panel.undo.isHidden && client.state?.canUndo == false && !client.acting
+          }
+          try checkStopped("committed", canUndo: false)
+          try await checkTabHistory(tab, document, card, 4, 216, 80, undo: "Move", redo: nil)
+          try capture(action.rawValue + "-edit", previewX: 240)
+        }
+        try await regenerateStoppedReply(card, client, bridge, panel, second, document,
+                                         prefix: action.rawValue, manualMove: action == .editThenRegenerate)
         return
       }
       let stoppedTranscript = panel.transcript.string
@@ -1233,7 +1262,8 @@ extension Board {
       try await checkTabHistory(tab, document, card, 5, 40, 40, undo: undone.undo, redo: "Move")
       try capture("stop-second-document", previewX: 240)
     }
-    try await stopSecondPreview(regenerate: false)
-    try await stopSecondPreview(regenerate: true)
+    try await stopSecondPreview(.undo)
+    try await stopSecondPreview(.regenerate)
+    try await stopSecondPreview(.editThenRegenerate)
   }
 }
