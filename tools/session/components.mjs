@@ -38,12 +38,13 @@ function state(graph, normalizeIds = false) {
   }));
 }
 
-function visibilityFixture(ids) {
+function visibilityFixture(ids, withMark = false) {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
   const component = graph.createNode("COMPONENT", page.id, { name: "Badge component", width: 80, height: 60 });
   const badge = graph.createNode("RECTANGLE", component.id, { name: "Badge", width: 48, height: 32 });
   const icon = graph.createNode("RECTANGLE", component.id, { name: "Icon", width: 12, height: 12 });
+  const mark = withMark && graph.createNode("RECTANGLE", component.id, { name: "Mark", visible: false });
   const locked = graph.createNode("RECTANGLE", component.id, { name: "Accent", locked: true });
   const frame = graph.createNode("FRAME", component.id, { locked: true });
   const inside = graph.createNode("RECTANGLE", frame.id, {});
@@ -54,7 +55,7 @@ function visibilityFixture(ids) {
     identity: { libraryId: "library", assetKey: "badge", revisionId: "v1" },
   } });
   const protectedBadge = graph.createNode("RECTANGLE", protectedComponent.id, {});
-  return { graph, component, badge, icon, locked, inside, inherited, overridden, protectedComponent, protectedBadge };
+  return { graph, component, badge, icon, mark, locked, inside, inherited, overridden, protectedComponent, protectedBadge };
 }
 
 function visibilityState(graph, { component, badge, inherited, overridden }) {
@@ -295,6 +296,100 @@ export async function linkedVisibilityArchiveCase(equal, ids, send) {
     equal(writer.apply(writer.request(detach)).reason, "invalid");
     equal(writer.snapshot(), rebound);
     equal(icon.componentPropertyReferences, [{ propertyId: other.propertyId, field: "VISIBLE" }]);
+  } finally {
+    session.close();
+    source.dispose();
+    source.releaseGraphResources();
+  }
+}
+
+export async function moveVisibilityArchiveCase(equal, ids, send) {
+  const { openArchive } = await import("../../engine/archive.mjs");
+  const port = visibilityFixture(ids, true), core = visibilityFixture(ids, true);
+  const source = createEditor({ graph: core.graph });
+  const session = bindDocument("move visibility", port.graph);
+  const writer = session.attach("writer");
+  const { component, badge, icon, mark, inherited, overridden } = port;
+  const read = graph => {
+    const definitions = graph.getNode(component.id).componentPropertyDefinitions;
+    const index = id => definitions.findIndex(def => def.id === id);
+    return {
+      properties: definitions.map(def => [def.name, def.type, def.defaultValue]),
+      bindings: [badge, icon, mark].map(layer => graph.getNode(layer.id).componentPropertyReferences
+        .map(ref => [ref.field, index(ref.propertyId)])),
+      assignments: [inherited, overridden].map(layer =>
+        Object.entries(graph.getNode(layer.id).componentPropertyAssignments).map(([id, value]) => [index(id), value]).sort()),
+      visible: [component, inherited, overridden].map(layer => graph.getChildren(layer.id).slice(0, 3).map(child => child.visible)),
+    };
+  };
+  const compare = async moved => {
+    source.flushComponentSync();
+    const { undo, redo } = writer.snapshot();
+    equal([undo, redo], [source.undo.undoLabel, source.undo.redoLabel]);
+    const expected = read(core.graph);
+    const defaults = [true, !moved, false];
+    equal(expected, {
+      properties: [["Show badge", "BOOLEAN", "true"], ["Show mark", "BOOLEAN", "false"]],
+      bindings: [0, moved ? 1 : 0, 1].map(index => [["VISIBLE", index]]),
+      assignments: [[], [[0, "false"], [1, "true"]]],
+      visible: [defaults, defaults, [false, moved, true]],
+    });
+    equal(read(port.graph), expected);
+    const reference = await parseFigFile((await figFormat.writeDocument(core.graph)).data);
+    const copy = await openArchive((await figFormat.writeDocument(port.graph)).data);
+    try {
+      equal(read(reference), expected);
+      equal(read(copy.graph), read(reference));
+    } finally {
+      copy.close();
+    }
+  };
+  try {
+    const expose = (layer, name, value) => {
+      const coreId = source.exposeComponentProperty(layer.id, "VISIBLE", name);
+      source.setInstanceComponentProperty(overridden.id, coreId, value);
+      const { propertyId } = send(writer, { kind: "componentPropertyExpose", id: layer.id, name });
+      send(writer, { kind: "instancePropertySet", id: overridden.id, propertyId, value });
+      return { coreId, propertyId };
+    };
+    const first = expose(badge, "Show badge", "false");
+    const second = expose(mark, "Show mark", "true");
+    const bind = { kind: "componentVisibilityBind", id: component.id, layerId: icon.id };
+    const move = { ...bind, fromPropertyId: first.propertyId, propertyId: second.propertyId };
+    equal(writer.apply(writer.request(move)).reason, "invalid");
+    equal(source.bindComponentProperty(icon.id, "VISIBLE", first.coreId), true);
+    send(writer, { ...bind, propertyId: first.propertyId });
+    await compare(false);
+    const before = writer.snapshot();
+    const reader = session.attach("reader", "read");
+    equal(reader.apply(reader.request(move)).reason, "forbidden");
+    for (const locked of [component, icon]) {
+      port.graph.updateNode(locked.id, { locked: true });
+      equal(writer.apply(writer.request(move)).reason, "invalid");
+      port.graph.updateNode(locked.id, { locked: false });
+    }
+    for (const patch of [{ fromPropertyId: "missing" }, { propertyId: "missing" }, { propertyId: first.propertyId }])
+      equal(writer.apply(writer.request({ ...move, ...patch })).reason, "invalid");
+    equal(writer.snapshot(), before);
+    equal(source.bindComponentProperty(icon.id, "VISIBLE", second.coreId), true);
+    source.flushComponentSync();
+    equal(read(core.graph).visible[2], [false, true, true]);
+    equal(send(writer, move).revision, before.revision + 1);
+    await compare(true);
+    equal(writer.apply(writer.request(move)).reason, "invalid");
+    send(writer, undo);
+    source.undo.undo();
+    await compare(false);
+    send(writer, redo);
+    source.undo.redo();
+    await compare(true);
+    const copy = visibilityFixture(ids, true);
+    const playback = replay("move replay", session.log(), undefined, copy.graph);
+    try {
+      equal(read(copy.graph), read(port.graph));
+    } finally {
+      playback.session.close();
+    }
   } finally {
     session.close();
     source.dispose();

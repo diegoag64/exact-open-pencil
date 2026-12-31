@@ -123,4 +123,8 @@ Review caught a link that revealed an oversized layer on a different page and pr
 
 The worker rejects a detach that would put a remote instance beyond the raster limit. Chromium and WebKit exercise the inspector and reopen separate detached and restored copies. The captures show the top line returning on the overridden instance. Packaged Exact checks pass with the existing hostless limitations.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next, move a layer directly between two Boolean properties in one edit. Verify both assignments, Undo, cross-page bounds and FIG reopen. Native component editing remains open.
+[Step 43 evidence](../evidence/0301.md#step-43-move-a-layer-between-two-booleans) covers moving Icon from Show badge to Show mark in one edit. Step 42 required detach and link. The inspector now sends the current binding with the new choice. The session checks both IDs and refuses stale or locked moves. One Undo restores the old binding. Both instance assignments match Core through Redo and FIG reopen. The worker rejects an oversized move even before the instance page has been visited.
+
+The Chromium captures show the top line following the yellow mark after reopen. WebKit matched. Packaged Exact checks passed with the existing hostless gaps. Native component editing remains open and the full `0301/components` claim stays `unmeasured`.
+
+Next, link a second text layer to an existing Text property. Check the default, an instance override, locks, Undo, bounds and FIG reopen against Core.

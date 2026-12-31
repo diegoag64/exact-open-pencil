@@ -15663,6 +15663,8 @@ class Workspace {
     const [, , , , , defaultLabel, inherited, overridden] = visibilityPropertyLabels[this.language];
     const [, , apply] = textPropertyLabels[this.language];
     const instance = kind === "instancePropertySet";
+    const visibilityOptions = properties.filter(property => property.detachable)
+      .map(({ id, name }) => ({ id, name }));
     if (changed || values.children.length !== properties.length ||
         properties.some(({ id }, i) => values.children[i].dataset.propertyId !== id)) {
       values.replaceChildren(...properties.map(({ id, type, management }) => {
@@ -15711,7 +15713,9 @@ class Workspace {
       const row = management ? entry.firstElementChild : entry;
       if (management && type === "BOOLEAN") {
         const hasLayers = property.linkable?.length || property.detachable?.length;
-        this.renderPropertyPickers(row.nextElementSibling, target, kind, hasLayers ? [property] : []);
+        const picker = property.detachable?.length && visibilityOptions.length > 1
+          ? { ...property, visibilityOptions } : property;
+        this.renderPropertyPickers(row.nextElementSibling, target, kind, hasLayers ? [picker] : []);
       }
       const input = row.querySelector("input,textarea");
       const description = row.querySelector("span");

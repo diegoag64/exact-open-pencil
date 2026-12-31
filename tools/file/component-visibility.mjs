@@ -17,6 +17,9 @@ graph.createNode("RECTANGLE", component.id, {
 graph.createNode("RECTANGLE", component.id, {
   name: "Border", x: 20, y: 10, width: 72, height: 4, fills: fill(0.45, 0.55, 0.72),
 });
+graph.createNode("ELLIPSE", component.id, {
+  name: "Mark", x: 44, y: 38, width: 24, height: 24, visible: false, fills: fill(1, 0.75, 0.28),
+});
 for (const [i, name] of ["Inheriting instance", "Overridden instance"].entries()) {
   const instance = graph.createInstance(component.id, page.id);
   graph.updateNode(instance.id, { name, x: 172 + 142 * i, y: 60 });
