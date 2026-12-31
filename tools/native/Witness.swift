@@ -438,8 +438,12 @@ extension Board {
     func drop(_ names: [String], expecting message: String) async throws {
       let drag = transferDrag(names)
       defer { drag.draggingPasteboard.releaseGlobally() }
-      drag.draggingLocation = convert(project(CGRect(x: 40, y: 50, width: 0, height: 0)).origin, to: nil)
-      guard draggingEntered(drag) == .copy, performDragOperation(drag) else { throw Failure("Rejected drop") }
+      layoutSubtreeIfNeeded()
+      let pane = singlePane.bounds
+      drag.draggingLocation = convert(CGPoint(x: pane.midX, y: pane.midY), to: nil)
+      guard draggingEntered(drag) == .copy, performDragOperation(drag) else {
+        throw Failure("Rejected drop \(names) at \(pane)")
+      }
       try await settle()
       guard notice.stringValue.contains(message), state?.revision == 0, state?.dirty == false else {
         throw Failure("Unexpected drop result: " + notice.stringValue)
