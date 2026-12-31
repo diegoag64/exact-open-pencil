@@ -343,7 +343,10 @@ async function run(engine, origin) {
     await checkRevision(6);
     await stopRetry(stopped, 6, 4, "retry");
 
-    // Stop again before the provider answers. Both lookups share the same port.
+    // Stop again before the provider answers. All three lookups share the same port.
+    const opened = () => page.evaluate(() => window.providers.B.received
+      .filter(message => message.type === "open").map(message => message.id));
+    const beforeLookups = await opened();
     await button("Regenerate").click();
     const pending = await next("B", "credential");
     assert.notEqual(pending.id, stopped.open.id);
@@ -353,24 +356,45 @@ async function run(engine, origin) {
     assert.deepEqual((await settled(b.id, 5)).at(-1), stoppedLookup);
     await expect(latest).toContainText("Stopped");
     await button("Regenerate").click();
-    const replacement = await next("B", "credential");
-    assert.notEqual(replacement.id, pending.id);
-    const lookupOpens = () => page.evaluate(ids => window.providers.B.received
-      .filter(message => message.type === "open" && ids.includes(message.id))
-      .map(message => message.id), [pending.id, replacement.id]);
-    await reply("B", { type: "credential", id: pending.id, credential: secret, witness: true });
-    assert.deepEqual(await next("B", "observed"), { type: "observed", id: pending.id, revision: 6 });
+    const lookup = await next("B", "credential");
+    assert.notEqual(lookup.id, pending.id);
+    assert.notEqual(lookup.id, stopped.open.id);
+    async function lateCredential(id) {
+      await reply("B", { type: "credential", id, credential: secret, witness: true });
+      assert.deepEqual(await next("B", "observed"), { type: "observed", id, revision: 6 });
+      assert.deepEqual(await opened(), beforeLookups);
+      assert.deepEqual(await projection(b.id), beforeRotation);
+      await expect.poll(previewPixels).toBe(0);
+    }
+    await lateCredential(pending.id);
     await expect(button("Stop")).toBeVisible();
-    assert.deepEqual(await lookupOpens(), []);
     const waiting = await state(b.id);
     assert.equal(waiting.conversation.at(-1).state, "streaming");
     assert.deepEqual(waiting.conversation.at(-1).calls, []);
     assert.equal(waiting.preview, null);
-    assert.deepEqual(await projection(b.id), beforeRotation);
     await expect(button("Stop")).toBeEnabled();
-    await expect.poll(previewPixels).toBe(0);
     await shot("lookup-late");
 
+    // The live lookup fails before open. Its late success must leave Regenerate available.
+    await reply("B", { type: "error", id: lookup.id });
+    const failedLookup = { state: "failed", calls: [] };
+    assert.deepEqual((await settled(b.id, 6)).at(-1), failedLookup);
+    await expect(latest).toContainText("Failed");
+    const failure = await state(b.id);
+    assert.deepEqual([failure.canUndo, failure.preview], [false, null]);
+    assert.deepEqual(await opened(), beforeLookups);
+    await lateCredential(lookup.id);
+    assert.deepEqual(await state(b.id), failure);
+    await expect(chat.getByRole("status")).toHaveText("Failed");
+    await expect(button("Stop")).toHaveCount(0);
+    await expect(button("Undo reply")).toHaveCount(0);
+    await expect(button("Regenerate")).toBeEnabled();
+    await shot("lookup-failed-late");
+
+    await button("Regenerate").click();
+    const replacement = await next("B", "credential");
+    assert.notEqual(replacement.id, lookup.id);
+    assert.notEqual(replacement.id, pending.id);
     const live = await resolveLookup("B", replacement.id);
     assert.notEqual(live.open.id, stopped.open.id);
     assert.equal(live.open.prompt, stopped.open.prompt);
@@ -391,10 +415,10 @@ async function run(engine, origin) {
     await live.commit("replacement", fresh);
     await live.commit("replacement", fresh);
     await live.done();
-    assert.deepEqual((await settled(b.id, 6)).slice(-3), [
-      discarded, stoppedLookup, { state: "completed", calls: ["committed"] },
+    assert.deepEqual((await settled(b.id, 7)).slice(-4), [
+      discarded, stoppedLookup, failedLookup, { state: "completed", calls: ["committed"] },
     ]);
-    assert.deepEqual(await lookupOpens(), [replacement.id]);
+    assert.deepEqual(await opened(), [...beforeLookups, replacement.id]);
     await checkRevision(7);
     await expect(latest).toContainText("Previous [redacted], current [redacted]");
     await expect.poll(previewPixels).toBe(0);
@@ -404,6 +428,7 @@ async function run(engine, origin) {
     await button("Undo reply").click();
     await checkRevision(8);
     await expect(latest).toContainText("Move · Undone");
+    assert.deepEqual((await state(b.id)).conversation.at(-2), failure.conversation.at(-1));
     await expect(button("Undo reply")).toHaveCount(0);
     assert.deepEqual([(await card(b.id)).x, (await card(b.id)).y], [96, 40]);
     assert.equal((await card(a.id)).x, 300);
@@ -412,7 +437,7 @@ async function run(engine, origin) {
     const manual = await projection(b.id);
     assert.ok(manual.redo);
     const prior = await previewRetry(8);
-    await stopRetry(prior, 8, 7, "before-revoke");
+    await stopRetry(prior, 8, 8, "before-revoke");
     await button("Regenerate").click();
     const revoked = await turn("B");
     assert.notEqual(revoked.open.id, prior.open.id);

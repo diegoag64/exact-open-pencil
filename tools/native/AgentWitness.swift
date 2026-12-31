@@ -40,13 +40,14 @@
 // Retain an event already read from the child with its original turn callback.
 @MainActor private final class DelayedCompanion: AgentCompanion {
   typealias Commit = (id: Int, deliver: @MainActor () async throws -> Void)
+  typealias Lookup = (id: Int, reply: ProcessCompanion.Reply)
   let process: ProcessCompanion
   var holdCommit = false
   var held: Commit?
   var observed: [String: Any]?
   var credential: String?
   var holdLookup = false
-  private(set) var lookup: (id: Int, reply: ProcessCompanion.Reply)?
+  private(set) var lookup: Lookup?
   private(set) var aborted: Int?
   private(set) var opens: [Int] = []
   private var credentialRequest: Int?
@@ -658,17 +659,39 @@ extension Board {
     try expect(processCalls() == [] && children.count == 10, "Lookup started a child before Stop")
     controls.again.performClick(nil)
     try await wait("replacement lookup") { delayed.lookup?.id != pending.id && !client.acting }
-    guard let fresh = delayed.lookup, fresh.id != stopped.id else { throw Failure("Reused lookup") }
-    delayed.holdLookup = false
-    delayed.observed = nil
-    try await pending.reply(["type": "credential", "credential": previous, "witness": true])
-    try await wait("late credential at the host") { delayed.observed != nil && !client.acting }
-    try checkCard(24, 96, 80)
-    try expect(delayed.observed?["id"] as? Int == pending.id && delayed.observed?["revision"] as? Int == 24 &&
-               delayed.opens == [stopped.id] && children.count == 10 && client.state?.preview == nil &&
-               controls.status.stringValue == "Streaming" && processCalls() == [] && state?.redo != nil,
-               "Late credential opened a stream or changed the document")
+    guard let lookup = delayed.lookup, lookup.id != stopped.id else { throw Failure("Reused lookup") }
+    func lateCredential(_ request: DelayedCompanion.Lookup) async throws {
+      delayed.observed = nil
+      try await request.reply(["type": "credential", "credential": previous, "witness": true])
+      try await wait("late credential at the host") { delayed.observed != nil && !client.acting }
+      try checkCard(24, 96, 80)
+      try expect(delayed.observed?["id"] as? Int == request.id && delayed.observed?["revision"] as? Int == 24 &&
+                 delayed.opens == [stopped.id] && children.count == 10 && client.state?.preview == nil &&
+                 processCalls() == [] && state?.redo != nil, "Late credential opened a stream or changed the document")
+    }
+    try await lateCredential(pending)
+    try expect(controls.status.stringValue == "Streaming", "Late credential ended the replacement lookup")
     try capture("lookup-late")
+
+    try await lookup.reply(["type": "error"])
+    try await wait("failed lookup") {
+      client.state?.conversation.last?.state == "failed" && controls.status.stringValue == "Failed" && !client.acting
+    }
+    try expect(delayed.opens == [stopped.id] && children.count == 10 && processCalls() == [],
+               "Failed lookup opened a stream or started a child")
+    let failedTranscript = controls.transcript.string
+    try await lateCredential(lookup)
+    try expect(client.state?.conversation.last?.state == "failed" && controls.status.stringValue == "Failed" &&
+               controls.transcript.string == failedTranscript && client.state?.canUndo == false &&
+               controls.undo.isHidden && controls.stop.isHidden && !controls.again.isHidden && controls.again.isEnabled,
+               "Late success replaced the failure or disabled Regenerate")
+    try capture("lookup-failed-late")
+
+    controls.again.performClick(nil)
+    try await wait("retry after lookup failure") { delayed.lookup?.id != lookup.id && !client.acting }
+    guard let fresh = delayed.lookup, fresh.id != stopped.id, fresh.id != pending.id,
+          delayed.opens == [stopped.id], children.count == 10 else { throw Failure("Expected a fresh lookup") }
+    delayed.holdLookup = false
     try await fresh.reply(["type": "credential", "credential": current])
     try await wait("same call on the next child") {
       client.state?.preview?.intent.x == 300 && !client.acting
@@ -709,11 +732,12 @@ extension Board {
       state?.revision == 26 && processCalls() == ["undone"] && controls.undo.isHidden
     }
     try checkCard(26, 96, 80)
-    let replies = client.state?.conversation.suffix(3)
-    try expect(delayed.opens == [stopped.id, fresh.id] && replies?.map(\.state) == ["stopped", "stopped", "completed"] &&
-               replies?.dropFirst().first?.calls.isEmpty == true &&
+    let replies = client.state?.conversation.suffix(4)
+    try expect(delayed.opens == [stopped.id, fresh.id] &&
+               replies?.map(\.state) == ["stopped", "stopped", "failed", "completed"] &&
+               replies?.dropFirst().dropLast().allSatisfy({ $0.calls.isEmpty }) == true &&
                replies?.first?.calls.map(\.state) == ["discarded"] && state?.redo != nil &&
-               client.state?.canUndo == false, "Undo lost the stopped reply or crossed the manual edit")
+               client.state?.canUndo == false, "Undo lost a prior reply or crossed the manual edit")
     try capture("retry-undone")
 
     let prior = try await heldRetry("delayed", x: 240, revision: 26)
