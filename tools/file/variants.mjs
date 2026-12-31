@@ -251,10 +251,13 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
         const roots = graph.getChildren(graph.getPages()[0].id);
         const cards = roots.find(node => node.name === "Cards");
         const def = cards.componentPropertyDefinitions.find(item => item.type === "INSTANCE_SWAP");
+        const members = graph.getChildren(cards.id);
+        const plain = members.find(node => node.componentPropertyValues.State === "Plain");
         const name = id => graph.getNode(id).name;
         return {
           property: [def.name, name(def.defaultValue)],
-          rows: graph.getChildren(cards.id).map(member => {
+          plain: graph.getChildren(plain.id).map(layer => layer.type),
+          rows: members.filter(member => member !== plain).map(member => {
             const state = member.componentPropertyValues.State;
             const badges = graph.getChildren(member.id).slice(1);
             const instances = ["inherited", "explicit"].map(role =>
@@ -273,6 +276,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       });
       assert.deepEqual(result, {
         property: ["Badge", value],
+        plain: ["TEXT"],
         rows: ["Light", "Dark"].map((state, index) => {
           const bound = !index || linked;
           const members = ["inherited", "explicit"].map(role => switched[state + " " + role] ?? state);
@@ -411,7 +415,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       const untouched = [inherited("Action"), inherited("Secondary")];
       const current = override ? "Custom" : "Premium";
       const edited = { name: "Action", state, assignments: override ? [[true, current]] : [],
-        badges: state === "Light" ? [current, current] : [current] };
+        badges: { Dark: [current], Light: [current, current], Plain: [] }[state] };
       assert.deepEqual(pairs, [
         ["Pair", {}, untouched], ["Peer", {}, untouched], ["Editable pair", {}, [edited, inherited("Secondary")]],
       ]);
@@ -428,27 +432,30 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await badge("Action").selectOption({ label: "Custom" });
     await ready(1);
     await checkPairs("Dark", true);
-    await action.selectOption("Light");
-    await ready(2);
-    await checkPairs("Light", true);
-    await tab.getByTestId("undo").click();
-    await ready(3);
-    // Core clears selection when reversing a variant switch.
-    await select("Editable pair");
-    await checkPairs("Dark", true);
-    await tab.getByTestId("redo").click();
-    await ready(4);
-    await select("Editable pair");
-    await checkPairs("Light", true);
-    await reopen(4, "nested-shared-swap");
-    await visit("next");
-    await select("Editable pair");
-    await checkPairs("Light", true);
-    await nested.scrollIntoViewIfNeeded();
-    if (engine === "chromium" && process.env.PENCIL_NESTED_SHARED_SWAP_PNG)
-      await tab.screenshot({ path: process.env.PENCIL_NESTED_SHARED_SWAP_PNG });
-    await tab.getByTestId("close").click();
+    const switchAction = async (from, to, revision, file, capturePath) => {
+      await action.selectOption(to);
+      await ready(++revision);
+      await checkPairs(to, true);
+      for (const [command, state] of [["undo", from], ["redo", to]]) {
+        await tab.getByTestId(command).click();
+        await ready(++revision);
+        // Core clears selection when reversing a variant switch.
+        await select("Editable pair");
+        await checkPairs(state, true);
+      }
+      await reopen(revision, file);
+      await visit("next");
+      await select("Editable pair");
+      await checkPairs(to, true);
+      await nested.scrollIntoViewIfNeeded();
+      if (engine === "chromium" && capturePath) await tab.screenshot({ path: capturePath });
+    };
+    await switchAction("Dark", "Light", 1, "nested-shared-swap", process.env.PENCIL_NESTED_SHARED_SWAP_PNG);
     console.log("Passed exposed shared swap, sibling isolation, history and FIG reopen", engine, browser.version());
+    await switchAction("Light", "Plain", 0, "dormant-swap", process.env.PENCIL_DORMANT_SWAP_PNG);
+    await switchAction("Plain", "Light", 0, "restored-swap", process.env.PENCIL_RESTORED_SWAP_PNG);
+    await tab.getByTestId("close").click();
+    console.log("Passed dormant and restored exposed swaps, history and FIG reopen", engine, browser.version());
 
     const checkCards = async state => {
       const cards = await tab.workers()[0].evaluate(() => {

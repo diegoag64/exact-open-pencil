@@ -1209,14 +1209,21 @@ function sharedSwapState({ graph, set, rows }) {
 
 function sharedSwitchFixture(generate) {
   const fixture = sharedSwapFixture(generate, true);
-  const { graph, rows: [, dark] } = fixture;
+  const { graph, set, rows: [, dark] } = fixture;
+  const [state] = set.componentPropertyDefinitions;
+  graph.updateNode(set.id, {
+    componentPropertyDefinitions: [{ ...state, variantOptions: [...state.variantOptions, "Plain"] }],
+  });
+  const plain = graph.createNode("COMPONENT", set.id, {
+    name: "State=Plain", componentPropertyValues: { State: "Plain" },
+  });
   const [page] = graph.getPages();
   const pair = graph.createNode("COMPONENT", page.id, { name: "Pair" });
   for (const name of ["Action", "Secondary"])
     graph.createInstance(dark.member.id, pair.id, { name, isExposedInstance: true });
   const peer = graph.createInstance(pair.id, page.id);
   const editable = graph.createInstance(pair.id, page.id);
-  return { ...fixture, pair, peer, editable };
+  return { ...fixture, plain, pair, peer, editable };
 }
 
 export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
@@ -1263,26 +1270,23 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
       source.setInstanceComponentProperty(node.id, coreId, value);
       compare();
     }
-    for (const [targets, value] of [
-      [[light.inherited, light.explicit], "Dark"],
-      [[dark.inherited, dark.explicit, action], "Light"],
-    ]) {
-      for (const { id } of targets) {
-        const before = read(graph);
-        send(writer, { kind: "instancePropertySet", id, propertyId: "prop:state", value });
-        source.setInstanceComponentProperty(id, "prop:state", value);
-        compare();
-        const after = read(graph);
-        send(writer, undo);
-        source.undo.undo();
-        compare();
-        equal(read(graph), before);
-        send(writer, redo);
-        source.undo.redo();
-        compare();
-        equal(read(graph), after);
-      }
-    }
+    const switchWithHistory = ({ id }, value) => {
+      const before = read(graph);
+      send(writer, { kind: "instancePropertySet", id, propertyId: "prop:state", value });
+      source.setInstanceComponentProperty(id, "prop:state", value);
+      compare();
+      const after = read(graph);
+      send(writer, undo);
+      source.undo.undo();
+      compare();
+      equal(read(graph), before);
+      send(writer, redo);
+      source.undo.redo();
+      compare();
+      equal(read(graph), after);
+    };
+    for (const node of [light.inherited, light.explicit]) switchWithHistory(node, "Dark");
+    for (const node of [dark.inherited, dark.explicit, action]) switchWithHistory(node, "Light");
     send(writer, { kind: "componentPropertyDefault", id: set.id, propertyId, value: premium.id });
     source.setComponentPropertyDefault(set.id, coreId, premium.id);
     compare();
@@ -1292,24 +1296,31 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
       assignments: {},
       children: [["Action", actionState], ["Secondary", inherited]],
     });
-    const expected = {
-      page: [
-        inherited,
-        { member: dark.member.id, assignments: [[true, custom.id]], badges: [custom.id] },
-        { member: light.member.id, assignments: [], badges: [premium.id, premium.id] },
-        { member: light.member.id, assignments: [[true, basic.id]], badges: [basic.id, basic.id] },
-      ],
-      pairs: [pairState(inherited), pairState(inherited), pairState(switched)],
+    const checkArchive = async actionState => {
+      const expected = {
+        page: [
+          inherited,
+          { member: dark.member.id, assignments: [[true, custom.id]], badges: [custom.id] },
+          { member: light.member.id, assignments: [], badges: [premium.id, premium.id] },
+          { member: light.member.id, assignments: [[true, basic.id]], badges: [basic.id, basic.id] },
+        ],
+        pairs: [pairState(inherited), pairState(inherited), pairState(actionState)],
+      };
+      equal(read(graph), expected);
+      const reference = await parseFigFile((await figFormat.writeDocument(core.graph)).data);
+      const reopened = await openArchive((await figFormat.writeDocument(graph)).data);
+      try {
+        equal(read(reopened.graph), read(reference));
+        equal(read(reopened.graph), expected);
+      } finally {
+        reopened.close();
+      }
     };
-    equal(read(graph), expected);
-    const reference = await parseFigFile((await figFormat.writeDocument(core.graph)).data);
-    const reopened = await openArchive((await figFormat.writeDocument(graph)).data);
-    try {
-      equal(read(reopened.graph), read(reference));
-      equal(read(reopened.graph), expected);
-    } finally {
-      reopened.close();
-    }
+    await checkArchive(switched);
+    switchWithHistory(action, "Plain");
+    await checkArchive({ member: port.plain.id, assignments: [[true, custom.id]], badges: [] });
+    switchWithHistory(action, "Light");
+    await checkArchive(switched);
   } finally {
     source.dispose();
     source.releaseGraphResources();
