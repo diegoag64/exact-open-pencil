@@ -241,8 +241,8 @@ extension Board {
     try await wait("parked stream") { !other.acting }
     closeInactive(b)
     try await late(move("commit", "late", 600))
-    guard let engine else { throw Failure("Missing original engine") }
-    let live: Snapshot = try await engine.request(["op": "automationSnapshot"])
+    guard let originalEngine = engine else { throw Failure("Missing original engine") }
+    let live: Snapshot = try await originalEngine.request(["op": "automationSnapshot"])
     try expect(parked.closed && other.state == nil && agent(in: b) == nil &&
                positioned(state, 7, 40) && positioned(live, 7, 40), "Late reply survived tab close")
 
@@ -254,11 +254,13 @@ extension Board {
           let python = ProcessInfo.processInfo.environment["WITNESS_PYTHON"] else {
       throw Failure("Missing process fixture")
     }
+    let owner = active
     var children: [Process] = []
+    var mode = "hold"
     let process = ProcessCompanion {
       let child = Process()
       child.executableURL = URL(fileURLWithPath: python)
-      child.arguments = ["-I", "-S", "companion.py", target.id, children.count == 1 ? "retry" : "hold"]
+      child.arguments = ["-I", "-S", "companion.py", target.id, mode]
       children.append(child)
       return child
     }
@@ -266,10 +268,14 @@ extension Board {
     try await client.attach(process)
     try await wait("process Chat") { chat?.status.stringValue == "Ready" }
     guard let controls = chat else { throw Failure("Missing process Chat") }
+    func processCalls() -> [String]? { client.state?.conversation.last?.calls.map(\.state) }
     func checkCard(_ revision: Int, _ x: CGFloat, _ y: CGFloat) throws {
-      try expect(state?.revision == revision && state?.rows.first?.id == target.id &&
-                 state?.rows.first?.x == x && state?.rows.first?.y == y &&
-                 positioned(tabs[a]?.state, 7, 40), "Unexpected process edit or cross-tab write")
+      let document = active == owner ? state : tabs[owner]?.state
+      let original = active == a ? state : tabs[a]?.state
+      try expect(document?.revision == revision && document?.rows.first?.id == target.id &&
+                 document?.rows.first?.x == x && document?.rows.first?.y == y &&
+                 positioned(original, 7, 40) && original?.rows.first?.y == 40,
+                 "Unexpected process edit or cross-tab write at revision \(revision)")
     }
     controls.input.insertText("Move card", replacementRange: .init(location: 0, length: 0))
     controls.send.performClick(nil)
@@ -283,10 +289,11 @@ extension Board {
         !children[0].isRunning && !client.acting
     }
     try expect(children.count == 1 && children[0].terminationStatus == SIGKILL &&
-               client.state?.preview == nil && client.state?.conversation.last?.calls.map(\.state) == ["discarded"] &&
+               client.state?.preview == nil && processCalls() == ["discarded"] &&
                controls.undo.isHidden && controls.stop.isHidden, "Unexpected retry or stale proposal")
     try checkCard(1, 40, 40)
     try capture("exit")
+    mode = "retry"
     controls.again.performClick(nil)
     try await wait("reconnected reply") {
       controls.status.stringValue == "Completed" && !controls.undo.isHidden && controls.undo.isEnabled &&
@@ -294,12 +301,13 @@ extension Board {
     }
     try expect(children[1].processIdentifier != children[0].processIdentifier &&
                client.state?.conversation.map(\.state) == ["failed", "completed"] &&
-               client.state?.conversation.last?.calls.map(\.state) == ["committed"], "Lost retry history")
+               processCalls() == ["committed"], "Lost retry history")
     try checkCard(2, 340, 160)
     try capture("retry")
     controls.undo.performClick(nil)
     try await wait("process undo") { state?.revision == 3 && controls.undo.isHidden }
     try checkCard(3, 40, 40)
+    mode = "hold"
     try await client.control("send", prompt: "Move card")
     try await wait("live child before Stop") { client.state?.preview != nil && controls.stop.isEnabled }
     controls.stop.performClick(nil)
@@ -307,5 +315,79 @@ extension Board {
       children.count == 3 && !children[2].isRunning && controls.status.stringValue == "Stopped"
     }
     try checkCard(3, 40, 40)
+
+    mode = "partial"
+    try await client.control("send", prompt: "Move card")
+    try await wait("second process preview") {
+      state?.revision == 4 && processCalls() == ["committed", "preview"] &&
+        client.state?.preview?.revision == 4 && !client.acting
+    }
+    try checkCard(4, 180, 80)
+    try capture("partial", preview: true)
+    try expect(children.count == 4 && children[3].isRunning, "Missing partial reply process")
+    let interrupted = children[3]
+    try expect(kill(interrupted.processIdentifier, SIGKILL) == 0, "Could not interrupt second call")
+    try await wait("failed partial reply") {
+      !interrupted.isRunning && !client.acting && controls.status.stringValue == "Failed" &&
+        !controls.undo.isHidden && controls.undo.isEnabled && !controls.again.isHidden && controls.again.isEnabled
+    }
+    try expect(interrupted.terminationStatus == SIGKILL && children.count == 4 &&
+               processCalls() == ["committed", "discarded"] && client.state?.preview == nil,
+               "Partial failure lost the commit or retained the preview")
+    try checkCard(4, 180, 80)
+    try capture("partial-exit")
+
+    controls.undo.performClick(nil)
+    try await wait("failed reply undo") {
+      state?.revision == 5 && processCalls() == ["undone", "discarded"] && controls.undo.isHidden
+    }
+    try checkCard(5, 40, 40)
+    history("redo")
+    try await wait("failed reply redo") {
+      state?.revision == 6 && processCalls() == ["committed", "discarded"] && !controls.undo.isHidden
+    }
+    try checkCard(6, 180, 80)
+
+    // A parked panel has no buttons on screen. Address its owning host directly.
+    activate(a)
+    try await wait("other tab active") { active == a && chat === panel && controls.superview == nil }
+    mode = "parked"
+    try await client.control("regenerate")
+    try await wait("parked regeneration undo") {
+      tabs[owner]?.state.revision == 7 && client.state?.preview?.revision == 7 &&
+        processCalls() == ["preview"] && !client.acting
+    }
+    try checkCard(7, 40, 40)
+    try expect(active == a && children.count == 5 && children[4].isRunning &&
+               children[4].processIdentifier != interrupted.processIdentifier &&
+               client.state?.canUndo == false, "Retry did not start a fresh parked turn")
+    try Data().write(to: URL(fileURLWithPath: "retry.ready"))
+    try await wait("parked replacement commit") {
+      tabs[owner]?.state.revision == 8 && !children[4].isRunning &&
+        client.state?.conversation.last?.state == "completed" && !client.acting
+    }
+    let turns = client.state?.conversation.suffix(2)
+    try expect(active == a && chat === panel && controls.superview == nil &&
+               turns?.map(\.state) == ["failed", "completed"] &&
+               turns?.first?.calls.map(\.state) == ["undone", "discarded"] &&
+               processCalls() == ["committed"] && client.state?.preview == nil && children.count == 5,
+               "Parked retry changed the active tab or lost partial reply history")
+    try checkCard(8, 340, 160)
+    let untouched: Snapshot = try await originalEngine.request(["op": "automationSnapshot"])
+    try expect(positioned(untouched, 7, 40) && untouched.undo == live.undo && untouched.redo == live.redo,
+               "Retry changed the other engine or its history")
+    activate(owner)
+    try await wait("replacement reply visible") {
+      chat === controls && controls.status.stringValue == "Completed" &&
+        !controls.undo.isHidden && controls.undo.isEnabled
+    }
+    try checkCard(8, 340, 160)
+    try capture("parked-retry")
+    controls.undo.performClick(nil)
+    try await wait("replacement reply undo") {
+      state?.revision == 9 && processCalls() == ["undone"] && controls.undo.isHidden
+    }
+    try checkCard(9, 40, 40)
+    try capture("parked-undo")
   }
 }

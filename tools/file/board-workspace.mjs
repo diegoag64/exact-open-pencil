@@ -177,6 +177,16 @@ try {
   const changed = await recordTokens("redo-change");
   const [tokensWorker] = await Promise.all([page.waitForEvent("worker"), reopen(".fig")]);
   assert.deepEqual(await recordTokens("reopen", tokensWorker), changed);
+  await page.locator(".add-export").click();
+  await idle();
+  for (const format of ["md", "spec"]) {
+    await page.locator(".export-row select").selectOption(format);
+    await idle();
+    const [download] = await Promise.all([page.waitForEvent("download"), page.locator(".run-export").click()]);
+    await idle();
+    const data = await readFile(await download.path(), "utf8");
+    console.log("0302 E " + JSON.stringify({ format, data }));
+  }
   if (process.env.TOKENS_SCREENSHOT) await page.screenshot({ path: process.env.TOKENS_SCREENSHOT });
 
   await page.evaluate(() => workspace.command("newBoard"));

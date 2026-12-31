@@ -137,6 +137,32 @@ def compare_tokens(traces):
                 raise ValueError(f"{host} {phase}: unexpected token table {data['rows']!r}")
 
 
+def read_exports(path):
+    entries = read_entries(path, "0302 E ")
+    if [entry["format"] for entry in entries] != ["md", "spec"]:
+        raise ValueError(f"{path.name}: expected Markdown and spec bundle exports")
+    return {"markdown": entries[0]["data"], "bundle": json.loads(entries[1]["data"])}
+
+
+def compare_exports(exports):
+    source = (ROOT / "tools/parity/spec-tokens.md").read_text()
+    named = source.replace("{colors.accent}", ':token{name="colors/accent"}')
+    purple = {"text": "#9933FF", "color": "#9933FF"}
+    expected = {
+        "format": "openpencil.spec/1",
+        "markdown": named,
+        "tokens": {"colors/accent": purple},
+        "tables": {"Theme": {"name": "Theme", "modes": ["Mode 1"],
+                             "rows": [{"name": "colors/accent", "values": [purple]}]}},
+        "instances": {},
+    }
+    for host, files in exports.items():
+        if files["markdown"] != (named if host == "OpenPencil" else source):
+            raise ValueError(f"{host}: unexpected Markdown export {files['markdown']!r}")
+        if files["bundle"] != expected:
+            raise ValueError(f"{host}: unexpected spec bundle {files['bundle']!r}")
+
+
 def compare_links(traces):
     # Both hosts reuse Core. Detect shared failures, including stripping every link.
     markdown = (ROOT / "tools/parity/spec-links.md").read_text()
@@ -260,7 +286,8 @@ if __name__ == "__main__":
                                      "markdown-source", "markdown-tree", "markdown-bounds", "markdown-history",
                                      "broken-reference", "missing-token", "unsafe-link", "safe-link",
                                      "token-binding", "token-undo", "token-table", "token-swatch",
-                                     "token-history", "token-source"))
+                                     "token-history", "token-source", "export-source", "bundle-markdown",
+                                     "bundle-token", "bundle-table"))
     args = parser.parse_args()
     if args.action == "reference":
         reference(args.visual_out)
@@ -276,9 +303,11 @@ if __name__ == "__main__":
             links = {"OpenPencil": read_links(args.reference), "AppKit": read_links(args.native)}
             tokens = {"OpenPencil": read_entries(args.reference, "0302 T "),
                       "AppKit": read_entries(args.native, "0302 T ")}
+            exports = {"OpenPencil": read_exports(args.reference), "AppKit": read_exports(args.native)}
             if args.web:
                 links["Web"] = read_links(args.web)
                 tokens["Web"] = read_entries(args.web, "0302 T ")
+                exports["Web"] = read_exports(args.web)
             if args.negative_control == "width":
                 native[1]["box"][2] += 1
             elif args.negative_control == "binding":
@@ -332,16 +361,27 @@ if __name__ == "__main__":
                 tokens["AppKit"][5]["redo"] = ""
             elif args.negative_control == "token-source":
                 tokens["AppKit"][-1]["markdown"] = tokens["OpenPencil"][-1]["editorSource"]
+            elif args.negative_control == "export-source":
+                exports["AppKit"]["markdown"] = exports["OpenPencil"]["markdown"]
+            elif args.negative_control == "bundle-markdown":
+                exports["AppKit"]["bundle"]["markdown"] = exports["AppKit"]["markdown"]
+            elif args.negative_control == "bundle-token":
+                exports["Web" if args.web else "AppKit"]["bundle"]["tokens"]["colors/accent"]["color"] = "#0066FF"
+            elif args.negative_control == "bundle-table":
+                for files in exports.values():
+                    files["bundle"]["tables"]["Theme"]["rows"] = []
             compare(source, native)
             compare_connector(source_connector, native_connector)
             compare_post_draw(source_post, native_post)
             compare_markdown(source_markdown, native_markdown)
             compare_links(links)
             compare_tokens(tokens)
+            compare_exports(exports)
         except ValueError as error:
             sys.exit(str(error))
         print("Design and board R: AppKit matches OpenPencil tool, node kind and bounds")
         print("Token binding, color and table through undo, redo and FIG reopen:", ", ".join(tokens))
+        print("Reopened Markdown preserves Exact source, spec bundles match the named token and table:", ", ".join(exports))
         print("Connected shape move, delete and undo: AppKit matches OpenPencil bounds, bindings and route")
         print("JAM reopen, move back and second reopen: both hosts preserve bounds, bindings and route")
         print("Post-draw typing, sticky drag sizing, and connector tool retention: AppKit matches OpenPencil")

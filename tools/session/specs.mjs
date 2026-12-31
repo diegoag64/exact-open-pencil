@@ -5,6 +5,7 @@ import { SceneGraph } from "@open-pencil/scene-graph";
 import { isDesignSystemSpec, MAX_SPEC_SOURCE_LENGTH, readSpecBlock } from "@open-pencil/scene-graph/specs";
 import { parseMarkdown } from "comark";
 import { openArchive } from "../../engine/archive.mjs";
+import { exportAssets } from "../../engine/export.mjs";
 import { findDocumentReader, readDocument, writeDocument } from "../../engine/formats.mjs";
 import { bindDocument, replay, replayAsync } from "../../engine/session.mjs";
 import { bundleSpec, readDesignSpec, readSpec, writeDesignSpec } from "../../engine/specs.mjs";
@@ -327,6 +328,9 @@ export async function specArchiveCase(equal, ids, send) {
     const [block] = links.getChildren(spec.id);
     const runs = structuredClone(block.styleRuns);
     equal(await readSpec(links, spec.id), source);
+    const linkFile = await exportAssets(links, target, [{ format: "spec" }]);
+    equal(readSpecBundle(linkFile.data).bundle.markdown, source);
+    equal((await bundleSpec(links, spec.id)).markdown, source);
     equal(block.styleRuns, runs);
     runs[0].style.hyperlink.value = "https://example.test/new";
     links.updateNode(block.id, { styleRuns: runs });
@@ -334,7 +338,7 @@ export async function specArchiveCase(equal, ids, send) {
     links.updateNode(block.id, { text: block.text.replace("See", "Use") });
     equal((await readSpec(links, spec.id)).startsWith("Use [Guide](https://example.test/new)"), true);
 
-    const token = "Ink {colors.unused}.\n";
+    const token = 'Ink {colors.unused}.\n\n::tokens{collection="Colors"}\n::\n';
     await sendSpec(view, replacement(spec.id, token));
     const copy = await writeDocument("fig", imported);
     const { graph: colors } = await readDocument({ name: "colors.fig", data: copy.data });
@@ -342,10 +346,30 @@ export async function specArchiveCase(equal, ids, send) {
     const styles = structuredClone(ink.styleRuns);
     equal(styles[0].style.fills[0].blendMode, "NORMAL");
     equal(await readSpec(colors, spec.id), token);
+    const markdown = await exportAssets(colors, target, [{ format: "md" }]);
+    equal(markdown.data, token);
+    const file = await exportAssets(colors, target, [{ format: "spec" }]);
+    const read = readSpecBundle(file.data);
+    equal(read.ok, true);
+    const named = token.replace("{colors.unused}", ':token{name="colors/unused"}');
+    equal(read.bundle.markdown, named);
+    const swatch = { text: "#0080FF", color: "#0080FF" };
+    equal(read.bundle.tokens, { "colors/unused": swatch });
+    equal(read.bundle.tables, {
+      Colors: { name: "Colors", modes: ["Mode 1"], rows: [{ name: "colors/unused", values: [swatch] }] },
+    });
+    const { nodes } = await parseMarkdown(read.bundle.markdown, { plugins: specBundle(read.bundle) });
+    equal(nodes.map(node => node[0]), ["p", "table"]);
+    for (const node of nodes) {
+      const rendered = JSON.stringify(node);
+      equal(rendered.includes("background:#0080FF"), true);
+      equal(rendered.includes('["span",{},"#0080FF"]'), true);
+    }
     equal(ink.styleRuns, styles);
     styles[0].style.fills[0].blendMode = "MULTIPLY";
     colors.updateNode(ink.id, { styleRuns: styles });
-    equal(await readSpec(colors, spec.id), 'Ink :token{name="colors/unused"}.\n');
+    equal(await readSpec(colors, spec.id), named);
+    equal((await exportAssets(colors, target, [{ format: "md" }])).data, named);
   } finally {
     session.close();
   }
