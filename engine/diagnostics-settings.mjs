@@ -28,6 +28,14 @@ export function isDiagnosticsEnabled() {
   return diagnosticsState() === "on";
 }
 
+// Reserve a turn as soon as the recorder accepts a write, before waiting
+// for this tab's queue. A clear in another tab must follow accepted writes.
+export function queueDiagnostics(previous, operation) {
+  const run = () => previous.then(operation);
+  const locks = globalThis.navigator?.locks;
+  return locks ? locks.request("open-pencil-diagnostics", run) : run();
+}
+
 export function getDiagnosticsRetention() {
   try {
     const value = localStorage.getItem("open-pencil:diagnostics-retention");

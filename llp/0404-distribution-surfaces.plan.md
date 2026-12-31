@@ -18,6 +18,7 @@
 | `0404/reference-consent` | In the pinned reference, local logging defaults on, the official anonymous ping is independent of opt-in usage and explicit reports carry only the selected data and consented ID. (Step 2) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs` | holds |
 | `0404/editable-frame` | A local FIG frame switches between edit and view, keeps newer edits dirty across host saves, refuses unsaved replacement and tears down outstanding work. (Step 3) | `python3 tools/parity/scratch.py run python3 tools/widget.py` | holds |
 | `0404/local-diagnostics` | Web General settings defaults local diagnostics on. Disabling it preserves earlier FIG failures and stops recording across windows and reload. Re-enabling records a failed Save Copy write. The sink sees no reports or usage requests. (Step 6) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
+| `0404/clear-diagnostics` | Web General settings confirms before clearing local events. Cancel preserves them, failed deletion allows retry and clearing preserves the recording preference and saved FIG copy. (Step 7) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -94,5 +95,16 @@ Both the always-on recorder and a raw error message failed the replay.
 The capture shows the enabled setting. Exact Contract, web, macOS and
 test passed. Hostless verify retained the Step 5 findings.
 
-Next open step: let users clear the local diagnostics log and verify
-that clearing it preserves the recording preference and saved copies (Step 7).
+[Clear local diagnostics](../evidence/0404.md#step-7-clear-local-diagnostics)
+adds the missing confirmation to web General settings. Chromium and WebKit
+kept the two events through Cancel and a rejected deletion, then cleared
+them on retry. Recording stayed off across reload and on after a second
+clear. The saved FIG stayed byte-identical. Removing Clear, resetting the
+preference or deleting copies each failed the replay. A delayed write
+in another tab restored an event after clearing until the adapter ordered
+accepted writes and deletion with Web Locks. The capture shows
+the confirmation over Home. Exact Contract, web, macOS and test passed.
+Hostless verify retained the Step 6 findings. Native recording remains open.
+
+Next open step: expose local diagnostics retention in web settings and
+check that lowering it keeps the newest events across reload (Step 8).
