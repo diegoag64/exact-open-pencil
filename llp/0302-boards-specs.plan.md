@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/boards.mjs`, `engine/session.mjs`, `engine/specs.mjs`, `tools/session/boards.mjs`, `tools/session/specs.mjs`, `tools/session/suite.mjs`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/Engine.swift`, `app/modules/workspace/macos/ScopedFiles.swift`, `app/modules/workspace/macos/Workspace.swift`, `tools/native.py`, `tools/native/BoardSpecWitness.swift`, `tools/parity/board-mode.py`, `tools/parity/board-mode.spec.ts`
+**Governs:** `engine/boards.mjs`, `engine/session.mjs`, `engine/specs.mjs`, `tools/session/boards.mjs`, `tools/session/specs.mjs`, `tools/session/suite.mjs`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/Engine.swift`, `app/modules/workspace/macos/ScopedFiles.swift`, `app/modules/workspace/macos/Workspace.swift`, `tools/file/board-workspace.mjs`, `tools/native.py`, `tools/native/BoardSpecWitness.swift`, `tools/parity/board-mode.py`, `tools/parity/board-mode.spec.ts`
 **Source:** `packages/scene-graph/src/figjam`, `packages/core/src/editor/connectors`, `packages/core/src/specs`, `packages/comark/src`, `tests/e2e/canvas/board`, `tests/e2e/tools/spec`, `packages/core/tests/specs`
 **Related:** LLP 0200, LLP 0207, LLP 0208
 
@@ -41,4 +41,6 @@
 
 [Step 9 evidence](../evidence/0302.md#step-9-edit-a-markdown-paragraph) compares a paragraph edit in OpenPencil's Code tab and the AppKit Markdown sheet. Both preserve canonical source, generated block identities and bounds across undo, redo and FIG reopen. Wrapping moves the checklist down 24 units.
 
-`0302/boards-specs` remains `unmeasured`. Next compare JAM reopen in both hosts, including connector bindings and routes. Broken references and unsafe links still need a side-by-side comparison.
+[Step 10 evidence](../evidence/0302.md#step-10-reopen-a-connected-board-twice) extends the connector trace past undo through two JAM saves and reopens in OpenPencil and AppKit. The Exact web workspace repeats the move and reopen on its own board. Moving the shape back restores the original route. Both hosts retain the bound layer IDs, magnets, endpoint positions and new route through the second reopen. The captures and controls cover document geometry, including a shared magnet change. Hostless Exact verification remains incomplete.
+
+`0302/boards-specs` remains `unmeasured`. Next compare broken references and unsafe links in a Markdown spec side by side.

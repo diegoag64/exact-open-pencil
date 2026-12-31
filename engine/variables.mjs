@@ -5,11 +5,11 @@ import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { extractExportGraph } from "@open-pencil/core/io";
 import { defaultTokenImportOptions, planTokenImport, readDesignTokens } from "@open-pencil/core/io/formats/design-tokens";
 import { collectNodeFontFaceRefs, fontManager } from "@open-pencil/core/text";
-import { collectionVariables, cssNameCodeSyntax, explicitCSSName, variableCSSNames } from "@open-pencil/dom-css/export";
+import { collectionVariables, cssNameCodeSyntax, explicitCSSName, variableCSSNames, variableUnit } from "@open-pencil/dom-css/export";
 import { rangeBindingChanges } from "../node_modules/@open-pencil/core/dist/figma-api/text/bindings.js";
 import { rangePaintBindingRuns } from "../node_modules/@open-pencil/core/dist/text/character/bindings.js";
 import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
-import { isLibraryCollection, isLibraryVariable, TEXT_BINDABLE_FIELDS, VARIABLE_TYPES } from "@open-pencil/scene-graph";
+import { isLibraryCollection, isLibraryVariable, TEXT_BINDABLE_FIELDS, TOKEN_UNITS, VARIABLE_TYPES } from "@open-pencil/scene-graph";
 import { TEXT_SHAPING_FIELDS } from "@open-pencil/scene-graph/fields";
 import { TEXT_PARAGRAPH_SPACING_FIELDS } from "@open-pencil/scene-graph/text";
 import {
@@ -330,6 +330,7 @@ function projectVariableValue(graph, variable, live) {
   let targets;
   return {
     id, name: variable.name, type: variable.type, collectionName: collection.name,
+    ...(variable.type === "FLOAT" && { unit: variable.unit ?? null, effectiveUnit: variableUnit(variable) }),
     description: variable.description ?? "",
     scopes: [...(variable.scopes ?? [])],
     scopeOptions: [...(scopesByType.get(variable.type) ?? [])],
@@ -534,6 +535,14 @@ export function setVariableCssName(editor, { variableId, cssName }) {
   });
 }
 
+export function variableUnitError(graph, { variableId, unit }) {
+  const error = variableTargetError(graph, variableId);
+  if (error) return error;
+  const variable = graph.variables.get(variableId);
+  if (!graph.variableCollections.has(variable.collectionId)) return "unknown-variable";
+  return variable.type === "FLOAT" && (unit === null || TOKEN_UNITS.includes(unit)) ? null : "invalid";
+}
+
 export function variablePublishingVisibilityError(graph, { variableId, hiddenFromPublishing }) {
   return variableTargetError(graph, variableId) ??
     (isLibraryVariable(graph.variables.get(variableId)) ? "read-only" :
@@ -685,6 +694,8 @@ export function unchangedVariable(graph, intent) {
     return (graph.variables.get(intent.variableId).description ?? "") === intent.description;
   if (intent.kind === "variableCssName")
     return (explicitCSSName(graph.variables.get(intent.variableId)) ?? "") === intent.cssName;
+  if (intent.kind === "variableUnit")
+    return (graph.variables.get(intent.variableId).unit ?? null) === intent.unit;
   if (intent.kind === "variablePublishingVisibility")
     return (graph.variables.get(intent.variableId).hiddenFromPublishing ?? false) === intent.hiddenFromPublishing;
   if (intent.kind === "variableScope")
