@@ -4133,9 +4133,8 @@ def verify_diagnostics(product, folder, visual_out=None):
         logs[0].write_bytes(data)
         trial = "welcome-diagnostics-" + name
         texts = settings(trial, script, expected)
-        if name == "larger":
-            assert texts.count("Effacer les diagnostics") == 2, trial
-        if name == "malformed":
+        if name in ("larger", "malformed"):
+            # The retention section keeps the disabled Clear visible even without stats.
             assert texts.count("Effacer les diagnostics") == 2, trial
         assert logs[0].read_bytes() == data, trial
 
@@ -4196,29 +4195,36 @@ def verify_diagnostics(product, folder, visual_out=None):
     refused = "Could not save this setting on this device."
     overflow = "Older events could not be removed."
 
-    def retention(name, script, saved, expected, *, error=None, focus=None, enabled=False):
+    def retention(name, script, saved, expected, *, error=None, focus=None, enabled=False, draft=None):
         trial = "welcome-diagnostics-retention-" + name
         compact = json.dumps(expected, ensure_ascii=False, separators=(",", ":"))
         kb = (len(compact.encode("utf-16-le")) + 2047) // 2048
         texts = settings(trial, show + script + ";wait:500", f"{len(expected)} events · {kb} KB", focus=focus)
         assert [t for t in texts if t in (invalid, refused, overflow)] == ([error] if error else []), trial
         assert ("Retry" in texts) == (error == overflow), trial
+        selected = texts[texts.index("Diagnostics retention") + 1]
+        if draft is not None or saved not in ("100", "500", "1000"):
+            # The native probe omits empty field text.
+            value = saved if draft is None else draft
+            assert selected == "custom", trial
+            assert texts[texts.index("Custom…") + 1:texts.index("Apply")] == ([value] if value else []), trial
+        else:
+            assert selected == saved, trial
         assert ("✓  Local diagnostics" if enabled else "Local diagnostics") in texts, trial
         assert preference.read_text() == ("true" if enabled else "false"), trial
         assert (limit.read_text() if limit.exists() else None) == saved, trial
         assert json.loads(log.read_bytes()) == expected, trial
         assert sibling.read_bytes() == b"other storage record" and fixture.read_bytes() == original, trial
-        return texts
 
-    retention("default", ";press:settings-diagnostics" + custom, None, seeded[::-1], focus="retention-input")
+    retention("default", ";press:settings-diagnostics" + custom, None, seeded[::-1], focus="retention-input", draft="500")
     retention("preset", choose + "1000", "1000", seeded[::-1])
     kept = seeded[-100:]
     retention("lower", choose + "100", "100", kept)
     retention("reset", custom + edit + "50;press:retention-reset", "500", kept)
     retention("restore", choose + "100", "100", kept)
     for index, value in enumerate(["49", "20001", "50.5", "0x32", ""]):
-        retention(f"invalid-{index}", custom + edit + value + enter, "100", kept, error=invalid)
-    retention("tab", custom + edit + "50;tab", "100", kept, focus="retention-apply")
+        retention(f"invalid-{index}", custom + edit + value + enter, "100", kept, error=invalid, draft=value)
+    retention("tab", custom + edit + "50;tab", "100", kept, focus="retention-apply", draft="50")
     retention("maximum", custom + edit + "20000;press:retention-apply", "20000", kept)
     before = log.read_bytes()
     lower = ";focus:retention-input" + edit + "50" + enter
