@@ -7,7 +7,7 @@ import {
 } from "@open-pencil/core/library";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { componentPropertyDefinitions, createComponentPropertyId, exposedInstances } from "@open-pencil/scene-graph/components";
-import { instanceMainComponent, recordInstanceOverride } from "@open-pencil/scene-graph/instances";
+import { canCreateInstance, instanceMainComponent, recordInstanceOverride } from "@open-pencil/scene-graph/instances";
 import { clearSlotContent, instanceSlotFrames, slotPropertyId, slotScope } from "@open-pencil/scene-graph/slots";
 import { projectPropertyControls } from "../../engine/components.mjs";
 import { receive } from "../../engine/projection.mjs";
@@ -1350,15 +1350,17 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
     const choices = plainCopy.addPage("Choices");
     const violet = plainCopy.createNode("COMPONENT", choices.id, { name: "Violet" });
     plainCopy.createNode("RECTANGLE", violet.id, { name: "Mark" });
+    const nested = plainCopy.createNode("COMPONENT", choices.id, { name: "Nested" });
+    plainCopy.createInstance(violet.id, nested.id);
     const cyclic = plainCopy.createNode("COMPONENT", choices.id, { name: "Contains Pair" });
-    plainCopy.createInstance(pair.id, cyclic.id);
+    const frame = plainCopy.createNode("FRAME", cyclic.id);
+    plainCopy.createInstance(pair.id, frame.id);
+    const indirect = plainCopy.createNode("COMPONENT", choices.id, { name: "Indirect" });
+    plainCopy.createInstance(cyclic.id, indirect.id);
     const unrelated = plainCopy.createNode("RECTANGLE", choices.id, { name: "Unrelated" });
     const initial = (await figFormat.writeDocument(plainCopy)).data;
-    const reference = createEditor({ graph: await parseFigFile(initial) });
-    const expected = (member, badges) => ({
-      member, assignments: [[true, violet.id]], badges: Array(badges).fill(violet.id),
-    });
-    const step = async (data, property, value, after) => {
+    const step = async (reference, data, choice, property, value, member, count) => {
+      const after = { member, assignments: [[true, choice.id]], badges: Array(count).fill(choice.id) };
       const file = await openArchive(data);
       const live = file.graph;
       const editing = bindDocument("unopened swap", live);
@@ -1377,11 +1379,22 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
         const before = read(live);
         equal(before, read(reference.graph));
         const [original] = exposedInstances(reference.graph, reference.graph.getNode(editable.id));
+        for (const candidate of [violet, nested, cyclic, indirect])
+          equal(canCreateInstance(reference.graph, candidate.id, original.id), candidate === violet || candidate === nested);
         const key = componentPropertyDefinitions(reference.graph, original).find(def => def.name === property).id;
         reference.setInstanceComponentProperty(original.id, key, value);
         reference.flushComponentSync();
         equal(read(reference.graph).pairs[2].children[0][1], after);
         if (property === "Badge") {
+          // Pair contains Dark. Neither path to Pair cycles under a standalone Light.
+          const standalone = live.getNode(dark.inherited.id);
+          const standalonePicker = projectPropertyControls(live, standalone.parentId, standalone, {
+            access: "edit", componentPropertyDefinitions: componentPropertyDefinitions(live, standalone),
+          }).swaps[0];
+          for (const { id } of [cyclic, indirect]) {
+            equal(canCreateInstance(reference.graph, id, standalone.id), true);
+            equal(standalonePicker.options.some(option => option.id === id), true);
+          }
           equal(live.getNode(violet.id), undefined);
           const unchanged = view.snapshot();
           for (const id of [editable.id, live.getNode(light.member.id).childIds[1]]) {
@@ -1393,14 +1406,23 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
           equal(view.snapshot(), unchanged);
           const { options, disabled } = picker();
           equal(disabled, false);
-          equal(options.filter(option => option.id === violet.id),
-            [{ id: violet.id, label: "Violet", preferred: false }]);
-          equal(options.some(option => option.id === cyclic.id), false);
+          for (const { id, name } of [violet, nested])
+            equal(options.filter(option => option.id === id), [{ id, label: name, preferred: false }]);
+          for (const { id } of [cyclic, indirect]) {
+            equal(options.some(option => option.id === id), false);
+            equal(view.apply(view.request({ ...intent, value: id })).reason, "invalid");
+            equal(live.getNode(id), undefined);
+          }
+          equal(view.snapshot(), unchanged);
+          equal(file.pending(choices.id), true);
+          equal(live.getNode(nested.id), undefined);
           equal(live.getNode(violet.id), undefined);
         }
         send(view, intent);
         equal(live.getNode(violet.id)?.name, "Violet");
+        if (choice === violet) equal(live.getNode(nested.id), undefined);
         equal(live.getNode(cyclic.id), undefined);
+        equal(live.getNode(indirect.id), undefined);
         equal(read(live), read(reference.graph));
         send(view, undo);
         reference.undo.undo();
@@ -1415,19 +1437,30 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
         equal(live.getNode(unrelated.id), undefined);
         const reopened = await parseFigFile(saved);
         equal(read(reopened), read(reference.graph));
-        equal(reopened.getChildren(choices.id).map(node => node.id), [violet.id, cyclic.id, unrelated.id]);
+        equal(reopened.getChildren(choices.id).map(node => node.id), [violet.id, nested.id, cyclic.id, indirect.id, unrelated.id]);
+        if (choice === nested) for (const design of [live, reference.graph, reopened]) {
+          const [action] = exposedInstances(design, design.getNode(editable.id));
+          for (const badge of [design.getNode(nested.id), ...design.getChildren(action.id)]) {
+            const [inner] = design.getChildren(badge.id);
+            equal(instanceMainComponent(design, inner)?.id, violet.id);
+            equal(design.getChildren(inner.id).map(layer => layer.name), ["Mark"]);
+          }
+        }
         return saved;
       } finally {
         editing.close();
         file.close();
       }
     };
-    try {
-      const edited = await step(initial, "Badge", violet.id, expected(port.plain.id, 0));
-      await step(edited, "State", "Light", expected(light.member.id, 2));
-    } finally {
-      reference.dispose();
-      reference.releaseGraphResources();
+    for (const choice of [nested, violet]) {
+      const reference = createEditor({ graph: await parseFigFile(initial) });
+      try {
+        const edited = await step(reference, initial, choice, "Badge", choice.id, port.plain.id, 0);
+        await step(reference, edited, choice, "State", "Light", light.member.id, 2);
+      } finally {
+        reference.dispose();
+        reference.releaseGraphResources();
+      }
     }
   } finally {
     source.dispose();

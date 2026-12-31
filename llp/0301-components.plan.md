@@ -95,4 +95,8 @@ Review exposed a lock bypass when Light’s second badge was locked. The dormant
 
 [Step 32 evidence](../evidence/0301.md#step-32-choose-a-badge-from-an-unopened-page) covers a choice missing from the instance picker. The picker lists standalone page components without nested instances from pending FIG pages. Choosing Violet loads its definition after the lock checks. Core and the session agree on the assignment through undo, redo and FIG reopen on Plain and the two restored badges on Light. The checks caught eager page loading, a circular option and an unresolved choice.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next, compare an unopened badge containing another instance with one containing Pair. Offer the safe choice, reject the cycle and check undo and FIG reopen against Core. Native workspace parity remains open.
+[Step 33 evidence](../evidence/0301.md#step-33-choose-a-nested-badge-from-an-unopened-page) covers the missing nested choice. The picker follows saved instance references to loaded components and checks each destination with Core. Inside Pair, Action can choose Nested but cannot bring Pair back through a frame or another component. Locks, undo, redo and FIG reopen match the expected assignments while Choices stays pending. The controls caught a missed indirect cycle, a rejected choice imported into the graph, a missing safe choice, eager loading and a lock bypass.
+
+Chromium and WebKit reopened Plain with Orbit selected and Light with two starred Orbit badges. Packaged Exact checks passed with the same hostless findings as Step 32.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next, compare a badge whose nested instance is on a second unopened page with a cycle across those two pages. Check both pages stay pending through history and FIG reopen. Native workspace parity remains open.
