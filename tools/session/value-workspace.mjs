@@ -25,6 +25,7 @@ const { values } = parseArgs({ args, options: {
   "write-variable-reorder-visual": { type: "string" },
   "write-variable-group-visual": { type: "string" },
   "write-variable-group-filter-visual": { type: "string" },
+  "write-variable-filtered-reorder-visual": { type: "string" },
 } });
 const { chromium, webkit } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const useWebKit = process.env.PORT_VALUES_BROWSER === "webkit";
@@ -1448,8 +1449,9 @@ try {
   assert.equal(unchanged.undo, null);
   assert.deepEqual(await reorderRows(), initialOrder);
   await filter.fill("CardWidth");
-  assert.equal(await documentPicker.locator('option[value="910:5"]').count(), 0, "search filters the picker only");
-  assert.deepEqual(await reorderRows(), initialOrder, "collection order remains unfiltered");
+  assert.equal(await documentPicker.locator('option[value="910:5"]').count(), 0, "search filters the picker");
+  await filter.fill("");
+  assert.deepEqual(await reorderRows(), initialOrder, "clearing search restores the collection order");
   await move("up", "CardWidth").press("Enter");
   await settled();
   assert.deepEqual((await reorderRequests()).at(-1), {
@@ -1643,7 +1645,8 @@ try {
   await groupFilter.press("b");
   assert.equal(await groupFilter.inputValue(), "path:Brand");
   assert.deepEqual(await visibleNames(), brandNames, "parent includes nested rows, not Brand-like prefixes or root variables");
-  assert.equal(await move("up", "Brand/Primary/Accent").count(), 0, "do not reorder across hidden rows");
+  assert.equal(await move("up", "Brand/Primary/Accent").count(), 1, "filtered reorder control is available");
+  assert.ok(await move("up", "Brand/Primary/Accent").isEnabled(), "filtered rows can be reordered");
   await include("Brand/Base").check();
   await chooseGroup("Brand/Primary");
   assert.deepEqual(await visibleNames(), brandNames.slice(1, 3));
@@ -1719,6 +1722,104 @@ try {
     await tab.screenshot({ path: values["write-variable-group-filter-visual"] });
   }
   console.log("Group filter checked parent and nested counts, search, layer and binding preservation, collection reset, live edits, history, library and read-only controls");
+
+  const [beforeFiltered, afterGroup, afterSearch] =
+    JSON.parse(await readFile(join(work, "reorder-filtered-variables.json"), "utf8"));
+  const accentName = "Brand/Primary/Accent", widthName = "Brand/Primary/Spacing/CardWidth";
+  const shownName = "Brand/Secondary/Shown";
+  await openAddFixture("reorder-filtered-variables.fig");
+  await browseForRename("920:7");
+  await filter.fill("Brand");
+  assert.equal(await allOrderControls.isVisible(), false, "search does not expose library reorder");
+  await filter.fill("");
+  await select("Child");
+  await browseForRename(widthId);
+  const filteredState = await tokenState(), filteredPicture = await snapshot();
+  const filteredValues = await groupValuesAndBindings();
+  const checkFilteredOrder = async (order, revision, undo, redo) => {
+    await filter.fill("");
+    await chooseGroup("");
+    assert.deepEqual(await reorderRows(), order, "all slots match the pinned token model");
+    assert.deepEqual(await tokenState(), { ...filteredState, revision, undo, redo });
+    assert.deepEqual(await snapshot(), { ...filteredPicture, revision });
+    assert.deepEqual(await groupValuesAndBindings(), filteredValues);
+  };
+  await checkFilteredOrder(beforeFiltered, 0, null, null);
+  await chooseGroup("Brand");
+  const beforeFilteredRequests = await reorderRequests();
+  for (const button of [move("up", "Brand/Base"), move("down", shownName)]) {
+    assert.ok(await button.isDisabled(), "only visible rows count toward move boundaries");
+    await button.evaluate(element => element.click());
+  }
+  assert.deepEqual(await reorderRequests(), beforeFilteredRequests);
+  await move("up", shownName).press("Enter");
+  await settled();
+  assert.deepEqual(await visibleNames(), ["Brand/Base", accentName, shownName, widthName]);
+  await checkFilteredOrder(afterGroup, 1, reorderStep, null);
+  await chooseGroup("Brand");
+  await filter.fill("Primary");
+  assert.deepEqual(await visibleNames(), [accentName, widthName]);
+  await move("down", accentName).click();
+  await settled();
+  assert.deepEqual(await visibleNames(), [widthName, accentName]);
+  assert.deepEqual((await reorderRequests()).slice(beforeFilteredRequests.length), [
+    { kind: "variableReorder", collectionId: "910:1", variableId: "910:10", index: 2, swap: true },
+    { kind: "variableReorder", collectionId: "910:1", variableId: "910:5", index: 6, swap: true },
+  ]);
+  if (values["write-variable-filtered-reorder-visual"]) {
+    await groupFilter.evaluate(control => control.closest(".variable-order").scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-variable-filtered-reorder-visual"] });
+  }
+  await checkFilteredOrder(afterSearch, 2, reorderStep, null);
+  for (const [key, order, revision, undo, redo] of [
+    ["Control+z", afterGroup, 3, reorderStep, reorderStep],
+    ["Control+z", beforeFiltered, 4, null, reorderStep],
+    ["Control+Shift+z", afterGroup, 5, reorderStep, reorderStep],
+    ["Control+Shift+z", afterSearch, 6, reorderStep, null],
+  ]) {
+    await tab.evaluate(() => workspace.activeCanvas().focus());
+    await tab.keyboard.press(key);
+    await settled();
+    await checkFilteredOrder(order, revision, undo, redo);
+  }
+  for (let copy = 1; copy <= 2; copy++) {
+    await reopenFig(copy);
+    await select("Child");
+    await browseForRename(widthId);
+    await checkFilteredOrder(afterSearch, 0, null, null);
+  }
+  await filter.fill("Primary");
+  assert.deepEqual(await visibleNames(), [widthName, accentName], "search filters collection order even with All groups");
+  assert.ok(await move("down", widthName).isEnabled());
+  const beforeRefusedMoves = await reorderRequests();
+  await chooseGroup("Brand");
+  await filter.fill("Accent");
+  assert.deepEqual(await visibleNames(), [accentName]);
+  for (const direction of ["up", "down"]) {
+    assert.ok(await move(direction, accentName).isDisabled(), "a sole result cannot cross hidden rows");
+    await move(direction, accentName).evaluate(button => button.click());
+  }
+  await filter.fill("No such variable");
+  assert.deepEqual(await visibleNames(), []);
+  assert.equal(await collectionOrder.getByRole("button").count(), 0);
+  await filter.fill("Primary");
+  await select("Label");
+  await tab.evaluate(() => workspace.activeCanvas().focus());
+  await tab.keyboard.press("Enter");
+  await tab.waitForFunction(() => !!workspace.textSelection && !workspace.busy);
+  assert.ok(await move("down", widthName).isDisabled(), "an active text draft cannot reorder");
+  await move("down", widthName).evaluate(button => button.click());
+  await tab.keyboard.press("Escape");
+  await settled();
+  assert.ok(await move("down", widthName).isEnabled(), "ending the draft restores reorder");
+  await tab.evaluate(async () => {
+    await workspace.ask(workspace.worker, { op: "widgetMode", mode: "read" });
+    await workspace.apply({ kind: "select", ids: [] });
+  });
+  assert.ok(await move("down", widthName).isDisabled(), "a read-only view cannot reorder filtered rows");
+  await move("down", widthName).evaluate(button => button.click());
+  assert.deepEqual(await reorderRequests(), beforeRefusedMoves, "blocked moves send no reorder intent");
+  console.log("Filtered collection swaps matched pinned slots through group, group and search, undo, redo and two FIG reopens; search-only, boundaries, empty, library, read-only and text draft checked");
 
   await openAddFixture("rename-variables.fig");
   await browseForRename(coreRename.id);

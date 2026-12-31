@@ -4045,6 +4045,28 @@ test("variable reorder refuses unavailable, cross-collection and library targets
   doc.close();
 });
 
+test("variable reorder can swap slots without shifting hidden variables", () => {
+  const { graph } = variables();
+  const doc = bindDocument("swap variables", graph);
+  const view = doc.attach("writer");
+  const order = () => graph.variableCollections.get("primitives").variableIds;
+  const initial = [...order()];
+  const intent = { kind: "variableReorder", collectionId: "primitives", variableId: "flag", index: 1, swap: true };
+  for (const invalid of [{ swap: "true" }, { index: initial.length }])
+    reject(view, { ...intent, ...invalid }, "invalid");
+  send(view, { ...intent, index: 4 });
+  equal(view.snapshot().revision, 0);
+  send(view, intent);
+  const moved = ["red", "flag", "space", "label", "blue", "curve"];
+  equal(order(), moved);
+  equal(view.snapshot().undo, "Reorder variables");
+  send(view, undo);
+  equal(order(), initial);
+  send(view, redo);
+  equal(order(), moved);
+  doc.close();
+});
+
 test("variable reorder journal remaps newly created collection and variable IDs", () => {
   const { graph } = variables(ids(4800));
   const doc = bindDocument("reorder created variables", graph);
@@ -5596,7 +5618,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 148 : 147;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 149 : 148;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
@@ -5607,7 +5629,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 226 : 207;
+const expected = typeof WorkerGlobalScope === "undefined" ? 227 : 208;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");

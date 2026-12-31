@@ -74,6 +74,7 @@ const offsetKeys = ["x", "y"];
 const blurTypes = new Set(["FOREGROUND_BLUR", "BACKGROUND_BLUR"]);
 const shadowTypes = new Set(["DROP_SHADOW", "INNER_SHADOW"]);
 const effectKeys = new Set(["type", "color", "offset", "radius", "spread", "visible", "blendMode", "showShadowBehindNode"]);
+const rampKeys = new Set(["startRadius", "startOffset", "endOffset"]);
 const matrixKeys = ["m00", "m01", "m02", "m10", "m11", "m12"];
 const arcKeys = ["startingAngle", "endingAngle", "innerRadius"];
 const cornerKeys = ["topLeftRadius", "topRightRadius", "bottomLeftRadius", "bottomRightRadius"];
@@ -243,13 +244,30 @@ function stroke(item) {
   return result;
 }
 
+function clipboardRamp(ramp) {
+  if (!ramp || typeof ramp !== "object" || Array.isArray(ramp)) throw bad();
+  if (Object.keys(ramp).some(key => !rampKeys.has(key))) throw unsupportedEffect();
+  return {
+    startRadius: 0,
+    ...fields(ramp, ["startRadius"], value => finiteFloat(value) && value >= 0),
+    startOffset: ramp.startOffset === undefined ? { x: 0.5, y: 0 } :
+      paintRecord(ramp.startOffset, offsetKeys, unsupportedEffect),
+    endOffset: ramp.endOffset === undefined ? { x: 0.5, y: 1 } :
+      paintRecord(ramp.endOffset, offsetKeys, unsupportedEffect),
+  };
+}
+
 function clipboardEffect(effect, wire) {
   if (!effect || typeof effect !== "object" || Array.isArray(effect) || effect.type === undefined) throw bad();
   const type = !wire && effect.type === "LAYER_BLUR" ? "FOREGROUND_BLUR" : effect.type;
   const blur = blurTypes.has(type);
   const uniformBlur = blur && effect.blurOpType === "NORMAL";
+  const progressive = type === "BACKGROUND_BLUR" &&
+    (wire ? effect.blurOpType === "PROGRESSIVE" : effect.progressive !== undefined);
   if ((!blur && !shadowTypes.has(type)) || Object.keys(effect).some(key =>
-    !effectKeys.has(key) && !(key === "blurOpType" && uniformBlur) && (wire || effect[key] !== undefined)))
+    !effectKeys.has(key) && !(key === "blurOpType" && uniformBlur) &&
+    !(progressive && (wire ? key === "blurOpType" || rampKeys.has(key) : key === "progressive")) &&
+    (wire || effect[key] !== undefined)))
     throw unsupportedEffect();
   if (wire && Object.hasOwn(effect, "blendMode") && !blendModes.has(effect.blendMode)) throw bad();
   return {
@@ -261,6 +279,9 @@ function clipboardEffect(effect, wire) {
     ...fields(effect, ["spread"], finiteFloat),
     ...fields(effect, ["visible", "showShadowBehindNode"], value => typeof value === "boolean"),
     ...fields(effect, ["blendMode"], value => blendModes.has(value)),
+    ...(progressive ? { progressive: clipboardRamp(wire ? {
+      startRadius: effect.startRadius, startOffset: effect.startOffset, endOffset: effect.endOffset,
+    } : effect.progressive) } : {}),
   };
 }
 
