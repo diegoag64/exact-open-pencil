@@ -996,6 +996,8 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
     assert "PASS hidden Share centered both pages and restored the destination draft" in lines, "\n".join(lines)
     assert "PASS native pin menu and Shift+C hid and restored split pins and counts" in lines, "\n".join(lines)
     assert "PASS hidden Share followed its view through reindexing and rejected a replacement" in lines, "\n".join(lines)
+    assert "PASS peer resolution replaced stale pin actions and dismissed the hidden menu" in lines, "\n".join(lines)
+    assert "PASS inactive pin Resolve and Reopen preserved a concurrent reply, drafts and pane focus" in lines, "\n".join(lines)
     assert "PASS leaving the room cleared the selected pin thread" in lines, "\n".join(lines)
     assert not any(line.startswith("FAIL native rooms:") for line in lines), "\n".join(lines)
     subprocess.run([bun, "-e", """
@@ -1020,7 +1022,7 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
           [2, "Check margins", second.id, false, false, []],
           [3, "Check the anchor", first.id, false, true, [["Native Amber", "Native reply from canvas", false],
                                                         ["Peer Indigo", "Adjusted the layout", false]]],
-          [4, "Check spacing", first.id, false, false, []],
+          [4, "Check spacing", first.id, false, false, [["Peer Indigo", "Spacing reviewed", false]]],
         ]);
         return threads;
       }
@@ -1028,7 +1030,8 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
       console.log("PASS decoded scoped FIGs: both peers kept the pin reply under its resolved thread");
     """, folder / "native-pin-threads-copy.fig", folder / "peer-pin-threads-copy.fig"], cwd=SOURCE, check=True)
     for step, name in [(38, "pin-threads"), (42, "share-thread"), (43, "search"), (44, "my-threads"),
-                       (45, "thread-sort"), (46, "thread-numbers"), (47, "thread-pages"), (48, "hidden")]:
+                       (45, "thread-sort"), (46, "thread-numbers"), (47, "thread-pages"), (48, "hidden"),
+                       (49, "pin-resolution")]:
         png = (folder / f"native-rooms-{name}.png").read_bytes()
         assert png.startswith(b"\x89PNG\r\n\x1a\n")
         if visual_out:
