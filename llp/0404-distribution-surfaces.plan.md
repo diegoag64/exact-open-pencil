@@ -41,6 +41,7 @@
 | `0404/native-diagnostics-details` | Native Settings keeps false and zero in classified runtime fields and excludes raw messages, stacks and session identifiers. At 390 points, Tab reaches the fields and long synthetic details scroll independently by keyboard. (Step 27) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-runtime-diagnostics` | Native document engines record classified window errors and unhandled rejections locally. They suppress repeats for two seconds, skip thrown values while disabled and resume after re-enable. The synthetic request sinks stay silent. (Step 28) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-preparation-diagnostics` | Opening a local FIG in AppKit records one classified preparation in Settings with the terminal phase and a duration bucket. Teardown cancels once. Opt-out suppresses the event, private file data stays out of the log and the synthetic request sink stays silent. (Step 29) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
+| `0404/native-recovery-diagnostics` | Each attempted AppKit draft restore records one classified outcome with its phase and duration bucket. Failed drafts survive and later drafts open. Teardown cancels once, opt-out suppresses recording and private draft data stays out of the log and Settings. (Step 30) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -345,6 +346,17 @@ Exact Contract, web, macOS and test passed. Hostless verify and
 governs retained Step 28's findings. Coverage is one background
 window with synthetic files and preferences.
 
-Next open step (Step 30) is native recovery preparation diagnostics.
-Compare Step 15's recovery-restore outcomes, cancellation and
-opt-out with synthetic drafts, including mixed success and failure.
+Step 30, [Native recovery preparation diagnostics](../evidence/0404.md#step-30-native-recovery-preparation-diagnostics),
+starts a timer for each draft supplied as bytes. Settings previously
+ignored recovery events. The background replay retained three
+failed copies, opened the next draft dirty, cancelled once on
+teardown and respected opt-out across launches. Controls caught
+private fields, incorrect classifications and duplicate outcomes.
+The capture shows recovery history in Settings. Both browsers and
+Exact Contract, web, macOS and test passed. Hostless verify and
+governs retained Step 29's findings. Coverage is synthetic FIG
+drafts in one background window.
+
+Next open step (Step 31) is native page-switch preparation
+diagnostics. Compare Step 15 on successful and failed page
+switches, cancellation and opt-out.
