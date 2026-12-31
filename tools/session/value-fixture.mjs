@@ -41,7 +41,7 @@ add("910:19", "Light spring", "EASING", {
 });
 graph.addCollection({ id: "920:1", name: "Library", key: "library-collection", defaultModeId: "920:2",
   modes: [{ modeId: "920:2", name: "Default" }], variableIds: [] });
-add("920:3", "Locked", "COLOR", gray, gray, "920:1", { key: "library-variable" });
+add("920:3", "Locked", "COLOR", gray, gray, "920:1", { key: "library-variable", description: "Managed by the library." });
 add("920:4", "Locked alias", "COLOR", { aliasId: "920:3" }, gray, "920:1", { key: "library-alias" });
 add("920:5", "Locked width", "FLOAT",
   { expression: "FORMULA", type: "FLOAT", value: { operator: "add", operands: [16, 4] } }, 20, "920:1", { key: "library-width" });
@@ -79,6 +79,12 @@ createEditor({ graph: renameGraph }).renameVariable(renamedId, renamedName);
 const renamedVariable = renameGraph.variables.get(renamedId);
 assert.equal(renamedVariable.name, renamedName);
 await Bun.write(join(work, "rename-variables.json"), JSON.stringify(renamedVariable));
+
+const { graph: descriptionGraph } = await figFormat.readDocument({ name: "Description.fig", data });
+const descriptionEditor = createEditor({ graph: descriptionGraph });
+descriptionEditor.updateVariableToken(renamedId, { description: "  Card width\nUsed in compact layouts.  " });
+assert.equal(descriptionEditor.undo.undoLabel, "Update variable token");
+await Bun.write(join(work, "variable-description.json"), JSON.stringify(descriptionGraph.variables.get(renamedId)));
 
 const { graph: duplicateGraph } = await figFormat.readDocument({ name: "Duplicate.fig", data });
 const duplicateId = createEditor({ graph: duplicateGraph }).duplicateVariable("910:6", "CardWidth copy");

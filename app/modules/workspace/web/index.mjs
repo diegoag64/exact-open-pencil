@@ -1846,6 +1846,7 @@ class Workspace {
             <label><span></span><input type="search" dir="auto" autocomplete="off" spellcheck="false"></label>
             <label><span></span><select dir="auto"></select></label>
             <label class="variable-name" hidden><span></span><input dir="auto" autocomplete="off" disabled></label>
+            <label class="variable-description" hidden><span></span><textarea dir="auto" rows="2" disabled></textarea></label>
             <button type="button" class="variable-duplicate" hidden disabled></button>
             <button type="button" class="variable-remove" hidden disabled></button>
             <form class="variable-group" hidden>
@@ -3465,6 +3466,19 @@ class Workspace {
       if (this.editing) this.pendingEdits.push({ variableRename: intent });
       else if (!this.busy) this.apply(intent);
     };
+    this.variableDescription = this.find(".variable-description textarea");
+    this.variableDescription.onchange = ({ target }) => {
+      const { tab, variableId } = target.dataset;
+      const variable = this.state?.browsedVariable;
+      const description = target.value;
+      target.value = target.defaultValue;
+      const browse = this.pendingEdits.findLast(edit => edit.browseVariable)?.browseVariable;
+      if (target.disabled || tab !== this.active || !variable || variable.id !== variableId ||
+          (browse && browse.id !== variableId) || description === target.value) return;
+      const intent = { kind: "variableDescription", variableId, description };
+      if (this.editing || this.navigating) this.pendingEdits.push({ variableDescription: intent, tab });
+      else if (!this.busy) this.apply(intent);
+    };
     this.variableDuplicate = this.find(".variable-duplicate");
     this.variableDuplicate.onclick = () => {
       const variable = this.state?.browsedVariable;
@@ -3841,11 +3855,14 @@ class Workspace {
   }
   pendingInput() {
     // A submitted spacing edit can still be waiting for the camera reply.
-    const working = this.pendingEdits.some(edit => edit.spacing) ||
+    const working = this.pendingEdits.some(edit => edit.spacing || edit.variableDescription) ||
       (this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit));
     const label = this.textSelection;
     const notesDraft = this.slideNotesTarget && !this.presentation && !this.slideNotesField?.disabled && this.slideNotesField.value !== this.slideNotesTarget.notes;
-    return working || notesDraft || label?.point?.edits.length ||
+    const description = this.variableDescription;
+    const descriptionDraft = !description.disabled && description.matches(":focus") &&
+      description.value !== description.defaultValue;
+    return working || notesDraft || descriptionDraft || label?.point?.edits.length ||
       (label?.changed && (label.rich?.steps.length || label.input.value !== label.text));
   }
   prepareReload(confirm) {
@@ -5013,6 +5030,7 @@ class Workspace {
       this.addVariableCollection.disabled = true;
       this.variableDuplicate.disabled = true;
       this.variableRemove.disabled = true;
+      if (!navigating || !this.variableDescription.matches(":focus")) this.variableDescription.disabled = true;
       for (const button of this.variableOrder.querySelectorAll("button")) button.disabled = true;
       for (const field of this.variableCollectionGroup.querySelectorAll("input, button, select")) field.disabled = true;
       this.paddingToggle.disabled = true;
@@ -5032,6 +5050,8 @@ class Workspace {
       // A non-editing action (such as a zoom) can also own the worker.
       for (let i; !this.closed && (i = this.pendingEdits.findIndex(edit => edit.nudge)) >= 0;)
         await this.applyNudge(this.pendingEdits.splice(i, 1)[0]);
+      for (let i; !this.closed && (i = this.pendingEdits.findIndex(edit => edit.variableDescription)) >= 0;)
+        await this.applyVariableDescription(this.pendingEdits.splice(i, 1)[0]);
       followUp = this.afterEdit;
     } catch (error) {
       failure = error;
@@ -8017,6 +8037,11 @@ class Workspace {
     if (ids.length === move.ids.length && ids.every((id, i) => id === move.ids[i]))
       await this.applyOnce(move);
   }
+  async applyVariableDescription({ tab, variableDescription }) {
+    const variable = this.state?.browsedVariable;
+    if (tab === this.active && variable?.id === variableDescription.variableId && !variable.readOnly &&
+        this.state.access === "edit") await this.applyOnce(variableDescription);
+  }
   apply(intent, request, clearingGuide, draft) {
     if (intent?.kind !== "translateSelection" || !intent.gesture) this.clearNudge();
     return this.run(async () => {
@@ -8043,6 +8068,10 @@ class Workspace {
         }
         if (edit.collectionEdit) {
           await this.applyOnce(edit.collectionEdit);
+          continue;
+        }
+        if (edit.variableDescription) {
+          await this.applyVariableDescription(edit);
           continue;
         }
         if (edit.variableRename || edit.variableRemove) {
@@ -8243,10 +8272,11 @@ class Workspace {
       tab.collapsedLayers?.delete(intent.parentId);
     if (intent?.kind === "variableCollectionRemove" || intent?.kind === "variableRemove") {
       const live = new Set(state.variableCatalog.map(variable => variable.id));
-      this.pendingEdits = this.pendingEdits.filter(({ collectionEdit, variableValue, variableRename, variableDuplicate, variableRemove, variableReorder, browseVariable }) =>
+      this.pendingEdits = this.pendingEdits.filter(({ collectionEdit, variableValue, variableRename, variableDescription, variableDuplicate, variableRemove, variableReorder, browseVariable }) =>
         (intent.kind !== "variableCollectionRemove" || collectionEdit?.collectionId !== intent.collectionId) &&
         (!variableValue || live.has(variableValue.id)) &&
         (!variableRename || live.has(variableRename.variableId)) &&
+        (!variableDescription || live.has(variableDescription.variableId)) &&
         (!variableDuplicate || live.has(variableDuplicate.variableId)) &&
         (!variableRemove || live.has(variableRemove.variableId)) &&
         (!variableReorder || this.variableReorderIntent(variableReorder, state)) &&
@@ -8880,7 +8910,7 @@ class Workspace {
   }
   get inspectorInputs() {
     return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.limitMenus, ...this.layoutFields.map(entry => entry.input), ...this.gridTracks.querySelectorAll("input, select"), this.linkInput, ...this.typography, ...this.vectorCaps, this.vectorVertex, this.vectorRadius,
-      this.variableSearch, this.variableName, this.variableGroupName, this.slideNotesPicker, this.slideNotesField,
+      this.variableSearch, this.variableName, this.variableDescription, this.variableGroupName, this.slideNotesPicker, this.slideNotesField,
       ...this.variableCollectionGroup.querySelectorAll("input"),
       // A checkbox commits as it is clicked.
       ...this.variableValueGroup.querySelectorAll("input:not([type=checkbox]), textarea")];
@@ -9821,25 +9851,28 @@ class Workspace {
     });
   }
   inspectVariableBrowser() {
-    const [search, picker, layer, empty, name, remove] = variableBrowserLabels[this.language] ?? variableBrowserLabels.en;
+    const [search, picker, layer, empty, name, remove, description] = variableBrowserLabels[this.language] ?? variableBrowserLabels.en;
     const catalog = this.state?.variableCatalog ?? [];
     this.variableBrowser.hidden = !catalog.length;
     const browsed = this.state?.browsedVariable;
-    const input = this.variableName;
     const variableId = browsed?.id ?? "";
-    const value = browsed?.name ?? "";
-    if (input.dataset.tab !== this.active || input.dataset.variableId !== variableId ||
-        input.defaultValue !== value || !input.matches(":focus")) input.value = value;
-    input.dataset.tab = this.active;
-    input.dataset.variableId = variableId;
-    input.defaultValue = value;
-    input.disabled = !browsed || browsed.readOnly || this.state.access !== "edit" ||
-      !!this.textSelection || (this.busy && !this.editing);
-    input.parentElement.hidden = !browsed;
-    input.previousElementSibling.textContent = name;
+    const readOnly = !browsed || browsed.readOnly || this.state.access !== "edit" || !!this.textSelection;
+    const disabled = readOnly || (this.busy && !this.editing);
+    for (const [input, value, label] of [[this.variableName, browsed?.name ?? "", name],
+      [this.variableDescription, browsed?.description?.replace(/\r\n?/g, "\n") ?? "", description]]) {
+      if (input.dataset.tab !== this.active || input.dataset.variableId !== variableId ||
+          input.defaultValue !== value || !input.matches(":focus")) input.value = value;
+      input.dataset.tab = this.active;
+      input.dataset.variableId = variableId;
+      if (input.defaultValue !== value) input.defaultValue = value;
+      input.disabled = disabled && !(input === this.variableDescription && !readOnly &&
+        this.navigating && input.matches(":focus"));
+      input.parentElement.hidden = !browsed;
+      input.previousElementSibling.textContent = label;
+    }
     this.variableRemove.hidden = !browsed;
     const current = this.pendingEdits.findLast(edit => edit.browseVariable)?.browseVariable;
-    this.variableRemove.disabled = input.disabled || (!!current && current.id !== variableId);
+    this.variableRemove.disabled = disabled || (!!current && current.id !== variableId);
     this.variableRemove.textContent = remove;
     this.variableDuplicate.hidden = !browsed;
     this.variableDuplicate.disabled = this.variableRemove.disabled || !!browsed?.libraryCollection;
@@ -13898,7 +13931,7 @@ class Workspace {
         ? coordinate(hit, position.axis, position.value) : NaN;
       const focused = this.host.shadowRoot.activeElement;
       const commitsOnBlur = focused === this.canvasSpacingEditor?.input ||
-        focused === this.linkInput || focused === this.variableName ||
+        focused === this.linkInput || focused === this.variableName || focused === this.variableDescription ||
         this.variableValueGroup.contains(focused) || this.variableCollectionGroup.contains(focused) ||
         (this.gridTrackDraft && focused === this.gridTrackDraft.input) ||
         this.layoutFields.some(entry => entry.input === focused) || position?.ids.length > 1;

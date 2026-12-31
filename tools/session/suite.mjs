@@ -3840,6 +3840,67 @@ test("rename variable refuses unavailable targets, restricted views and invalid 
   doc.close();
 });
 
+test("variable description matches Core history without text measurement", () => {
+  const port = variables(), reference = variables();
+  for (const { graph, leaf, page } of [port, reference]) {
+    graph.updateNode(leaf, { boundVariables: { width: "space" } });
+    graph.createNode("TEXT", page, { text: "Autosized", textAutoResize: "WIDTH_AND_HEIGHT" });
+  }
+  const source = createEditor({ graph: reference.graph });
+  const doc = bindDocument("variable description", port.graph);
+  const view = doc.attach("writer");
+  send(view, select(port.leaf));
+  const edit = { kind: "variableDescription", variableId: "space", description: "  Layout gap\nIn compact mode.  " };
+  const check = () => {
+    equal([...port.graph.variables], [...reference.graph.variables]);
+    const { undo, redo, selection } = view.snapshot();
+    equal([undo, redo, selection], [source.undo.undoLabel, source.undo.redoLabel, [port.leaf]]);
+    equal(view.resolveVariable(port.leaf, "space").value, 8);
+    equal(layerVariableValues(port.graph, port.graph.getNode(port.leaf))[0].description,
+      reference.graph.variables.get("space").description);
+  };
+  const stale = view.request({ ...edit, description: "Stale" });
+  send(view, edit);
+  source.updateVariableToken("space", { description: edit.description });
+  equal(view.snapshot().undo, "Update variable token");
+  equal(view.apply(stale).reason, "stale");
+  check();
+  const before = view.snapshot(), journal = doc.log();
+  send(view, edit);
+  equal(view.snapshot(), before);
+  equal(doc.log(), journal);
+  send(view, { ...edit, description: "" });
+  source.updateVariableToken("space", { description: "" });
+  check();
+  for (const action of [undo, undo, redo, redo]) {
+    send(view, action);
+    source.undo[action.kind]();
+    check();
+  }
+  doc.close();
+});
+
+test("variable description refuses invalid edits and unavailable targets", () => {
+  const { graph, variable } = variables();
+  graph.variableCollections.get("theme").key = "library";
+  graph.variables.get("size").key = "library-size";
+  variable("deleted", "FLOAT", "primitives", { base: 0 }, { deleted: true });
+  const doc = bindDocument("variable description refusals", graph);
+  const view = doc.attach("writer");
+  const edit = { kind: "variableDescription", variableId: "space", description: "New description" };
+  for (const access of ["read", "move"]) reject(doc.attach(access, access), edit, "forbidden");
+  const before = view.snapshot(), journal = doc.log();
+  for (const variableId of ["missing", "deleted"]) reject(view, { ...edit, variableId }, "unknown-variable");
+  reject(view, { ...edit, variableId: "size" }, "read-only");
+  for (const description of [undefined, null, 1, "a\0b", "\uD800"])
+    reject(view, { ...edit, description }, "invalid");
+  equal(view.snapshot(), before);
+  equal(doc.log(), journal);
+  send(view, { ...edit, variableId: "accent", description: "  " });
+  equal(graph.variables.get("accent").description, "  ");
+  doc.close();
+});
+
 test("variable rename journal remaps a newly added variable ID", () => {
   const { graph } = variables(ids(4800));
   const doc = bindDocument("rename created variable", graph);
@@ -5618,7 +5679,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 149 : 148;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 151 : 150;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
@@ -5629,7 +5690,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 227 : 208;
+const expected = typeof WorkerGlobalScope === "undefined" ? 229 : 210;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");
