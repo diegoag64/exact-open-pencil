@@ -10,7 +10,7 @@ import { createIconifyProvider } from "../node_modules/@open-pencil/core/dist/ic
 import { placeIcon } from "../node_modules/@open-pencil/core/dist/icons/render.js";
 import { materializeFigFragment } from "@open-pencil/fig";
 import { parseFigmaClipboard } from "@open-pencil/fig/clipboard";
-import { convertFontFeatures, FONT_FEATURE_DEFAULTS, forEachImageReference } from "@open-pencil/fig/node-change";
+import { convertFontFeatures, FONT_FEATURE_DEFAULTS, forEachImageReference, modeledEffectType } from "@open-pencil/fig/node-change";
 import { initCodec } from "@open-pencil/kiwi/fig/codec";
 import { figFileKind, decompressFigKiwiDataAsync } from "@open-pencil/kiwi/fig/container";
 import { guidToString } from "@open-pencil/kiwi/fig/guid";
@@ -443,6 +443,10 @@ function layer(node) {
 }
 
 function capture(node, graph) {
+  // FIG keeps unmodeled effects such as REPEAT even after the modeled effects are edited.
+  const rawEffects = node.source?.fig?.rawNodeFields.effects;
+  if (rawEffects !== undefined && (!Array.isArray(rawEffects) ||
+      rawEffects.some(effect => !modeledEffectType(effect?.type)))) throw unsupportedEffect();
   const props = layer(node);
   if (node.type === "GROUP" && ![node.x, node.y].every(finiteFloat)) throw bad();
   if (node.type === "BOOLEAN_OPERATION" && graph.getChildren(node.id).some(child => !booleanOperand(child.type)))

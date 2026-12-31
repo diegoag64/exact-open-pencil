@@ -1573,6 +1573,48 @@ async function dropShadowClipboard() {
   console.log("PASS drop shadow Kiwi exchange, both color profiles, Cut/Paste, Undo/Redo, FIG reopen and atomic refusals");
 }
 
+async function importedRepeatRefusal() {
+  const seed = new SceneGraph();
+  const [page] = seed.getPages();
+  const seedLayer = (name, x, effects = []) => seed.createNode("RECTANGLE", page.id, {
+    name, x, width: 80, height: 70, source: { ...seed.getNode(page.id).source,
+      id: `1:${x + 1}`, fig: { ...seed.getNode(page.id).source.fig, rawNodeFields: { effects } } },
+  });
+  const repeat = { type: "REPEAT", count: 3, visible: true };
+  seedLayer("Plain", 0);
+  seedLayer("Repeat and shadow", 100, [repeat, { type: "DROP_SHADOW", radius: 4 }]);
+  seedLayer("Repeat only", 200, [repeat]);
+  const archive = await archiveOf(seed);
+  try {
+    const graph = archive.graph;
+    const [plain, ...layers] = graph.getChildren(graph.getPages()[0].id);
+    assert.deepEqual(layers.map(node => node.effects.map(effect => effect.type)), [["DROP_SHADOW"], []]);
+    const rawTypes = node => node.source.fig.rawNodeFields.effects.map(effect => effect.type);
+    assert.deepEqual(layers.map(rawTypes), [["REPEAT", "DROP_SHADOW"], ["REPEAT"]]);
+    await withClipboard(graph, graph, async ({ copy, cut, view }) => {
+      await copy([plain]);
+      const clipboard = written;
+      const before = view.snapshot(), nodes = structuredClone([...graph.nodes]);
+      for (const layer of layers) {
+        for (const action of [copy, cut]) {
+          await assert.rejects(action([plain, layer]), { code: "UNSUPPORTED_CONTENT" },
+            `${action.name} refuses imported ${layer.name}`);
+          assert.equal(written, clipboard);
+          assert.deepEqual(view.snapshot(), before);
+          assert.deepEqual([...graph.nodes], nodes);
+        }
+      }
+    });
+    await reopen(archive, graph => {
+      const [, ...layers] = graph.getChildren(graph.getPages()[0].id);
+      assert.deepEqual(layers.map(rawTypes), [["REPEAT", "DROP_SHADOW"], ["REPEAT"]]);
+    });
+  } finally {
+    archive.close();
+  }
+  console.log("PASS imported FIG repeats refuse Copy/Cut atomically and survive FIG reopen");
+}
+
 async function booleanClipboard() {
   const source = new SceneGraph();
   source.documentColorSpace = "display-p3";
@@ -2068,6 +2110,7 @@ await pasteInPlaceAtFrameEdge();
 await pastePageContainers();
 await paintedStrokeClipboard();
 await dropShadowClipboard();
+await importedRepeatRefusal();
 await vectorAndIconClipboard();
 await booleanClipboard();
 await shapeClipboard();
