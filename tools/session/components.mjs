@@ -1630,6 +1630,24 @@ export async function libraryComponentArchiveCase(equal, ids, send) {
     } finally {
       rebuilt.session.close();
     }
+    const instance = insertGraph.getNode(created);
+    const [frame] = instanceSlotFrames(insertGraph, instance);
+    const slot = { id: created, propertyId: slotPropertyId(frame) };
+    const controls = () => projectPropertyControls(insertGraph, instance.parentId, instance, {
+      access: "edit", componentPropertyDefinitions: componentPropertyDefinitions(insertGraph, instance),
+    }).slots;
+    equal([instance.locked, frame.locked, controls().definitions[0].disabled], [false, true, false]);
+    const badge = insertGraph.createNode("COMPONENT", instance.parentId, { name: "Badge" });
+    send(insertView, { kind: "slotAddInstance", ...slot, componentId: badge.id });
+    equal(controls().definitions[0].count, 2);
+    send(insertView, { kind: "slotClear", ...slot });
+    equal(controls().definitions[0].count, 0);
+    send(insertView, { kind: "slotReset", ...slot });
+    equal(insertGraph.getChildren(frame.id).map(child => child.name), ["Supplied"]);
+    equal(getNodeEditCapability(insertGraph, instance.componentId).editable, false);
+    insertGraph.updateNode(created, { locked: true });
+    equal(controls().definitions[0].disabled, true);
+    equal(insertView.apply(insertView.request({ kind: "slotClear", ...slot })).reason, "invalid");
   } finally {
     insertSession.close();
   }

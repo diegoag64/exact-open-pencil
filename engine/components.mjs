@@ -364,13 +364,21 @@ function instanceSlotFrame(graph, instance, propertyId) {
   return instanceSlotFrames(graph, instance).find(frame => slotPropertyId(frame) === propertyId);
 }
 
+function instanceSlotError(graph, page, instance, frame) {
+  const source = frame && instanceLayerSource(graph, frame);
+  if (!source || frame.internalOnly) return "invalid";
+  // Materializing a library locks every definition layer. Copies inherit that
+  // lock, but the slot assignment belongs to the editable occurrence.
+  const target = getNodeEditCapability(graph, source.id).editable ? frame : instance;
+  return slotLayerError(graph, page, target);
+}
+
 function slotContentError(graph, page, instance, { kind, propertyId, componentId }) {
   if (instance.type !== "INSTANCE" || instance.parentId !== page) return "invalid";
   const definition = componentPropertyDefinitions(graph, instance)
     .find(def => def.type === "SLOT" && def.id === propertyId);
   const frame = definition && instanceSlotFrame(graph, instance, propertyId);
-  if (!frame || !instanceLayerSource(graph, frame)) return "invalid";
-  const reason = slotLayerError(graph, page, frame);
+  const reason = instanceSlotError(graph, page, instance, frame);
   if (reason) return reason;
   if (kind === "slotClear") return frame.childIds.length ? null : "invalid";
   if (kind === "slotReset") return ownsSlotContent(graph, frame) ? null : "invalid";
@@ -620,7 +628,7 @@ function instanceSlotControls(graph, page, node, projected) {
     return [{
       ...def, modified: ownsSlotContent(graph, frame), count: content.length,
       violations: slotLimitViolations(graph, def, content),
-      disabled: !!slotLayerError(graph, page, frame) || !instanceLayerSource(graph, frame),
+      disabled: !!instanceSlotError(graph, page, node, frame),
     }];
   });
   if (definitions.length) return {
