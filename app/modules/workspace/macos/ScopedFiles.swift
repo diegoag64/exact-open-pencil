@@ -106,15 +106,29 @@ actor ScopedFileRecords {
     catch CocoaError.fileNoSuchFile {}
   }
 
+  static let diagnosticsChanged = Notification.Name("pencil.diagnosticsChanged")
+  private var diagnosticsLog: URL { root.appendingPathComponent("diagnostics.json") }
+
+  private func readDiagnostics() throws -> [[String: Any]] {
+    guard let bytes = try read(diagnosticsLog) else { return [] }
+    guard let events = try JSONSerialization.jsonObject(with: bytes) as? [[String: Any]] else {
+      throw CocoaError(.fileReadCorruptFile)
+    }
+    return events
+  }
+
+  func diagnosticsStats() throws -> (count: Int, sizeKB: Int) {
+    let events = try readDiagnostics()
+    // Match JSON.stringify(events).length in Settings, including the empty array.
+    let compact = try JSONSerialization.data(withJSONObject: events, options: .withoutEscapingSlashes)
+    let length = String(decoding: compact, as: UTF8.self).utf16.count
+    return (events.count, (length + 1023) / 1024)
+  }
+
   // Serialize the read and atomic replacement across windows. The engine's
   // raw error can quote private data, so it never enters this API.
-  func recordFIGOpenFailure() throws {
-    let log = root.appendingPathComponent("diagnostics.json")
-    var events: [[String: Any]] = []
-    if let bytes = try read(log) {
-      guard let stored = try JSONSerialization.jsonObject(with: bytes) as? [[String: Any]] else { return }
-      events = stored
-    }
+  func recordFIGOpenFailure() async throws {
+    var events = try readDiagnostics()
     events.append([
       "id": UUID().uuidString.lowercased(),
       "timestamp": Int64(Date().timeIntervalSince1970 * 1000),
@@ -125,7 +139,10 @@ actor ScopedFileRecords {
       ] as [String: Any]
     ])
     let retained = Array(events.suffix(500))
-    try write(JSONSerialization.data(withJSONObject: retained), to: log)
+    try write(JSONSerialization.data(withJSONObject: retained), to: diagnosticsLog)
+    await MainActor.run {
+      NotificationCenter.default.post(name: Self.diagnosticsChanged, object: nil)
+    }
   }
 
   func get(_ id: String) throws -> Data? {
