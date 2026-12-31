@@ -272,6 +272,9 @@ button,input,select {font:inherit;color:inherit;background:var(--field);border:0
 button {cursor:pointer;text-align:left}
 button:hover {background:var(--hover)}
 button:disabled {cursor:default;color:var(--muted)}
+.behaviour-overlay {position:absolute;overflow:hidden;z-index:2;touch-action:none;outline:none}
+.behaviour-overlay > button,.behaviour-overlay > button:hover {position:absolute;background:transparent;border-radius:0;padding:0;max-width:none}
+.behaviour-overlay > button:focus-visible {outline:2px solid var(--primary);outline-offset:-2px}
 .find-toggle {width:100%;margin-bottom:8px}
 #workspace-find {display:grid;gap:6px;margin-bottom:12px}
 .mirrored #workspace-find {direction:rtl}

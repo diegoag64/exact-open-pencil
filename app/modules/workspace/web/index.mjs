@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomCopyTextLabels, roomDeleteLabels, roomDeleteReplyLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideAddLabels, slideDeleteLabels, slideDestinationLabels, slideDuplicateLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
+import { behaviourPlaybackLabels, boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomCopyTextLabels, roomDeleteLabels, roomDeleteReplyLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideAddLabels, slideDeleteLabels, slideDestinationLabels, slideDuplicateLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, renderThreadReplies, threadLabel, trackPinDrag } from "./comment-pins.mjs";
 import { roomClusterLabels, slideAddFirstLabels, slideFilmstripLabels, slideResizeLabels, slideSizePresetLabels, slideStageLabels } from "./locale.mjs";
@@ -1655,6 +1655,7 @@ class Workspace {
               <svg class="guides" aria-hidden="true"></svg>
               <canvas tabindex="0"></canvas>
               <svg class="rulers" aria-hidden="true"></svg>
+              <div class="behaviour-overlay" tabindex="-1" hidden></div>
               <div class="minimap" hidden role="img"><canvas aria-hidden="true"></canvas><div></div></div>
               <div class="map-menu" role="menu" popover="auto"><button role="menuitem"></button></div>
               <div class="vectorize-menu" role="menu" popover="manual"><button role="menuitem">Convert to vector</button></div>
@@ -1673,6 +1674,7 @@ class Workspace {
               <button type="button"></button><label><span></span><input type="range" min="0" step="any" dir="ltr"></label>
             </div>
           </div>
+          <button class="behaviour-preview" type="button" aria-pressed="false" hidden></button>
           <div class="presentation-control" hidden>
             <button type="button" aria-expanded="false" aria-controls="presentation-bar"></button>
             <div id="presentation-bar" hidden tabindex="-1">
@@ -1958,6 +1960,11 @@ class Workspace {
         </aside>
       </div>`;
     this.find = (q) => root.querySelector(q);
+    this.behaviourButton = this.find(".behaviour-preview");
+    this.behaviourButton.onclick = () => {
+      if (this.behaviourPreview) this.endBehaviourPreview(true, true);
+      else this.startBehaviourPreview();
+    };
     this.motionControl = this.find(".motion-scrub");
     this.motionButton = this.motionControl.querySelector("button");
     this.motionClock = this.find("#motion-clock");
@@ -2052,7 +2059,15 @@ class Workspace {
       };
       const canvas = section.querySelector("canvas");
       const pane = { section, activate, zoom, map: section.querySelector(".minimap"), canvas,
-        pins: section.querySelector(".comment-layer > div") };
+        pins: section.querySelector(".comment-layer > div"), behaviourOverlay: section.querySelector(".behaviour-overlay") };
+      const overlay = pane.behaviourOverlay;
+      overlay.onpointerdown = event => {
+        if (event.target === overlay) {
+          event.preventDefault();
+          overlay.focus({ preventScroll: true });
+        }
+      };
+      overlay.addEventListener("wheel", event => event.preventDefault(), { passive: false });
       canvas.addEventListener("contextlost", () => {
         pane.lost = true;
         releaseTiles(pane);
@@ -2131,6 +2146,7 @@ class Workspace {
         } else button.focus();
       };
     }
+    shell.addEventListener("keydown", event => this.behaviourKey(event), true);
     shell.addEventListener("keydown", event => {
       if (event.key === "Escape" && this.cancelDrawer()) {
         event.stopPropagation();
@@ -5436,6 +5452,7 @@ class Workspace {
     if (this.state) this.statuses.inspect();
     this.syncModeTools();
     this.syncMotionControl();
+    this.syncBehaviourControl();
     this.syncPresentationControl();
     const [insertIcon, searchIcon] = iconLabels[code];
     this.iconButton.textContent = insertIcon;
@@ -6634,6 +6651,7 @@ class Workspace {
       for (const popup of this.host.shadowRoot.querySelectorAll(".room-panel:popover-open")) popup.hidePopover();
       this.statuses.close();
       this.endMotionScrub(false);
+      this.endBehaviourPreview(false);
       this.endPresentation(false);
       this.clearTextSelection(false);
       if (this.hover?.spacingMark) this.panes[this.hover.index].canvas.style.cursor = "";
@@ -6669,6 +6687,7 @@ class Workspace {
       this.syncModeTools();
       this.events.emit("boardMode", false);
       this.syncMotionControl();
+      this.syncBehaviourControl();
       this.syncPresentationControl();
       this.images = new Map();
       for (const key of Object.keys(this.host.dataset)) delete this.host.dataset[key];
@@ -8397,8 +8416,10 @@ class Workspace {
     this.syncModeTools();
     this.events.emit("boardMode", state.documentKind === "board");
     if (this.motionScrub && !this.currentMotion(this.motionScrub)) this.endMotionScrub(false);
+    if (this.behaviourPreview && !this.currentBehaviour(this.behaviourPreview)) this.endBehaviourPreview(false);
     if (this.presentation && !this.currentPresentation(this.presentation)) this.endPresentation(false);
     this.syncMotionControl();
+    this.syncBehaviourControl();
     this.syncPresentationControl();
     this.hangingChecklists = state.rows.filter(row => row.textBox && this.images.get(row.id)?.checks?.hanging);
     // The default 2D canvas presents scene images in sRGB even on a P3 display.
@@ -10375,6 +10396,134 @@ class Workspace {
     this.motionClock.querySelector("span").textContent = time;
     this.motionPlay.textContent = this.motionScrub && this.motionScrub.startedAt !== null ? pause : play;
   }
+  syncBehaviourControl() {
+    if (!this.behaviourButton) return;
+    const [start, stop] = behaviourPlaybackLabels[this.language] ?? behaviourPlaybackLabels.en;
+    const running = Boolean(this.behaviourPreview);
+    this.behaviourButton.hidden = !this.state?.behaviourTarget || this.state.tour || Boolean(this.presentation);
+    this.behaviourButton.textContent = running ? stop : start;
+    this.behaviourButton.setAttribute("aria-pressed", String(running));
+  }
+  currentBehaviour(run) {
+    const { state } = this;
+    return !this.closed && this.behaviourPreview === run && this.active === run.tab &&
+      this.worker === run.worker && state?.revision === run.revision && state.visit === run.visit &&
+      state.page === run.page && (state.activePane ?? 0) === run.activePane &&
+      state.behaviourTarget?.rootId === run.rootId && state.selection?.length === 1 &&
+      state.selection[0] === run.rootId;
+  }
+  startBehaviourPreview() {
+    const { behaviourTarget, page, visit, revision, activePane = 0, tour } = this.state ?? {};
+    if (!behaviourTarget || !this.worker || this.drag || tour || this.presentation || this.behaviourPreview) return;
+    const pane = this.panes[activePane];
+    const viewport = this.motionViewport(pane);
+    if (![viewport.x, viewport.y, viewport.scale].every(Number.isFinite) ||
+        viewport.scale <= 0 || !viewport.width || !viewport.height) return;
+    this.endMotionScrub(false);
+    const runId = this.behaviourRunId = (this.behaviourRunId ?? 0) + 1;
+    const { behaviourOverlay: overlay, canvas } = pane;
+    const run = this.behaviourPreview = {
+      runId, tab: this.active, worker: this.worker, rootId: behaviourTarget.rootId,
+      page, visit, revision, activePane, viewport, overlay, canvas, canvasTab: canvas.tabIndex,
+      buttons: new Map(), triggers: [], pending: false,
+    };
+    canvas.tabIndex = -1;
+    overlay.hidden = false;
+    this.syncBehaviourControl();
+    this.paint();
+    if (!this.currentBehaviour(run)) return;
+    overlay.focus({ preventScroll: true });
+    return this.requestBehaviour(run, true);
+  }
+  behaviourKey(event) {
+    if (!this.behaviourPreview || event.defaultPrevented || event.isComposing || event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.endBehaviourPreview(true, true);
+  }
+  endBehaviourPreview(repaint = true, restoreFocus = false) {
+    const run = this.behaviourPreview;
+    if (!run) return;
+    this.behaviourPreview = null;
+    run.bitmap?.close();
+    run.canvas.tabIndex = run.canvasTab;
+    run.overlay.hidden = true;
+    run.overlay.replaceChildren();
+    const { worker, runId, rootId, revision, visit, activePane } = run;
+    void this.ask(worker, { op: "closeBehaviour", runId, rootId, revision, visit, activePane }).catch(() => {});
+    this.syncBehaviourControl();
+    if (repaint) this.paint();
+    if (restoreFocus) (this.behaviourButton.hidden ? run.canvas : this.behaviourButton).focus({ preventScroll: true });
+  }
+  triggerBehaviour(run, path, type) {
+    if (!this.currentBehaviour(run)) return;
+    run.triggers.push({ path, type });
+    void this.requestBehaviour(run);
+  }
+  async requestBehaviour(run, start = false) {
+    if (run.pending || !this.currentBehaviour(run) || (!start && !run.triggers.length)) return;
+    run.pending = true;
+    const { worker, runId, rootId, revision, visit, activePane, viewport } = run;
+    const op = start ? "startBehaviour" : "triggerBehaviour";
+    const triggers = run.triggers.splice(0, 64);
+    try {
+      const result = await this.ask(worker, { op, runId, rootId, revision, visit, activePane, viewport, triggers });
+      if (!this.currentBehaviour(run)) return;
+      if (result.runId !== runId || result.rootId !== rootId || result.revision !== revision || result.visit !== visit)
+        throw Error("Stale interaction preview");
+      const bitmap = await createImageBitmap(new Blob([result.data], { type: "image/png" }));
+      if (!this.currentBehaviour(run)) return bitmap.close();
+      run.bitmap?.close();
+      run.bitmap = bitmap;
+      this.placeBehaviourControls(run, result.controls);
+      this.paint();
+    } catch (error) {
+      if (this.currentBehaviour(run)) {
+        this.endBehaviourPreview(true, true);
+        this.notice(error.message, true);
+      }
+    } finally {
+      run.pending = false;
+      if (run.triggers.length && this.currentBehaviour(run)) void this.requestBehaviour(run);
+    }
+  }
+  placeBehaviourControls(run, controls) {
+    const { overlay, buttons, viewport } = run;
+    const { scale } = viewport;
+    for (const control of controls) {
+      const { path, kind, name, disabled, invalid, checked, bounds } = control;
+      let button = buttons.get(path);
+      if (!button) {
+        button = document.createElement("button");
+        button.type = "button";
+        const trigger = type => this.triggerBehaviour(run, path, type);
+        button.onpointerenter = () => trigger("pointerEnter");
+        button.onpointerleave = () => trigger("pointerLeave");
+        button.onpointerdown = event => { if (event.button === 0) trigger("pointerDown"); };
+        button.onpointerup = event => { if (event.button === 0) trigger("pointerUp"); };
+        button.onpointercancel = () => trigger("pointerCancel");
+        button.onfocus = () => { if (button.matches(":focus-visible")) trigger("focusVisible"); };
+        button.onblur = () => trigger("blur");
+        button.onclick = () => { if (!button.disabled) trigger("click"); };
+        if (kind === "switch") button.setAttribute("role", "switch");
+        overlay.append(button);
+        buttons.set(path, button);
+      }
+      button.setAttribute("aria-label", name || path || kind);
+      button.disabled = disabled;
+      if (invalid) button.setAttribute("aria-invalid", "true");
+      else button.removeAttribute("aria-invalid");
+      if (kind === "switch") button.setAttribute("aria-checked", String(checked));
+      if (!bounds) {
+        button.hidden = true;
+        continue;
+      }
+      const left = (bounds.x - viewport.x) * scale, top = (bounds.y - viewport.y) * scale;
+      const width = bounds.width * scale, height = bounds.height * scale;
+      button.hidden = left >= viewport.width || top >= viewport.height || left + width <= 0 || top + height <= 0;
+      Object.assign(button.style, { left: left + "px", top: top + "px", width: width + "px", height: height + "px" });
+    }
+  }
   motionViewport(pane) {
     const { canvas, left, top, scale } = pane;
     return { x: -left / scale, y: -top / scale, scale,
@@ -10393,7 +10542,8 @@ class Workspace {
     const viewport = this.motionViewport(this.panes[activePane]);
     if (![viewport.x, viewport.y, viewport.scale].every(Number.isFinite) ||
         !viewport.width || !viewport.height) return;
-    const repaint = Boolean(this.presentation);
+    const repaint = Boolean(this.presentation || this.behaviourPreview);
+    this.endBehaviourPreview(false);
     this.endPresentation(false);
     const { frameId, duration, autoplay, loop } = motionTarget;
     const scrub = this.motionScrub = {
@@ -11231,12 +11381,14 @@ class Workspace {
     if (![viewport.x, viewport.y, viewport.scale].every(Number.isFinite) ||
         !viewport.width || !viewport.height) return;
     this.endMotionScrub(false);
+    this.endBehaviourPreview(false);
     const pres = this.presentation = {
       id: crypto.randomUUID(), speakerStartedAt: Date.now(), speakerThumbnails: new Map(),
       tab: this.active, worker: this.worker, page, visit, revision, activePane, viewport,
       slideIndex: -1, time: 0, seek: 0, startedAt: null, frame: null,
       buildClicks: 0, buildTime: 0, buildStartedAt: null,
     };
+    this.syncBehaviourControl();
     pres.presenterLink = createPresenterLink({
       id: pres.id,
       getStatus: () => this.speakerStatus(pres),
@@ -11519,6 +11671,7 @@ class Workspace {
     delete this.presentationBar.dataset.time;
     delete this.presentationBar.dataset.transitionTime;
     this.syncPresentationControl();
+    this.syncBehaviourControl();
     if (repaint) this.paint();
   }
   async requestPresentation(pres) {
@@ -11685,12 +11838,13 @@ class Workspace {
       style.label === this.textSelection && canvas === this.activeCanvas()
       ? style : this.textSelection?.canvas === canvas ? this.textSelection : null);
     let outlines = [];
-    let sample = this.presentation ?? this.motionScrub;
+    let sample = this.presentation ?? this.motionScrub ?? this.behaviourPreview;
     if (sample?.activePane === index) {
       const viewport = this.motionViewport(pane);
       if (preview || Object.keys(viewport).some(key => viewport[key] !== sample.viewport[key])) {
         if (this.presentation) this.endPresentation(false);
-        else this.endMotionScrub(false);
+        else if (this.motionScrub) this.endMotionScrub(false);
+        else this.endBehaviourPreview(false, true);
         sample = null;
       }
     }
@@ -11702,7 +11856,11 @@ class Workspace {
       ? `inset(${Math.max(0, displayTop + y * displayScale)}px ${Math.max(0, width - displayLeft - (x + w) * displayScale)}px ${Math.max(0, height - displayTop - (y + h) * displayScale)}px ${Math.max(0, displayLeft + x * displayScale)}px)`
       : "";
     guideOverlay.style.clipPath = rulerOverlay.style.clipPath = stageClip;
-    if (this.presentation && sample?.activePane === index) {
+    const behaviour = sample === this.behaviourPreview && sample?.activePane === index ? sample : null;
+    if (behaviour) Object.assign(behaviour.overlay.style, {
+      left: canvas.offsetLeft + "px", top: canvas.offsetTop + "px", width: width + "px", height: height + "px",
+    });
+    if ((this.presentation && sample?.activePane === index) || behaviour?.bitmap) {
       ctx.resetTransform();
       if (sample.bitmap) ctx.drawImage(sample.bitmap, 0, 0, canvas.width, canvas.height);
       else {
@@ -13162,6 +13320,7 @@ class Workspace {
       input.select();
     };
     c.onpointerdown = (e) => {
+      if (this.behaviourPreview?.canvas === c) return;
       spacingClick = null;
       this.endMotionScrub();
       if (this.presentation) {
@@ -13704,6 +13863,7 @@ class Workspace {
       void previewNestedMove(drag, draft);
     };
     c.onpointermove = (e) => {
+      if (this.behaviourPreview?.canvas === c) return;
       this.publishRoomCursor(pane, e);
       if (this.extendLabelCaret(c, pane, e)) return;
       const pen = this.penDraft;
@@ -14083,6 +14243,7 @@ class Workspace {
       if (this.drag?.canvas === c && this.drag.pointer === e.pointerId) cancelPreview();
     };
     c.onkeydown = (e) => {
+      if (this.behaviourPreview?.canvas === c) return;
       // The outgoing label may still be committing. Replay ordinary keys
       // at the new caret just as for a delayed press within one label.
       const switchingLabel = this.switchingLabel;
@@ -14751,6 +14912,7 @@ class Workspace {
   }
   destroy() {
     this.endMotionScrub(false);
+    this.endBehaviourPreview(false);
     this.endPresentation(false);
     this.clearLibraryPreview();
     this.cancelLayerDrag();
