@@ -1476,6 +1476,7 @@ extension Board {
       case deliverAfterRedos = "pair-after-"
       case deliverAfterManualUndo = "pair-post-undo-"
       case deliverAfterBothUndos = "pair-two-undos-"
+      case deliverAfterThreeUndos = "pair-three-undos-"
     }
     func twoMoveReply(_ action: PartialReplyAction) async throws {
       mode = "pair"
@@ -1613,7 +1614,8 @@ extension Board {
             if action == .deliverAfterRedos {
               try await deliver(10, firstOnly, 320, 80, redo: nil)
             }
-            if [.deliverAfterRedos, .deliverAfterManualUndo, .deliverAfterBothUndos].contains(action) {
+            let undoFirstReply = action == .deliverAfterBothUndos || action == .deliverAfterThreeUndos
+            if action == .deliverAfterRedos || action == .deliverAfterManualUndo || undoFirstReply {
               history("undo")
               try await checkStopped(11, "manual-undo", firstOnly, 180, 80)
             }
@@ -1622,14 +1624,23 @@ extension Board {
               history("redo")
               try await checkStopped(12, "manual-redo", firstOnly, 320, 80, redo: nil)
             }
-            if action == .deliverAfterBothUndos {
+            if undoFirstReply {
               history("undo")
               try await checkStopped(12, "first-undo", neither, 96, 40)
-              try await deliver(12, neither, 96, 40)
+              if action == .deliverAfterBothUndos {
+                try await deliver(12, neither, 96, 40)
+              } else {
+                history("undo")
+                try await checkStopped(13, "initial-undo", neither, 40, 40)
+                try await deliver(13, neither, 40, 40)
+                history("redo")
+                try await checkStopped(14, "initial-redo", neither, 96, 40)
+              }
+              let replyRevision = action == .deliverAfterBothUndos ? 13 : 15
               history("redo")
-              try await checkStopped(13, "reply-redo", firstOnly, 180, 80)
+              try await checkStopped(replyRevision, "reply-redo", firstOnly, 180, 80)
               history("redo")
-              try await checkStopped(14, "manual-redo", firstOnly, 320, 80, redo: nil)
+              try await checkStopped(replyRevision + 1, "manual-redo", firstOnly, 320, 80, redo: nil)
             }
           }
           return
@@ -1663,5 +1674,6 @@ extension Board {
     try await twoMoveReply(.deliverAfterRedos)
     try await twoMoveReply(.deliverAfterManualUndo)
     try await twoMoveReply(.deliverAfterBothUndos)
+    try await twoMoveReply(.deliverAfterThreeUndos)
   }
 }
