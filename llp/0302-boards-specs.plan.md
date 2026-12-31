@@ -53,4 +53,6 @@
 
 [Step 15 evidence](../evidence/0302.md#step-15-reopen-an-instance-and-export-to-comark) extends the empty instance map check to a local Badge and a missing component. It compares the binding and geometry through FIG reopen, then checks Comark's image and fallback against the exported bundle, including all pixels of the embedded PNG.
 
-`0302/boards-specs` remains `unmeasured`. Next swap a nested instance and compare the rewritten Markdown and exported image through undo, redo and FIG reopen.
+[Step 16 evidence](../evidence/0302.md#step-16-swap-a-nested-instance-in-a-spec) extends the placement and reopen trace to a nested Icon swap. OpenPencil, web and background AppKit agree on the binding, Markdown override and every embedded pixel through undo, redo and FIG reopen. The evidence records the five new negative controls, captures, Exact checks and host limits.
+
+`0302/boards-specs` remains `unmeasured`. Next place the rewritten Markdown as a new spec with the same components and compare the nested binding and exported image.

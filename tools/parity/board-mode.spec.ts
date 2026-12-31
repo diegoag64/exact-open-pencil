@@ -233,29 +233,43 @@ test('resolve and refresh a spec token and table through history and FIG reopen'
   }
 })
 
-test('export a spec with a local and an unresolved instance after FIG reopen', async () => {
+test('swap a nested spec instance and export through history and FIG reopen', async () => {
   const { page, canvas } = editor
   const spec = specDriver(() => page)
   await canvas.clearCanvas()
   const source = await page.evaluate(seedBadge)
   const id = await spec.place(source, { x: 180, y: 0 })
-  for (const phase of ['placed', 'reopen']) {
-    if (phase === 'reopen') await reopenCopy('Badge.fig')
+  await page.evaluate(() => Reflect.deleteProperty(window, 'showSaveFilePicker'))
+  async function record(phase: string) {
     await waitForSettledScene(page)
     const [current] = await spec.specs()
     expect(current.id).toBe(id)
     const data = await page.evaluate(instanceSnapshot, id)
     console.log('0302 I ' + JSON.stringify({ phase, markdown: current.markdown, data }))
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.evaluate(id => window.openPencil!.getStore!().exportTarget({ scope: 'node', nodeId: id }, 'spec'), id)
+    ])
+    console.log('0302 B ' + JSON.stringify({ phase, fileName: download.suggestedFilename(),
+      data: await readFile(await download.path(), 'utf8') }))
+    return data
   }
+  const { iconId, minusId } = await record('placed')
+  await page.evaluate(({ iconId, minusId }) => {
+    const store = window.openPencil!.getStore!()
+    store.recordEdit({ label: 'Swap instance', selection: 'keep' }, () => {
+      store.graph.swapInstanceComponent(iconId, minusId)
+    })
+  }, { iconId, minusId })
+  await record('swapped')
+  await spec.undo()
+  await record('undo')
+  await page.evaluate(() => window.openPencil!.getStore!().redoAction())
+  await record('redo')
+  await reopenCopy('Badge.fig')
+  await record('reopen')
   const output = process.env.BOARD_MODE_VISUAL_OUT
   if (output) await page.screenshot({ path: join(output, '0302-openpencil-instance.png') })
-  await page.evaluate(() => Reflect.deleteProperty(window, 'showSaveFilePicker'))
-  const [download] = await Promise.all([
-    page.waitForEvent('download'),
-    page.evaluate(id => window.openPencil!.getStore!().exportTarget({ scope: 'node', nodeId: id }, 'spec'), id)
-  ])
-  console.log('0302 B ' + JSON.stringify({ fileName: download.suggestedFilename(),
-    data: await readFile(await download.path(), 'utf8') }))
 })
 
 test('R draws the mode-specific node from a host drag', async () => {
