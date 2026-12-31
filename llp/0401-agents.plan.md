@@ -91,6 +91,8 @@
 
 **Step 45.** Undo the initial manual move too. Deliver the held X 340 commit at X 40 and require its revision 13 receipt. Check the original manual, first reply and replacement IDs before and after delivery. Redo to X 96, 180 and 320 in order. Require both calls undone at X 96, one of two undone at X 180 and X 320, and empty Redo at the end.
 
+**Step 46.** Undo card creation before releasing the stopped X 340 commit. Require a revision 14 receipt with no card, selection or Undo. Check all four original Redo IDs across delivery. Restore the same card at X 40 and replay X 96, 180 and 320. Require both calls undone through X 96, one of two undone thereafter and empty Redo at revision 18.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -183,4 +185,6 @@
 
 [Step 45 evidence](../evidence/0401.md#step-45-deliver-the-held-commit-at-the-initial-position) covers delivery after undoing the initial manual move. Headless Chromium, WebKit and background AppKit acknowledged the commit at revision 13 with identical captures across delivery at X 40. The host checked the three original moves through Redo to X 96, 180 and 320. Eighteen injected faults passed Step 44 and failed Step 45. Chromium rejected a revision 12 receipt. Exact host checks passed. Hostless verification and ownership findings matched the base.
 
-Next, undo card creation too. Require a revision 14 receipt with the target absent, then replay the original creation and three moves to X 40, 96, 180 and 320. Check card identity, reply counts and empty Redo. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 46 evidence](../evidence/0401.md#step-46-deliver-the-held-commit-after-undoing-card-creation) extends Step 45 past X 40 to an absent card. Headless Chromium, WebKit and background AppKit acknowledged delivery at revision 14 with identical captures across delivery. Redo restored the unselected card and all three moves in the original order. The host caught 28 faults that passed Step 45. Chromium rejected a revision 13 receipt. Exact host checks passed. Hostless verification and ownership findings matched the base.
+
+Next, hold delivery through Redo of creation. Require a revision 15 receipt with the original card unselected at X 40. Check the creation ID on Undo and all three remaining IDs through Redo to X 96, 180 and 320. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.

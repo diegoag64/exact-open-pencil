@@ -940,7 +940,7 @@ async function partiallyUndoneReply() {
   turn.done();
   await f.settled(1, "two moves");
   const second = f.canvas.undoStep();
-  assert.equal(new Set([manual, first, second]).size, 3);
+  assert.equal(new Set([creation, manual, first, second]).size, 4);
 
   function checkHistory(x, step, calls, canUndo, canRestore) {
     assert.deepEqual([f.x(), f.canvas.undoStep()], [x, step]);
@@ -984,7 +984,7 @@ async function undoManualReplacement() {
   const restore = f.host.control("restore");
   edit(f.move(30));
   const replacement = f.canvas.undoStep();
-  assert.ok(replacement && ![manual, first, second].includes(replacement));
+  assert.ok(replacement && ![pair.creation, manual, first, second].includes(replacement));
   const edited = f.canvas.sync(-1);
   assert.equal(edited.redo, null);
   await release();
@@ -1100,7 +1100,9 @@ async function stopRegeneration() {
   const baseline = f.canvas.sync(-1);
   const stopped = { state: "stopped", calls: [] };
   function checkStopped(revision, x, step, calls, later = []) {
-    assert.deepEqual([f.canvas.sync(-1).revision, f.x(), f.canvas.undoStep()], [revision, x, step]);
+    const snapshot = f.canvas.sync(-1);
+    const card = snapshot.rows.find(row => row.id === f.id);
+    assert.deepEqual([snapshot.revision, card?.x, f.canvas.undoStep()], [revision, x, step]);
     assert.deepEqual(f.turns(), [{ ...undonePair, calls }, stopped, ...later]);
     const { canUndo, canRestore, preview } = f.state.published;
     assert.deepEqual([canUndo, canRestore, preview, f.state.changes], [false, false, null, 3]);
@@ -1119,6 +1121,7 @@ function checkBothUndone(pair, later, revision) {
   const snapshot = f.canvas.sync(-1);
   assert.deepEqual(snapshot.rows, baseline.rows);
   assert.equal(snapshot.redo, "Move");
+  assert.ok(f.canvas.ownsUndoSuffix([pair.creation, manual]));
   assert.ok(f.canvas.ownsRedoPrefix([first, replacement]));
 }
 
@@ -1129,7 +1132,7 @@ async function redoFirstAfterStop(pair, later = [], revision = 9) {
   edit({ kind: "redo" });
   await f.host.control("snapshot");
   checkStopped(revision, 10, first, partial, later);
-  assert.ok(f.canvas.ownsUndoSuffix([pair.manual, first]));
+  assert.ok(f.canvas.ownsUndoSuffix([pair.creation, pair.manual, first]));
   assert.deepEqual(f.canvas.sync(-1).rows, pair.beforeRestore.rows);
   assert.ok(f.canvas.ownsRedoPrefix([replacement]));
 }
@@ -1139,7 +1142,7 @@ async function redoReplacement(pair, later = [], revision = 10) {
   edit({ kind: "redo" });
   await f.host.control("snapshot");
   checkStopped(revision, 30, replacement, partial, later);
-  assert.ok(f.canvas.ownsUndoSuffix([pair.manual, pair.first, replacement]));
+  assert.ok(f.canvas.ownsUndoSuffix([pair.creation, pair.manual, pair.first, replacement]));
   assert.deepEqual(f.canvas.sync(-1).rows, edited.rows);
   assert.equal(f.canvas.sync(-1).redo, null);
 }
@@ -1234,27 +1237,46 @@ async function stopFreshPreview(deliveryRevision) {
     pair.edit({ kind: "undo" });
     await f.host.control("snapshot");
     checkBothUndone(pair, discarded, 12);
+    let revision = deliveryRevision;
     if (deliveryRevision === 12) {
       await deliver();
     } else {
-      function checkInitialPosition() {
-        checkStopped(13, 0, pair.creation, undonePair.calls, discarded);
+      function checkInitialPosition(at) {
+        checkStopped(at, 0, pair.creation, undonePair.calls, discarded);
         const snapshot = f.canvas.sync(-1);
         assert.deepEqual(snapshot.rows, pair.initialRows);
+        assert.equal(snapshot.undo, "Create rectangle");
         assert.equal(snapshot.redo, "Move");
         assert.ok(f.canvas.ownsRedoPrefix([manual, first, replacement]));
       }
       pair.edit({ kind: "undo" });
       await f.host.control("snapshot");
-      checkInitialPosition();
-      await deliver();
-      checkInitialPosition();
+      checkInitialPosition(13);
+      if (deliveryRevision === 14) {
+        function checkAbsent() {
+          checkStopped(14, undefined, undefined, undonePair.calls, discarded);
+          const { rows, selection, undo, redo } = f.canvas.sync(-1);
+          assert.deepEqual([rows, selection, undo, redo], [[], [], null, "Create rectangle"]);
+          assert.ok(f.canvas.ownsRedoPrefix([pair.creation, manual, first, replacement]));
+        }
+        pair.edit({ kind: "undo" });
+        await f.host.control("snapshot");
+        checkAbsent();
+        await deliver();
+        checkAbsent();
+        pair.edit({ kind: "redo" });
+        await f.host.control("snapshot");
+        revision++;
+      } else {
+        await deliver();
+      }
+      checkInitialPosition(revision);
       pair.edit({ kind: "redo" });
       await f.host.control("snapshot");
+      revision++;
     }
-    const replyRevision = deliveryRevision === 12 ? 13 : 15;
-    await redoFirstAfterStop(pair, discarded, replyRevision);
-    await redoReplacement(pair, discarded, replyRevision + 1);
+    await redoFirstAfterStop(pair, discarded, revision + 1);
+    await redoReplacement(pair, discarded, revision + 2);
   }
   assert.deepEqual(agent.received.map(message => message.type), [...resendMessages, "abort"]);
 }
@@ -1265,6 +1287,7 @@ await check(() => stopFreshPreview(10));
 await check(() => stopFreshPreview(11));
 await check(() => stopFreshPreview(12));
 await check(() => stopFreshPreview(13));
+await check(() => stopFreshPreview(14));
 
 for (const port of open) port.close();
 console.log("Agent host wiring checks passed:", checks);
