@@ -58,6 +58,7 @@
 | `0402/native-pin-resolution-menu` | A peer resolution replaces a visible pin's Resolve or Reopen action and dismisses the menu for a hidden pin. A peer reply survives Resolve from an inactive pane and Reopen, with both drafts and split cameras preserved. (Step 49) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-pin-copy-text` | Copy text writes only the live open or resolved pin body. A staging refusal preserves the previous clipboard value. A refused item retries as plain text only while the board owns the clipboard. Copy preserves canvas focus, drafts and document history. (Step 50) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-pin-delete` | Either guest can request Delete from a visible pin. Cancel and Escape keep the thread and drafts. A stale visit or dismissed confirmation cannot delete. Confirmation removes the pin and Share entry on both peers and preserves the thread tombstone and replies in both FIGs. (Step 51) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
+| `0402/native-pin-reply-delete` | Either guest can immediately delete an individual reply from the open pin. Both peers keep the thread, other replies and drafts. Focus stays in the thread. Both FIGs retain the reply tombstone. A stale visit or missing target cannot delete. (Step 52) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 
 ## Implementation
 
@@ -492,3 +493,14 @@ test passed. Hostless verify and governs repeated the earlier findings.
 Foreground sheet handling remains untested. Next, qualify native
 deletion of an individual reply and preserve the thread, remaining
 replies and drafts as in Step 26.
+
+[Step 52 evidence](../evidence/0402.md#step-52-native-pin-reply-delete)
+shows Delete reply beside each live reply in the selected thread.
+The previous app lacked both actions. Each guest removed one reply.
+Both boards kept the resolved thread, other replies, drafts and
+focus within the thread. Both FIGs retained the reply tombstones.
+Bypassing visit validation failed the stale action check. The signed
+background witness, Exact checks and test passed. Hostless verify
+and governs repeated their baseline findings. Foreground input,
+shipping Safari and mixed-host deletion remain unverified. Next,
+qualify More actions in the selected native thread as in Step 27.
