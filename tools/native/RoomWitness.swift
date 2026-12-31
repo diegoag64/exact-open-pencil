@@ -3644,7 +3644,7 @@ extension Board {
           state?.paneCameras == distant.paneCameras, selectedRoomPin == nil, picker.indexOfSelectedItem == 0
     else { throw Failure("Expected an offscreen, unselected native pin") }
     try await chooseRoomThread(pin.text, picker: picker)
-    func checkOpenedPin() throws {
+    func checkOpenedPin(afterReply: Bool = false) throws {
       let at = tip(on: self, at: layer)
       let pane = singlePane
       let marks = roomPins(in: pane, index: 0, page: saved.page, pan: .zero)
@@ -3653,8 +3653,9 @@ extension Board {
             pane.scale == 1.5, let mark = marks.pins.first, mark.selected, mark.thread.id == pin.id,
             mark.frame.minX == at.x, mark.frame.maxY == at.y
       else { throw Failure("Native Share did not center the moved pin at 150%") }
-      guard composer.stringValue == "Native page draft", reply.stringValue == "Native pin draft",
-            let state, !busy, !state.dirty, state.revision == dropped, roomComments == [movedPin],
+      guard composer.stringValue == "Native page draft", reply.stringValue == (afterReply ? "" : "Native pin draft"),
+            let state, !busy, state.dirty == afterReply, state.revision == saved.revision + (afterReply ? 1 : 0),
+            afterReply || roomComments == [movedPin],
             state.page == saved.page, state.visit == saved.visit, state.selection == saved.selection,
             state.undo == saved.undo, state.redo == saved.redo
       else { throw Failure("Share lost a native draft or changed the document") }
@@ -3678,11 +3679,9 @@ extension Board {
           search.stringValue.isEmpty, list.string.contains(pin.text),
           window.makeFirstResponder(search), let query = search.currentEditor() as? NSTextView
     else { throw Failure("Missing native Share search after the move") }
-    func searchLayer(_ name: String, matches: Bool) throws {
-      query.selectAll(nil)
-      query.insertText(name, replacementRange: query.selectedRange())
+    func checkResults(_ name: String, matches: Bool, afterReply: Bool = false) throws {
       content.layoutSubtreeIfNeeded()
-      try checkOpenedPin()
+      try checkOpenedPin(afterReply: afterReply)
       guard window.firstResponder === query, query.string == name,
             picker.selectedItem?.title.contains(pin.text) == true, !reply.isHiddenOrHasHiddenAncestor
       else { throw Failure("Native search lost focus or its Reply target") }
@@ -3693,14 +3692,47 @@ extension Board {
         else { throw Failure("Missing moved pin in native layer search") }
       } else {
         guard list.string == "No comments match.", options.isEmpty
-        else { throw Failure("Old layer still finds the native pin") }
+        else { throw Failure("Unexpected native Share match for " + name) }
       }
+    }
+    func searchLayer(_ name: String, matches: Bool, afterReply: Bool = false) throws {
+      query.selectAll(nil)
+      query.insertText(name, replacementRange: query.selectedRange())
+      try checkResults(name, matches: matches, afterReply: afterReply)
     }
     try searchLayer("Browser host layer", matches: false)
     try await save("search-old", capturePNG: true)
     try searchLayer("Native guest edit", matches: true)
     try await save("search-new", capturePNG: true)
     print("PASS native Share found the moved pin only by its new layer")
+
+    let mine = try button("room-only-mine")
+    guard mine.title == "Only my threads", mine.state == .off else { throw Failure("Expected all threads") }
+    mine.performClick(nil)
+    try checkResults("Native guest edit", matches: false)
+    try await save("mine-before", capturePNG: true)
+    _ = try await waitForMarker("browser-mine-waiting.txt")
+    try checkResults("Native guest edit", matches: false)
+    guard mine.state == .on, room?.guestName == "Native Amber" else { throw Failure("Lost native filter or name") }
+
+    // A filtered-out selection still has its own Reply editor.
+    try button("room-reply-send").performClick(nil)
+    try await untilRoom("Native pin reply did not commit") {
+      !busy && roomComments.first?.replies.count == 1 && reply.stringValue.isEmpty
+    }
+    guard let postedReply = roomComments.first?.replies.first, postedReply.author == "Native Amber",
+          postedReply.text == "Native pin draft", !postedReply.id.isEmpty,
+          list.string.contains(postedReply.text), list.string.contains(postedReply.author), mine.state == .on
+    else { throw Failure("Only my threads missed the native reply") }
+    try checkResults("Native guest edit", matches: true, afterReply: true)
+    try searchLayer("Browser host layer", matches: false, afterReply: true)
+    try searchLayer("Native guest edit", matches: true, afterReply: true)
+    try writeMarker("pin-reply.txt", postedReply.id)
+    try await save("mine-replied", capturePNG: true)
+    let restored = Board(frame: .zero)
+    defer { restored.dispose() }
+    guard restored.onlyMyThreads else { throw Failure("Native Only my threads was not restored") }
+    print("PASS native Only my threads matched the filtered pin after replying")
     _ = try await waitForMarker("interop-done.txt")
     print("PASS native-to-browser room interop, reconnect convergence, and reverse join")
   }

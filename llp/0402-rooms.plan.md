@@ -67,6 +67,7 @@
 | `0402/native-browser-pin-drag` | A pin preview stays on the dragging guest. Native Escape and browser pointer cancellation preserve both saved anchors. Each drop moves the pin once on both guests and both FIGs retain the new canvas or layer anchor. A peer drop cancels a held native drag. (Step 58) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-share-thread` | After both guests move a pin, opening its thread from Share on either guest centers the latest anchor at that guest's zoom and focuses its Reply draft. Page drafts, selections, history, the peer's view and the conversation in both FIGs survive. (Step 59) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-share-search` | After a pin changes layers, native and browser Share each find it by the new layer name and refuse the old name. Each guest keeps its search focus, centered pin, drafts and history. Both FIGs retain the moved thread under either query. (Step 60) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
+| `0402/native-browser-my-threads` | With Only my threads and layer search enabled, Share shows the moved thread to its starter and to the native guest after replying. Each guest keeps its own filter, view and unsent drafts. Both FIGs retain the moved thread before and after the reply. (Step 61) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 
 ## Implementation
 
@@ -601,3 +602,14 @@ the prepared Exact checks and test passed. Hostless verify and
 governs repeated the earlier findings. Foreground input and shipping
 Safari remain open. Next, qualify Only my threads with a peer reply
 and layer search on both guests as in Steps 18 and 44.
+
+[Step 61 evidence](../evidence/0402.md#step-61-mixed-native-and-browser-only-my-threads)
+shows #3 for its starter while the native guest sees no match.
+After the native reply, both guests find #3 under the replier's
+exact name and the new layer. Both views and unsent drafts survive.
+The four FIGs agree before and after the reply. Stale saves fail
+the check. Background AppKit, headless Chromium and the prepared
+Exact checks and test passed. Hostless verify and governs repeated
+the earlier findings. Foreground input and shipping Safari remain
+open. Next, qualify independent Share sort orders through a live
+reply and filtering on both guests as in Steps 19 and 45.
