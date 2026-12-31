@@ -81,4 +81,6 @@ Before accepting components in the FIG worker, test propagation across panes. Du
 
 The worker checks instance rasters across pages before committing a new default. An explicit override can still inherit the new width. The worker refused both kinds of overflow on visited and unopened pages. Comparing against the original ink allowed a smaller choice even with an unchanged oversized frame on a third page.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next, edit a swap default shared by variants in a component set and check each linked layer and its overrides through FIG reopen. Native workspace parity remains open.
+[Step 27 evidence](../evidence/0301.md#step-27-share-a-swap-default-across-variants) covers linking a second variant layer to the set’s existing swap property. Step 26 could only create another property for that layer. The reopened Chromium capture shows Premium on both definitions and inheriting instances, with Custom on both explicit instances. WebKit matched. Removing the binding left Dark on Custom. Skipping the raster trial on remote instances let an oversized link through. Packaged Exact checks passed and hostless verification reproduced the base findings.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next, switch an inheriting instance and an explicitly overridden instance between variants sharing a swap property and compare their assignments with Core through undo and FIG reopen. Native workspace parity remains open.
