@@ -5825,18 +5825,19 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   // run serializes opens. Consume the timer before queuing a write so
   // teardown and a late engine reply cannot both finish the same open.
-  private var figPreparation: (start: ContinuousClock.Instant, phase: FIGPreparation.Phase)?
+  private var figPreparation: (start: ContinuousClock.Instant, kind: FIGPreparation.Kind, phase: FIGPreparation.Phase)?
 
-  private func beginFIGPreparation(_ path: URL?) {
-    guard !closed, path?.pathExtension.lowercased() == "fig", diagnosticsEnabled else { return }
-    figPreparation = (.now, .decoding)
+  private func beginFIGPreparation(_ path: URL?, recovered: Bool = false) {
+    guard !closed, recovered || path?.pathExtension.lowercased() == "fig", diagnosticsEnabled else { return }
+    figPreparation = (.now, recovered ? .recoveryRestore : .documentOpen, .decoding)
   }
 
   private func finishFIGPreparation(_ outcome: FIGPreparation.Outcome) {
     guard let current = figPreparation else { return }
     figPreparation = nil
     guard diagnosticsEnabled else { return }
-    let result = FIGPreparation(phase: current.phase, outcome: outcome, bucket: .init(current.start.duration(to: .now)))
+    let result = FIGPreparation(kind: current.kind, phase: current.phase, outcome: outcome,
+                                bucket: .init(current.start.duration(to: .now)))
     Task { try? await ScopedFileRecords.shared.recordFIGPreparation(result) }
   }
 
@@ -5845,9 +5846,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private func loadDocument(_ path: URL?, name: String, tour: Bool = false, bytes: Data? = nil,
                             draftId: String? = nil, rememberFile: Bool = true, board: Bool = false) async throws {
-    // Launch and drop batches call this directly. Recents already started
+    // Time each recovered draft separately. Recents already started
     // timing before reading the supplied bytes through the bookmark.
-    if bytes == nil { beginFIGPreparation(path) }
+    if bytes == nil || draftId != nil { beginFIGPreparation(path, recovered: draftId != nil) }
     let next = documentEngine()
     pending = next
     defer {

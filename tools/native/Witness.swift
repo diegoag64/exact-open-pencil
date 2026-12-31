@@ -143,6 +143,10 @@ extension Board {
   }
 
   func reportEditorStatus() {
+    if trial.hasPrefix("welcome-diagnostics-preparation-recovery-"), state?.dirty == true,
+       paths[active] == nil, filename == "PRIVATE_RECOVERY.fig", order == [active], !busy {
+      print("restored one dirty draft without a destination")
+    }
     if trial.hasPrefix("welcome-diagnostics-wrap-") || trial == "welcome-diagnostics-fields" {
       for owner in NSApp.windows {
         guard let view = owner.firstResponder as? NSView,

@@ -4328,14 +4328,14 @@ def verify_runtime_diagnostics(product, folder, visual_out=None):
     print("Passed native runtime recording, repeat suppression, opt-out and re-enable")
 
 
-def check_fig_preparation(added, outcome, phase, code=None):
+def check_fig_preparation(added, outcome, phase, code=None, *, kind="document-open"):
     entry, = [event for event in added if event["name"] == "editor.preparation.finished"]
     bucket = entry["attributes"]["durationBucket"]
     assert bucket in ("under-100ms", "100ms-1s", "1s-5s", "5s-30s", "over-30s")
     assert entry == {
         "id": entry["id"], "timestamp": entry["timestamp"], "name": "editor.preparation.finished",
         "category": "document", "level": "error" if code else "info",
-        "attributes": {"kind": "document-open", "outcome": outcome, "terminalPhase": phase,
+        "attributes": {"kind": kind, "outcome": outcome, "terminalPhase": phase,
                        "failureCode": code, "cancellationReason": "tab-closed" if outcome == "cancelled" else None,
                        "durationBucket": bucket},
     }
@@ -4423,6 +4423,79 @@ def verify_fig_preparations(product, folder, visual_out):
         visual_out.mkdir(parents=True, exist_ok=True)
         shutil.copy(work / (trial + "-host.png"), visual_out / "0404-native-preparation.png")
     print("Passed native FIG preparation phases, timing, cancellation and opt-out")
+    verify_recovery_preparations(product, work / "recovery", log.relative_to(work), original,
+                                 unsupported.read_bytes(), overflow.read_bytes(), visual_out)
+
+
+def verify_recovery_preparations(product, work, log_path, valid, layout, overflow, visual_out):
+    log = work / log_path
+    drafts = log.parent / "drafts"
+    drafts.mkdir(parents=True)
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("en")
+    preference = work / "open-pencil:diagnostics-enabled"
+    prefix = "welcome-diagnostics-preparation-recovery-"
+
+    # The native store restores in filename order. Put a valid draft after
+    # three different failures, with a fourth invalid record it must skip.
+    ids = [json.dumps(["draft", f"PRIVATE_ID_{i}"], separators=(",", ":")) for i in range(5)]
+    records = sorted((hashlib.sha256(key.encode()).hexdigest(), key) for key in ids)
+    inputs = [b"PRIVATE_INVALID", b"fig-kiwiPRIVATE_BODY", layout, overflow, valid]
+    for (filename, key), data in zip(records, inputs):
+        record = {"id": key, "name": "PRIVATE_RECOVERY.fig", "bytes": data}
+        (drafts / filename).write_bytes(plistlib.dumps(record, fmt=plistlib.FMT_BINARY))
+
+    def replay(name):
+        before = {file: file.read_bytes() for file in drafts.iterdir()}
+        output = launch(product, work, prefix + name, "wait:9000" if name == "mixed" else "wait:4000")
+        assert "unexpected diagnostics request" not in output
+        assert ("restored one dirty draft without a destination" in output) == (name != "cancel"), name
+        assert "held FIG reply" in output, name
+        assert {file: file.read_bytes() for file in drafts.iterdir()} == before
+        assert b"PRIVATE_" not in log.read_bytes()
+        return json.loads(log.read_bytes())
+
+    def check(entry, outcome, phase="preparing-render", code=None):
+        check_fig_preparation([entry], outcome, phase, code, kind="recovery-restore")
+
+    events = replay("mixed")
+    decode, rejected, render, restored = events
+    check(decode, "failed", "decoding", "decode-failed")
+    check(rejected, "failed", "populating-page", "layout-failed")
+    check(render, "failed", code="render-failed")
+    check(restored, "completed")
+    for filename, _ in records[:-1]:
+        (drafts / filename).unlink()
+    previous = log.read_bytes()
+    for name in ("toggle", "disable", "disabled", "enable"):
+        replay(name)
+        assert preference.read_text() == ("true" if name in ("toggle", "enable") else "false")
+        assert log.read_bytes() == previous
+    cancelled = replay("cancel")
+    assert cancelled[:-1] == events
+    check(cancelled[-1], "cancelled")
+    timed = replay("timed")
+    assert timed[:-1] == cancelled
+    check(timed[-1], "completed")
+    assert timed[-1]["attributes"]["durationBucket"] == "1s-5s"
+
+    # Inspect the saved history without starting another recovery.
+    drafts.rename(work / "saved-drafts")
+    row = "diagnostic-" + decode["id"]
+    trial = prefix + "expanded"
+    script = f"press:settings-open;wait:500;focus:{row};press:{row};wait:400;scroll:settings-scroll:500;wait:250"
+    output = launch(product, work, trial, script, "light")
+    assert "unexpected diagnostics request" not in output
+    texts = json.loads((work / (trial + ".json")).read_text())["texts"]
+    assert not any("PRIVATE_" in text or "Find Source" in text for text in texts)
+    assert texts.count("Restore recovered document") == 6 and "Completed · 1–5 s" in texts
+    for label in ("Cancelled: tab-closed", "Failed: decode-failed", "Failed: layout-failed", "Failed: render-failed"):
+        assert any(text.startswith(label + " · ") for text in texts), label
+    assert ("kind: recovery-restore · outcome: failed · failureCode: decode-failed · terminalPhase: decoding"
+            " · durationBucket: " + decode["attributes"]["durationBucket"]) in texts
+    if visual_out:
+        shutil.copy(work / (trial + "-host.png"), visual_out / "0404-native-recovery.png")
+    print("Passed native recovery phases, timing, cancellation, draft preservation and opt-out")
 
 
 def verify_diagnostics(product, folder, visual_out=None):
