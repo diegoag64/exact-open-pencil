@@ -3,6 +3,7 @@
 import { faceStyleKey } from "@open-pencil/scene-graph/font-style";
 import { shapedAdvancesSync } from "../node_modules/@open-pencil/core/dist/text/font/glyphs.js";
 import { isTransformed } from "@open-pencil/scene-graph/coordinate";
+import { canCreateInstance } from "@open-pencil/scene-graph/instances";
 import { getPageColor } from "@open-pencil/core/figma-api";
 import { figFormat } from "@open-pencil/core/io";
 import {
@@ -13,11 +14,16 @@ import {
 // imported kept masters from instances derived from an edited component.
 import { readZipCentralDirectory, isZipEntryInPlace } from "../node_modules/@open-pencil/fig/src/zip/directory.ts";
 import { scanMessage } from "../node_modules/@open-pencil/fig/src/record-patch/scan.ts";
+import { normalizeComponentPropertyRecords } from "../node_modules/@open-pencil/fig/src/document/property-records.ts";
+import { assignmentValue } from "../node_modules/@open-pencil/fig/src/instance-overrides/bindings/properties.ts";
+import { createOccurrenceInterpreter } from "../node_modules/@open-pencil/fig/src/instance-overrides/interpret.ts";
+import { forEachOverrideRecord } from "../node_modules/@open-pencil/fig/src/instance-overrides/types.ts";
 import { recordOwner } from "../node_modules/@open-pencil/core/dist/io/formats/fig/export/patch/owner.js";
 import { guidToString } from "@open-pencil/kiwi/fig/guid";
 import { figArchive, registerFigArchive } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/archive/access.js";
 import { archiveBaseline, archiveChanges } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/archive/changes.js";
 import { loadReaderVariant } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/document-state.js";
+import { readerSessionOptions } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/options.js";
 import { figWriteSchema, parseFigBuffer, patchFigArchive, readStreamBytes, zipStream, readZipDirectory, zipEntryContents } from "@open-pencil/fig";
 import { loadFigDataCompressor, parseFigKiwiChunks } from "@open-pencil/kiwi/fig/container";
 import { ByteBuffer, compileSchema } from "@open-pencil/kiwi/schema-runtime";
@@ -28,23 +34,28 @@ import { restoreFigGrids, saveFigGrids } from "./fig-grid.mjs";
 const MiB = 1024 * 1024;
 const componentReaders = new WeakMap();
 
-export function resolveFigComponent(graph, id) {
-  return graph.getNode(id) ?? componentReaders.get(graph)?.resolve(id);
+export function resolveFigComponent(graph, id, swapParents) {
+  return graph.getNode(id) ?? componentReaders.get(graph)?.resolve(id, swapParents);
 }
 
-export function pendingSwapChoices(graph) {
-  return componentReaders.get(graph)?.choices() ?? [];
+export function pendingSwapChoices(graph, parents) {
+  return componentReaders.get(graph)?.choices(parents) ?? [];
 }
 
-// Index page-level symbols without importing them into the editable graph.
-// A symbol containing an instance needs the live cycle check before we can
-// offer it. Keep those choices on the loaded path.
+// Keep only symbol dependencies after scanning. The picker must not import
+// the page or materialize every candidate just to check for cycles.
 function componentIndex(bytes) {
   const { nodeChanges } = parseFigBuffer(bytes.buffer, undefined, {
-    NodeChange: ["type", "guid", "phase", "parentIndex", "name", "internalOnly", "componentKey", "sourceLibraryKey"],
+    NodeChange: ["type", "guid", "phase", "parentIndex", "name", "internalOnly", "componentKey", "sourceLibraryKey",
+      "symbolData", "overriddenSymbolID", "overrideKey", "guidPath", "componentPropAssignments",
+      "parameterConsumptionMap", "componentPropDefs"],
+    SymbolData: ["symbolID", "symbolOverrides"],
+    ComponentPropAssignment: ["defID", "value", "varValue"],
+    ComponentPropValue: ["guidValue", "slotContentIdValue"],
   });
   const parents = new Map();
-  const definitions = new Set();
+  const definitions = new Map();
+  let interpreter;
   const choices = [];
   for (const record of nodeChanges) {
     if (record.phase === "REMOVED" || !record.guid) continue;
@@ -52,22 +63,93 @@ function componentIndex(bytes) {
     const parentId = record.parentIndex?.guid && guidToString(record.parentIndex.guid);
     if (parentId) parents.set(id, parentId);
     if (record.type !== "SYMBOL") continue;
-    definitions.add(id);
+    definitions.set(id, []);
     if (!record.internalOnly && parentId) {
       const { name, componentKey, sourceLibraryKey } = record;
       choices.push({ id, parentId, name, componentKey, sourceLibraryKey });
     }
   }
-  const containsInstance = new Set();
   for (const record of nodeChanges) {
-    if (record.type !== "INSTANCE" || !record.guid) continue;
+    if (record.phase === "REMOVED" || !record.guid || !["INSTANCE", "SYMBOL"].includes(record.type)) continue;
     let parent = parents.get(guidToString(record.guid));
-    while (parent && !containsInstance.has(parent)) {
-      containsInstance.add(parent);
+    const seen = new Set();
+    while (parent && !definitions.has(parent) && !seen.has(parent)) {
+      seen.add(parent);
       parent = parents.get(parent);
     }
+    const dependencies = definitions.get(parent);
+    if (!dependencies) continue;
+    if (record.type === "SYMBOL") {
+      dependencies.push({ mainComponentId: guidToString(record.guid) });
+    } else if (!record.symbolData?.symbolID) {
+      // A missing main component leaves the cycle check unresolved.
+      definitions.set(parent, null);
+    } else if (!hasSwapOrSlot(record)) {
+      dependencies.push({ mainComponentId: guidToString(record.symbolData.symbolID) });
+    } else {
+      // A saved assignment may be dormant on this variant. Follow only the
+      // instances FIG actually expands, including content on its internal canvas.
+      if (!interpreter) {
+        for (const source of nodeChanges) forEachOverrideRecord(source, normalizeComponentPropertyRecords);
+        interpreter = createOccurrenceInterpreter(nodeChanges);
+      }
+      try {
+        // Match Core's handling of overrides whose target layer has been deleted.
+        const occurrence = interpreter.instance(guidToString(record.guid), readerSessionOptions([]));
+        dependencies.push(instanceLinks(occurrence));
+      } catch {
+        // Ambiguous paths are still fatal in the reader.
+        definitions.set(parent, null);
+      }
+    }
   }
-  return { definitions, choices: choices.filter(item => !containsInstance.has(item.id)) };
+  return { definitions, choices };
+}
+
+function hasSwapOrSlot(record) {
+  let assigned = false;
+  forEachOverrideRecord(record, source => {
+    if (source.overriddenSymbolID) assigned = true;
+    for (const assignment of source.componentPropAssignments ?? []) {
+      const value = assignmentValue(assignment);
+      if (value?.guidValue || value?.slotContentIdValue) assigned = true;
+    }
+  });
+  return assigned;
+}
+
+// Retain paths to nested instances, without retaining the decoded FIG records.
+function instanceLinks({ sourceId, mainComponentId, slotContentId, children }) {
+  const links = children.map(instanceLinks).filter(child => child.mainComponentId || child.children.length);
+  return { sourceId, mainComponentId, slotContentId, children: links };
+}
+
+// Match FIG's reconcileOccurrenceStructure. A loaded main may have lost the
+// layer that held an override. Assigned slot children belong to the instance.
+function addInstanceLinks(graph, pending, link, liveParent) {
+  if (liveParent && graph.getNode(link.sourceId)?.parentId !== liveParent) return;
+  if (link.mainComponentId) pending.add(link.mainComponentId);
+  if (!link.children?.length) return;
+  let parent = liveParent && link.sourceId;
+  if (link.mainComponentId) parent = graph.getNode(link.mainComponentId)?.id;
+  if (link.slotContentId) parent = undefined;
+  for (const child of link.children) addInstanceLinks(graph, pending, child, parent);
+}
+
+// Follow saved links only as far as the loaded graph. Core checks the live
+// definition (including edits) against every enclosing instance and variant.
+function canPlacePending(graph, { definitions }, id, parents) {
+  const pending = new Set([id]);
+  for (const target of pending) {
+    if (graph.getNode(target)) {
+      if (!parents.every(parent => canCreateInstance(graph, target, parent))) return false;
+      continue;
+    }
+    const dependencies = definitions.get(target);
+    if (!dependencies) return false;
+    for (const dependency of dependencies) addInstanceLinks(graph, pending, dependency);
+  }
+  return true;
 }
 
 async function inflatedSize(bytes, limit, signal) {
@@ -476,17 +558,19 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
   const stopGrids = restoreFigGrids(graph, bytes);
   let index;
   componentReaders.set(graph, {
-    resolve(id) {
+    resolve(id, swapParents) {
       if (typeof id !== "string" || !graph.getPages(true).some(page => isFigPagePending(graph, page.id))) return;
       index ??= componentIndex(bytes);
+      if (swapParents && !canPlacePending(graph, index, id, swapParents)) return;
       if (index.definitions.has(id)) return graph.getNode(loadReaderVariant(graph, id));
     },
-    choices() {
+    choices(parents) {
       const pages = new Set(graph.getPages().filter(page => isFigPagePending(graph, page.id))
         .map(page => page.source.id || page.id));
       if (!pages.size) return [];
       index ??= componentIndex(bytes);
-      return index.choices.filter(item => pages.has(item.parentId) && !graph.getNode(item.id));
+      return index.choices.filter(item => pages.has(item.parentId) && !graph.getNode(item.id) &&
+        canPlacePending(graph, index, item.id, parents));
     },
   });
   const written = new Set();
