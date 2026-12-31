@@ -1814,6 +1814,21 @@ const themeOptions = {
 export const themeLabels = Object.fromEntries(Object.entries(themeOptions).map(([code, options]) =>
   [code, options + "|" + scaleLabels[code][1]]));
 
+export const diagnosticsLabels = {
+  "en": "Local diagnostics|Keep recent technical events on this device.",
+  "ar": "التشخيصات المحلية|الاحتفاظ بالأحداث التقنية الأخيرة على هذا الجهاز.",
+  "de": "Lokale Diagnose|Letzte technische Ereignisse auf diesem Gerät speichern.",
+  "es": "Diagnóstico local|Conserva eventos técnicos recientes en este dispositivo.",
+  "fr": "Diagnostics locaux|Conserver les événements techniques récents sur cet appareil.",
+  "it": "Diagnostica locale|Conserva gli eventi tecnici recenti su questo dispositivo.",
+  "ja": "ローカル診断|最近の技術イベントをこの端末に保存します。",
+  "ko": "로컬 진단|최근 기술 이벤트를 이 기기에 보관합니다.",
+  "pl": "Diagnostyka lokalna|Zachowuj ostatnie zdarzenia techniczne na tym urządzeniu.",
+  "pt-BR": "Diagnóstico local|Mantenha eventos técnicos recentes neste dispositivo.",
+  "ru": "Локальная диагностика|Сохранять последние технические события на этом устройстве.",
+  "zh-CN": "本地诊断|在此设备上保留最近的技术事件。",
+};
+
 export const onlineFontLabels = {
   "en": "Online fonts|Download missing web fonts through enabled providers.",
   "ar": "الخطوط عبر الإنترنت|تنزيل خطوط الويب المفقودة عبر المزوّدين المفعّلين.",

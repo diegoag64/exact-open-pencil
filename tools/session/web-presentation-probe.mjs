@@ -55,7 +55,7 @@ assert(source.includes('class="presentation-speaker"'), "missing Speaker window 
 assert(source.includes('class="slide-resize"'), "missing Resize slide button");
 assert(source.includes('class="slide-size-preset"'), "missing slide size preset select");
 assert(source.includes('class="slide-filmstrip"'), "missing DECK filmstrip");
-const generated = new Set(["snap", "minimap", "hits", "cursors", "zoom", "wheel", "palette", "text-input", "drafts", "room-info", "transfer", "easing-data"]);
+const generated = new Set(["snap", "minimap", "hits", "cursors", "zoom", "wheel", "palette", "text-input", "drafts", "room-info", "transfer", "easing-data", "diagnostics"]);
 const imports = new Map();
 const dependencies = ["./paint-channels.mjs", "./comment-pins.mjs", "./variable-easing.mjs"]
   .map(path => readFileSync(new URL(path, workspaceURL), "utf8"));
@@ -179,6 +179,7 @@ const before = structuredClone(initial);
 const notices = [];
 const ws = Object.assign(Object.create(roster["drawing-view"].view.prototype), {
   find, active: "one", worker: firstWorker, state: projection([]), language: "en",
+  variableDescription: { disabled: true },
   panes: [{ canvas: { clientWidth: 640, clientHeight: 480 }, left: 30, top: 20, scale: 2 }],
   tabs: new Map([["one", { state: initial, worker: firstWorker, images: new Map() }],
     ["two", { state: projection(), worker: secondWorker, images: new Map() }]]),

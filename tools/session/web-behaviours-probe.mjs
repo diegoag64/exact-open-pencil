@@ -16,7 +16,7 @@ const mutations = {
 assert(negative === undefined || Object.hasOwn(mutations, negative), "unknown negative control");
 const workspace = new URL("../../app/modules/workspace/web/index.mjs", import.meta.url);
 const source = readFileSync(workspace, "utf8");
-const generated = new Set(["snap", "minimap", "hits", "cursors", "zoom", "wheel", "palette", "text-input", "drafts", "room-info", "transfer", "easing-data"]);
+const generated = new Set(["snap", "minimap", "hits", "cursors", "zoom", "wheel", "palette", "text-input", "drafts", "room-info", "transfer", "easing-data", "diagnostics"]);
 const imports = new Map();
 for (const text of [source, ...["paint-channels", "comment-pins", "variable-easing"]
   .map(name => readFileSync(new URL(name + ".mjs", workspace), "utf8"))]) {

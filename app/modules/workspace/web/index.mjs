@@ -13,6 +13,8 @@ import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewpor
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
 import { watchUpdates } from "./updates.mjs";
+import { diagnosticsKey, diagnosticsState, setDiagnostics, recordDocumentFailure } from "./diagnostics.mjs";
+import { diagnosticsLabels } from "./locale.mjs";
 import { Statuses } from "./statuses.mjs";
 import { createPresenterLink, mountSpeakerWindow } from "./speaker-window.mjs";
 import { speakerWindowLabels } from "./locale.mjs";
@@ -1393,6 +1395,20 @@ function parseLimit(value) {
 function readLimit() {
   try { return parseLimit(localStorage.getItem(limitKey)) ?? 10; }
   catch { return 10; }
+}
+
+function recordFigFailure(operation, error) {
+  // The pinned recorder needs a secure context to allocate event IDs.
+  if (!crypto.randomUUID) return;
+  // Never include a file name, worker message, stack or arbitrary error code.
+  const errorName = ["TypeError", "RangeError", "AbortError", "NotReadableError", "QuotaExceededError",
+    "SecurityError", "InvalidStateError", "DataError", "UnknownError"].includes(error?.name)
+    ? error.name : "Error";
+  recordDocumentFailure({
+    operation, format: "fig", errorName,
+    errorCode: error instanceof DOMException ? String(error.code) : null,
+    retryable: errorName === "AbortError" ? false : null,
+  });
 }
 
 class DocumentFailure extends Error {
@@ -3730,6 +3746,8 @@ class Workspace {
     this.find(".copies").onchange = () =>
       this.link().catch(error => this.notice(new DocumentFailure("read", error), true));
     this.refreshShelf = (event) => {
+      if (!event?.key || event.key === diagnosticsKey)
+        this.events.emit("diagnosticsState", diagnosticsState());
       if (!event?.key || event.key === recentViewKey) {
         try {
           this.events.emit("recentView", localStorage.getItem(recentViewKey) === "list" ? "list" : "grid");
@@ -5720,6 +5738,7 @@ class Workspace {
     this.events.emit("themeLabels", themeLabels[code]);
     this.events.emit("zoomSpeedLabels", zoomSpeedLabels(code));
     this.events.emit("motionLabels", motionLabels[code]);
+    this.events.emit("diagnosticsLabels", diagnosticsLabels[code]);
     this.events.emit("onlineFontLabels", onlineFontLabels[code]);
     this.events.emit("systemFontLabels", systemFontLabels[code]);
     this.events.emit("fontCacheLabels", window.indexedDB ? fontCacheLabels[code] + "|" + keepLabels[code] : "");
@@ -5895,6 +5914,9 @@ class Workspace {
       try { localStorage.setItem("pencil.animations", args.value); }
       catch { return this.events.emit("motion", "unavailable"); }
       return this.events.emit("motion", args.value);
+    }
+    if (name === "setDiagnostics") {
+      return this.events.emit("diagnosticsState", setDiagnostics(args.enabled));
     }
     if (name === "setOnlineFonts") {
       if (args.value !== "off" && args.value !== "on") return;
@@ -6737,6 +6759,7 @@ class Workspace {
       return id;
     } catch (error) {
       next?.terminate();
+      if (!this.closed && file && /\.fig$/i.test(file.name)) recordFigFailure("open", error);
       if (tour && !this.closed) {
         this.events.emit("welcome", "failed");
         // Continue may have dismissed Welcome while the demo was loading.
@@ -8378,6 +8401,7 @@ class Workspace {
       }
       key = await storeCopy(new File([data], name, { type: "application/octet-stream" }));
     } catch (error) {
+      if (extension === ".fig") recordFigFailure("save", error);
       throw new DocumentFailure("write", error);
     } finally {
       if (!this.closed) {
