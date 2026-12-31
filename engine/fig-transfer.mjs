@@ -17,7 +17,7 @@ import { guidToString } from "@open-pencil/kiwi/fig/guid";
 import { ByteBuffer, compileSchema, decodeBinarySchema } from "@open-pencil/kiwi/schema-runtime";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { collectionAssetKey, variableAssetKey } from "@open-pencil/scene-graph/asset-keys";
-import { convertColor } from "@open-pencil/scene-graph/color";
+import { convertColor, normalizeColor } from "@open-pencil/scene-graph/color";
 import { BLACK } from "@open-pencil/scene-graph/constants";
 import { getAxisAlignedWorldBounds } from "@open-pencil/scene-graph/coordinate";
 import { computeImageHash, coverImageTransform, imageHeader } from "@open-pencil/scene-graph/images";
@@ -54,7 +54,7 @@ const imageScaleModes = new Set(["FILL", "FIT", "CROP", "TILE"]);
 const handleMirrorings = new Set(["NONE", "ANGLE", "ANGLE_AND_LENGTH"]);
 const windingRules = new Set(["NONZERO", "EVENODD"]);
 const constraints = new Set(["MIN", "CENTER", "MAX", "STRETCH", "SCALE"]);
-const groupBlendModes = new Set(["PASS_THROUGH", "NORMAL", "DARKEN", "MULTIPLY", "LINEAR_BURN",
+const blendModes = new Set(["PASS_THROUGH", "NORMAL", "DARKEN", "MULTIPLY", "LINEAR_BURN",
   "COLOR_BURN", "LIGHTEN", "SCREEN", "LINEAR_DODGE", "COLOR_DODGE", "OVERLAY", "SOFT_LIGHT",
   "HARD_LIGHT", "DIFFERENCE", "EXCLUSION", "HUE", "SATURATION", "COLOR", "LUMINOSITY"]);
 const vertexKeys = new Set(["x", "y", "strokeCap", "strokeJoin", "cornerRadius", "handleMirroring"]);
@@ -70,6 +70,8 @@ const flags = ["visible", "locked", "flipX", "flipY", "clipsContent", "italic", 
 const strings = ["name", "text", "fontFamily", "fontStyle", "textAlignHorizontal", "textAlignVertical",
   "textDirection", "textAutoResize"];
 const colorKeys = ["r", "g", "b", "a"];
+const offsetKeys = ["x", "y"];
+const shadowKeys = new Set(["type", "color", "offset", "radius", "spread", "visible", "blendMode", "showShadowBehindNode"]);
 const matrixKeys = ["m00", "m01", "m02", "m10", "m11", "m12"];
 const arcKeys = ["startingAngle", "endingAngle", "innerRadius"];
 const cornerKeys = ["topLeftRadius", "topRightRadius", "bottomLeftRadius", "bottomRightRadius"];
@@ -81,6 +83,7 @@ const iconSize = 24;
 const clipboardFontDefaults = new Map(convertFontFeatures(FONT_FEATURE_DEFAULTS).map(({ tag, enabled }) => [tag, enabled]));
 const bad = () => new TransferError("MALFORMED_PAYLOAD");
 const unsupported = () => new TransferError("UNSUPPORTED_FLAVOR");
+const unsupportedEffect = () => new TransferError("UNSUPPORTED_CONTENT", "Unsupported clipboard effect");
 const fits = (width, height) => width > 0 && height > 0 && width <= 4096 && height <= 4096;
 const fitsLine = (width, height) => Number.isFinite(width) && Math.fround(width) > 0 && width <= 4096 && height === 0;
 const fitsVector = (width, height) => width >= 0 && height >= 0 && width <= 4096 && height <= 4096;
@@ -148,7 +151,7 @@ function validateWireGroup(node) {
   const { x, y } = node.size ?? {};
   if (!fitsVector(x, y) ||
       Object.hasOwn(node, "opacity") && !unitFloat(node.opacity) ||
-      Object.hasOwn(node, "blendMode") && !groupBlendModes.has(node.blendMode) ||
+      Object.hasOwn(node, "blendMode") && !blendModes.has(node.blendMode) ||
       ["horizontalConstraint", "verticalConstraint"].some(key =>
         Object.hasOwn(node, key) && !constraints.has(node[key]))) throw bad();
   if (node.frameMaskDisabled === false ||
@@ -172,10 +175,10 @@ function validateImageScale(scale) {
   if (!finiteFloat(scale) || Math.fround(scale) <= 0) throw bad();
 }
 
-function paintRecord(value, keys) {
+function paintRecord(value, keys, unexpected = unsupported) {
   if (!value || typeof value !== "object" || Array.isArray(value) ||
       !keys.every(key => finiteFloat(value[key]))) throw bad();
-  if (Object.keys(value).some(key => !keys.includes(key))) throw unsupported();
+  if (Object.keys(value).some(key => !keys.includes(key))) throw unexpected();
   return fields(value, keys, finiteFloat);
 }
 
@@ -236,6 +239,38 @@ function stroke(item) {
   }
   if (result.imageTransform && result.imageScaleMode !== "CROP") throw unsupported();
   return result;
+}
+
+function dropShadow(effect, wire) {
+  if (!effect || typeof effect !== "object" || Array.isArray(effect) || effect.type === undefined) throw bad();
+  if (effect.type !== "DROP_SHADOW" ||
+      Object.keys(effect).some(key => !shadowKeys.has(key) && effect[key] !== undefined)) throw unsupportedEffect();
+  if (wire && Object.hasOwn(effect, "blendMode") && !blendModes.has(effect.blendMode)) throw bad();
+  return {
+    type: "DROP_SHADOW",
+    color: effect.color === undefined ? normalizeColor() : paintRecord(effect.color, colorKeys, unsupportedEffect),
+    offset: effect.offset === undefined ? { x: 0, y: 0 } : paintRecord(effect.offset, offsetKeys, unsupportedEffect),
+    radius: 0, spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: true,
+    ...fields(effect, ["radius"], value => finiteFloat(value) && value >= 0),
+    ...fields(effect, ["spread"], finiteFloat),
+    ...fields(effect, ["visible", "showShadowBehindNode"], value => typeof value === "boolean"),
+    ...fields(effect, ["blendMode"], value => blendModes.has(value)),
+  };
+}
+
+function dropShadows(effects, wire = false) {
+  if (!Array.isArray(effects)) throw bad();
+  return Array.from(effects, effect => dropShadow(effect, wire));
+}
+
+function validateWireEffects(nodeChanges) {
+  const pending = [...nodeChanges];
+  while (pending.length) {
+    const change = pending.pop();
+    if (change.effects !== undefined) dropShadows(change.effects, true);
+    for (const nested of change.symbolData?.symbolOverrides ?? []) pending.push(nested);
+    for (const nested of change.derivedSymbolData ?? []) pending.push(nested);
+  }
 }
 
 function vectorNetwork(network) {
@@ -331,13 +366,19 @@ function layer(node) {
     ...fields(node, ["boundVariables", "variableModes"], referenceRecord),
     ...fields(node, ["variableBindingScales"], recordOf(Number.isFinite)),
   };
+  if ([result.boundVariables, result.variableBindingScales].some(record =>
+    Object.keys(record ?? {}).some(key => key.startsWith("effects/")))) throw unsupportedEffect();
+  if (node.effects !== undefined) {
+    const effects = dropShadows(node.effects);
+    if (effects.length) result.effects = effects;
+  }
   const vector = vectorTypes.has(node.type);
   const shape = shapeTypes.has(node.type);
   const group = node.type === "GROUP";
   const withinBounds = node.type === "LINE" ? fitsLine : vector || group ? fitsVector : fits;
   if (!withinBounds(result.width, result.height) || !Array.isArray(node.fills)) throw bad();
   if (group) {
-    if (!groupBlendModes.has(node.blendMode)) throw bad();
+    if (!blendModes.has(node.blendMode)) throw bad();
     if (node.clipsContent) throw unsupported();
     result.blendMode = node.blendMode;
   }
@@ -646,6 +687,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     if (buffer.offset !== buffer.length || message.type !== "NODE_CHANGES" ||
         !Array.isArray(message.nodeChanges)) throw bad();
     if (message.pasteAssetType != null && message.pasteAssetType !== "UNKNOWN") throw unsupported();
+    validateWireEffects(message.nodeChanges);
     const blobs = (message.blobs ?? []).map(blob => blob.bytes);
     for (const change of message.nodeChanges) {
       const type = change.type === "REGULAR_POLYGON" ? "POLYGON" : change.type;
@@ -739,6 +781,8 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     const captured = capture(node, graph);
     convertPaintColors(captured.props.fills, graph.documentColorSpace, destination.documentColorSpace);
     convertPaintColors(captured.props.strokes, graph.documentColorSpace, destination.documentColorSpace);
+    for (const effect of captured.props.effects ?? [])
+      effect.color = convertColor(effect.color, graph.documentColorSpace, destination.documentColorSpace, "map");
     for (const region of captured.props.vectorNetwork?.regions ?? [])
       convertPaintColors(region.fills, graph.documentColorSpace, destination.documentColorSpace);
     const dependencyIds = node.componentId ? [node.componentId] : undefined;

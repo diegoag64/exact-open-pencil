@@ -1462,6 +1462,117 @@ async function paintedStrokeClipboard() {
   console.log("PASS painted strokes: four gradients, scaled TILE fills and strokes, shared assets, two color profiles, Cut/Paste, Undo/Redo, FIG reopen and atomic refusals");
 }
 
+async function dropShadowClipboard() {
+  const source = new SceneGraph();
+  source.documentColorSpace = "display-p3";
+  const [sourcePage] = source.getPages();
+  const plain = source.createNode("RECTANGLE", sourcePage.id, { name: "Plain", width: 80, height: 70 });
+  const shadow = { type: "DROP_SHADOW", color: { r: 0.75, g: 0.25, b: 0.5, a: 0.625 },
+    offset: { x: -4, y: 8 }, radius: 6, spread: -2, visible: true, blendMode: "MULTIPLY",
+    showShadowBehindNode: false };
+  const shadowed = source.createNode("RECTANGLE", sourcePage.id, {
+    name: "Shadowed", x: 100, width: 80, height: 70, effects: [shadow],
+  });
+  const roots = [plain, shadowed];
+  const archive = await archiveOf();
+  const target = archive.graph;
+  const layers = graph => graph.getChildren(graph.getPages()[0].id);
+  const toSrgb = convertColor(shadow.color, "display-p3", "srgb", "map");
+  const verify = (nodes, expectedColor) => {
+    assert.deepEqual(nodes.map(node => [node.name, node.type]), [["Plain", "RECTANGLE"], ["Shadowed", "RECTANGLE"]]);
+    assert.deepEqual(nodes[0].effects, []);
+    assert.equal(nodes[1].effects.length, 1, "editable shadow survives transfer");
+    const { color, ...fields } = nodes[1].effects[0];
+    assert.deepEqual({ ...fields, color: shadow.color }, shadow);
+    for (const channel of ["r", "g", "b", "a"]) assert.ok(Math.abs(color[channel] - expectedColor[channel]) < 1e-6);
+  };
+  try {
+    await withClipboard(source, target, async ({ copy, cut, paste, view }) => {
+      const copied = await copy(roots);
+      const parsed = await parseFigmaClipboard(copied);
+      const core = materializeFigFragment(parsed.nodes, parsed.blobs);
+      assert.equal(core.graph.documentColorSpace, "display-p3");
+      verify(core.rootIds.map(id => core.graph.getNode(id)), shadow.color);
+
+      const external = await buildFigmaClipboardHTML(roots, source);
+      await paste(external);
+      verify(layers(target), toSrgb);
+      assert.equal(view.snapshot().undo, "Paste");
+      assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+      assert.deepEqual(layers(target), []);
+      assert.equal(view.snapshot().undo, null);
+
+      const { meta, binary } = decodeFigmaHtmlPayload(external);
+      const [schema, data] = parseFigKiwiChunks(binary);
+      const codec = compileSchemaTables(decodeBinarySchema(inflateSync(schema)), undefined, { preserveUnknownEnums: true });
+      const definition = codec.definition("Message");
+      const message = codec.decode(definition, new ByteBuffer(decompressFigKiwiData(data)));
+      const encode = mutate => {
+        const invalid = structuredClone(message);
+        mutate(invalid.nodeChanges.find(node => node.name === shadowed.name).effects[0]);
+        const buffer = new ByteBuffer();
+        codec.encode(definition, invalid, buffer);
+        return wrapFigmaClipboardHtml({ meta, binary: buildFigKiwi(schema, buffer.toUint8Array()) });
+      };
+      const before = view.snapshot(), beforeNodes = structuredClone([...target.nodes]);
+      for (const [mutate, code] of [
+        [effect => { effect.type = "INNER_SHADOW"; }, "UNSUPPORTED_CONTENT"],
+        [effect => { effect.radiusVar = {}; }, "UNSUPPORTED_CONTENT"],
+        [effect => { effect.radius = -1; }, "MALFORMED_PAYLOAD"],
+        [effect => { effect.offset.y = Infinity; }, "MALFORMED_PAYLOAD"],
+        [effect => { effect.color.a = NaN; }, "MALFORMED_PAYLOAD"],
+        [effect => { effect.blendMode = 127; }, "MALFORMED_PAYLOAD"],
+      ]) {
+        await assert.rejects(paste(encode(mutate), undefined, false, "Must not replace refused layers"), { code });
+        assert.deepEqual(view.snapshot(), before);
+        assert.deepEqual([...target.nodes], beforeNodes);
+      }
+      await paste(encode(effect => {
+        for (const key of Object.keys(effect)) if (key !== "type") delete effect[key];
+      }));
+      assert.deepEqual(layers(target)[1].effects, [{
+        type: "DROP_SHADOW", color: BLACK, offset: { x: 0, y: 0 }, radius: 0, spread: 0,
+        visible: true, blendMode: "NORMAL", showShadowBehindNode: true,
+      }]);
+      assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+
+      const clipboard = written;
+      for (const [effects, bindings, code] of [
+        [[{ ...shadow, type: "INNER_SHADOW" }], {}, "UNSUPPORTED_CONTENT"],
+        [[shadow], { "effects/0/radius": "variable" }, "UNSUPPORTED_CONTENT"],
+        [[{ ...shadow, radius: -1 }], {}, "MALFORMED_PAYLOAD"],
+      ]) {
+        source.updateNode(shadowed.id, { effects, boundVariables: bindings });
+        const sourceNodes = structuredClone([...source.nodes]);
+        await assert.rejects(copy(roots), { code });
+        await assert.rejects(cut(roots), { code });
+        assert.deepEqual([...source.nodes], sourceNodes);
+        assert.equal(written, clipboard);
+      }
+      source.updateNode(shadowed.id, { effects: [shadow], boundVariables: {} });
+      await paste(await cut(roots));
+      assert.deepEqual(layers(source), []);
+      assert.equal(view.snapshot().undo, "Paste");
+      verify(layers(target), toSrgb);
+      assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+      assert.deepEqual(layers(target), []);
+      assert.equal(view.apply(view.request({ kind: "redo" })).reason, undefined);
+      verify(layers(target), toSrgb);
+    });
+    await reopen(archive, graph => verify(layers(graph), toSrgb));
+
+    const p3 = new SceneGraph();
+    p3.documentColorSpace = "display-p3";
+    await withClipboard(target, p3, async ({ copy, paste }) => {
+      await paste(await copy(layers(target)));
+      verify(layers(p3), convertColor(toSrgb, "srgb", "display-p3", "map"));
+    });
+  } finally {
+    archive.close();
+  }
+  console.log("PASS drop shadow Kiwi exchange, both color profiles, Cut/Paste, Undo/Redo, FIG reopen and atomic refusals");
+}
+
 async function booleanClipboard() {
   const source = new SceneGraph();
   source.documentColorSpace = "display-p3";
@@ -1956,6 +2067,7 @@ await pasteInPlaceOutsideFrame();
 await pasteInPlaceAtFrameEdge();
 await pastePageContainers();
 await paintedStrokeClipboard();
+await dropShadowClipboard();
 await vectorAndIconClipboard();
 await booleanClipboard();
 await shapeClipboard();
