@@ -18,7 +18,8 @@ import { ByteBuffer, compileSchema, decodeBinarySchema } from "@open-pencil/kiwi
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { collectionAssetKey, variableAssetKey } from "@open-pencil/scene-graph/asset-keys";
 import { convertColor, normalizeColor } from "@open-pencil/scene-graph/color";
-import { BLACK, UNSET_GLASS } from "@open-pencil/scene-graph/constants";
+import { BLACK, UNSET_GLASS, UNSET_NOISE } from "@open-pencil/scene-graph/constants";
+import { mapEffectColors } from "@open-pencil/scene-graph/copy";
 import { getAxisAlignedWorldBounds } from "@open-pencil/scene-graph/coordinate";
 import { computeImageHash, coverImageTransform, imageHeader } from "@open-pencil/scene-graph/images";
 import { instanceLayerId, overridePathKey, overrideTarget, parseInstanceLayerId, parseOverridePathKey,
@@ -84,6 +85,8 @@ const glassFields = {
 };
 const glassKeys = Object.keys(glassFields);
 const wireGlassKeys = new Set([...Object.values(glassFields), "bevelSize"]);
+const noiseTypes = new Set(["MONOTONE", "DUOTONE", "MULTITONE"]);
+const noiseKeys = new Set(["noiseType", "noiseSize", "density", "seed", "secondaryColor", "opacity"]);
 const matrixKeys = ["m00", "m01", "m02", "m10", "m11", "m12"];
 const arcKeys = ["startingAngle", "endingAngle", "innerRadius"];
 const cornerKeys = ["topLeftRadius", "topRightRadius", "bottomLeftRadius", "bottomRightRadius"];
@@ -276,24 +279,51 @@ function clipboardGlass(effect, wire) {
   return { ...UNSET_GLASS, ...fields(glass, glassKeys, finiteFloat) };
 }
 
+function clipboardNoise(effect, wire, color) {
+  const noise = wire ? effect : effect.noise === undefined ? UNSET_NOISE : effect.noise;
+  if (!noise || typeof noise !== "object" || Array.isArray(noise)) throw bad();
+  if (!wire && Object.keys(noise).some(key => !noiseKeys.has(key))) throw unsupportedEffect();
+  const noiseType = Object.hasOwn(noise, "noiseType") ? noise.noiseType : UNSET_NOISE.noiseType;
+  if (!noiseTypes.has(noiseType) ||
+      (noiseType !== "DUOTONE" && Object.hasOwn(noise, "secondaryColor")) ||
+      (noiseType !== "MULTITONE" && Object.hasOwn(noise, "opacity"))) throw unsupportedEffect();
+  const noiseSize = noise.noiseSize === undefined ? { ...UNSET_NOISE.noiseSize } :
+    paintRecord(noise.noiseSize, offsetKeys, unsupportedEffect);
+  if (Object.values(noiseSize).some(size => size < 0 || size > 100)) throw bad();
+  return {
+    noiseType, noiseSize,
+    density: UNSET_NOISE.density,
+    ...fields(noise, ["density"], unitFloat),
+    ...fields(noise, ["seed"], value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff),
+    ...(noiseType === "DUOTONE" ? {
+      secondaryColor: noise.secondaryColor === undefined ? { ...color } :
+        paintRecord(noise.secondaryColor, colorKeys, unsupportedEffect),
+    } : {}),
+    ...(noiseType === "MULTITONE" ? { opacity: 1, ...fields(noise, ["opacity"], unitFloat) } : {}),
+  };
+}
+
 function clipboardEffect(effect, wire) {
   if (!effect || typeof effect !== "object" || Array.isArray(effect) || effect.type === undefined) throw bad();
   const type = !wire && effect.type === "LAYER_BLUR" ? "FOREGROUND_BLUR" : effect.type;
   const blur = blurTypes.has(type);
   const glass = type === "GLASS";
+  const noise = type === "NOISE";
   const uniformBlur = blur && effect.blurOpType === "NORMAL";
   const progressive = type === "BACKGROUND_BLUR" &&
     (wire ? effect.blurOpType === "PROGRESSIVE" : effect.progressive !== undefined);
-  if ((!blur && !glass && !shadowTypes.has(type)) || Object.keys(effect).some(key =>
+  if ((!blur && !glass && !noise && !shadowTypes.has(type)) || Object.keys(effect).some(key =>
     !effectKeys.has(key) && !(key === "blurOpType" && uniformBlur) &&
     !(progressive && (wire ? key === "blurOpType" || rampKeys.has(key) : key === "progressive")) &&
     !(glass && (wire ? wireGlassKeys.has(key) : key === "glass")) &&
+    !(noise && (wire ? noiseKeys.has(key) : key === "noise")) &&
     (wire || effect[key] !== undefined)))
     throw unsupportedEffect();
   if (wire && Object.hasOwn(effect, "blendMode") && !blendModes.has(effect.blendMode)) throw bad();
+  const color = effect.color === undefined ? normalizeColor() : paintRecord(effect.color, colorKeys, unsupportedEffect);
   return {
     type,
-    color: effect.color === undefined ? normalizeColor() : paintRecord(effect.color, colorKeys, unsupportedEffect),
+    color,
     offset: effect.offset === undefined ? { x: 0, y: 0 } : paintRecord(effect.offset, offsetKeys, unsupportedEffect),
     radius: 0, spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: true,
     ...fields(effect, ["radius"], value => finiteFloat(value) && value >= 0),
@@ -304,6 +334,7 @@ function clipboardEffect(effect, wire) {
       startRadius: effect.startRadius, startOffset: effect.startOffset, endOffset: effect.endOffset,
     } : effect.progressive) } : {}),
     ...(glass ? { glass: clipboardGlass(effect, wire) } : {}),
+    ...(noise ? { noise: clipboardNoise(effect, wire, color) } : {}),
   };
 }
 
@@ -844,8 +875,8 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     const captured = capture(node, graph);
     convertPaintColors(captured.props.fills, graph.documentColorSpace, destination.documentColorSpace);
     convertPaintColors(captured.props.strokes, graph.documentColorSpace, destination.documentColorSpace);
-    for (const effect of captured.props.effects ?? [])
-      effect.color = convertColor(effect.color, graph.documentColorSpace, destination.documentColorSpace, "map");
+    if (captured.props.effects) captured.props.effects = mapEffectColors(captured.props.effects,
+      color => convertColor(color, graph.documentColorSpace, destination.documentColorSpace, "map"));
     for (const region of captured.props.vectorNetwork?.regions ?? [])
       convertPaintColors(region.fills, graph.documentColorSpace, destination.documentColorSpace);
     const dependencyIds = node.componentId ? [node.componentId] : undefined;
