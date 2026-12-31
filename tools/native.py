@@ -816,7 +816,7 @@ def verify_rooms_resolution(folder, bun, negative, visual_out, output):
         print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
 
 
-def verify_rooms_pins(product, folder, bun, negative, visual_out):
+def verify_rooms_pins(product, folder, bun, negative, visual_out, *, threads=False):
     (folder / "welcome.done").touch()
     subprocess.run([bun, "-e", """
       import { SceneGraph } from "@open-pencil/scene-graph";
@@ -834,12 +834,17 @@ def verify_rooms_pins(product, folder, bun, negative, visual_out):
     relay = native_room_relay()
     try:
         environment = json.loads(relay.stdout.readline())
-        trial = "native-rooms-pins-negative" if negative else "native-rooms-pins"
+        trial = "native-rooms-pin-threads" if threads else "native-rooms-pins"
+        if negative:
+            trial += "-negative"
         output = launch(product, folder, trial, "wait:45000", "light", timeout=65, environment=environment)
     finally:
         relay.terminate()
         relay.wait(timeout=10)
     lines = output.splitlines()
+    if threads:
+        verify_rooms_pin_threads(folder, bun, negative, visual_out, lines)
+        return
     assert "PASS native room pins followed the layer on the author board" in lines, output
     if negative:
         assert "FAIL native rooms: dropped Yjs update left the peer pin at the old tip" in lines, output
@@ -851,6 +856,45 @@ def verify_rooms_pins(product, folder, bun, negative, visual_out):
     if visual_out:
         visual_out.mkdir(parents=True, exist_ok=True)
         capture = visual_out / "0402-step37-native-room-pins.png"
+        capture.write_bytes(png)
+        print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
+
+
+def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
+    assert "PASS canvas pin opened Share, focused Reply and drew a selected outline" in lines, "\n".join(lines)
+    if negative:
+        assert "FAIL native rooms: dropped Yjs update left the peer without the pin reply" in lines, "\n".join(lines)
+        raise SystemExit("Negative control: dropped Yjs update left the peer without the pin reply")
+    assert "PASS pin reply reached the peer under the selected thread" in lines, "\n".join(lines)
+    assert "PASS overlap, toggle, pin switches and remote resolution preserved independent drafts" in lines, "\n".join(lines)
+    assert "PASS ruler blocked the pin click; hiding it made the same point clickable" in lines, "\n".join(lines)
+    assert "PASS inactive-pane pin activated its own page and focused Reply with its draft" in lines, "\n".join(lines)
+    assert "PASS both native pin thread peers saved scoped FIG copies" in lines, "\n".join(lines)
+    assert "PASS leaving the room cleared the selected pin thread" in lines, "\n".join(lines)
+    assert not any(line.startswith("FAIL native rooms:") for line in lines), "\n".join(lines)
+    subprocess.run([bun, "-e", """
+      import assert from "node:assert/strict";
+      import { figFormat } from "@open-pencil/core/io";
+      import { readComments } from "@open-pencil/scene-graph/comments";
+      async function read(path) {
+        const { graph } = await figFormat.readDocument({ name: "Pins.fig", data: await Bun.file(path).arrayBuffer() });
+        const threads = readComments(graph).toSorted((a, b) => a.text.localeCompare(b.text));
+        assert.ok(threads.every(thread => thread.pageId === graph.getPages()[0].id && !thread.deleted));
+        assert.deepEqual(threads.map(({ text, resolved, replies }) =>
+          [text, resolved, replies.map(({ author, text, deleted }) => [author, text, !!deleted])]), [
+          ["Check spacing", false, []],
+          ["Check the anchor", true, [["Native Amber", "Native reply from canvas", false]]],
+        ]);
+        return threads;
+      }
+      assert.deepEqual(await read(process.argv[1]), await read(process.argv[2]));
+      console.log("PASS decoded scoped FIGs: both peers kept the pin reply under its resolved thread");
+    """, folder / "native-pin-threads-copy.fig", folder / "peer-pin-threads-copy.fig"], cwd=SOURCE, check=True)
+    png = (folder / "native-rooms-pin-threads.png").read_bytes()
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    if visual_out:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        capture = visual_out / "0402-step38-native-room-pin-threads.png"
         capture.write_bytes(png)
         print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
 
@@ -4235,6 +4279,8 @@ if __name__ == "__main__":
                       help="verify native room comment resolution and reopening in background AppKit")
     mode.add_argument("--rooms-pins", action="store_true",
                       help="verify native room canvas comment pins in background AppKit")
+    mode.add_argument("--rooms-pin-threads", action="store_true",
+                      help="verify native room pin selection and Reply in background AppKit")
     mode.add_argument("--automation", action="store_true", help="verify background macOS automation")
     mode.add_argument("--launch-files", action="store_true",
                       help="open files in the packaged app through LaunchServices, hidden")
@@ -4271,7 +4317,7 @@ if __name__ == "__main__":
     icon_picker = args.icon_picker or args.icon_picker_negative_control
     photo_picker = args.photo_picker or args.photo_picker_negative_control
     rooms = (args.rooms or args.rooms_interop or args.rooms_presence or args.rooms_comments
-             or args.rooms_replies or args.rooms_resolution or args.rooms_pins)
+             or args.rooms_replies or args.rooms_resolution or args.rooms_pins or args.rooms_pin_threads)
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
         raise SystemExit("Wrong SDK")
     os.environ["EXACT_ROOT"] = str(SDK)
@@ -4311,8 +4357,8 @@ if __name__ == "__main__":
                 verify_rooms_interop(product, folder, bun, args.negative_control, args.visual_out)
             elif args.rooms_presence:
                 verify_rooms_presence(product, folder, bun, args.negative_control, args.visual_out)
-            elif args.rooms_pins:
-                verify_rooms_pins(product, folder, bun, args.negative_control, args.visual_out)
+            elif args.rooms_pins or args.rooms_pin_threads:
+                verify_rooms_pins(product, folder, bun, args.negative_control, args.visual_out, threads=args.rooms_pin_threads)
             elif args.rooms_comments or args.rooms_replies or args.rooms_resolution:
                 verify_rooms_comments(product, folder, bun, args.negative_control, args.visual_out,
                                       replies=args.rooms_replies, resolution=args.rooms_resolution)

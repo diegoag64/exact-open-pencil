@@ -44,6 +44,7 @@
 | `0402/native-room-replies` | Native Share keeps reply drafts per thread and rejects blank and stale submissions. Both room peers see replies under the selected thread and their scoped FIGs retain the same threads and replies. (Step 35) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-replies` | holds |
 | `0402/native-room-resolution` | Native Share can resolve and reopen a thread. The local Show resolved filter defaults off, deselects hidden threads and preserves reply drafts. Both room peers retain matching resolved and reopened threads in their scoped FIGs. (Step 36) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-resolution` | holds |
 | `0402/native-room-pins` | Native room pins follow their layer on both peers, stay 32 points at the displayed pan and zoom, and respect each pane's page and the local resolved filter. Leaving removes the pins from the detached canvas. (Step 37) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pins` | holds |
+| `0402/native-room-pin-threads` | Clicking a visible native pin selects the topmost pin in its pane, opens Share on its thread and focuses Reply. Toggling or hiding the thread preserves its draft. Both peers save the posted reply under that thread. (Step 38) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 
 ## Implementation
 
@@ -341,3 +342,11 @@ and live pan, pane-specific page filtering, local resolved visibility,
 reopening, and leave. The Step 36 overlay lacked the pin; a dropped update
 left the peer's pin at the old tip. Next, qualify native pin selection and
 thread opening. Cloud and S3 stay deferred.
+
+[Step 38 evidence](../evidence/0402.md#step-38-native-canvas-pin-selection-and-thread-opening)
+records the background AppKit witness for selecting a pin, focusing Reply
+in Share, preserving drafts, and saving the synchronized reply. Rulers
+occlude pin hits, and an inactive pane click switches to the pin's page.
+The Step 37 overlay did not open Share; dropping the reply's outbound
+update left it absent on the peer.
+Next, qualify native pin clustering separately. Cloud and S3 stay deferred.

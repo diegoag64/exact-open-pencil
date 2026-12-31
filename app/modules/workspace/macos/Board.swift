@@ -682,6 +682,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   var roomsChanged: (() -> Void)?
+  var roomPinOpened: ((String?) -> Void)?
+  private struct RoomPinSelection: Equatable {
+    let tab, room, page, thread: String
+    let pane: Int
+  }
+  private var selectedRoomPin: RoomPinSelection? {
+    didSet { if oldValue != selectedRoomPin { needsDisplay = true } }
+  }
+  func retainRoomPin(for thread: String?) {
+    guard let pin = selectedRoomPin else { return }
+    if pin.tab != active || pin.room != room?.id || pin.page != state?.page ||
+       pin.pane != (state?.activePane ?? 0) || pin.thread != thread {
+      selectedRoomPin = nil
+    }
+  }
   var room: RoomStatus? { engine?.room }
   var openTabIds: Set<String> { Set(order) }
   var roomCommentTab: String { active }
@@ -916,6 +931,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       clearHover(resetPointer: oldValue?.page != state?.page || oldValue?.visit != state?.visit ||
         oldValue?.activePane != state?.activePane || oldValue?.revision != state?.revision)
       fontsChanged?()
+      if oldValue?.activePane != state?.activePane || oldValue?.paneSelections?.count != state?.paneSelections?.count {
+        selectedRoomPin = nil
+      }
       if oldValue?.tour != state?.tour || (room != nil && oldValue?.page != state?.page) { roomsChanged?() }
     }
   }
@@ -4745,6 +4763,18 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private struct RoomPin {
     let thread: RoomComment
     let frame: CGRect
+
+    var path: CGPath {
+      let path = CGMutablePath()
+      path.move(to: CGPoint(x: frame.minX, y: frame.maxY))
+      path.addArc(tangent1End: frame.origin, tangent2End: CGPoint(x: frame.maxX, y: frame.minY), radius: 16)
+      path.addArc(tangent1End: CGPoint(x: frame.maxX, y: frame.minY),
+                  tangent2End: CGPoint(x: frame.maxX, y: frame.maxY), radius: 16)
+      path.addArc(tangent1End: CGPoint(x: frame.maxX, y: frame.maxY),
+                  tangent2End: CGPoint(x: frame.minX, y: frame.maxY), radius: 16)
+      path.closeSubpath()
+      return path
+    }
   }
 
   private func roomPins(in pane: Pane, page: String, pan: CGPoint) -> [RoomPin] {
@@ -4756,7 +4786,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
 
-  private func drawRoomPins(in pane: Pane, page: String, pan: CGPoint) {
+  private func drawRoomPins(in pane: Pane, index: Int, page: String, pan: CGPoint) {
     let pins = roomPins(in: pane, page: page, pan: pan)
     guard !pins.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return }
     context.saveGState()
@@ -4764,14 +4794,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     context.clip(to: pane.bounds)
     for pin in pins {
       let box = pin.frame
-      let path = CGMutablePath()
-      path.move(to: CGPoint(x: box.minX, y: box.maxY))
-      path.addArc(tangent1End: box.origin, tangent2End: CGPoint(x: box.maxX, y: box.minY), radius: 16)
-      path.addArc(tangent1End: CGPoint(x: box.maxX, y: box.minY),
-                  tangent2End: CGPoint(x: box.maxX, y: box.maxY), radius: 16)
-      path.addArc(tangent1End: CGPoint(x: box.maxX, y: box.maxY),
-                  tangent2End: CGPoint(x: box.minX, y: box.maxY), radius: 16)
-      path.closeSubpath()
+      let path = pin.path
+      let selected = selectedRoomPin.map {
+        $0.tab == active && $0.room == room?.id && $0.pane == index && $0.page == page && $0.thread == pin.thread.id
+      } ?? false
       context.saveGState()
       context.setShadow(offset: CGSize(width: 0, height: -1), blur: 3,
                         color: NSColor.black.withAlphaComponent(0.28).cgColor)
@@ -4779,8 +4805,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       context.addPath(path)
       context.fillPath()
       context.restoreGState()
-      context.setStrokeColor(NSColor.separatorColor.cgColor)
-      context.setLineWidth(1)
+      context.setStrokeColor((selected ? NSColor.controlAccentColor : NSColor.separatorColor).cgColor)
+      context.setLineWidth(selected ? 3 : 1)
       context.addPath(path)
       context.strokePath()
 
@@ -5061,7 +5087,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         line(in: pane.bounds, dashed: area != nil)
       }
       let page = state.panePages?[index].page ?? state.page
-      if !state.tour { drawRoomPins(in: pane, page: page, pan: delta) }
+      if !state.tour { drawRoomPins(in: pane, index: index, page: page, pan: delta) }
       if rulersVisible {
         drawRulers(in: pane, delta: delta, selection: selectedBounds)
         if index == (state.activePane ?? 0), !hiddenGuides.contains(active) {
@@ -8189,12 +8215,53 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     labelDrag = (drag.id, drag.index, world)
   }
 
+  private func pressRoomPin(at point: CGPoint) -> Bool {
+    guard let state, !state.tour, let room, room.hasDocument, let engine,
+          start == nil, resizing == nil, panDrag == nil, drawTool == nil, !hand, zoomKey == nil else { return false }
+    layoutSubtreeIfNeeded()
+    let surfaces = panes.isEmpty ? [singlePane] : panes
+    guard let index = surfaces.firstIndex(where: { $0.bounds.contains(point) }) else { return false }
+    let pane = surfaces[index]
+    guard !rulersVisible || (point.x >= pane.bounds.minX + 20 && point.y >= pane.bounds.minY + 20),
+          overview(pane, index, state)?.map.bounds.contains(point) != true else { return false }
+    let page = state.panePages?[index].page ?? state.page
+    guard let pin = roomPins(in: pane, page: page, pan: displayedPan(in: index)).reversed()
+      .first(where: { $0.frame.contains(point) && $0.path.contains(point) }) else { return false }
+    let selection = RoomPinSelection(tab: active, room: room.id, page: page, thread: pin.thread.id, pane: index)
+    afterInspector { [weak self, weak engine] in
+      guard let self, let engine, self.engine === engine, active == selection.tab, self.room?.id == selection.room,
+            let current = self.state, index < (current.paneSelections?.count ?? 1),
+            (current.panePages?[index].page ?? current.page) == page,
+            roomComments(on: page).contains(where: { $0.id == selection.thread }) else { return }
+      clearHover()
+      func openPin() {
+        guard !closed, self.engine === engine, active == selection.tab, self.room?.id == selection.room,
+              self.state?.page == page, (self.state?.activePane ?? 0) == index,
+              roomComments.contains(where: { $0.id == selection.thread }) else { return }
+        selectedRoomPin = selectedRoomPin == selection ? nil : selection
+        roomPinOpened?(selectedRoomPin?.thread)
+      }
+      if (current.activePane ?? 0) == index {
+        openPin()
+      } else {
+        run(onSuccess: openPin) { [self] in
+          let result: Snapshot = try await engine.request(["op": "focusPane", "revision": current.revision,
+                                                            "visit": current.visit, "index": index])
+          guard !self.closed, self.engine === engine else { return }
+          try self.show(result)
+        }
+      }
+    }
+    return true
+  }
+
   private func canvasPress(_ event: NSEvent, secondary: Bool) {
     let point = convert(event.locationInWindow, from: nil)
     guard inspectorScroll.isHidden || !inspectorScroll.frame.contains(point) else { return }
     if !secondary && samplePaint(at: point) { return }
     cancelPaintSample()
     labelDrag = nil
+    if !secondary, pressRoomPin(at: point) { return }
     let composed = markedPreview
     finishMarkedInput()
     if !secondary, placeLabelCaret(event, preview: composed) { return }
