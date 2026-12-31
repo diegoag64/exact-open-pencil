@@ -50,6 +50,11 @@ struct ScopedFile: Sendable {
 // Only this classification crosses into the local log. No document identity,
 // engine error or precise elapsed time is needed to describe a FIG open.
 struct FIGPreparation: Sendable {
+  enum Kind: String, Sendable {
+    case documentOpen = "document-open"
+    case recoveryRestore = "recovery-restore"
+  }
+
   enum Phase: String, Sendable {
     case decoding
     case populating = "populating-page"
@@ -94,6 +99,7 @@ struct FIGPreparation: Sendable {
     }
   }
 
+  let kind: Kind
   let phase: Phase
   let outcome: Outcome
   let bucket: Bucket
@@ -284,15 +290,15 @@ actor ScopedFileRecords {
       }
       switch (category, level, event) {
       case ("document", _, "editor.preparation.finished"):
-        guard attributes["kind"] as? String == "document-open",
+        guard let kind = FIGPreparation.Kind(rawValue: attributes["kind"] as? String ?? ""),
               let phase = FIGPreparation.Phase(rawValue: attributes["terminalPhase"] as? String ?? ""),
               let outcome = FIGPreparation.Outcome(rawValue: attributes["outcome"] as? String ?? ""),
               let bucket = FIGPreparation.Bucket(rawValue: attributes["durationBucket"] as? String ?? "")
         else { return nil }
-        let result = FIGPreparation(phase: phase, outcome: outcome, bucket: bucket)
+        let result = FIGPreparation(kind: kind, phase: phase, outcome: outcome, bucket: bucket)
         guard level == result.level, attributes["failureCode"] as? String == result.failureCode,
               attributes["cancellationReason"] as? String == result.cancellationReason else { return nil }
-        var fields = "kind: document-open · outcome: \(outcome.rawValue)"
+        var fields = "kind: \(kind.rawValue) · outcome: \(outcome.rawValue)"
         if let reason = result.cancellationReason { fields += " · cancellationReason: \(reason)" }
         if let code = result.failureCode { fields += " · failureCode: \(code)" }
         fields += " · terminalPhase: \(phase.rawValue) · durationBucket: \(bucket.rawValue)"
@@ -359,7 +365,7 @@ actor ScopedFileRecords {
   func recordFIGPreparation(_ result: FIGPreparation) async throws {
     try await appendDiagnostic(category: "document", name: "editor.preparation.finished", level: result.level,
                                attributes: [
-      "kind": "document-open", "outcome": result.outcome.rawValue,
+      "kind": result.kind.rawValue, "outcome": result.outcome.rawValue,
       "terminalPhase": result.phase.rawValue, "durationBucket": result.bucket.rawValue,
       "failureCode": result.failureCode as Any? ?? NSNull(),
       "cancellationReason": result.cancellationReason as Any? ?? NSNull()
