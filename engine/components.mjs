@@ -40,7 +40,7 @@ const slotContentEdits = new Set(["slotAddInstance", "slotClear", "slotReset"]);
 const slotEdits = new Set(["slotCreate", "slotUpdate", "slotRemove", ...slotContentEdits]);
 
 const propertyEdits = new Set([
-  ...variantEdits, "componentPropertyExpose", "componentSwapBind", "componentTextBind",
+  ...variantEdits, "componentPropertyExpose", "componentSwapBind", "componentTextBind", "componentTextUnbind",
   "componentVisibilityBind", "componentVisibilityUnbind",
   "componentPropertyDefault", "componentPropertyRename", "componentPropertyDelete", "instancePropertySet", "instanceExposureSet",
 ]);
@@ -569,22 +569,24 @@ function propertyError(graph, page, intent) {
   if (variantEdits.has(kind)) return variantError(graph, node, intent);
   if (typeof propertyId !== "string") return "invalid";
   const visibility = kind === "componentVisibilityBind" || kind === "componentVisibilityUnbind";
-  if (visibility || kind === "componentSwapBind" || kind === "componentTextBind") {
-    const binding = visibility ? "VISIBLE" : kind === "componentTextBind" ? "TEXT" : "INSTANCE_SWAP";
+  const text = kind === "componentTextBind" || kind === "componentTextUnbind";
+  if (visibility || text || kind === "componentSwapBind") {
+    const binding = visibility ? "VISIBLE" : text ? "TEXT" : "INSTANCE_SWAP";
     const layer = typeof intent.layerId === "string" && graph.getNode(intent.layerId);
     if (!layer || propertyTargetError(graph, page, layer) ||
         propertyExposureOwner(graph, layer, binding)?.id !== id) return "invalid";
-    if (binding === "TEXT") {
+    const references = layer.componentPropertyReferences.filter(ref => ref.field === binding);
+    const current = references.length === 1 && references[0].propertyId;
+    if (text) {
       const def = node.componentPropertyDefinitions.find(item => item.id === propertyId);
-      return def?.type === "TEXT" && typeof def.defaultValue === "string" && canLinkText(layer) &&
-        !layer.componentPropertyReferences.some(ref => ref.field === "TEXT") ? null : "invalid";
+      if (def?.type !== "TEXT" || typeof def.defaultValue !== "string" || !canLinkText(layer)) return "invalid";
+      if (kind === "componentTextUnbind") return current === propertyId ? null : "invalid";
+      return references.length ? "invalid" : null;
     }
     if (visibility) {
       const validBoolean = id => node.componentPropertyDefinitions.some(def =>
         def.id === id && def.type === "BOOLEAN" && (def.defaultValue === "true" || def.defaultValue === "false"));
       if (!validBoolean(propertyId)) return "invalid";
-      const references = layer.componentPropertyReferences.filter(ref => ref.field === binding);
-      const current = references.length === 1 && references[0].propertyId;
       if (kind === "componentVisibilityUnbind") return current === propertyId ? null : "invalid";
       const { fromPropertyId } = intent;
       if (fromPropertyId === undefined) return references.length ? "invalid" : null;
@@ -836,18 +838,21 @@ export function projectPropertyControls(graph, page, node, projected) {
   const layers = definition ? componentBindingNodes(graph, id) : [node];
   const slots = instance ? instanceSlotControls(graph, page, node, projected) :
     (definition || type === "FRAME") && slotControls(graph, page, node, projected, layers);
-  const detachable = new Map();
+  const detachable = { VISIBLE: new Map(), TEXT: new Map() };
   const sources = layers.flatMap(source => {
     const context = componentAuthoringContext(graph, source.id);
     const owner = context?.owner;
     if (!owner || (definition && owner.id !== id) || propertyTargetError(graph, page, source) ||
         !getNodeEditCapability(graph, owner.id).editable) return [];
-    if (definition && projected.access === "edit" && context.fields.includes("VISIBLE")) {
-      const references = source.componentPropertyReferences.filter(ref => ref.field === "VISIBLE");
-      if (references.length === 1) {
+    if (definition && projected.access === "edit") {
+      for (const field of context.fields) {
+        if (!detachable[field] || (field === "TEXT" && !canLinkText(source))) continue;
+        const references = source.componentPropertyReferences.filter(ref => ref.field === field);
+        if (references.length !== 1) continue;
         const { propertyId } = references[0];
-        if (!detachable.has(propertyId)) detachable.set(propertyId, []);
-        detachable.get(propertyId).push({ id: source.id, name: layerPath(graph, source, id) });
+        const bindings = detachable[field];
+        if (!bindings.has(propertyId)) bindings.set(propertyId, []);
+        bindings.get(propertyId).push({ id: source.id, name: layerPath(graph, source, id) });
       }
     }
     const fields = context.fields.filter(field => canExposeField(graph, source, field) &&
@@ -859,10 +864,17 @@ export function projectPropertyControls(graph, page, node, projected) {
     const visibilitySources = sources.filter(source => source.fields.includes("VISIBLE"));
     const textSources = sources.filter(source => source.fields.includes("TEXT") && canLinkText(graph.getNode(source.id)));
     for (const property of properties) {
-      if (property.type === "TEXT" && typeof property.value === "string") property.linkable = textSources;
+      if (property.type === "TEXT" && typeof property.value === "string") {
+        property.linkable = textSources;
+        // Auto-named text layers can all take the same name when linked.
+        const linked = detachable.TEXT.get(property.id) ?? [];
+        const distinct = new Set(linked.map(layer => layer.name));
+        property.detachable = distinct.size === linked.length ? linked :
+          linked.map(({ id, name }, index) => ({ id, name: `${index + 1}. ${name}` }));
+      }
       if (property.type === "BOOLEAN" && (property.value === "true" || property.value === "false")) {
         property.linkable = visibilitySources;
-        property.detachable = detachable.get(property.id) ?? [];
+        property.detachable = detachable.VISIBLE.get(property.id) ?? [];
       }
       if (type !== "COMPONENT_SET" || property.type !== "INSTANCE_SWAP") continue;
       property.linkable = sources.filter(source => source.fields.includes("INSTANCE_SWAP") &&
@@ -982,6 +994,9 @@ export function editComponent(editor, page, intent) {
       break;
     case "componentTextBind":
       editor.bindComponentProperty(intent.layerId, "TEXT", intent.propertyId);
+      break;
+    case "componentTextUnbind":
+      editor.bindComponentProperty(intent.layerId, "TEXT", null);
       break;
     case "componentVisibilityBind":
       editor.bindComponentProperty(intent.layerId, "VISIBLE", intent.propertyId);
