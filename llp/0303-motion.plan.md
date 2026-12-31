@@ -120,6 +120,8 @@ The Step 47 recheck covers a visible Switch overflowing an offscreen panel. Outs
 
 Step 48 adds read-only Dialog playback in the selected web root. On #587 a Dialog alone produced `no-controls`. The preview now lifts its content above a half-black backdrop on the private graph. Tab loops through panel controls and Escape dismisses an inner Popover first. Chromium and WebKit checked focus, layered pixels, dismissal, reset and authored FIG copies. The [Step 48 proof](../evidence/0303.md#step-48-read-only-dialog-playback) includes negative controls for the backdrop and Tab loop, the visual check and Exact results.
 
+The Step 48 recheck covers inherited panel colours, a closed Popover introduced by a Dialog and a Dialog backdrop press outside its parent Popover. Background AppKit stopped at “Split pan settle” again. Compare active pane, crops and selection after each cancellation using the Step 47 replay.
+
 Next: support a Select inside a Dialog, including keyboard choice and inner-first dismissal. Lottie and native preview remain open. Native presenter keyboard parity awaits a native presenter route.
 
 ## Verification
