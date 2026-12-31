@@ -1246,20 +1246,24 @@ extension Board {
         try await checkTabHistory(tab, document, card, 17, 288, 80, undo: "Move", redo: nil)
         try capture(prefix + "-branch-preview", preview: true, previewX: 400)
 
-        func checkBranch(_ revision: Int, applied: Bool, suffix: String) async throws {
+        func checkBranch(_ revision: Int, applied: Bool, suffix: String,
+                         manualX: CGFloat? = nil, redo: String? = nil) async throws {
+          let canUndo = applied && manualX == nil
+          let x = manualX ?? (applied ? 400 : 288)
           try await wait("branch " + suffix) {
             state?.revision == revision && panel.status.stringValue == "Completed" &&
-              panel.undo.isHidden == !applied && (!applied || panel.undo.isEnabled) && !client.acting
+              panel.undo.isHidden == !canUndo && (!canUndo || panel.undo.isEnabled) && !client.acting
           }
           try checkReply("completed", calls: [applied ? "committed" : "undone"],
-                         canUndo: applied, stoppedCall: "committed", onBranch: true)
+                         canUndo: canUndo, stoppedCall: "committed", onBranch: true)
           let moves = panel.transcript.string.components(separatedBy: "\n").filter { $0.hasPrefix("Move · ") }
           try expect(moves.suffix(2) == ["Move · Undone", applied ? "Move · Committed" : "Move · Undone"],
                      "Wrong reply labels after " + suffix)
           try expect(client.state?.preview == nil && children.count == before + 2 &&
                      bridge.opens == [second.id, fresh.id, branch.id], "Unexpected preview or stream after " + suffix)
-          try await checkTabHistory(tab, document, card, revision, applied ? 400 : 288, applied ? 160 : 80,
-                                    undo: "Move", redo: applied ? nil : "Move")
+          try expect(xField.doubleValue == Double(x), "Wrong inspector X after " + suffix)
+          try await checkTabHistory(tab, document, card, revision, x, applied ? 160 : 80,
+                                    undo: "Move", redo: applied ? redo : "Move")
           try capture(prefix + "-branch-" + suffix, previewX: 400)
         }
         try Data().write(to: release)
@@ -1270,6 +1274,15 @@ extension Board {
         try await checkBranch(20, applied: true, suffix: "redone")
         panel.undo.performClick(nil)
         try await checkBranch(21, applied: false, suffix: "redone-undo")
+
+        history("redo")
+        try await checkBranch(22, applied: true, suffix: "before-edit")
+        try editCardX("448", id: card.id)
+        try await checkBranch(23, applied: true, suffix: "edited", manualX: 448)
+        history("undo")
+        try await checkBranch(24, applied: true, suffix: "edit-undo", redo: "Move")
+        panel.undo.performClick(nil)
+        try await checkBranch(25, applied: false, suffix: "reply-undo")
       }
     }
 
