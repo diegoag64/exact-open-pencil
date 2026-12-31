@@ -18,7 +18,7 @@ const workspace = new URL("../../app/modules/workspace/web/index.mjs", import.me
 const source = readFileSync(workspace, "utf8");
 const generated = new Set(["snap", "minimap", "hits", "cursors", "zoom", "wheel", "palette", "text-input", "drafts", "room-info", "transfer", "easing-data", "diagnostics", "variable-css"]);
 const imports = new Map();
-for (const text of [source, ...["paint-channels", "comment-pins", "variable-easing"]
+for (const text of [source, ...["paint-channels", "comment-pins", "variable-easing", "variable-expression"]
   .map(name => readFileSync(new URL(name + ".mjs", workspace), "utf8"))]) {
   for (const [, names, path, name] of text.matchAll(/import\s*\{([^}]+)\}\s*from\s*"(\.\/([\w-]+)\.mjs)";/g)) {
     if (!generated.has(name)) continue;
