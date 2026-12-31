@@ -223,6 +223,8 @@ final class AgentChat: NSView, NSTextViewDelegate {
   }
 
   func refresh() {
+    // Check before the two rows of reply actions shorten the transcript.
+    let follow = transcript.visibleRect.maxY >= transcript.bounds.maxY - 2
     syncControls()
     guard let snapshot = agent?.state, let document = board?.state else { return }
     let text = NSMutableAttributedString()
@@ -235,9 +237,15 @@ final class AgentChat: NSView, NSTextViewDelegate {
       if text.length > 0 { line("", .labelColor) }
       line(turn.prompt, .labelColor, weight: .semibold)
       if !turn.text.isEmpty { line(turn.text, .labelColor) }
+      var committed = 0, undone = 0
       for call in turn.calls {
+        if call.state == "committed" { committed += 1 }
+        if call.state == "undone" { undone += 1 }
         let reason = call.reason.map { " · " + label($0) } ?? ""
         line(label(call.tool) + " · " + label(call.state) + reason, .secondaryLabelColor)
+      }
+      if undone > 0 && committed > 0 {
+        line("\(undone) of \(undone + committed) changes undone", .secondaryLabelColor)
       }
       if turn.state != "streaming" && turn.state != "completed" {
         line(label(turn.state), .secondaryLabelColor)
@@ -248,7 +256,6 @@ final class AgentChat: NSView, NSTextViewDelegate {
            .systemPurple, weight: .medium)
     }
     guard transcript.string != text.string else { return }
-    let follow = transcript.visibleRect.maxY >= transcript.bounds.maxY - 2
     transcript.textStorage?.setAttributedString(text)
     if follow { transcript.scrollToEndOfDocument(nil) }
   }
