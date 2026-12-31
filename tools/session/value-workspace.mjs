@@ -34,6 +34,7 @@ const { values } = parseArgs({ args, options: {
   "write-variable-unit-visual": { type: "string" },
   "write-variable-expression-visual": { type: "string" },
   "write-css-picker-visual": { type: "string" },
+  "write-css-completion-visual": { type: "string" },
 } });
 const { chromium, webkit } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const useWebKit = process.env.PORT_VALUES_BROWSER === "webkit";
@@ -1172,6 +1173,62 @@ try {
     await tab.keyboard.down(key);
     await tab.keyboard.up(key);
   }
+  const completions = tab.getByRole("listbox", { name: "Day: CSS expression", exact: true });
+  async function checkChoices(expected) {
+    assert.equal(await completions.getByRole("option").count(), expected.length);
+    for (const name of expected) assert.equal(await completions.getByRole("option", { name, exact: true }).count(), 1, name);
+    const active = completions.getByRole("option", { selected: true });
+    assert.equal(await dayCss.getAttribute("aria-activedescendant"), await active.getAttribute("id"));
+  }
+  await dayCss.pressSequentially("cla");
+  assert.equal(await completions.getByRole("option", { name: /^clamp /, selected: true }).count(), 1, "complete clamp");
+  await holdPickerKey("Enter");
+  assert.equal(await dayCss.inputValue(), "clamp(");
+  assert.deepEqual(await range(dayCss), [true, 6, 6]);
+  await dayCss.press("Control+Space");
+  await checkChoices(cssReference.operands);
+  await holdPickerKey("Escape");
+  assert.deepEqual(await range(dayCss), [true, 6, 6]);
+  assert.equal(await completions.count(), 0);
+  await dayCss.pressSequentially("1rem, var(");
+  await checkChoices(cssReference.properties);
+  await dayCss.press("ArrowDown");
+  await holdVariableRefresh();
+  await tab.waitForFunction(() => !!window.releaseVariableRefresh);
+  await releaseVariableRefresh();
+  await settled();
+  assert.equal(await completions.getByRole("option", { selected: true, name: /^--computed-width / }).count(), 1);
+  if (values["write-css-completion-visual"]) {
+    await dayCss.evaluate(input => input.scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-css-completion-visual"] });
+  }
+  await dayCss.press("Tab");
+  assert.equal(await dayCss.inputValue(), "clamp(1rem, var(--computed-width)");
+  await dayCss.pressSequentially(", 2rem)");
+  assert.equal(await completions.count(), 0);
+  assert.equal(await cssPreview(dayCss).textContent(), "16px");
+  assert.deepEqual(await snapshot(), cssBefore);
+  await dayCss.fill("calc() + 1rem");
+  await dayCss.evaluate(input => input.setSelectionRange(5, 5));
+  await dayCss.pressSequentially("--rad");
+  await completions.getByRole("option", { name: /^--radius / }).click();
+  assert.equal(await dayCss.inputValue(), "calc(var(--radius)) + 1rem");
+  assert.deepEqual(await range(dayCss), [true, 18, 18]);
+  await dayCss.fill("var() + 1rem");
+  await dayCss.evaluate(input => input.setSelectionRange(4, 4));
+  await dayCss.pressSequentially("--comp");
+  await dayCss.press("Enter");
+  assert.equal(await dayCss.inputValue(), "var(--computed-width) + 1rem");
+  assert.deepEqual(await range(dayCss), [true, 21, 21]);
+  await dayCss.fill("");
+  await dayCss.pressSequentially("mi");
+  await dayCss.press("ArrowLeft");
+  await dayCss.press("ArrowRight");
+  assert.equal(await completions.count(), 0, "moving the caret retires the completion range");
+  await dayCss.press("Escape");
+  assert.deepEqual(await snapshot(), cssBefore);
+  await cssAction("Add", "Day").click();
+  console.log("CSS operand and var() choices matched the pinned dialect, with keyboard and pointer insertion");
   await dayCss.fill("calc(2 * )");
   await dayCss.press("ArrowLeft");
   await useVariable("Day").click();
@@ -1207,6 +1264,7 @@ try {
   assert.deepEqual(await snapshot(), cssBefore);
   for (const invalid of ["calc(2px +", "var(--missing)", "var(--missing, 10px)", "var(--card-width)", "-var(--radius)", "red", "2px; color: red"]) {
     await dayCss.fill(invalid);
+    if (await completions.count()) await dayCss.press("Escape");
     await dayCss.press("Enter");
     assert.ok(await dayCss.evaluate(input => input.matches(":focus") && input.ariaInvalid === "true"));
     if (invalid.includes("--missing"))
@@ -1216,7 +1274,10 @@ try {
   assert.equal(await dayCss.count(), 0);
   assert.deepEqual(await snapshot(), cssBefore);
   await cssAction("Add", "Day").click();
-  await dayCss.fill("  " + cssReference.responsive + "  ");
+  await dayCss.pressSequentially("  cla");
+  await dayCss.press("Enter");
+  await dayCss.pressSequentially("16px, 4vw, 64px)  ");
+  assert.equal(await dayCss.inputValue(), "  " + cssReference.responsive + "  ");
   await holdVariableRefresh();
   await tab.waitForFunction(() => !!window.releaseVariableRefresh);
   await dayCss.press("Enter");
@@ -1302,6 +1363,12 @@ try {
   }
   // Check the textarea's native undo group independently of preceding typing.
   await dayCss.focus();
+  await dayCss.evaluate(input => input.setSelectionRange(6, 6));
+  await dayCss.press("Control+Space");
+  await completions.getByRole("option", { name: /^max / }).click();
+  assert.equal(await dayCss.inputValue(), "clamp(max(16px, 4vw, 64px)");
+  await tab.evaluate(() => document.execCommand("undo"));
+  assert.equal(await dayCss.inputValue(), cssReference.responsive, "browser Undo restores the draft before completion");
   await dayCss.evaluate(input => input.setSelectionRange(6, 10));
   await useVariable("Day").click();
   await references.getByRole("option", { name: /^Computed width / }).click();

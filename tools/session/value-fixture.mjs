@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { CompletionContext } from "@codemirror/autocomplete";
+import { EditorState } from "@codemirror/state";
+import { cssValueDialect } from "./src/components/variables/formula-field/dialects/css.ts";
 import { createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
 import { publishLibraryInDocument } from "@open-pencil/core/library";
@@ -114,7 +117,18 @@ const cssWidth = cssGraph.resolveVariable(renamedId, night);
 assert.equal(cssWidth, 48);
 const formulaText = formatVariableFormula(cssGraph, card().valuesByMode[night]);
 const candidates = cssReferenceCandidates(renameGraph, renamedVariable);
-await Bun.write(join(work, "variable-css.json"), JSON.stringify({ responsive, arithmetic, width: cssWidth, formulaText, candidates }));
+const complete = cssValueDialect.complete(() => candidates.map(({ cssName, collection, text }) => ({
+  label: "--" + cssName, section: collection, detail: text, insert: `var(--${cssName})`
+})));
+function cssChoices(doc) {
+  const state = EditorState.create({ doc, extensions: [cssValueDialect.language] });
+  const result = complete(new CompletionContext(state, doc.length, false));
+  return result.options.map(({ label, detail }) => label + " " + detail);
+}
+await Bun.write(join(work, "variable-css.json"), JSON.stringify({
+  responsive, arithmetic, width: cssWidth, formulaText, candidates,
+  operands: cssChoices("clamp("), properties: cssChoices("clamp(1rem, var(")
+}));
 cssEditor.dispose();
 
 const { graph: descriptionGraph } = await figFormat.readDocument({ name: "Description.fig", data });

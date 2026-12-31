@@ -39,6 +39,29 @@ function problemMessage(problem, labels) {
   return (message.input ?? message).replace(/{(name|property)}/g, (_, key) => problem[key]);
 }
 
+const mathFunctions = [
+  ["calc", "expression"], ["clamp", "min, preferred, max"], ["min", "a, b, …"], ["max", "a, b, …"]
+].map(([label, text]) => ({ id: label, label, text, insert: label + "(" }));
+
+// Read only through the caret so a closing ')' in the suffix doesn't turn
+// the name being typed into an already complete reference.
+function completionRange(input, explicit) {
+  const { value, selectionStart: caret, selectionEnd } = input;
+  if (caret !== selectionEnd) return;
+  const tokens = cssValueTokens(value.slice(0, caret));
+  const last = tokens.at(-1);
+  const typed = last?.to === caret &&
+    (last.kind === "property" || last.kind === "keyword" || last.text === "-");
+  const paren = tokens.at(typed ? -2 : -1);
+  const name = tokens.at(typed ? -3 : -2);
+  const term = typed ? last.text : "";
+  if (paren?.text === "(" && name?.text === "var" && name.to === paren.from) {
+    return { caret, term, from: name.from, to: value[caret] === ")" ? caret + 1 : caret, variablesOnly: true };
+  }
+  if (typed || explicit || !last || last.kind === "separator" || last.kind === "operator" || last.text === "(")
+    return { caret, term, from: caret - term.length, to: caret, variablesOnly: false };
+}
+
 function createControls(row, variable, mode) {
   const controls = document.createElement("div");
   controls.className = "variable-css-expression";
@@ -56,7 +79,8 @@ function createControls(row, variable, mode) {
   error.setAttribute("role", "alert");
   error.id = "css-error-" + mode.id;
   input.setAttribute("aria-errormessage", error.id);
-  input.setAttribute("aria-keyshortcuts", "Alt+ArrowDown");
+  input.setAttribute("aria-keyshortcuts", "Alt+ArrowDown Control+Space");
+  input.setAttribute("aria-autocomplete", "list");
   // Workspace notices target the inspector's output element.
   const preview = document.createElement("span");
   preview.setAttribute("role", "status");
@@ -78,6 +102,7 @@ function createControls(row, variable, mode) {
   list.id = "css-references-" + mode.id;
   list.setAttribute("role", "listbox");
   search.setAttribute("aria-controls", list.id);
+  input.setAttribute("aria-controls", list.id);
   trigger.setAttribute("aria-controls", list.id);
   const empty = document.createElement("div");
   empty.setAttribute("aria-live", "polite");
@@ -102,46 +127,67 @@ function showReferences(editor, references, catalog, labels, modeLabel) {
   trigger.setAttribute("aria-label", modeLabel(labels.useVariable));
   search.placeholder = labels.searchVariables;
   search.setAttribute("aria-label", labels.searchVariables);
-  list.setAttribute("aria-label", labels.useVariable);
   trigger.disabled = search.disabled = input.disabled;
+  let completion;
+  let inserting = false;
 
   function close() {
+    completion = undefined;
     trigger.setAttribute("aria-expanded", "false");
     picker.hidden = true;
     list.replaceChildren();
+    input.removeAttribute("aria-activedescendant");
     search.removeAttribute("aria-activedescendant");
+  }
+  function moved() {
+    return completion && (input.selectionStart !== completion.caret || input.selectionEnd !== completion.caret);
   }
   function choose(option) {
     if (!option || input.disabled || picker.hidden) return;
-    const reference = `var(${option.dataset.property})`;
-    const { selectionStart, selectionEnd } = input;
+    if (moved()) return close();
+    const { insert } = option.dataset;
+    const from = completion?.from ?? input.selectionStart;
+    const to = completion?.to ?? input.selectionEnd;
     input.focus();
-    input.setSelectionRange(selectionStart, selectionEnd);
+    close();
+    input.setSelectionRange(from, to);
     // Native editing records the replacement in the textarea's undo history.
-    if (document.execCommand("insertText", false, reference)) return;
-    input.setRangeText(reference, selectionStart, selectionEnd, "end");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
+    inserting = true;
+    try {
+      if (document.execCommand("insertText", false, insert)) return;
+      input.setRangeText(insert, from, to, "end");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    } finally {
+      inserting = false;
+    }
   }
   function highlight(option) {
+    const owner = completion ? input : search;
     list.querySelector('[aria-selected="true"]')?.setAttribute("aria-selected", "false");
-    if (!option) return search.removeAttribute("aria-activedescendant");
+    if (!option) return owner.removeAttribute("aria-activedescendant");
     option.setAttribute("aria-selected", "true");
-    search.setAttribute("aria-activedescendant", option.id);
+    owner.setAttribute("aria-activedescendant", option.id);
     option.scrollIntoView({ block: "nearest" });
   }
   function filter(selectedId) {
     const variables = new Map(catalog.map(item => [item.id, item]));
     const items = references.map(([property, text, id]) => {
       const variable = variables.get(id);
-      return { id, property, text, label: variable?.name ?? property, group: variable?.collectionName ?? "" };
+      return { id, property, text, insert: `var(${property})`, group: variable?.collectionName ?? "",
+        label: completion ? property : variable?.name ?? property };
     });
-    const term = search.value.trim();
-    const matches = term ? fuzzySearch(items, ["label", "group"], term) : items;
+    if (completion && !completion.variablesOnly) items.unshift(...mathFunctions);
+    const term = completion ? completion.term : search.value.trim();
+    const matches = term ? fuzzySearch(items, completion ? ["label"] : ["label", "group"], term) : items;
+    if (completion && !matches.length) return close();
+    picker.hidden = false;
+    search.hidden = !!completion;
+    list.setAttribute("aria-label", completion ? input.getAttribute("aria-label") : labels.useVariable);
     const groups = new Map();
     let selected;
     list.replaceChildren();
     for (const [index, item] of matches.entries()) {
-      if (!groups.has(item.group)) {
+      if (item.group && !groups.has(item.group)) {
         const group = document.createElement("div");
         group.setAttribute("role", "group");
         group.setAttribute("aria-label", item.group);
@@ -153,49 +199,65 @@ function showReferences(editor, references, catalog, labels, modeLabel) {
       option.id = list.id + "-" + index;
       option.setAttribute("role", "option");
       option.setAttribute("aria-selected", "false");
-      option.dataset.property = item.property;
+      option.dataset.insert = item.insert;
       option.dataset.id = item.id;
       if (option.dataset.id === selectedId) selected = option;
-      option.title = item.property;
+      option.title = item.property ?? item.insert;
       const name = document.createElement("bdi");
       name.textContent = item.label;
       const value = document.createElement("bdi");
       value.textContent = item.text;
       option.append(name, value);
-      groups.get(item.group).append(option);
+      (groups.get(item.group) ?? list).append(option);
     }
     empty.textContent = matches.length ? "" : labels.noMatchingVariables;
     highlight(selected ?? list.querySelector('[role="option"]'));
   }
+  function complete(explicit, selectedId) {
+    if (inserting || input.disabled || !input.matches(":focus")) return;
+    completion = completionRange(input, explicit);
+    if (!completion) return close();
+    filter(selectedId);
+  }
+  input.onselectionchange = () => {
+    if (moved()) close();
+  };
+  input.onpointerdown = () => {
+    if (completion) close();
+  };
   trigger.onclick = () => {
     if (input.disabled) return;
-    if (!picker.hidden) return input.focus();
+    if (!picker.hidden && !completion) return input.focus();
+    close();
     search.value = "";
-    picker.hidden = false;
     trigger.setAttribute("aria-expanded", "true");
-    search.focus();
     filter();
+    search.focus();
     picker.scrollIntoView({ block: "nearest" });
   };
   search.oninput = event => {
     event.stopPropagation();
     filter();
   };
-  search.onkeydown = event => {
-    if (event.isComposing || !["Escape", "Enter", "ArrowDown", "ArrowUp"].includes(event.key)) return;
+  function navigate(event) {
+    const accept = event.key === "Enter" || (completion && event.key === "Tab" && !event.shiftKey);
+    if (event.isComposing || (!accept && !["Escape", "ArrowDown", "ArrowUp"].includes(event.key))) return;
     event.preventDefault();
     event.stopPropagation();
-    if (event.repeat && (event.key === "Enter" || event.key === "Escape")) return;
-    if (event.key === "Escape") return input.focus();
+    if (event.repeat && (accept || event.key === "Escape")) return;
+    if (event.key === "Escape") return completion ? close() : input.focus();
     const options = [...list.querySelectorAll('[role="option"]')];
     const current = options.findIndex(option => option.getAttribute("aria-selected") === "true");
-    if (event.key === "Enter") return choose(options[current]);
+    if (accept) return choose(options[current]);
     highlight(options[current + (event.key === "ArrowDown" ? 1 : -1)] ?? options[current]);
-  };
+  }
+  search.onkeydown = navigate;
   list.onclick = event => choose(event.target.closest('[role="option"]'));
+  const selectedId = list.querySelector('[aria-selected="true"]')?.dataset.id;
   if (input.disabled || picker.hidden) close();
-  else filter(list.querySelector('[aria-selected="true"]')?.dataset.id);
-  return close;
+  else if (search.hidden) complete(true, selectedId);
+  else filter(selectedId);
+  return { close, complete, navigate };
 }
 
 export function showCssExpression(row, variable, mode, catalog, language, disabled, edit) {
@@ -209,7 +271,7 @@ export function showCssExpression(row, variable, mode, catalog, language, disabl
   input.title = labels.expressionHint;
   input.disabled = button.disabled = disabled;
   const modeLabel = action => multiple ? action + ": " + mode.name : action;
-  const close = showReferences(editor, variable.cssReferences, catalog, labels, modeLabel);
+  const { close, complete, navigate } = showReferences(editor, variable.cssReferences, catalog, labels, modeLabel);
   const show = visible => {
     editor.hidden = !visible;
     const action = visible ? labels.removeExpression : labels.addExpression;
@@ -241,13 +303,28 @@ export function showCssExpression(row, variable, mode, catalog, language, disabl
     report(problemMessage(problem, labels));
     return !problem;
   };
-  input.oninput = () => report("");
+  input.oninput = event => {
+    report("");
+    if (event.isComposing || !input.value || !["insertText", "deleteContentBackward"].includes(event.inputType))
+      return close();
+    complete(false);
+  };
   input.onkeydown = event => {
     if (event.isComposing) return;
+    if (event.ctrlKey && event.key === " ") {
+      event.preventDefault();
+      event.stopPropagation();
+      return complete(true);
+    }
     if (event.altKey && event.key === "ArrowDown") {
       event.preventDefault();
       event.stopPropagation();
       return trigger.click();
+    }
+    if (!picker.hidden && search.hidden) {
+      if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return close();
+      navigate(event);
+      if (event.defaultPrevented) return;
     }
     if (!["Enter", "Escape"].includes(event.key)) return;
     event.preventDefault();
@@ -260,7 +337,7 @@ export function showCssExpression(row, variable, mode, catalog, language, disabl
   };
   // Moving focus into the picker must not commit a partial expression.
   input.onblur = trigger.onblur = search.onblur = event => {
-    if (event.target === search) close();
+    if (event.target === search || search.hidden) close();
     if (editor.contains(event.relatedTarget)) return;
     if (event.target.disabled || input.disabled || !validate()) return;
     const css = input.value.trim();
