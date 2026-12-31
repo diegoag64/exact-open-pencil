@@ -1220,6 +1220,35 @@ try {
   await dayCss.press("Enter");
   assert.equal(await dayCss.inputValue(), "var(--computed-width) + 1rem");
   assert.deepEqual(await range(dayCss), [true, 21, 21]);
+  await dayCss.fill("var(--radius) + 1rem");
+  await dayCss.evaluate(input => input.setSelectionRange(9, 9));
+  await dayCss.press("Control+Space");
+  await dayCss.press("Enter");
+  assert.equal(await dayCss.inputValue(), "var(--radius) + 1rem");
+  assert.deepEqual(await range(dayCss), [true, 13, 13]);
+  await dayCss.fill("clamp(1rem, 4vw, 2rem)");
+  await dayCss.evaluate(input => input.setSelectionRange(3, 3));
+  await dayCss.press("Control+Space");
+  await dayCss.press("Enter");
+  assert.equal(await dayCss.inputValue(), "clamp(1rem, 4vw, 2rem)");
+  assert.deepEqual(await range(dayCss), [true, 6, 6]);
+  for (const sign of ["+", "-"]) {
+    await dayCss.fill("calc(32px )");
+    await dayCss.evaluate(input => input.setSelectionRange(10, 10));
+    await dayCss.pressSequentially(sign);
+    await completions.getByRole("option", { name: /^--computed-width / }).click();
+    assert.equal(await dayCss.inputValue(), `calc(32px ${sign} var(--computed-width))`);
+    assert.equal(await cssPreview(dayCss).textContent(), sign === "+" ? "48px" : "16px");
+  }
+  for (const key of ["Shift+ArrowUp", "Shift+ArrowDown"]) {
+    await dayCss.fill("calc(\nmi\n)");
+    await dayCss.evaluate(input => input.setSelectionRange(8, 8));
+    await dayCss.press("Control+Space");
+    assert.equal(await completions.count(), 1);
+    await dayCss.press(key);
+    assert.equal(await completions.count(), 0);
+    assert.ok(await dayCss.evaluate(input => input.selectionStart < input.selectionEnd), key);
+  }
   await dayCss.fill("");
   await dayCss.pressSequentially("mi");
   await dayCss.press("ArrowLeft");

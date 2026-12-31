@@ -50,16 +50,32 @@ function completionRange(input, explicit) {
   if (caret !== selectionEnd) return;
   const tokens = cssValueTokens(value.slice(0, caret));
   const last = tokens.at(-1);
+  // A minus after an operand is subtraction, not the start of a property.
+  // CSS math requires whitespace on both sides of a binary sign.
+  const sign = value[caret - 1];
+  if ((sign === "+" || sign === "-") && (last?.kind === "number" || last?.kind === "operator")) {
+    const left = cssValueTokens(value.slice(0, caret - 1)).at(-1);
+    if (left?.kind === "number" || left?.kind === "reference" || left?.text === ")") {
+      const prefix = left.to === caret - 1 ? " " + sign + " " : sign + " ";
+      return { caret, term: "", from: caret - 1, to: caret, variablesOnly: false, prefix };
+    }
+  }
   const typed = last?.to === caret &&
     (last.kind === "property" || last.kind === "keyword" || last.text === "-");
   const paren = tokens.at(typed ? -2 : -1);
   const name = tokens.at(typed ? -3 : -2);
   const term = typed ? last.text : "";
-  if (paren?.text === "(" && name?.text === "var" && name.to === paren.from) {
-    return { caret, term, from: name.from, to: value[caret] === ")" ? caret + 1 : caret, variablesOnly: true };
+  const variablesOnly = paren?.text === "(" && name?.text === "var" && name.to === paren.from;
+  // Filter by the prefix but replace the whole identifier, even mid-name.
+  let to = caret;
+  if (typed || variablesOnly || value.startsWith("--", caret))
+    to += value.slice(caret).match(/^[\w\u0080-\uFFFF-]*/)[0].length;
+  if (variablesOnly) {
+    if (value[to] === ")") to++;
+    return { caret, term, from: name.from, to, variablesOnly };
   }
   if (typed || explicit || !last || last.kind === "separator" || last.kind === "operator" || last.text === "(")
-    return { caret, term, from: caret - term.length, to: caret, variablesOnly: false };
+    return { caret, term, from: caret - term.length, to, variablesOnly: false };
 }
 
 function createControls(row, variable, mode) {
@@ -145,9 +161,10 @@ function showReferences(editor, references, catalog, labels, modeLabel) {
   function choose(option) {
     if (!option || input.disabled || picker.hidden) return;
     if (moved()) return close();
-    const { insert } = option.dataset;
+    const insert = (completion?.prefix ?? "") + option.dataset.insert;
     const from = completion?.from ?? input.selectionStart;
-    const to = completion?.to ?? input.selectionEnd;
+    let to = completion?.to ?? input.selectionEnd;
+    if (completion?.term && insert.endsWith("(") && input.value[to] === "(") to++;
     input.focus();
     close();
     input.setSelectionRange(from, to);
@@ -322,7 +339,9 @@ export function showCssExpression(row, variable, mode, catalog, language, disabl
       return trigger.click();
     }
     if (!picker.hidden && search.hidden) {
-      if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return close();
+      const vertical = event.key === "ArrowUp" || event.key === "ArrowDown";
+      if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) ||
+          (vertical && (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey))) return close();
       navigate(event);
       if (event.defaultPrevented) return;
     }
