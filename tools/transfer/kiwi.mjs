@@ -2268,6 +2268,102 @@ async function importedEffectRefusal() {
   console.log("PASS imported FIG repeats, blur, texture, effect style and binding refuse Copy/Cut atomically and survive FIG reopen");
 }
 
+async function localEffectStyle(graph, plain, styled) {
+  const definition = graph.getSharedStyleNode(styled.effectStyleId, "EFFECT");
+  const editor = createEditor({ graph });
+  editor.select([plain.id, styled.id]);
+  const { html } = await editor.prepareCopy();
+  const reference = await parseFigmaClipboard(html);
+  const wireStyle = reference.nodes.find(node => node.styleType === "EFFECT");
+  assert.equal(wireStyle.symbolDescription, "Card elevation");
+  const linked = reference.nodes.find(node => node.name === styled.name);
+  assert.deepEqual(linked.styleIdForEffect, { guid: wireStyle.guid });
+  const target = await archiveOf();
+  try {
+    const doc = target.graph;
+    const [page] = doc.getPages();
+    const alternate = doc.createNode("RECTANGLE", page.id, {
+      name: "Alternate", effects: [{ ...plain.effects[0], radius: 18 }],
+    });
+    const definitions = scene => [...scene.nodes.values()].filter(node => node.sharedStyleType === "EFFECT");
+    let refuse = true;
+    const check = (scene, name, radius) => {
+      const styles = definitions(scene);
+      assert.equal(styles.length, 1);
+      const [style] = styles;
+      assert.equal(style.name, name);
+      assert.equal(style.symbolDescription, wireStyle.symbolDescription);
+      assert.equal(style.internalOnly, true);
+      assert.equal(style.effects[0].radius, radius);
+      const layers = scene.getChildren(scene.getPages()[0].id);
+      const users = layers.filter(node => node.name === styled.name);
+      assert.equal(users.length, 2);
+      for (const node of users) {
+        assert.equal(node.effectStyleId, style.source.id);
+        assert.deepEqual(node.effects, style.effects);
+      }
+      assert.equal(layers.find(node => node.name === plain.name).effectStyleId, null);
+      return users;
+    };
+    await withClipboard(graph, doc, async ({ copy, paste, view }) => {
+      const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
+      const payload = await copy([plain, styled]);
+      const copied = await parseFigmaClipboard(payload);
+      assert.equal(copied.nodes.find(node => node.styleType === "EFFECT").symbolDescription, wireStyle.symbolDescription);
+      const imported = materializeFigFragment(copied.nodes, copied.blobs);
+      const user = imported.graph.getNode(imported.rootIds[1]);
+      assert.equal(imported.graph.getSharedStyleNode(user.effectStyleId, "EFFECT").name, definition.name);
+      assert.deepEqual(user.effects, styled.effects);
+      const before = view.snapshot();
+      const pages = doc.getPages(true).map(node => node.id);
+      await assert.rejects(paste(payload), /Refused page/);
+      assert.deepEqual(view.snapshot(), before);
+      assert.deepEqual(doc.getPages(true).map(node => node.id), pages);
+      assert.deepEqual(definitions(doc), []);
+      refuse = false;
+      for (const patch of [
+        { key: "library-shadow" }, { styleType: "FILL" },
+        { effects: [{ ...wireStyle.effects[0], radiusVar: { dataType: "ALIAS",
+          value: { alias: { assetRef: { key: "missing" } } } } }] },
+      ]) {
+        const changes = reference.nodes.map(node => node === wireStyle ? { ...node, ...patch } : node);
+        await assert.rejects(paste(encodeFigmaClipboard(changes, reference.blobs, 41), undefined, false, "No fallback"),
+          { code: "UNSUPPORTED_CONTENT" });
+        assert.deepEqual(view.snapshot(), before);
+        assert.deepEqual(definitions(doc), []);
+      }
+      const duplicate = { ...linked, guid: { sessionID: 9, localID: 111 } };
+      await paste(encodeFigmaClipboard([...reference.nodes, duplicate], reference.blobs, 41));
+      assert.equal(view.snapshot().selection.length, 3);
+      const [first] = check(doc, definition.name, 6);
+      const styleId = first.effectStyleId;
+      assert.notEqual(styleId, styled.effectStyleId);
+      send({ kind: "undo" });
+      assert.deepEqual(definitions(doc), []);
+      assert.deepEqual(doc.getChildren(page.id).map(node => node.id), [alternate.id]);
+      send({ kind: "redo" });
+      assert.equal(check(doc, definition.name, 6)[0].effectStyleId, styleId);
+      send({ kind: "styleUpdate", styleId, name: "Raised", id: alternate.id });
+      check(doc, "Raised", 18);
+      assert.equal(definition.effects[0].radius, 6);
+    }, () => {
+      if (refuse) throw Error("Refused page");
+    });
+    await withClipboard(doc, doc, async ({ cut, paste }) => {
+      const [first] = check(doc, "Raised", 18);
+      const saved = first.effectStyleId;
+      const payload = await cut([first]);
+      assert.equal(doc.getNode(first.id), undefined);
+      await paste(payload);
+      assert.equal(check(doc, "Raised", 18)[0].effectStyleId, saved);
+    });
+    await reopen(target, scene => check(scene, "Raised", 18));
+  } finally {
+    target.close();
+  }
+  console.log("PASS editable local effect style: pinned Kiwi, shared update, Undo/Redo, same-document Cut/Paste and FIG reopen");
+}
+
 async function effectDependencyIsolation() {
   const seed = new SceneGraph();
   const [page] = seed.getPages();
@@ -2276,7 +2372,8 @@ async function effectDependencyIsolation() {
     spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: true,
   };
   const style = seed.createNode("RECTANGLE", page.id, {
-    name: "Shared shadow", sharedStyleType: "EFFECT", internalOnly: true, effects: [effect],
+    name: "Shared shadow", symbolDescription: "Card elevation",
+    sharedStyleType: "EFFECT", internalOnly: true, effects: [effect],
   });
   style.source.id = "1:500";
   const token = seed.createVariable("Shadow radius", "FLOAT", seed.createCollection("Effects").id, 3);
@@ -2319,6 +2416,7 @@ async function effectDependencyIsolation() {
     };
     verifyLinks(graph);
     const [plain, styled, missingStyle, bound, missingBinding] = layers(graph);
+    await localEffectStyle(graph, plain, styled);
     const editor = createEditor({ graph });
     editor.select([plain.id, styled.id, bound.id]);
     const { html, snapshot } = await editor.prepareCopy();
@@ -2331,6 +2429,8 @@ async function effectDependencyIsolation() {
     assert.equal(wireBinding?.dataType, "EXPRESSION");
     assert.ok(reference.nodes.some(node => node.type === "VARIABLE" && node.name === token.name));
     const external = await parseFigmaClipboard(await buildFigmaClipboardHTML([plain], graph));
+    // The low-level writer exports even unreferenced styles in its graph.
+    const withoutStyle = external.nodes.filter(node => node.styleType !== "EFFECT");
     const ordinary = external.nodes.find(node => node.name === plain.name);
     const wireCases = [
       [styled.name, { styleIdForEffect: wireStyle }],
@@ -2351,17 +2451,21 @@ async function effectDependencyIsolation() {
         assert.deepEqual([...graph.nodes], nodes);
         assert.deepEqual([graph.variables, graph.variableCollections, graph.images], resources);
       };
-      for (const node of [styled, missingStyle, bound, missingBinding]) {
+      for (const node of [missingStyle, bound, missingBinding]) {
         for (const action of [copy, cut]) {
           await assert.rejects(action([plain, node]), { code: "UNSUPPORTED_CONTENT" }, `${action.name}: ${node.name}`);
           unchanged();
         }
       }
+      for (const action of [copy, cut]) {
+        await assert.rejects(action([plain, styled, bound]), { code: "UNSUPPORTED_CONTENT" });
+        unchanged();
+      }
       await assert.rejects(paste(html), { code: "UNSUPPORTED_CONTENT" }, "Paste pinned copy with dependencies");
       unchanged();
       for (const [name, fields] of wireCases) {
         const dependent = { ...ordinary, guid: { sessionID: 7, localID: 77 }, name, ...fields };
-        const mixed = encodeFigmaClipboard([...external.nodes, dependent], external.blobs, 40);
+        const mixed = encodeFigmaClipboard([...withoutStyle, dependent], external.blobs, 40);
         await assert.rejects(paste(mixed, undefined, false, "Do not paste this fallback"),
           { code: "UNSUPPORTED_CONTENT" }, `Paste: ${name}`);
         unchanged();
@@ -2372,6 +2476,17 @@ async function effectDependencyIsolation() {
       assert.equal(graph.getNode(node.id), undefined);
     });
     await reopen(archive, verifyLinks);
+    const definition = graph.getSharedStyleNode(styled.effectStyleId, "EFFECT");
+    graph.updateNode(definition.id, { boundVariables: bound.boundVariables });
+    await withClipboard(graph, graph, async ({ copy, cut, view }) => {
+      const before = view.snapshot(), clipboard = written, nodes = structuredClone([...graph.nodes]);
+      for (const action of [copy, cut]) {
+        await assert.rejects(action([plain, styled]), { code: "UNSUPPORTED_CONTENT" });
+        assert.equal(written, clipboard);
+        assert.deepEqual(view.snapshot(), before);
+        assert.deepEqual([...graph.nodes], nodes);
+      }
+    });
   } finally {
     archive.close();
   }

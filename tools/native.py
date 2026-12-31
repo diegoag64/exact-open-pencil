@@ -120,7 +120,11 @@ window.exchange = async message => {
   const visit = id => {
     const { type, text, x, y, width, height, childIds, textParagraphs, shapeWithTextType,
       connectorStart, connectorEnd } = graph.getNode(id);
-    return { type, text, box: [x, y, width, height], shapeKind: shapeWithTextType,
+    const kinds = type === "SPEC" ? childIds.map(child => {
+      const block = graph.getNode(child).pluginData.find(p => p.pluginId === "open-pencil" && p.key === "specBlock");
+      return JSON.parse(block.value).kind;
+    }) : undefined;
+    return { type, text, box: [x, y, width, height], kinds, blockIds: kinds && childIds, shapeKind: shapeWithTextType,
       start: connectorStart, end: connectorEnd,
       children: childIds.map(visit),
       lists: textParagraphs.map(p => p.listType + (p.checked ? "+" : "")) };

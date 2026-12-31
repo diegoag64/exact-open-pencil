@@ -291,8 +291,15 @@ Mixed Copy, Cut and Kiwi Paste refuse the whole batch without changing
 the clipboard, document, or view. The links survive FIG reopen, and an
 ordinary unbound shadow still transfers.
 
-Step 41: measure editable transfer of a resolved local effect style
-separately from variable-bound effects and unresolved library links.
+[Step 41 editable local effect styles](../evidence/0209.md#step-41)
+transfers a resolved local effect definition once for its users. Paste
+reuses the original in the same document or gives the destination an
+independent editable style. One Undo removes the import. A style update
+reaches both pasted users and survives FIG reopen. Variable-bound effects
+and unresolved style references still refuse the whole batch.
+
+Step 42 will measure a direct local variable binding on a shadow radius,
+including edits after Paste and refusal of unresolved aliases.
 
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service

@@ -1,13 +1,15 @@
-// LLP 0404 reference inventory. Nothing from this bundle enters a publication.
+// LLP 0404 reference inventory and optional published workspace replay.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
+import { exerciseWorkspace } from "./diagnostics/workspace.mjs";
 
 const source = resolve(".parity/source");
 const ledger = JSON.parse(await readFile("tools/parity/ledger.json"));
 assert.equal((await readFile(source + "/.reference-revision", "utf8")).trim(), ledger.source);
 const { build } = await import(source + "/node_modules/esbuild/lib/main.js");
-const { chromium, webkit } = await import(source + "/node_modules/@playwright/test/index.mjs");
+const { chromium, webkit, expect } = await import(source + "/node_modules/@playwright/test/index.mjs");
 const origin = "http://127.0.0.1";
 const timestamp = "2026-10-12T12:00:00.000Z";
 const reportId = "12345678-1234-4123-8123-123456789abc";
@@ -78,18 +80,19 @@ function checkPrivacy(value) {
   assert.doesNotMatch(JSON.stringify(value), /PRIVATE_/);
 }
 
-async function localPage(browser, script, blocked) {
-  const agent = browser.browserType() === chromium ? "Chrome/159.0" : "Version/27.2 Safari/605.1";
-  const page = await browser.newPage({
-    serviceWorkers: "block", locale: "en-US", userAgent: "Mozilla/5.0 (Macintosh) " + agent,
-  });
+async function installSink(context, publication) {
   const requests = [];
   const errors = [];
-  page.on("pageerror", error => errors.push(error.message));
-  await page.context().route("**/*", async route => {
+  const assets = publication ? new Set(await readdir(publication, { recursive: true })) : null;
+  context.on("weberror", event => errors.push(event.error().message));
+  await context.route("**/*", async route => {
     const request = route.request();
     const url = request.url();
-    if (url === origin + "/" && request.method() === "GET") {
+    if (assets && request.method() === "GET" && url.startsWith(origin + "/")) {
+      const file = url.slice(origin.length + 1) || "index.html";
+      if (assets.has(file)) return route.fulfill({ path: resolve(publication, file) });
+    }
+    if (!assets && url === origin + "/" && request.method() === "GET") {
       return route.fulfill({
         contentType: "text/html", body: "<!doctype html><title>Local fixture</title>",
         headers: { "Content-Security-Policy": "connect-src 'self'" },
@@ -110,6 +113,15 @@ async function localPage(browser, script, blocked) {
     }
     return route.fulfill({ json: { campaigns: [campaign, { id: "bad" }] } });
   });
+  return { requests, errors };
+}
+
+async function localPage(browser, script, blocked) {
+  const agent = browser.browserType() === chromium ? "Chrome/159.0" : "Version/27.2 Safari/605.1";
+  const page = await browser.newPage({
+    serviceWorkers: "block", locale: "en-US", userAgent: "Mozilla/5.0 (Macintosh) " + agent,
+  });
+  const { requests, errors } = await installSink(page.context());
   await page.clock.setFixedTime(new Date(timestamp));
   await page.goto(origin);
   await page.evaluate(blocked => {
@@ -267,6 +279,8 @@ async function capture(browser, rows) {
   await page.screenshot({ path: process.env.PENCIL_DIAGNOSTICS_PNG, fullPage: true });
 }
 
+const publication = process.argv.includes("--workspace") ? resolve(".parity/diagnostics-site") : null;
+if (publication) execFileSync("python3", ["tools/file.py", "--build", publication], { stdio: "inherit" });
 const dev = await bundle(false, "on");
 const fork = await bundle(true, "off");
 const release = await bundle(true, "on");
@@ -290,6 +304,15 @@ for (const engine of [chromium, webkit]) {
       { name: "attach explicitly", consent: false, attach: true },
     ]) rows.push(await exercise(browser, release, { official: true, ...scenario }));
     if (engine === chromium && process.env.PENCIL_DIAGNOSTICS_PNG) await capture(browser, rows);
+    if (publication) {
+      const context = await browser.newContext({ serviceWorkers: "block", locale: "en-US" });
+      const sink = await installSink(context, publication);
+      await exerciseWorkspace(context, origin, expect, engine === chromium && process.env.PENCIL_LOCAL_DIAGNOSTICS_PNG);
+      await context.close();
+      checkPrivacy(sink.requests);
+      assert.deepEqual(sink, { requests: [], errors: [] });
+      console.log("PASS local diagnostics default, cutoff, reload, other window, resume, failed preference and silent sink");
+    }
   } finally {
     await browser.close();
   }
