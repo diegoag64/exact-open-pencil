@@ -42,6 +42,7 @@
 | `0402/native-room-rejoin` | After leaving and saving a detached copy, a native guest can rejoin the same room in a new tab, receive the current document, and save and close after new peer edits. (Step 33) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms` | holds |
 | `0402/native-room-comments` | Native Share rejects blank page comments. Both room peers receive the posted author and text, and their saved FIGs retain the same comment records. (Step 34) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-comments` | holds |
 | `0402/native-room-replies` | Native Share keeps reply drafts per thread and rejects blank and stale submissions. Both room peers see replies under the selected thread and their scoped FIGs retain the same threads and replies. (Step 35) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-replies` | holds |
+| `0402/native-room-resolution` | Native Share can resolve and reopen a thread. The local Show resolved filter defaults off, deselects hidden threads and preserves reply drafts. Both room peers retain matching resolved and reopened threads in their scoped FIGs. (Step 36) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-resolution` | holds |
 
 ## Implementation
 
@@ -325,3 +326,10 @@ records the native Share reply witness and matching scoped FIGs. The Step
 updates left the reply visible only to its author. Next, qualify native
 resolution and reopening. Canvas pins remain separate. Cloud and S3 stay
 deferred to LLP 0403.
+
+[Step 36 evidence](../evidence/0402.md#step-36-native-room-resolution-and-reopening)
+records background AppKit Resolve and Reopen, local visibility and
+draft behavior, and matching decoded scoped FIGs. The Step 35 overlay
+joined but lacked the resolution controls; a dropped outbound update
+left the host thread open. Next, qualify native canvas pins separately
+from Share. Cloud and S3 stay deferred.

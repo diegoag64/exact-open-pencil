@@ -667,7 +667,7 @@ def verify_rooms(product, folder, bun, negative, visual_out, rejoin_control=Fals
         print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
 
 
-def verify_rooms_comments(product, folder, bun, negative, visual_out, *, replies=False):
+def verify_rooms_comments(product, folder, bun, negative, visual_out, *, replies=False, resolution=False):
     (folder / "welcome.done").touch()
     subprocess.run([bun, "-e", """
       import { SceneGraph } from "@open-pencil/scene-graph";
@@ -679,14 +679,18 @@ def verify_rooms_comments(product, folder, bun, negative, visual_out, *, replies
     relay = native_room_relay()
     try:
         environment = json.loads(relay.stdout.readline())
-        trial = "native-rooms-replies" if replies else "native-rooms-comments"
+        trial = "native-rooms-resolution" if resolution else "native-rooms-replies" if replies else "native-rooms-comments"
         if negative:
             trial += "-negative"
-        output = launch(product, folder, trial, "wait:35000", "light", timeout=55, environment=environment)
+        wait = "wait:60000" if resolution else "wait:35000"
+        output = launch(product, folder, trial, wait, "light", timeout=80 if resolution else 55, environment=environment)
     finally:
         relay.terminate()
         relay.wait(timeout=10)
     assert "PASS native guest joined the host document" in output, output
+    if resolution:
+        verify_rooms_resolution(folder, bun, negative, visual_out, output)
+        return
     if replies:
         verify_rooms_replies(folder, bun, negative, visual_out, output)
         return
@@ -762,6 +766,52 @@ def verify_rooms_replies(folder, bun, negative, visual_out, output):
     if visual_out:
         visual_out.mkdir(parents=True, exist_ok=True)
         capture = visual_out / "0402-step35-native-room-replies.png"
+        capture.write_bytes(png)
+        print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
+
+
+def verify_rooms_resolution(folder, bun, negative, visual_out, output):
+    assert "PASS native resolution refused stale page, wrong room, missing thread and wrong resolution" in output, output
+    if negative:
+        assert "PASS negative control: native Share hid the resolved thread; the host thread stayed open" in output, output
+        assert "FAIL native rooms: dropped Yjs update left the host thread open" in output.splitlines(), output
+        raise SystemExit("Negative control: blocked Yjs update left the host thread open")
+    assert "PASS native Resolve and Reopen converged, dirtied both copies, and preserved the draft across visibility changes" in output, output
+    assert "PASS replying to a visibly resolved thread reopened it on both peers" in output, output
+    assert "PASS both native resolution peers saved scoped FIG copies" in output, output
+    subprocess.run([bun, "-e", """
+      import assert from "node:assert/strict";
+      import { figFormat } from "@open-pencil/core/io";
+      import { readComments } from "@open-pencil/scene-graph/comments";
+      async function read(side, suffix) {
+        const path = `${process.argv[1]}/${side}-resolution-${suffix}.fig`;
+        const { graph } = await figFormat.readDocument({ name: "Resolution.fig", data: await Bun.file(path).arrayBuffer() });
+        const threads = readComments(graph).toSorted((a, b) => a.text.localeCompare(b.text));
+        assert.deepEqual(threads.map(({ author, text }) => [author, text]), [
+          ["Peer Indigo", "Check contrast"], ["Peer Indigo", "Check spacing"],
+        ]);
+        assert.ok(threads.every(thread => thread.pageId === graph.getPages()[0].id && !thread.deleted));
+        return threads;
+      }
+      const resolved = await read("native", "resolved");
+      assert.deepEqual(resolved, await read("peer", "resolved"));
+      assert.deepEqual(resolved.map(({ resolved }) => resolved), [true, false]);
+      assert.ok(typeof resolved[0].resolvedAt === "string" && !resolved[1].resolvedAt);
+      assert.ok(resolved.every(thread => thread.replies.length === 0));
+      const final = await read("native", "copy");
+      assert.deepEqual(final, await read("peer", "copy"));
+      assert.deepEqual(final.map(({ id }) => id), resolved.map(({ id }) => id));
+      assert.deepEqual(final.map(({ resolved }) => resolved), [false, true]);
+      assert.ok(!final[0].resolvedAt && typeof final[1].resolvedAt === "string");
+      assert.deepEqual(final[0].replies.map(({ author, text }) => [author, text]), [["Native Amber", "Keep this draft"]]);
+      assert.deepEqual(final[1].replies, []);
+      console.log("PASS decoded scoped FIGs: both peers retained the same resolved and reopened threads and replies");
+    """, folder], cwd=SOURCE, check=True)
+    png = (folder / "native-rooms-resolution.png").read_bytes()
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    if visual_out:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        capture = visual_out / "0402-step36-native-room-resolution.png"
         capture.write_bytes(png)
         print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
 
@@ -4142,6 +4192,8 @@ if __name__ == "__main__":
                       help="verify native room page comments in background AppKit")
     mode.add_argument("--rooms-replies", action="store_true",
                       help="verify native room replies in background AppKit")
+    mode.add_argument("--rooms-resolution", action="store_true",
+                      help="verify native room comment resolution and reopening in background AppKit")
     mode.add_argument("--automation", action="store_true", help="verify background macOS automation")
     mode.add_argument("--launch-files", action="store_true",
                       help="open files in the packaged app through LaunchServices, hidden")
@@ -4177,7 +4229,8 @@ if __name__ == "__main__":
     image_replace = args.image_replace or args.image_replace_negative_control
     icon_picker = args.icon_picker or args.icon_picker_negative_control
     photo_picker = args.photo_picker or args.photo_picker_negative_control
-    rooms = args.rooms or args.rooms_interop or args.rooms_presence or args.rooms_comments or args.rooms_replies
+    rooms = (args.rooms or args.rooms_interop or args.rooms_presence or args.rooms_comments
+             or args.rooms_replies or args.rooms_resolution)
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
         raise SystemExit("Wrong SDK")
     os.environ["EXACT_ROOT"] = str(SDK)
@@ -4217,8 +4270,9 @@ if __name__ == "__main__":
                 verify_rooms_interop(product, folder, bun, args.negative_control, args.visual_out)
             elif args.rooms_presence:
                 verify_rooms_presence(product, folder, bun, args.negative_control, args.visual_out)
-            elif args.rooms_comments or args.rooms_replies:
-                verify_rooms_comments(product, folder, bun, args.negative_control, args.visual_out, replies=args.rooms_replies)
+            elif args.rooms_comments or args.rooms_replies or args.rooms_resolution:
+                verify_rooms_comments(product, folder, bun, args.negative_control, args.visual_out,
+                                      replies=args.rooms_replies, resolution=args.rooms_resolution)
             elif args.scoped_files:
                 verify_scoped_files(product, folder)
             elif automation:
