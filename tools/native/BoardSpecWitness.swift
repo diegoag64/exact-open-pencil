@@ -38,6 +38,20 @@ extension Board {
     let phase, markdown, undo, redo: String
     let tree: GraphNode
   }
+  private struct LinkTrace: Encodable {
+    struct Block: Codable {
+      struct Run: Codable {
+        struct Link: Codable { let type, value: String }
+        let start, length: Int
+        let token, decoration: String?
+        let link: Link?
+      }
+      let text: String
+      let runs: [Run]
+    }
+    let phase, markdown: String
+    let blocks: [Block]
+  }
   private struct ModeTrace: Encodable {
     let mode, tool, type: String
     let thin: Bool
@@ -276,6 +290,27 @@ extension Board {
     try expect(reopenedTree == after, "FIG lost the generated tree and bounds")
     try capture("0302-macos-spec.png")
     print("Design R draws Rectangle; D places Spec; empty source refused; Markdown undo/redo and FIG reopen preserve source and tree")
+
+    let links = try String(contentsOf: folder.appendingPathComponent("spec-links.md"), encoding: .utf8)
+    editSpecButton.performClick(nil)
+    try await settle()
+    guard let linksEditor = testMarkdownSheet else { throw Failure("Missing link editor") }
+    linksEditor.source.string = links
+    linksEditor.apply.performClick(nil)
+    try await settle()
+    try await waitFor("Link edit did not close the editor") { testMarkdownSheet == nil }
+    for phase in ["edited", "reopen"] {
+      if phase == "reopen" { try await reopen("fig") }
+      if state?.specTarget == nil { try await draw(center(spec)) }
+      let row = try await selected("SPEC")
+      let source = try await markdown()
+      try expect(row.id == spec.id && source == links, "Changed link source or spec at " + phase)
+      guard let engine else { throw Failure("Missing link document") }
+      let blocks: [LinkTrace.Block] = try await engine.request(["op": "testSpecLinks", "id": row.id])
+      let entry = LinkTrace(phase: phase, markdown: source, blocks: blocks)
+      print("0302 L " + String(decoding: try JSONEncoder().encode(entry), as: UTF8.self))
+    }
+    try capture("0302-macos-links.png")
 
     newBoard()
     try await settle()

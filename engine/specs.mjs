@@ -53,8 +53,29 @@ function specNode(graph, id) {
   return node;
 }
 
+// Core compares generated runs exactly to decide whether to rewrite a block.
+// FIG makes the inherited face explicit on token and link runs. Compare those
+// as relative styles again without changing the document or hiding real edits.
+function relativeSpecRuns(layer) {
+  if (layer.type !== "TEXT" || layer.source?.format !== "fig" || !layer.styleRuns.length) return layer;
+  const styleRuns = layer.styleRuns.map(run => {
+    const { fontFamily, fontWeight, fontStyle, italic, ...marks } = run.style;
+    if (!(marks.hyperlink || marks.boundVariables?.characters) ||
+        fontFamily !== layer.fontFamily || fontWeight !== layer.fontWeight ||
+        fontStyle !== layer.fontStyle || italic !== layer.italic) return run;
+    return { ...run, style: marks };
+  });
+  return { ...layer, styleRuns };
+}
+
 export function readSpec(graph, id) {
-  return readSpecMarkdown(graph, specNode(graph, id));
+  const spec = specNode(graph, id);
+  const reader = Object.create(graph);
+  reader.getChildren = parent => {
+    const children = graph.getChildren(parent);
+    return parent === id ? children.map(relativeSpecRuns) : children;
+  };
+  return readSpecMarkdown(reader, spec);
 }
 
 export function readDesignSpec(markdown, path) {

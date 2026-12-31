@@ -111,13 +111,40 @@ try {
     if (!copy?.name.endsWith(suffix)) throw Error("Wrong saved file extension");
     workspace.command("reopen", { token: String(copy.key) });
   }, suffix).then(idle);
-  await reopen(".fig");
+  const [specWorker] = await Promise.all([page.waitForEvent("worker"), reopen(".fig")]);
   const restoredSpec = (await snapshot()).rows.find(row => row.type === "SPEC");
   assert.ok(restoredSpec);
   await page.evaluate(id => workspace.apply({ kind: "select", ids: [id] }), restoredSpec.id);
   assert.equal((await source(restoredSpec.id)).trim(), markdown);
   if (process.env.SPEC_SCREENSHOT) await page.screenshot({ path: process.env.SPEC_SCREENSHOT });
   console.log("Design R draws a rectangle; D places a spec; Markdown edit, undo/redo and FIG reopen preserve source");
+  const links = await readFile("spec-links.md", "utf8");
+  await press("Enter");
+  await dialog.locator("textarea").fill(links);
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await idle();
+  async function recordLinks(phase, worker) {
+    const markdown = await source(spec);
+    assert.equal(markdown, links);
+    const blocks = await worker.evaluate(id => {
+      const graph = self.viewportTestGraph();
+      return graph.getChildren(id).map(({ text, styleRuns }) => ({
+        text,
+        runs: styleRuns.flatMap(({ start, length, style }) => {
+          const token = style.boundVariables?.characters;
+          const link = style.hyperlink;
+          return token || link ? [{ start, length, token, link, decoration: style.textDecoration }] : [];
+        }),
+      }));
+    }, spec);
+    console.log("0302 L " + JSON.stringify({ phase, markdown, blocks }));
+    return blocks;
+  }
+  const editedLinks = await recordLinks("edited", specWorker);
+  const [linksWorker] = await Promise.all([page.waitForEvent("worker"), reopen(".fig")]);
+  assert.deepEqual(await recordLinks("reopen", linksWorker), editedLinks);
+  if (process.env.LINKS_SCREENSHOT) await page.screenshot({ path: process.env.LINKS_SCREENSHOT });
+
   await page.evaluate(() => workspace.command("newBoard"));
   await idle();
   assert.equal((await snapshot()).documentKind, "board");

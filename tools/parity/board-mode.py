@@ -33,6 +33,7 @@ def reference(visual_out):
         name = "board-mode-parity.spec.ts"
         shutil.copyfile(ROOT / "tools/parity/board-mode.spec.ts", source / "tests/e2e" / name)
         env = dict(os.environ, OPENPENCIL_TEST_SERVER="app", OPENPENCIL_TEST_REUSE_SERVER="0",
+                   SPEC_LINKS=(ROOT / "tools/parity/spec-links.md").read_text(),
                    VITE_OPENPENCIL_CLOUD="off", PATH=str(bun.parent) + os.pathsep + os.environ["PATH"])
         if visual_out:
             env["BOARD_MODE_VISUAL_OUT"] = str(visual_out.resolve())
@@ -78,6 +79,39 @@ def read_markdown_trace(path):
     if len(ids) != 3 or len(set(ids)) != 3 or any(entry["tree"]["blockIds"] != ids for entry in entries):
         raise ValueError(f"{path.name}: generated block identities changed")
     return entries
+
+
+def read_links(path):
+    entries = read_entries(path, "0302 L ")
+    if [entry["phase"] for entry in entries] != ["edited", "reopen"]:
+        raise ValueError(f"{path.name}: expected link edit and FIG reopen observations")
+    return entries
+
+
+def compare_links(traces):
+    # Both hosts reuse Core. Detect shared failures, including stripping every link.
+    markdown = (ROOT / "tools/parity/spec-links.md").read_text()
+    # The pinned Code panel rewrites untouched FIG runs. Compare Exact to the
+    # saved source and track the upstream panel discrepancy separately.
+    rewritten = markdown.replace("[Missing][lost]", r"\[Missing\]lost").replace(
+        "[Guide][docs]", "[Guide](https://example.test/guide)").replace("[Unsafe]", r"\[Unsafe\]")
+    if [entry["editorSource"] for entry in traces["OpenPencil"]] != [markdown, rewritten]:
+        raise ValueError("Pinned Code panel changed its Markdown readback")
+    blocks = [
+        {"text": "Release links", "runs": []},
+        {"text": "Color {colors.none} and [Missing]lost.", "runs": [
+            {"start": 6, "length": 13, "token": "{colors.none}"}]},
+        {"text": "See Guide and [Unsafe](javascript:noop).", "runs": [
+            {"start": 4, "length": 5, "decoration": "UNDERLINE",
+             "link": {"type": "URL", "value": "https://example.test/guide"}}]},
+    ]
+    for host, entries in traces.items():
+        for entry in entries:
+            phase = entry["phase"]
+            if entry["markdown"] != markdown:
+                raise ValueError(f"{host} {phase}: changed Markdown link source")
+            if entry["blocks"] != blocks:
+                raise ValueError(f"{host} {phase}: unexpected link text or runs: {entry['blocks']!r}")
 
 
 def same(a, b):
@@ -170,10 +204,12 @@ if __name__ == "__main__":
     comparison = commands.add_parser("compare")
     comparison.add_argument("reference", type=Path)
     comparison.add_argument("native", type=Path)
+    comparison.add_argument("--web", type=Path, help="Include the Exact web workspace link trace")
     comparison.add_argument("--negative-control", nargs="?", const="width",
                             choices=("width", "binding", "route", "jam-binding", "jam-route", "jam-shared",
                                      "post-draw-text", "post-draw-tool", "sticky-drag",
-                                     "markdown-source", "markdown-tree", "markdown-bounds", "markdown-history"))
+                                     "markdown-source", "markdown-tree", "markdown-bounds", "markdown-history",
+                                     "broken-reference", "missing-token", "unsafe-link", "safe-link"))
     args = parser.parse_args()
     if args.action == "reference":
         reference(args.visual_out)
@@ -186,6 +222,9 @@ if __name__ == "__main__":
             native_post = read_post_draw_trace(args.native)
             source_markdown = read_markdown_trace(args.reference)
             native_markdown = read_markdown_trace(args.native)
+            links = {"OpenPencil": read_links(args.reference), "AppKit": read_links(args.native)}
+            if args.web:
+                links["Web"] = read_links(args.web)
             if args.negative_control == "width":
                 native[1]["box"][2] += 1
             elif args.negative_control == "binding":
@@ -216,10 +255,21 @@ if __name__ == "__main__":
                 native_markdown[3]["tree"]["children"][2]["box"][1] += 1
             elif args.negative_control == "markdown-history":
                 native_markdown[2]["redo"] = ""
+            elif args.negative_control == "broken-reference":
+                links["AppKit"][1]["blocks"][1]["text"] = "Color {colors.none} and Missing."
+            elif args.negative_control == "missing-token":
+                links["AppKit"][1]["blocks"][1]["runs"] = []
+            elif args.negative_control == "unsafe-link":
+                for trace in links.values():
+                    trace[0]["blocks"][2]["runs"].append({
+                        "start": 15, "length": 6, "link": {"type": "URL", "value": "javascript:noop"}})
+            elif args.negative_control == "safe-link":
+                links["Web" if args.web else "AppKit"][1]["blocks"][2]["runs"] = []
             compare(source, native)
             compare_connector(source_connector, native_connector)
             compare_post_draw(source_post, native_post)
             compare_markdown(source_markdown, native_markdown)
+            compare_links(links)
         except ValueError as error:
             sys.exit(str(error))
         print("Design and board R: AppKit matches OpenPencil tool, node kind and bounds")
@@ -227,3 +277,5 @@ if __name__ == "__main__":
         print("JAM reopen, move back and second reopen: both hosts preserve bounds, bindings and route")
         print("Post-draw typing, sticky drag sizing, and connector tool retention: AppKit matches OpenPencil")
         print("Markdown edit, undo, redo and FIG reopen: AppKit matches OpenPencil source, tree, bounds and history")
+        print("Broken references and link runs match after edit and FIG reopen in " + ", ".join(links))
+        print("Exact preserves the recorded Markdown that the pinned Code panel rewrites on reopen")
