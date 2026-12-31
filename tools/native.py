@@ -879,6 +879,7 @@ def verify_rooms_pins(product, folder, bun, negative, visual_out, *, threads=Fal
             assert "FAIL native rooms: dropped move left the peer at the original tip" in lines, output
             raise SystemExit("Negative control: dropped move left the peer at the original tip")
         assert "PASS peer edit cancelled the drag and both copies saved" in lines, output
+        assert "PASS pin click preserved peer following" in lines, output
         assert not any(line.startswith("FAIL native rooms:") for line in lines), output
         subprocess.run([bun, "-e", """
           import assert from "node:assert/strict";

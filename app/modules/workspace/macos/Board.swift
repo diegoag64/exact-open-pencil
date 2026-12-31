@@ -8397,7 +8397,6 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let selection = RoomPinSelection(tab: active, room: room.id, page: page, thread: pin.thread.id, pane: index)
     guard window?.makeFirstResponder(self) == true else { return true }
     clearHover()
-    followRoomPeer(nil)
     roomPinPress = RoomPinPress(pin: selection, revision: state.revision,
       visit: state.paneVisits?[index] ?? state.visit, pane: pane, start: point,
       origin: CGPoint(x: pin.thread.x, y: pin.thread.y))

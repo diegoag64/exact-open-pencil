@@ -418,6 +418,25 @@ extension Board {
       !busy && selectedRoomPin?.thread == thread.id && state?.activePane == 0 && state?.dirty == false
     }
     print("PASS peer edit cancelled the drag and both copies saved")
+
+    guard let peerID = room?.peers.first?.peerId else { throw Failure("Missing peer to follow") }
+    followRoomPeer(peerID)
+    func followZoom(_ zoom: CGFloat) async throws {
+      guard let current = peer.state else { throw Failure("Missing peer camera") }
+      let result: Snapshot = try await remote.request(["op": "zoomPane", "index": 0,
+        "revision": current.revision, "visit": current.visit, "camera": ["x": moved.x, "y": moved.y, "zoom": zoom]])
+      peer.anchors.removeAll()
+      try peer.show(result)
+      try await untilRoom("Peer camera did not reach the pin pane") {
+        !busy && room?.followedPeerId == peerID && (state?.paneCameras?.first ?? nil)?.zoom == zoom
+      }
+    }
+    try await followZoom(1.25)
+    let pin = tip(on: self, at: moved)
+    try pressRoomCanvas(CGPoint(x: pin.x + 8, y: pin.y - 8))
+    guard selectedRoomPin == nil, !stoppingRoomFollow else { throw Failure("Closing the pin interrupted follow") }
+    try await followZoom(1.5)
+    print("PASS pin click preserved peer following")
   }
 
   private func testRoomsPins(threads: Bool = false, clusters: Bool = false, drag: Bool = false) async throws {
