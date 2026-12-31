@@ -742,7 +742,9 @@ function variantFixture(ids) {
     readOnly: true, sourceNodeId: "source",
     identity: { libraryId: "library", assetKey: "button", revisionId: "v1" },
   } });
-  return { graph, set, normal, hover, inherited, overridden, protectedSet };
+  const partial = graph.createNode("COMPONENT_SET", page.id, { componentPropertyDefinitions: axis });
+  graph.createNode("COMPONENT", partial.id, { locked: true, componentPropertyValues: { State: "Hover" } });
+  return { graph, set, normal, hover, inherited, overridden, protectedSet, partial };
 }
 
 function variantState(graph, { set, inherited, overridden }) {
@@ -836,6 +838,7 @@ function variantCase(equal, ids, send, save) {
       [{ ...add, id: port.normal.id }],
       [{ ...add, id: "missing" }, "unknown-layer"],
       [{ ...add, id: port.protectedSet.id }, "library-definition"],
+      [{ kind: "variantPropertyRename", ...state, id: port.partial.id, name: "Mode" }],
       [{ kind: "variantPropertyRename", ...set, propertyId: size, name: "State" }],
       [{ kind: "variantPropertyRemove", ...set, propertyId: "missing" }],
       [{ kind: "variantValueAdd", ...state, value: "Over" }],

@@ -1814,6 +1814,21 @@ const themeOptions = {
 export const themeLabels = Object.fromEntries(Object.entries(themeOptions).map(([code, options]) =>
   [code, options + "|" + scaleLabels[code][1]]));
 
+export const diagnosticsLabels = {
+  "en": "Local diagnostics|Keep recent technical events on this device.",
+  "ar": "التشخيصات المحلية|الاحتفاظ بالأحداث التقنية الأخيرة على هذا الجهاز.",
+  "de": "Lokale Diagnose|Letzte technische Ereignisse auf diesem Gerät speichern.",
+  "es": "Diagnóstico local|Conserva eventos técnicos recientes en este dispositivo.",
+  "fr": "Diagnostics locaux|Conserver les événements techniques récents sur cet appareil.",
+  "it": "Diagnostica locale|Conserva gli eventi tecnici recenti su questo dispositivo.",
+  "ja": "ローカル診断|最近の技術イベントをこの端末に保存します。",
+  "ko": "로컬 진단|최근 기술 이벤트를 이 기기에 보관합니다.",
+  "pl": "Diagnostyka lokalna|Zachowuj ostatnie zdarzenia techniczne na tym urządzeniu.",
+  "pt-BR": "Diagnóstico local|Mantenha eventos técnicos recentes neste dispositivo.",
+  "ru": "Локальная диагностика|Сохранять последние технические события на этом устройстве.",
+  "zh-CN": "本地诊断|在此设备上保留最近的技术事件。",
+};
+
 export const onlineFontLabels = {
   "en": "Online fonts|Download missing web fonts through enabled providers.",
   "ar": "الخطوط عبر الإنترنت|تنزيل خطوط الويب المفقودة عبر المزوّدين المفعّلين.",
@@ -2544,6 +2559,21 @@ export const textPropertyLabels = {
   "pt-BR": ["Propriedades de texto", "Criar propriedade de texto", "Aplicar"],
   "ru": ["Текстовые свойства", "Создать текстовое свойство", "Применить"],
   "zh-CN": ["文本属性", "创建文本属性", "应用"],
+};
+
+export const variantLabels = {
+  "en": ["Variants", "Variant", "Property name", "Initial value", "Add variant property", "Add value", "Rename value", "Remove value", "Replacement"],
+  "ar": ["المتغيرات", "متغير", "اسم الخاصية", "القيمة الأولية", "إضافة خاصية متغير", "إضافة قيمة", "إعادة تسمية القيمة", "إزالة القيمة", "البديل"],
+  "de": ["Varianten", "Variante", "Eigenschaftsname", "Anfangswert", "Varianteneigenschaft hinzufügen", "Wert hinzufügen", "Wert umbenennen", "Wert entfernen", "Ersatz"],
+  "es": ["Variantes", "Variante", "Nombre de propiedad", "Valor inicial", "Añadir propiedad de variante", "Añadir valor", "Renombrar valor", "Eliminar valor", "Reemplazo"],
+  "fr": ["Variantes", "Variante", "Nom de la propriété", "Valeur initiale", "Ajouter une propriété de variante", "Ajouter une valeur", "Renommer la valeur", "Supprimer la valeur", "Remplacement"],
+  "it": ["Varianti", "Variante", "Nome proprietà", "Valore iniziale", "Aggiungi proprietà variante", "Aggiungi valore", "Rinomina valore", "Rimuovi valore", "Sostituzione"],
+  "ja": ["バリアント", "バリアント", "プロパティ名", "初期値", "バリアントプロパティを追加", "値を追加", "値の名前を変更", "値を削除", "置換先"],
+  "ko": ["변형", "변형", "속성 이름", "초기 값", "변형 속성 추가", "값 추가", "값 이름 바꾸기", "값 제거", "대체 값"],
+  "pl": ["Warianty", "Wariant", "Nazwa właściwości", "Wartość początkowa", "Dodaj właściwość wariantu", "Dodaj wartość", "Zmień nazwę wartości", "Usuń wartość", "Zamiennik"],
+  "pt-BR": ["Variantes", "Variante", "Nome da propriedade", "Valor inicial", "Adicionar propriedade de variante", "Adicionar valor", "Renomear valor", "Remover valor", "Substituição"],
+  "ru": ["Варианты", "Вариант", "Имя свойства", "Начальное значение", "Добавить свойство варианта", "Добавить значение", "Переименовать значение", "Удалить значение", "Замена"],
+  "zh-CN": ["变体", "变体", "属性名称", "初始值", "添加变体属性", "添加值", "重命名值", "移除值", "替换值"],
 };
 
 export const propertyManagementLabels = {

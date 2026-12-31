@@ -4972,7 +4972,7 @@ async function settingsTraversal(browser, engine) {
     await tab.goto(origin);
     await byId("welcome-skip").click();
     await byId("settings-open").click();
-    const order = ["settings-language", "settings-theme", "settings-motion",
+    const order = ["settings-language", "settings-theme", "settings-motion", "settings-diagnostics",
       // Only Chromium can ask for installed fonts.
       ...engine === "chromium" ? ["settings-system-fonts"] : [], "settings-online-fonts", "settings-clear-fonts",
       ...await tab.evaluate(() => !!(navigator.storage?.persist && navigator.storage.persisted)) ? ["settings-keep-fonts"] : [], "settings-zoom-speed", "settings-scale",
@@ -32438,6 +32438,7 @@ if (paintOnly || auroraPhotoOnly || preparePageOnly || cancellationOnly || effec
           if (!nudgeOnly && process.env.PENCIL_ALT_DUPLICATE !== "1") {
             await convertRaster(client, engine);
             await manageComponentProperties(client, engine);
+            await (await import("./variants.mjs")).checkVariants(client, engine, { origin, capture, expect, localOnly, errors });
             await editTextProperty(client, engine);
             await editVisibilityProperty(client, engine);
             await exposeNestedInstances(client, engine);
