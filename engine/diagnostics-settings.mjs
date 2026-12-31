@@ -31,6 +31,11 @@ export function isDiagnosticsEnabled() {
   return diagnosticsState() === "on";
 }
 
+// The pinned AI recorder gates model usage separately from local failures.
+export function isUsageEnabled() {
+  return false;
+}
+
 // Let other open settings panels re-read the log after a commit. Keep the
 // channel shared within this page so it doesn't receive its own notifications.
 export let diagnosticsChanges;

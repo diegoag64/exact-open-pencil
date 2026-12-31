@@ -37,6 +37,8 @@
 
 **Step 17.** Rotate the synthetic credential while the retry preview is visible. Stop and regenerate with the new credential and the same call ID. Deliver the stopped commit during the replacement preview. Check both values are redacted, the manual edit survives late delivery and duplicate live commits produce one undoable move.
 
+**Step 18.** Stop while the offline credential lookup is pending. Regenerate on the same port and return the stopped lookup's value before resolving its replacement. Require an abort for the stopped request, exactly one stream with the replacement ID and value, and one undoable move over the manual edit.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -73,4 +75,6 @@
 
 [Step 17 evidence](../evidence/0401.md#step-17-rotate-during-a-retry-preview) covers the credential revision at Regenerate, the stopped request's late commit and the redacted replacement reply.
 
-Next, stop while the offline credential lookup is pending. Regenerate and deliver the previous lookup result during the new request. Check that only the new result opens a stream. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 18 evidence](../evidence/0401.md#step-18-stop-during-credential-lookup) covers the stopped lookup's late result, stream identity, replacement preview and Undo reply. Both premature-open controls passed the Step 17 host suite and failed the new case.
+
+Next, fail the live offline lookup before opening a stream. Check that a late success on that request cannot start a child or overwrite the failure, then regenerate and undo a successful reply. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
