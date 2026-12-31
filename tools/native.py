@@ -424,6 +424,11 @@ window.exchange = async message => {
             source = provider.read_text()
             assert source.count("NSPasteboard.general") == 2
             provider.write_text(source.replace("NSPasteboard.general", "roomWitnessPasteboard"))
+            source = board.read_text()
+            claim = "NSPasteboard.general.clearContents()"
+            assert source.count(claim) == 1
+            source = source.replace(claim, "if refuseRoomCopy { refuseRoomCopy = false; return false }\n    " + claim)
+            board.write_text(source.replace("NSPasteboard.general", "roomWitnessPasteboard"))
         if automation:
             consent = "try? self?.emitAutomationConsent(value)"
             assert provider.read_text().count(consent) == 1
@@ -998,6 +1003,7 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
     assert "PASS hidden Share followed its view through reindexing and rejected a replacement" in lines, "\n".join(lines)
     assert "PASS peer resolution replaced stale pin actions and dismissed the hidden menu" in lines, "\n".join(lines)
     assert "PASS inactive pin Resolve and Reopen preserved a concurrent reply, drafts and pane focus" in lines, "\n".join(lines)
+    assert "PASS native Copy text kept open and resolved pin bodies exact, drafts and focus through refusal" in lines, "\n".join(lines)
     assert "PASS leaving the room cleared the selected pin thread" in lines, "\n".join(lines)
     assert not any(line.startswith("FAIL native rooms:") for line in lines), "\n".join(lines)
     subprocess.run([bun, "-e", """
@@ -1031,7 +1037,7 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
     """, folder / "native-pin-threads-copy.fig", folder / "peer-pin-threads-copy.fig"], cwd=SOURCE, check=True)
     for step, name in [(38, "pin-threads"), (42, "share-thread"), (43, "search"), (44, "my-threads"),
                        (45, "thread-sort"), (46, "thread-numbers"), (47, "thread-pages"), (48, "hidden"),
-                       (49, "pin-resolution")]:
+                       (49, "pin-resolution"), (50, "pin-copy")]:
         png = (folder / f"native-rooms-{name}.png").read_bytes()
         assert png.startswith(b"\x89PNG\r\n\x1a\n")
         if visual_out:
