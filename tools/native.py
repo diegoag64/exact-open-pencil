@@ -4614,7 +4614,67 @@ def verify_recovery_preparations(product, work, log_path, valid, layout, overflo
     print("Passed native recovery phases, timing, cancellation, draft preservation and opt-out")
 
 
+def check_document_failures(events, expected, started):
+    assert len(events) == len(expected) == len({entry["id"] for entry in events}), events
+    for entry, (operation, fmt) in zip(events, expected):
+        assert re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", entry["id"])
+        assert started <= entry["timestamp"] <= time.time_ns() // 1_000_000
+        assert entry == {
+            "id": entry["id"], "timestamp": entry["timestamp"],
+            "category": "document", "level": "error", "name": "document.operation.failed",
+            "attributes": {"operation": operation, "format": fmt, "errorName": "Error",
+                           "errorCode": None, "retryable": None},
+        }, entry
+
+
+def verify_document_failures(product, folder, visual_out=None):
+    work = folder / "document-diagnostics"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("en")
+    preference = work / "open-pencil:diagnostics-enabled"
+    original = work / "PRIVATE_FILE.SVG"
+    original.write_bytes(b"<svg>PRIVATE_CONTENT")
+    existing = work / "PRIVATE_EXISTING.svg"
+    existing.write_bytes(b"PRIVATE_EXISTING")
+    started = time.time_ns() // 1_000_000
+    prefix = "welcome-diagnostics-documents-"
+
+    def replay(name):
+        output = launch(product, work, prefix + name, "press:open;wait:6000")
+        assert "document diagnostics settled" in output and "unexpected diagnostics request" not in output
+        assert original.read_bytes() == b"<svg>PRIVATE_CONTENT" and existing.read_bytes() == b"PRIVATE_EXISTING"
+        assert not (work / "PRIVATE_ENGINE.svg").exists() and not (work / "PRIVATE_LATE.svg").exists()
+        log, = work.glob("*/storage-v1/diagnostics.json")
+        return json.loads(log.read_bytes())
+
+    failures = [("import", "svg"), ("import", "unknown"), ("export", "svg")]
+    initial = replay("enabled")
+    assert preference.read_text() == "false"
+    check_document_failures(initial, failures, started)
+    resumed = replay("resume")
+    assert preference.read_text() == "true" and resumed[:-1] == initial
+    check_document_failures(resumed, failures + [("export", "svg")], started)
+    assert ET.parse(work / "retry.svg").getroot().tag == "{http://www.w3.org/2000/svg}svg"
+
+    for index in (0, 1, 3):
+        trial = prefix + str(index)
+        row = "diagnostic-" + resumed[index]["id"]
+        script = f"press:settings-open;wait:500;focus:{row};press:{row};wait:400;scroll:settings-scroll:350;wait:250"
+        output = launch(product, work, trial, script, "light")
+        assert "unexpected diagnostics request" not in output
+        texts = json.loads((work / (trial + ".json")).read_text())["texts"]
+        assert texts.count("Document operation failed") == 4 and not any("PRIVATE_" in text for text in texts)
+        attributes = resumed[index]["attributes"]
+        assert f"operation: {attributes['operation']} · format: {attributes['format']} · errorName: Error" in texts
+    if visual_out:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        shutil.copy(work / (prefix + "3-host.png"), visual_out / "0404-native-documents.png")
+    print("Passed native drop and export diagnostics, opt-out, cancellation and retry")
+
+
 def verify_diagnostics(product, folder, visual_out=None):
+    verify_document_failures(product, folder, visual_out)
     verify_fig_preparations(product, folder, visual_out)
     verify_runtime_diagnostics(product, folder, visual_out)
     work = folder / "diagnostics"

@@ -5912,7 +5912,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       finishFIGPreparation(.failed)
       // Recovered drafts and FigJam share this engine path with local FIG files.
       if !closed, path?.pathExtension.lowercased() == "fig", diagnosticsEnabled {
-        try? await ScopedFileRecords.shared.recordFIGOpenFailure()
+        try? await ScopedFileRecords.shared.recordDocumentFailure(.openFIG)
       }
       throw error
     }
@@ -6180,6 +6180,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         reply = try await engine.transfer(message, id: id, writingTo: action == "paste" ? nil : board, pasteInPlace: pasteInPlace)
       } catch where afterTransfer != nil || closed {
         return
+      } catch where action == "drop" && !files.isEmpty {
+        if active == owner, self.engine === engine, diagnosticsEnabled {
+          let svg = files.allSatisfy { ["svg", "svgz"].contains($0.pathExtension.lowercased()) }
+          try? await ScopedFileRecords.shared.recordDocumentFailure(.drop(svg: svg))
+        }
+        throw error
       } catch where imageCrop != nil {
         throw Failure(imageCropFailure)
       } catch where imageReplacement != nil {
@@ -6502,12 +6508,20 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           let context = svgExportContext, let engine else { return }
     run { [self] in
       guard svgExportContext == context, self.engine === engine else { return }
-      let file: SVGExportFile = try await engine.request(["op": "export", "format": "SVG",
-        "revision": context.revision, "visit": context.visit,
-        "target": ["scope": "selection", "nodeIds": [context.layer]]])
-      guard !closed, svgExportContext == context, self.engine === engine else { return }
-      guard !file.data.isEmpty else { throw Failure("SVG export returned no artwork") }
-      try await ScopedFileRecords.shared.replace(ScopedFile(url, access: .create), expected: nil, bytes: file.data)
+      let file: SVGExportFile
+      do {
+        file = try await engine.request(["op": "export", "format": "SVG",
+          "revision": context.revision, "visit": context.visit,
+          "target": ["scope": "selection", "nodeIds": [context.layer]]])
+        guard !closed, svgExportContext == context, self.engine === engine else { return }
+        guard !file.data.isEmpty else { throw Failure("SVG export returned no artwork") }
+        try await ScopedFileRecords.shared.replace(ScopedFile(url, access: .create), expected: nil, bytes: file.data)
+      } catch {
+        if !closed, svgExportContext == context, self.engine === engine, diagnosticsEnabled {
+          try? await ScopedFileRecords.shared.recordDocumentFailure(.exportSVG)
+        }
+        throw error
+      }
       guard !closed, svgExportContext == context, let state else { return }
       if file.warningSummary.isEmpty { showRevision(state) }
       else {
