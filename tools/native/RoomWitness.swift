@@ -1706,13 +1706,14 @@ extension Board {
           window.firstResponder === self else { throw Failure("Dismissal lost draft or edited the thread") }
     try await savePins("before")
     guard let clean = state, let peerClean = peer.state else { throw Failure("Missing clean pin state") }
-    for (room, visit, thread, reason) in [
-      (roomId, peerClean.visit + 1, spacing.id, "Page changed"),
-      (roomId + "-old", peerClean.visit, spacing.id, "Room changed"),
-      (roomId, peerClean.visit, margins.id, "Thread changed")
+    for (room, visit, thread, index, reason) in [
+      (roomId, peerClean.visit + 1, spacing.id, 0, "Page changed"),
+      (roomId, peerClean.visit, spacing.id, 1, "Page changed"),
+      (roomId + "-old", peerClean.visit, spacing.id, 0, "Room changed"),
+      (roomId, peerClean.visit, margins.id, 0, "Thread changed")
     ] {
       do {
-        _ = try await remote.deleteRoomComment(roomId: room, pageId: page, visit: visit, threadId: thread, pane: 0)
+        _ = try await remote.deleteRoomComment(roomId: room, pageId: page, visit: visit, threadId: thread, pane: index)
         throw Failure("Accepted stale pin Delete")
       } catch {
         guard error.localizedDescription.contains(reason) else { throw error }
@@ -1720,9 +1721,15 @@ extension Board {
     }
     let heldDelete = try askPinDelete(spacing, pane: pane)
     let remove = try peer.askPinDelete(spacing)
-    guard let alert = peer.pinDeletion?.alert, let panel = alert.window.contentView,
-          let deletePNG = try capture(panel, panel.bounds).representation(using: .png, properties: [:]),
+    guard let panel = peer.pinDeletion?.alert.window.contentView,
           state?.dirty == false, peer.state?.dirty == false else { throw Failure("Missing clean Delete prompt") }
+    // Offscreen alerts lack the window's material behind the content view.
+    let prompt = try capture(panel, panel.bounds)
+    guard let context = NSGraphicsContext(bitmapImageRep: prompt) else { throw Failure("Missing alert bitmap") }
+    context.cgContext.setBlendMode(.destinationOver)
+    context.cgContext.setFillColor(NSColor.white.cgColor)
+    context.cgContext.fill(panel.bounds)
+    guard let deletePNG = prompt.representation(using: .png, properties: [:]) else { throw Failure("Missing alert PNG") }
     try deletePNG.write(to: folder.appendingPathComponent("native-rooms-pin-delete.png"))
     remove(.alertSecondButtonReturn)
     try await untilRoom("Guest Delete did not close both prompts and remove the thread") {
@@ -1741,6 +1748,11 @@ extension Board {
       guard error.localizedDescription.contains("Thread changed") else { throw error }
     }
     for (board, before) in [(self, clean), (peer, peerClean)] {
+      let index = before.activePane ?? 0
+      let surface = board.panes.isEmpty ? board.singlePane : board.panes[index]
+      let marks = board.roomPins(in: surface, index: index, page: page, pan: .zero)
+      guard !marks.pins.contains(where: { $0.thread.id == spacing.id }),
+            !marks.counts.contains(where: { $0.ids.contains(spacing.id) }) else { throw Failure("Deleted pin still drawn") }
       guard !board.busy, let after = board.state, after.revision == before.revision + 1,
             after.undo == before.undo, after.redo == before.redo, after.paneSelections == before.paneSelections,
             after.paneCameras == before.paneCameras, board.window?.firstResponder === board,
