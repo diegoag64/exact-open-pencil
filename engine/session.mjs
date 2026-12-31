@@ -2922,7 +2922,7 @@ function* replaySteps(session, log, graph) {
       }
       return next;
     }
-    if (componentEdits.has(intent.kind)) return remapComponent(intent, ids);
+    if (componentEdits.has(intent.kind)) return remapComponent(intent, ids, graph);
     if (boardEdits.has(intent.kind)) return remapBoard(intent, ids);
     if (asyncSpecEdits.has(intent.kind)) return remapSpec(intent, ids);
     if (intent.kind === "select")

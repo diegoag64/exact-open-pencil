@@ -80,6 +80,35 @@ export async function recentPages() {
   }
 }
 
+export async function filteredPages(entries) {
+  await diagnostics.clear();
+  diagnosticsRetention.value = 100;
+  diagnosticsEnabled.value = true;
+  for (const event of entries) recordDiagnostic(event);
+  diagnosticsEnabled.value = false;
+  const scope = effectScope();
+  try {
+    const list = scope.run(() => useRecentDiagnostics(event => event.timestamp, async () => {}));
+    await until(list.total).toBe(entries.length, { timeout: 5000, throwOnTimeout: true });
+    const page = () => [list.visible.value, list.total.value, list.hasMore.value];
+    list.showMore();
+    const all = page();
+    list.level.value = "problems";
+    await nextTick();
+    const problems = page();
+    list.showMore();
+    const older = page();
+    list.category.value = "ai";
+    await nextTick();
+    const warnings = page();
+    list.category.value = "renderer";
+    await nextTick();
+    return [list.categories.value, all, problems, older, warnings, page()];
+  } finally {
+    scope.stop();
+  }
+}
+
 export async function share({ consent, dailyPing, revoke, regrant }) {
   trackDocumentFormat("document_exported", "fig");
   if (dailyPing !== undefined) updateSharingPreferences({ dailyPing });

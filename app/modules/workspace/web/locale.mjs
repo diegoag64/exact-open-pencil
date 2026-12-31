@@ -2561,6 +2561,12 @@ export const textPropertyLabels = {
   "zh-CN": ["文本属性", "创建文本属性", "应用"],
 };
 
+export const allComponentLabels = {
+  "en": "All components", "ar": "كل المكوّنات", "de": "Alle Komponenten", "es": "Todos los componentes",
+  "fr": "Tous les composants", "it": "Tutti i componenti", "ja": "すべてのコンポーネント", "ko": "모든 컴포넌트",
+  "pl": "Wszystkie komponenty", "pt-BR": "Todos os componentes", "ru": "Все компоненты", "zh-CN": "所有组件",
+};
+
 export const slotLabels = {
   "en": ["Slots", "Slot name", "Description", "Minimum layers", "Maximum layers", "Preferred", "Preferred instances only", "Create slot", "Remove slot", "No limit"],
   "ar": ["الفتحات", "اسم الفتحة", "الوصف", "الحد الأدنى للطبقات", "الحد الأقصى للطبقات", "المفضّلة", "النسخ المفضّلة فقط", "إنشاء فتحة", "إزالة الفتحة", "بلا حد"],
