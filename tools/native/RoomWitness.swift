@@ -64,6 +64,15 @@ extension Board {
           crowded[0].center == CGPoint(x: 73.0 / 3, y: -35.5 / 3)
     else { throw Failure("Pin gap or zoom sample differs from usePinClusters") }
 
+    let tips = sample.map { CGPoint(x: $0.0, y: $0.1) }
+    // Core's three-pin sample clears at 35/40. A 20-point usable height
+    // limits it to 20/40, and a pane too small for insets drops them all.
+    guard let camera = RoomPinCluster.camera(for: tips, in: CGSize(width: 400, height: 300)),
+          camera.zoom == 0.875, abs(camera.x - 23.571429) < 0.000001, abs(camera.y - 14.285714) < 0.000001,
+          RoomPinCluster.camera(for: tips, in: CGSize(width: 400, height: 130)) == PaneCamera(x: 15, y: 10, zoom: 0.5),
+          RoomPinCluster.camera(for: tips, in: CGSize(width: 100, height: 300)) == PaneCamera(x: 35, y: 20, zoom: 0.875)
+    else { throw Failure("Cluster fit differs from the pinned viewport") }
+
     // The ring's mean reaches the first inner pin, then the second on another pass.
     var ring = [(-16, 0), (16, 0)]
     for x in [-48, -24, 0, 24, 48] { ring += [(x, -30), (x, 30)] }
@@ -105,6 +114,19 @@ extension Board {
       !light(color(1, 2)) && !light(color(16, -34)) && !light(color(34, -16))
   }
 
+  private func pressRoomCanvas(_ point: CGPoint) throws {
+    guard let window, let content = window.contentView, content.hitTest(convert(point, to: content.superview)) === self else {
+      throw Failure("The native witness point was not on the canvas")
+    }
+    for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+      guard let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: [],
+        timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+      else { throw Failure("Missing background pin click event") }
+      if type == .leftMouseDown { mouseDown(with: event) }
+      else { mouseUp(with: event) }
+    }
+  }
+
   private func testRoomsPinClusters(peer: Board, thread: RoomComment, content: NSView,
                                     click: (String) throws -> Void) async throws {
     guard let engine, let roomId = room?.id else { throw Failure("Missing room for pin clusters") }
@@ -123,8 +145,8 @@ extension Board {
     // At 100% only the third pin can connect the two endpoints.
     let middle = CGPoint(x: initial.x + 24, y: initial.y)
     let end = CGPoint(x: initial.x + 48, y: initial.y)
-    func bubble(_ board: Board, numeralY: Int = 0) throws -> Bool {
-      let anchor = tip(on: board, at: middle)
+    func bubble(_ board: Board, at point: CGPoint? = nil, numeralY: Int = 0) throws -> Bool {
+      let anchor = tip(on: board, at: point ?? middle)
       let area = CGRect(x: floor(anchor.x) - 20, y: floor(anchor.y) - 52, width: 72, height: 72)
       let bitmap = try capture(board, area)
       func light(_ x: Int, _ y: Int) throws -> Bool {
@@ -163,10 +185,25 @@ extension Board {
     guard try bubble(self), try bubble(peer), let bridge = roomComments.first(where: { $0.text == "Bridge" })
     else { throw Failure("Bridge did not form a centered 64 pt count on both peers") }
     print("PASS native bridge formed a count on both peers")
-    let hiddenTip = tip(on: self, at: initial)
-    guard pressRoomPin(at: CGPoint(x: hiddenTip.x + 16, y: hiddenTip.y - 16)), selectedRoomPin == nil
-    else { throw Failure("Cluster hit fell through or opened a hidden member") }
-    try await zoom(self, 2)
+    func activate(_ center: CGPoint, expectedZoom: CGFloat, offset: CGFloat = 0) async throws {
+      guard let before = state else { throw Failure("Missing cluster state") }
+      let remote = peer.state?.paneCameras
+      let target = tip(on: self, at: center)
+      try pressRoomCanvas(CGPoint(x: target.x + 16 + offset, y: target.y - 16))
+      try await untilRoom("Cluster camera did not settle") { !busy }
+      let fitted = tip(on: self, at: center)
+      let pane = panes.first ?? singlePane
+      guard abs(pane.scale - expectedZoom) < 0.000001,
+            abs(fitted.x - pane.bounds.midX - 10) < 0.01, abs(fitted.y - pane.bounds.midY - 5) < 0.01
+      else { throw Failure("Count did not fit the document tips at the pinned zoom and insets") }
+      guard let after = state, (after.activePane ?? 0) == 0,
+            after.paneCameras?.dropFirst() == before.paneCameras?.dropFirst(), peer.state?.paneCameras == remote,
+            selectedRoomPin == nil, after.revision == before.revision, after.undo == before.undo,
+            after.selection == before.selection, after.paneSelections == before.paneSelections
+      else { throw Failure("Count changed another view, a selection or the document") }
+    }
+    // Press over the hidden first pin, still within the count.
+    try await activate(middle, expectedZoom: 35 / 24, offset: -24)
     for member in [initial, middle, end] {
       guard try hasPin(self, tip: tip(on: self, at: member)) else { throw Failure("Zoom failed to separate pins") }
     }
@@ -201,6 +238,15 @@ extension Board {
           let png = try capture(content, content.bounds).representation(using: .png, properties: [:])
     else { throw Failure("Split zoom changed the other count") }
     try png.write(to: folder.appendingPathComponent("native-rooms-pin-clusters.png"))
+    try await zoom(self, 0.5, pane: 1)
+    guard state?.activePane == 1 else { throw Failure("Expected an inactive left pane") }
+    try await activate(middle, expectedZoom: 35 / 24)
+    guard try hasPin(self, tip: tip(on: self, at: middle)), try bubble(peer),
+          let fit = try capture(content, content.bounds).representation(using: .png, properties: [:])
+    else { throw Failure("Activation failed to separate the left pins") }
+    try fit.write(to: folder.appendingPathComponent("native-rooms-pin-fit.png"))
+    print("PASS native count fitted three tips in the clicked pane only")
+    try await zoom(self, 1)
     if negative { let _: Bool = try await engine.request(["op": "testDropRoomUpdates"]) }
     guard let current = state, try await setRoomCommentResolved(true, tab: roomCommentTab, roomId: roomId,
         pageId: page, visit: current.visit, threadId: bridge.id) else { throw Failure("Could not resolve bridge") }
@@ -221,6 +267,29 @@ extension Board {
     guard try bubble(self), try !bubble(peer), try hasPin(peer, tip: tip(on: peer, at: initial))
     else { throw Failure("Show resolved did not restore only the local count") }
     print("PASS native counts split per pane and respected local resolution visibility")
+    try click("room-show-resolved")
+    // Keep the far pin clear of the count's right edge pixel samples.
+    try await zoom(self, 2)
+    guard let before = state, try await engine.addRoomComment(text: "Same spot", roomId: roomId,
+        pageId: page, visit: before.visit, at: initial) else { throw Failure("Could not post coincident pin") }
+    try await untilRoom("Coincident count did not draw") {
+      try !busy && (state?.revision ?? 0) > before.revision && bubble(self, at: initial)
+    }
+    try await activate(initial, expectedZoom: 256)
+    guard try bubble(self, at: initial) else { throw Failure("Coincident pins separated") }
+    print("PASS coincident tips remained clustered at 256x")
+    // At 30 points apart each numeral sits inside both 64-point circles.
+    guard let prior = state, try await engine.addRoomComment(text: "Same far end", roomId: roomId,
+        pageId: page, visit: prior.visit, at: end) else { throw Failure("Could not post second pair") }
+    try await untilRoom("Missing second pair") {
+      !busy && (state?.revision ?? 0) > prior.revision && roomComments.count == 4
+    }
+    for point in [initial, end] {
+      try await zoom(self, 30 / 48)
+      try await activate(point, expectedZoom: 256)
+      guard try bubble(self, at: point) else { throw Failure("Wrong overlapping count") }
+    }
+    print("PASS both overlapping numerals fitted their own pins")
   }
 
   private func testRoomsPins(threads: Bool = false, clusters: Bool = false) async throws {
@@ -452,18 +521,7 @@ extension Board {
       let pane = panes.isEmpty ? singlePane : panes[index]
       return CGPoint(x: pane.origin.x + thread.x * pane.scale + dx, y: pane.origin.y + thread.y * pane.scale + dy)
     }
-    func press(_ p: CGPoint) throws {
-      guard content.hitTest(convert(p, to: content.superview)) === self else {
-        throw Failure("The native witness point was not on the canvas")
-      }
-      for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
-        guard let event = NSEvent.mouseEvent(with: type, location: convert(p, to: nil), modifierFlags: [],
-          timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
-        else { throw Failure("Missing background pin click event") }
-        if type == .leftMouseDown { mouseDown(with: event) }
-        else { mouseUp(with: event) }
-      }
-    }
+    let press = pressRoomCanvas
     func editor(_ thread: RoomComment) -> NSTextView? {
       guard picker.selectedItem?.title.contains(thread.text) == true, !input.isHiddenOrHasHiddenAncestor,
             let editor = input.currentEditor() as? NSTextView, window.firstResponder === editor else { return nil }
