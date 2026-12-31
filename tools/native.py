@@ -1535,7 +1535,7 @@ def verify_scoped_file_races(product, capture):
 def verify_agents(product, folder, visual_out):
     (folder / "welcome.done").touch()
     shutil.copy(ROOT / "tools/agents/companion.py", folder)
-    output = launch(product, folder, "agents", "wait:45000", "light", timeout=60,
+    output = launch(product, folder, "agents", "wait:75000", "light", timeout=90,
                     environment={"WITNESS_PYTHON": sys.executable})
     assert "agent replay passed" in output, next(
         (line for line in output.splitlines() if line.startswith("agent replay failed")), output)
@@ -1596,12 +1596,10 @@ def verify_agents(product, folder, visual_out):
                  "agent-pair-resend-lookup.png", "agent-pair-resend-stopped.png",
                  "agent-pair-resend-waiting.png", "agent-pair-resend-late.png",
                  "agent-pair-resend-preview.png", "agent-pair-resend-commit.png", "agent-pair-resend-undo.png",
-                 "agent-pair-cancel-committed.png", "agent-pair-cancel-partial.png",
-                 "agent-pair-cancel-edited.png", "agent-pair-cancel-edit-undo.png",
-                 "agent-pair-cancel-lookup.png", "agent-pair-cancel-stopped.png",
-                 "agent-pair-cancel-waiting.png", "agent-pair-cancel-late.png", "agent-pair-cancel-preview.png",
-                 "agent-pair-cancel-cancelled.png", "agent-pair-cancel-delivered.png",
-                 "agent-pair-cancel-first-redo.png", "agent-pair-cancel-edit-redo.png"):
+                 *(f"agent-pair-{timing}-{stage}.png"
+                   for timing in ("cancel", "between")
+                   for stage in ("committed", "partial", "edited", "edit-undo", "lookup", "stopped",
+                                 "waiting", "late", "preview", "cancelled", "delivered", "first-redo", "edit-redo"))):
         assert (folder / name).stat().st_size > 0
         if visual_out:
             visual_out.mkdir(parents=True, exist_ok=True)

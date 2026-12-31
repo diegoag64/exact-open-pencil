@@ -1111,8 +1111,8 @@ async function stopRegeneration() {
   return { ...pair, lookup, baseline, stopped, checkStopped };
 }
 
-async function redoAfterStop(pair, later = []) {
-  const { f, baseline, manual, first, replacement, edit, partial, edited, checkStopped } = pair;
+async function redoFirstAfterStop(pair, later = []) {
+  const { f, baseline, manual, first, replacement, edit, partial, checkStopped } = pair;
   assert.deepEqual(f.canvas.sync(-1), baseline);
   checkStopped(8, 5, manual, undonePair.calls, later);
   assert.ok(f.canvas.ownsRedoPrefix([first, replacement]));
@@ -1121,6 +1121,10 @@ async function redoAfterStop(pair, later = []) {
   await f.host.control("snapshot");
   checkStopped(9, 10, first, partial, later);
   assert.ok(f.canvas.ownsRedoPrefix([replacement]));
+}
+
+async function redoReplacement(pair, later = []) {
+  const { f, replacement, edit, partial, edited, checkStopped } = pair;
   edit({ kind: "redo" });
   await f.host.control("snapshot");
   checkStopped(10, 30, replacement, partial, later);
@@ -1135,7 +1139,8 @@ await check(async () => {
   await agent.lateCredential(lookup.id);
   await f.host.control("snapshot");
   assert.deepEqual(f.state.published, transcript);
-  await redoAfterStop(pair);
+  await redoFirstAfterStop(pair);
+  await redoReplacement(pair);
   assert.deepEqual(agent.received.map(message => message.type),
     ["credential", "open", "credential", "abort", "observed"]);
 });
@@ -1164,7 +1169,7 @@ await check(async () => {
   assert.deepEqual(pair.agent.received.map(message => message.type), resendMessages);
 });
 
-await check(async () => {
+async function stopFreshPreview(deliveryRevision) {
   const { pair, retry, prior } = await regenerateAfterStop();
   const { f, agent, baseline, manual, first, replacement, checkStopped } = pair;
   const turn = await previewRegeneration(pair, retry, prior);
@@ -1174,12 +1179,25 @@ await check(async () => {
   checkStopped(8, 5, manual, undonePair.calls, discarded);
   assert.deepEqual(f.canvas.sync(-1), baseline);
   assert.ok(f.canvas.ownsRedoPrefix([first, replacement]));
+  if (deliveryRevision === 9) await redoFirstAfterStop(pair, discarded);
+  const before = f.canvas.sync(-1);
+  assert.equal(before.revision, deliveryRevision);
   const transcript = f.state.published;
   await deliverSecond({ f, agent, replacement: retry, turn });
   assert.deepEqual(f.state.published, transcript);
-  await redoAfterStop(pair, discarded);
+  assert.deepEqual(f.canvas.sync(-1), before);
+  if (deliveryRevision === 9) {
+    checkStopped(9, 10, first, pair.partial, discarded);
+    assert.ok(f.canvas.ownsRedoPrefix([replacement]));
+  } else {
+    await redoFirstAfterStop(pair, discarded);
+  }
+  await redoReplacement(pair, discarded);
   assert.deepEqual(agent.received.map(message => message.type), [...resendMessages, "abort"]);
-});
+}
+
+await check(() => stopFreshPreview(8));
+await check(() => stopFreshPreview(9));
 
 for (const port of open) port.close();
 console.log("Agent host wiring checks passed:", checks);
