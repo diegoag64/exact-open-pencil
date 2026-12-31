@@ -245,5 +245,67 @@ extension Board {
     let live: Snapshot = try await engine.request(["op": "automationSnapshot"])
     try expect(parked.closed && other.state == nil && agent(in: b) == nil &&
                positioned(state, 7, 40) && positioned(live, 7, 40), "Late reply survived tab close")
+
+    newDesign()
+    try await wait("process document") { active != a && state?.revision == 0 }
+    apply(["kind": "create", "name": "Card", "x": 40, "y": 40, "width": 160, "height": 100])
+    try await wait("process card") { state?.revision == 1 }
+    guard let target = state?.rows.first, let client = agent(in: active),
+          let python = ProcessInfo.processInfo.environment["WITNESS_PYTHON"] else {
+      throw Failure("Missing process fixture")
+    }
+    var children: [Process] = []
+    let process = ProcessCompanion {
+      let child = Process()
+      child.executableURL = URL(fileURLWithPath: python)
+      child.arguments = ["-I", "-S", "companion.py", target.id, children.count == 1 ? "retry" : "hold"]
+      children.append(child)
+      return child
+    }
+    defer { process.close() }
+    try await client.attach(process)
+    try await wait("process Chat") { chat?.status.stringValue == "Ready" }
+    guard let controls = chat else { throw Failure("Missing process Chat") }
+    func checkCard(_ revision: Int, _ x: CGFloat, _ y: CGFloat) throws {
+      try expect(state?.revision == revision && state?.rows.first?.id == target.id &&
+                 state?.rows.first?.x == x && state?.rows.first?.y == y &&
+                 positioned(tabs[a]?.state, 7, 40), "Unexpected process edit or cross-tab write")
+    }
+    controls.input.insertText("Move card", replacementRange: .init(location: 0, length: 0))
+    controls.send.performClick(nil)
+    try await wait("child preview") { client.state?.preview?.intent.x == 340 && !client.acting }
+    try checkCard(1, 40, 40)
+    try capture("process", preview: true)
+    try expect(children.count == 1 && children[0].isRunning, "Expected one live companion")
+    try expect(kill(children[0].processIdentifier, SIGKILL) == 0, "Could not crash companion")
+    try await wait("failed process turn") {
+      controls.status.stringValue == "Failed" && !controls.again.isHidden && controls.again.isEnabled &&
+        !children[0].isRunning && !client.acting
+    }
+    try expect(children.count == 1 && children[0].terminationStatus == SIGKILL &&
+               client.state?.preview == nil && client.state?.conversation.last?.calls.map(\.state) == ["discarded"] &&
+               controls.undo.isHidden && controls.stop.isHidden, "Unexpected retry or stale proposal")
+    try checkCard(1, 40, 40)
+    try capture("exit")
+    controls.again.performClick(nil)
+    try await wait("reconnected reply") {
+      controls.status.stringValue == "Completed" && !controls.undo.isHidden && controls.undo.isEnabled &&
+        state?.revision == 2 && children.count == 2 && !children[1].isRunning
+    }
+    try expect(children[1].processIdentifier != children[0].processIdentifier &&
+               client.state?.conversation.map(\.state) == ["failed", "completed"] &&
+               client.state?.conversation.last?.calls.map(\.state) == ["committed"], "Lost retry history")
+    try checkCard(2, 340, 160)
+    try capture("retry")
+    controls.undo.performClick(nil)
+    try await wait("process undo") { state?.revision == 3 && controls.undo.isHidden }
+    try checkCard(3, 40, 40)
+    try await client.control("send", prompt: "Move card")
+    try await wait("live child before Stop") { client.state?.preview != nil && controls.stop.isEnabled }
+    controls.stop.performClick(nil)
+    try await wait("stopped process") {
+      children.count == 3 && !children[2].isRunning && controls.status.stringValue == "Stopped"
+    }
+    try checkCard(3, 40, 40)
   }
 }
