@@ -1233,6 +1233,11 @@ try {
   assert.equal(await dayCss.inputValue(), "clamp(1rem, 4vw, 2rem)");
   assert.deepEqual(await range(dayCss), [true, 6, 6]);
   for (const sign of ["+", "-"]) {
+    await dayCss.fill("1e2px");
+    await dayCss.evaluate(input => input.setSelectionRange(2, 2));
+    await dayCss.pressSequentially(sign);
+    assert.equal(await dayCss.inputValue(), `1e${sign}2px`);
+    assert.equal(await completions.count(), 0, "exponent signs stay inside the number");
     await dayCss.fill("calc(32px )");
     await dayCss.evaluate(input => input.setSelectionRange(10, 10));
     await dayCss.pressSequentially(sign);

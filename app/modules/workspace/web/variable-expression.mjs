@@ -52,12 +52,11 @@ function completionRange(input, explicit) {
   const last = tokens.at(-1);
   // A minus after an operand is subtraction, not the start of a property.
   // CSS math requires whitespace on both sides of a binary sign.
-  const sign = value[caret - 1];
-  if ((sign === "+" || sign === "-") && (last?.kind === "number" || last?.kind === "operator")) {
-    const left = cssValueTokens(value.slice(0, caret - 1)).at(-1);
+  if (last?.kind === "operator" && last.to === caret && (last.text === "+" || last.text === "-")) {
+    const left = tokens.at(-2);
     if (left?.kind === "number" || left?.kind === "reference" || left?.text === ")") {
-      const prefix = left.to === caret - 1 ? " " + sign + " " : sign + " ";
-      return { caret, term: "", from: caret - 1, to: caret, variablesOnly: false, prefix };
+      const prefix = (left.to === last.from ? " " : "") + last.text + " ";
+      return { caret, term: "", from: last.from, to: caret, variablesOnly: false, prefix };
     }
   }
   const typed = last?.to === caret &&
