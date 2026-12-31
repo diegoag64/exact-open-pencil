@@ -1,6 +1,7 @@
 import { createEditor, getNodeEditCapability } from "@open-pencil/core";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { figFormat } from "@open-pencil/core/io";
+import { parseFigFile } from "@open-pencil/core/io/formats/fig";
 import {
   materializeLibraryAsset, publishLibraryInDocument, readPublishedLibraryRevision, serializeLibraryRevision,
 } from "@open-pencil/core/library";
@@ -1204,6 +1205,85 @@ function sharedSwapState({ graph, set, rows }) {
       assignments: [inherited, explicit].map(node => node.componentPropertyAssignments[def.id] ?? null),
     })),
   };
+}
+
+export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
+  const { openArchive } = await import("../../engine/archive.mjs");
+  const port = sharedSwapFixture(ids(), true), core = sharedSwapFixture(ids(), true);
+  const { graph, set, rows: [light, dark], basic, premium, custom } = port;
+  const session = bindDocument("switch shared swap", graph);
+  const source = createEditor({ graph: core.graph });
+  // Property IDs are generated independently and may change on import. Match each
+  // assignment to the actual set definition, including an explicit default value.
+  const read = design => {
+    const badge = design.getNode(set.id).componentPropertyDefinitions.find(def => def.type === "INSTANCE_SWAP");
+    return [light.inherited, light.explicit, dark.inherited, dark.explicit].map(({ id }) => {
+      const node = design.getNode(id);
+      return {
+        member: node.componentId,
+        assignments: Object.entries(node.componentPropertyAssignments).map(([key, value]) => [key === badge.id, value]),
+        badges: design.getChildren(id).map(child => child.componentId),
+      };
+    });
+  };
+  const compare = () => {
+    source.flushComponentSync();
+    equal(read(graph), read(core.graph));
+  };
+  try {
+    const writer = session.attach("writer");
+    const { propertyId } = send(writer, { kind: "componentPropertyExpose", id: light.layer.id,
+      field: "INSTANCE_SWAP", name: "Badge" });
+    const coreId = source.exposeComponentProperty(core.rows[0].layer.id, "INSTANCE_SWAP", "Badge");
+    for (const layerId of [dark.layer.id, light.member.childIds[1]]) {
+      send(writer, { kind: "componentSwapBind", id: set.id, layerId, propertyId });
+      equal(source.bindComponentProperty(layerId, "INSTANCE_SWAP", coreId), true);
+    }
+    for (const [row, value] of [[light, custom.id], [dark, basic.id]]) {
+      send(writer, { kind: "instancePropertySet", id: row.explicit.id, propertyId, value });
+      source.setInstanceComponentProperty(row.explicit.id, coreId, value);
+    }
+    compare();
+    for (const [row, value] of [[light, "Dark"], [dark, "Light"]]) {
+      for (const { id } of [row.inherited, row.explicit]) {
+        const before = read(graph);
+        send(writer, { kind: "instancePropertySet", id, propertyId: "prop:state", value });
+        source.setInstanceComponentProperty(id, "prop:state", value);
+        compare();
+        const after = read(graph);
+        send(writer, undo);
+        source.undo.undo();
+        compare();
+        equal(read(graph), before);
+        send(writer, redo);
+        source.undo.redo();
+        compare();
+        equal(read(graph), after);
+      }
+    }
+    send(writer, { kind: "componentPropertyDefault", id: set.id, propertyId, value: premium.id });
+    source.setComponentPropertyDefault(set.id, coreId, premium.id);
+    compare();
+    const expected = [
+      { member: dark.member.id, assignments: [], badges: [premium.id] },
+      { member: dark.member.id, assignments: [[true, custom.id]], badges: [custom.id] },
+      { member: light.member.id, assignments: [], badges: [premium.id, premium.id] },
+      { member: light.member.id, assignments: [[true, basic.id]], badges: [basic.id, basic.id] },
+    ];
+    equal(read(graph), expected);
+    const reference = await parseFigFile((await figFormat.writeDocument(core.graph)).data);
+    const reopened = await openArchive((await figFormat.writeDocument(graph)).data);
+    try {
+      equal(read(reopened.graph), read(reference));
+      equal(read(reopened.graph), expected);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    source.dispose();
+    source.releaseGraphResources();
+    session.close();
+  }
 }
 
 export function componentCases(test, equal, ids, send) {
