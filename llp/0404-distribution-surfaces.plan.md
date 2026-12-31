@@ -27,6 +27,7 @@
 | `0404/diagnostics-details` | Expanding a web diagnostic shows the complete recorded fields and any stack separately. Both wrap and scroll by keyboard in a 390 px viewport. Collapsing or choosing a stackless event removes the stack. (Step 13) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/runtime-diagnostics` | The web workspace scrubs window errors and unhandled rejections before local storage, suppresses duplicates for two seconds and respects opt-out across windows and reload. The request sink stays silent. (Step 14) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/preparation-diagnostics` | Local FIG open, draft recovery, page switching and font retry record only classified preparation outcomes, terminal phase and bucketed duration in web Settings. Supersession and teardown finish once. Opt-out works across windows and reload and the workspace request sink stays silent. (Step 15) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
+| `0404/document-diagnostics` | A failed canvas SVG drop and failed inspector exports show only classified document fields in web Settings. Opt-out survives reload, cancelled exports and successful retry add no failures, and the workspace request sink stays silent. (Step 16) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -192,6 +193,17 @@ retry during a simulated font permission wait. Worker phase updates
 distinguish unsupported first pages from raster overflow after decode.
 Native diagnostics remain open.
 
-Next open step: compare local web import and export failures with the
-pinned document recorder, including private error fields, opt-out and
-request silence (Step 16).
+Step 16, [Local import and export failures](../evidence/0404.md#step-16-local-import-and-export-failures),
+uses the pinned document schema for canvas file drops and inspector
+exports. Chromium recorded zero of two failures on the baseline.
+Chromium and WebKit now show both, preserve the log during opt-out
+and record a failed download after re-enabling. The capture shows
+its expanded SVG fields. A raw error name, inspection during opt-out,
+recording a cancellation, downloading a late reply and sending a ping
+each failed the replay. Exact Contract, web, macOS and test passed.
+Hostless verify retained the Step 15 findings. Browser failures after
+download handoff and native diagnostics remain unmeasured.
+
+Next open step: compare local web chat failures with the pinned AI
+recorder using a synthetic provider, including private prompts and
+responses, opt-out and request silence (Step 17).

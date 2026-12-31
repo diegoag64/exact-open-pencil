@@ -1411,18 +1411,20 @@ function failOpenPreparation(preparation) {
   preparation.fail(codes[preparation.phase]);
 }
 
-function recordFigFailure(operation, error) {
-  // The pinned recorder needs a secure context to allocate event IDs.
-  if (!crypto.randomUUID) return;
-  // Never include a file name, worker message, stack or arbitrary error code.
-  const errorName = ["TypeError", "RangeError", "AbortError", "NotReadableError", "QuotaExceededError",
-    "SecurityError", "InvalidStateError", "DataError", "UnknownError"].includes(error?.name)
-    ? error.name : "Error";
-  recordDocumentFailure({
-    operation, format: "fig", errorName,
-    errorCode: error instanceof DOMException ? String(error.code) : null,
-    retryable: errorName === "AbortError" ? false : null,
-  });
+function recordLocalFailure(operation, format, error) {
+  if (!crypto.randomUUID || diagnosticsState() !== "on") return;
+  // A custom error can put file contents in any field, including name and code.
+  let errorName = "Error", errorCode = null;
+  try {
+    const name = error?.name;
+    if (["TypeError", "RangeError", "AbortError", "NotReadableError", "QuotaExceededError",
+      "SecurityError", "InvalidStateError", "DataError", "UnknownError"].includes(name)) errorName = name;
+    if (error instanceof DOMException) {
+      const code = error.code;
+      if (Number.isInteger(code) && code >= 0 && code <= 25) errorCode = String(code);
+    }
+  } catch { /* A throwing getter must not replace the original failure. */ }
+  recordDocumentFailure({ operation, format, errorName, errorCode, retryable: errorName === "AbortError" ? false : null });
 }
 
 function recordRuntimeFailure(event) {
@@ -5654,6 +5656,11 @@ class Workspace {
           revision: this.state.revision, pane: this.state.activePane });
         onCommit?.();
       } catch (error) {
+        if (action === "drop" && input?.files.length && !this.closed && !tab.worker.transferAbort.signal.aborted &&
+            this.tabs.get(this.active) === tab && diagnosticsState() === "on") {
+          const svg = input.files.every(file => file.type === "image/svg+xml" || /\.svgz?$/i.test(file.name));
+          recordLocalFailure("import", svg ? "svg" : "unknown", error);
+        }
         if (action === "insertIcon") throw Error(iconLabels[this.language][4]);
         if (action === "insertPhoto") throw Error(photoLabels[this.language][9]);
         if (action === "cropImage") throw Error(imageCropLabels[this.language][7]);
@@ -7053,7 +7060,7 @@ class Workspace {
     } catch (error) {
       next?.terminate();
       failOpenPreparation(preparation);
-      if (!this.closed && file && /\.fig$/i.test(file.name)) recordFigFailure("open", error);
+      if (!this.closed && file && /\.fig$/i.test(file.name)) recordLocalFailure("open", "fig", error);
       if (tour && !this.closed) {
         this.events.emit("welcome", "failed");
         // Continue may have dismissed Welcome while the demo was loading.
@@ -8744,7 +8751,7 @@ class Workspace {
       }
       key = await storeCopy(new File([data], name, { type: "application/octet-stream" }));
     } catch (error) {
-      if (extension === ".fig") recordFigFailure("save", error);
+      if (extension === ".fig") recordLocalFailure("save", "fig", error);
       throw new DocumentFailure("write", error);
     } finally {
       if (!this.closed) {
@@ -10893,6 +10900,7 @@ class Workspace {
       const worker = this.worker;
       const cancel = this.find(".cancel-export");
       const request = { op: "export", revision, visit, target };
+      const { settings } = this.state.exportSettings;
       let file;
       cancel.textContent = cancelExportLabels[this.language];
       cancel.onclick = () => {
@@ -10904,21 +10912,26 @@ class Workspace {
       this.exporting = true;
       try {
         file = await this.ask(worker, request);
+        if (this.closed || worker.transferAbort.signal.aborted || this.active !== tab) return;
+        // The worker may have finished before the request to cancel reached it.
+        if (request.cancelled) return this.showRevision();
+        const link = document.createElement("a");
+        const url = URL.createObjectURL(new Blob([file.data], { type: file.mimeType }));
+        try {
+          link.href = url;
+          link.download = file.fileName;
+          link.click();
+        } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
       } catch (error) {
-        if (!request.cancelled && !worker.transferAbort.signal.aborted) throw error;
+        if (this.closed || worker.transferAbort.signal.aborted || this.active !== tab) return;
+        if (request.cancelled) return this.showRevision();
+        const svg = settings.every(setting => setting.format === "svg");
+        recordLocalFailure("export", svg ? "svg" : "unknown", error);
+        throw error;
       } finally {
         cancel.hidden = true;
         this.exporting = false;
       }
-      if (this.closed || this.active !== tab) return;
-      // The worker may have finished before the request to cancel reached it.
-      if (request.cancelled) return this.showRevision();
-      const url = URL.createObjectURL(new Blob([file.data], { type: file.mimeType }));
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = file.fileName;
-      try { link.click(); }
-      finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
       if (file.warningSummary.length) {
         const label = assetExportLabels[this.language][6];
         this.notice(file.warningSummary.map(({ fileName, layers }) =>
