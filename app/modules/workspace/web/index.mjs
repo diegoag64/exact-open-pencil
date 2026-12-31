@@ -11212,8 +11212,12 @@ class Workspace {
     const outside = event => {
       // The press that opens a parent must not dismiss its still-hidden child.
       if (press && !layer.shown) return;
-      if (event.composedPath().some(inside)) return;
-      if (dialog && layer.open && event.composedPath().includes(run.overlay)) {
+      const path = event.composedPath();
+      if (path.some(inside)) return;
+      // Keep the parent containing the Dialog trigger open on backdrop dismissal.
+      const inPreview = path.includes(run.overlay);
+      if (inPreview && run.dialog && layer.children.has(run.dialog.content)) return;
+      if (dialog && layer.open && inPreview) {
         event.preventDefault();
         layer.escape();
       } else setOpen(false);

@@ -695,6 +695,18 @@ async function check(browser, name) {
     await expect(wifi).toHaveAttribute("aria-checked", "false");
     await wifi.click();
     await expect(wifi).toHaveAttribute("aria-checked", "true");
+    await stop.click();
+    await popoverPreview("popover-dialog");
+    const parentBox = await account.boundingBox();
+    await account.click();
+    await settings.click();
+    await expect(overlay).toHaveAttribute("role", "dialog");
+    await expect(wifi).toBeFocused();
+    await page.mouse.click(parentBox.x - parentBox.width / 2, parentBox.y + parentBox.height / 2);
+    await expect(settings, "backdrop leaves the parent open").toBeFocused();
+    await expect(account).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+    await expect(account).toBeFocused();
     assert.deepEqual(errors, [], name + " uncaught Dialog errors");
     console.log("PASS", name, "Dialog name, description, focus loop, dismissal, layered pixels, reset and FIG copy");
   } finally {
