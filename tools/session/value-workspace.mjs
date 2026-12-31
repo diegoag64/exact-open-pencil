@@ -1295,6 +1295,19 @@ try {
     await dayCss.evaluate(input => input.scrollIntoView({ block: "center" }));
     await tab.screenshot({ path: values["write-variable-expression-visual"] });
   }
+  // Check the textarea's native undo group independently of preceding typing.
+  await dayCss.focus();
+  await dayCss.evaluate(input => input.setSelectionRange(6, 10));
+  await useVariable("Day").click();
+  await references.getByRole("option", { name: /^Computed width / }).click();
+  const replaced = "clamp(var(--computed-width), 4vw, 64px)";
+  assert.equal(await dayCss.inputValue(), replaced);
+  await tab.evaluate(() => document.execCommand("undo"));
+  assert.equal(await dayCss.inputValue(), cssReference.responsive, "browser Undo restores the selected text");
+  await tab.evaluate(() => document.execCommand("redo"));
+  assert.equal(await dayCss.inputValue(), replaced);
+  await dayCss.press("Escape");
+  await checkExpression(0);
   await cssAction("Remove", "Day").click();
   await settled();
   assert.equal(await dayCss.count(), 0);

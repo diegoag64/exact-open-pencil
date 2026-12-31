@@ -113,9 +113,13 @@ function showReferences(editor, references, catalog, labels, modeLabel) {
   }
   function choose(option) {
     if (!option || input.disabled || picker.hidden) return;
-    const property = option.dataset.property;
-    input.setRangeText(`var(${property})`, input.selectionStart, input.selectionEnd, "end");
+    const reference = `var(${option.dataset.property})`;
+    const { selectionStart, selectionEnd } = input;
     input.focus();
+    input.setSelectionRange(selectionStart, selectionEnd);
+    // Native editing records the replacement in the textarea's undo history.
+    if (document.execCommand("insertText", false, reference)) return;
+    input.setRangeText(reference, selectionStart, selectionEnd, "end");
     input.dispatchEvent(new Event("input", { bubbles: true }));
   }
   function highlight(option) {
