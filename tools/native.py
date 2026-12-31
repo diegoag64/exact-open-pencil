@@ -859,17 +859,20 @@ def verify_rooms_pins(product, folder, bun, negative, visual_out, *, threads=Fal
         return
     if clusters:
         assert "PASS native bridge formed a count on both peers" in lines, output
+        assert "PASS native count fitted three tips in the clicked pane only" in lines, output
         if negative:
             assert "FAIL native rooms: dropped resolution left the peer clustered" in lines, output
             raise SystemExit("Negative control: dropped resolution left the peer clustered")
         assert "PASS native counts split per pane and respected local resolution visibility" in lines, output
+        assert "PASS coincident tips remained clustered at 256x" in lines, output
         assert not any(line.startswith("FAIL native rooms:") for line in lines), output
-        for case in ("clusters", "overlap"):
+        for case in ("clusters", "overlap", "fit"):
             png = (folder / f"native-rooms-pin-{case}.png").read_bytes()
             assert png.startswith(b"\x89PNG\r\n\x1a\n")
             if visual_out:
                 visual_out.mkdir(parents=True, exist_ok=True)
-                capture = visual_out / f"0402-step39-native-room-pin-{case}.png"
+                step = 40 if case == "fit" else 39
+                capture = visual_out / f"0402-step{step}-native-room-pin-{case}.png"
                 capture.write_bytes(png)
                 print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
         return
