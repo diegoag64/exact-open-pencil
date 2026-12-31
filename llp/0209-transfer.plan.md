@@ -245,6 +245,12 @@ Paste, including their order alongside drop shadows and their color
 in the destination profile. Malformed shadows, unsupported effects
 and effect references refuse the whole batch without flattening it.
 
+[Step 34 foreground blur clipboard](../evidence/0209.md#step-34)
+preserves ordinary unbound layer blur as Kiwi `FOREGROUND_BLUR`.
+Blur radius, visibility and effect order survive Copy, Cut, Paste,
+Undo, Redo and FIG reopen. Progressive and background blur and
+effect references still refuse the whole batch.
+
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
 keys are available.

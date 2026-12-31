@@ -71,8 +71,8 @@ const strings = ["name", "text", "fontFamily", "fontStyle", "textAlignHorizontal
   "textDirection", "textAutoResize"];
 const colorKeys = ["r", "g", "b", "a"];
 const offsetKeys = ["x", "y"];
-const shadowTypes = new Set(["DROP_SHADOW", "INNER_SHADOW"]);
-const shadowKeys = new Set(["type", "color", "offset", "radius", "spread", "visible", "blendMode", "showShadowBehindNode"]);
+const effectTypes = new Set(["DROP_SHADOW", "INNER_SHADOW", "FOREGROUND_BLUR"]);
+const effectKeys = new Set(["type", "color", "offset", "radius", "spread", "visible", "blendMode", "showShadowBehindNode"]);
 const matrixKeys = ["m00", "m01", "m02", "m10", "m11", "m12"];
 const arcKeys = ["startingAngle", "endingAngle", "innerRadius"];
 const cornerKeys = ["topLeftRadius", "topRightRadius", "bottomLeftRadius", "bottomRightRadius"];
@@ -242,13 +242,16 @@ function stroke(item) {
   return result;
 }
 
-function shadow(effect, wire) {
+function clipboardEffect(effect, wire) {
   if (!effect || typeof effect !== "object" || Array.isArray(effect) || effect.type === undefined) throw bad();
-  if (!shadowTypes.has(effect.type) ||
-      Object.keys(effect).some(key => !shadowKeys.has(key) && effect[key] !== undefined)) throw unsupportedEffect();
+  const type = !wire && effect.type === "LAYER_BLUR" ? "FOREGROUND_BLUR" : effect.type;
+  const uniformBlur = type === "FOREGROUND_BLUR" && effect.blurOpType === "NORMAL";
+  if (!effectTypes.has(type) || Object.keys(effect).some(key =>
+    !effectKeys.has(key) && !(key === "blurOpType" && uniformBlur) && (wire || effect[key] !== undefined)))
+    throw unsupportedEffect();
   if (wire && Object.hasOwn(effect, "blendMode") && !blendModes.has(effect.blendMode)) throw bad();
   return {
-    type: effect.type,
+    type,
     color: effect.color === undefined ? normalizeColor() : paintRecord(effect.color, colorKeys, unsupportedEffect),
     offset: effect.offset === undefined ? { x: 0, y: 0 } : paintRecord(effect.offset, offsetKeys, unsupportedEffect),
     radius: 0, spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: true,
@@ -259,9 +262,9 @@ function shadow(effect, wire) {
   };
 }
 
-function shadows(effects, wire = false) {
+function clipboardEffects(effects, wire = false) {
   if (!Array.isArray(effects)) throw bad();
-  return Array.from(effects, effect => shadow(effect, wire));
+  return Array.from(effects, effect => clipboardEffect(effect, wire));
 }
 
 function validateEffectStyle(style) {
@@ -273,7 +276,7 @@ function validateWireEffects(nodeChanges) {
   while (pending.length) {
     const change = pending.pop();
     validateEffectStyle(change.styleIdForEffect);
-    if (change.effects !== undefined) shadows(change.effects, true);
+    if (change.effects !== undefined) clipboardEffects(change.effects, true);
     for (const nested of change.symbolData?.symbolOverrides ?? []) pending.push(nested);
     for (const nested of change.derivedSymbolData ?? []) pending.push(nested);
   }
@@ -375,7 +378,7 @@ function layer(node) {
   if (node.effectStyleId != null || [result.boundVariables, result.variableBindingScales].some(record =>
     Object.keys(record ?? {}).some(key => key.startsWith("effects/")))) throw unsupportedEffect();
   if (node.effects !== undefined) {
-    const effects = shadows(node.effects);
+    const effects = clipboardEffects(node.effects);
     if (effects.length) result.effects = effects;
   }
   const vector = vectorTypes.has(node.type);
@@ -456,7 +459,7 @@ function capture(node, graph) {
   if (rawEffects !== undefined || node.source?.fig?.rawNodeFields.styleIdForEffect !== undefined) {
     const fields = effectiveFigmaRawNodeFields(node);
     validateEffectStyle(fields.styleIdForEffect);
-    if (fields.effects !== undefined) shadows(fields.effects, true);
+    if (fields.effects !== undefined) clipboardEffects(fields.effects, true);
   }
   const props = layer(node);
   if (node.type === "GROUP" && ![node.x, node.y].every(finiteFloat)) throw bad();

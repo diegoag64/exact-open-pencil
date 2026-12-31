@@ -1521,7 +1521,7 @@ async function shadowClipboard(type) {
       };
       const before = view.snapshot(), beforeNodes = structuredClone([...target.nodes]);
       for (const [mutate, code] of [
-        [effect => { effect.type = "FOREGROUND_BLUR"; }, "UNSUPPORTED_CONTENT"],
+        [effect => { effect.type = "BACKGROUND_BLUR"; }, "UNSUPPORTED_CONTENT"],
         [effect => { effect.radiusVar = {}; }, "UNSUPPORTED_CONTENT"],
         [(_effect, node) => { node.styleIdForEffect = { guid: { sessionID: 9, localID: 1 } }; }, "UNSUPPORTED_CONTENT"],
         [(_effect, node) => { node.styleIdForEffect = { assetRef: { key: "effect-style" } }; }, "UNSUPPORTED_CONTENT"],
@@ -1546,7 +1546,7 @@ async function shadowClipboard(type) {
 
       const clipboard = written;
       for (const [patch, code] of [
-        [{ effects: [{ ...shadow, type: "LAYER_BLUR" }] }, "UNSUPPORTED_CONTENT"],
+        [{ effects: [{ ...shadow, type: "BACKGROUND_BLUR" }] }, "UNSUPPORTED_CONTENT"],
         [{ boundVariables: { [`effects/${effects.length - 1}/radius`]: "variable" } }, "UNSUPPORTED_CONTENT"],
         [{ effectStyleId: "9:1" }, "UNSUPPORTED_CONTENT"],
         [{ effects: [{ ...shadow, radius: -1 }] }, "MALFORMED_PAYLOAD"],
@@ -1583,6 +1583,134 @@ async function shadowClipboard(type) {
   console.log(`PASS ${label} Kiwi exchange, both color profiles, Cut/Paste, Undo/Redo, FIG reopen and atomic refusals`);
 }
 
+async function foregroundBlurClipboard() {
+  const source = new SceneGraph();
+  const [page] = source.getPages();
+  const defaults = { color: BLACK, offset: { x: 0, y: 0 }, radius: 0, spread: 0,
+    visible: true, blendMode: "NORMAL", showShadowBehindNode: true };
+  const effects = [
+    { ...defaults, type: "DROP_SHADOW", radius: 5, visible: false },
+    { ...defaults, type: "LAYER_BLUR", radius: 12 },
+    { ...defaults, type: "INNER_SHADOW", radius: 4 },
+    { ...defaults, type: "FOREGROUND_BLUR", radius: 7, visible: false },
+    { ...defaults, type: "FOREGROUND_BLUR" },
+  ];
+  const plain = source.createNode("RECTANGLE", page.id, { name: "Plain", width: 80, height: 70 });
+  const blurred = source.createNode("RECTANGLE", page.id, {
+    name: "Blurred", x: 100, width: 80, height: 70, effects,
+  });
+  const roots = [plain, blurred];
+  const expected = effects.map(effect => ({
+    ...effect, type: effect.type === "LAYER_BLUR" ? "FOREGROUND_BLUR" : effect.type,
+  }));
+  const layers = graph => graph.getChildren(graph.getPages()[0].id);
+  const verify = nodes => {
+    assert.deepEqual(nodes.map(node => node.name), ["Plain", "Blurred"]);
+    assert.deepEqual(nodes.map(node => node.effects), [[], expected], "editable foreground blur and effect order survive");
+  };
+  const archive = await archiveOf();
+  const target = archive.graph;
+  try {
+    await withClipboard(source, target, async ({ copy, cut, paste, view }) => {
+      const external = await buildFigmaClipboardHTML(roots, source);
+      await copy([plain]);
+      const clipboard = written;
+      for (const extra of [
+        { type: "BACKGROUND_BLUR" }, { type: "NOISE" }, { type: "TEXTURE" }, { type: "GLASS" },
+        { progressive: { startRadius: 0, startOffset: { x: 0, y: 0 }, endOffset: { x: 0, y: 1 } } },
+        { blurOpType: "PROGRESSIVE" }, { startRadius: 0 },
+        { startOffset: { x: 0, y: 0 } }, { endOffset: { x: 0, y: 1 } }, { count: 1 },
+      ]) {
+        source.updateNode(blurred.id, { effects: [...effects, { ...effects.at(-1), ...extra }] });
+        const sourceNodes = structuredClone([...source.nodes]);
+        await assert.rejects(copy(roots), { code: "UNSUPPORTED_CONTENT" });
+        await assert.rejects(cut(roots), { code: "UNSUPPORTED_CONTENT" });
+        assert.deepEqual([...source.nodes], sourceNodes);
+        assert.equal(written, clipboard);
+      }
+      source.updateNode(blurred.id, { effects });
+      for (const patch of [{ boundVariables: { "effects/1/radius": "variable" } }, { effectStyleId: "9:1" }]) {
+        source.updateNode(blurred.id, { boundVariables: {}, effectStyleId: null, ...patch });
+        const sourceNodes = structuredClone([...source.nodes]);
+        await assert.rejects(copy(roots), { code: "UNSUPPORTED_CONTENT" });
+        await assert.rejects(cut(roots), { code: "UNSUPPORTED_CONTENT" });
+        assert.deepEqual([...source.nodes], sourceNodes);
+        assert.equal(written, clipboard);
+      }
+      source.updateNode(blurred.id, { boundVariables: {}, effectStyleId: null });
+      const trials = [];
+      for (const [action, run] of [["Copy", () => copy(roots)], ["Cut", () => cut(roots)],
+        ["Paste", () => paste(external)]]) {
+        try {
+          trials.push(await run());
+        } catch (error) {
+          trials.push(error);
+          console.error(`Foreground blur ${action}: ${error.code} ${error.message}`);
+        }
+      }
+      const failure = trials.find(trial => trial instanceof Error);
+      if (failure) throw failure;
+      for (const html of trials.slice(0, 2)) {
+        const { nodes, blobs } = await parseFigmaClipboard(html);
+        assert.deepEqual(nodes.find(node => node.name === "Blurred").effects.map(effect => effect.type),
+          expected.map(effect => effect.type));
+        const { graph, rootIds } = materializeFigFragment(nodes, blobs);
+        verify(rootIds.map(id => graph.getNode(id)));
+      }
+      assert.deepEqual(layers(source), []);
+      verify(layers(target));
+      assert.equal(view.snapshot().undo, "Paste");
+      const pastedIds = layers(target).map(node => node.id);
+      assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+      assert.deepEqual(layers(target), []);
+      assert.equal(view.apply(view.request({ kind: "redo" })).reason, undefined);
+      verify(layers(target));
+      assert.deepEqual(layers(target).map(node => node.id), pastedIds);
+
+      const { meta, binary } = decodeFigmaHtmlPayload(external);
+      const [schema, data] = parseFigKiwiChunks(binary);
+      const codec = compileSchemaTables(decodeBinarySchema(inflateSync(schema)), undefined, { preserveUnknownEnums: true });
+      const definition = codec.definition("Message");
+      const message = codec.decode(definition, new ByteBuffer(decompressFigKiwiData(data)));
+      const encode = mutate => {
+        const input = structuredClone(message);
+        const node = input.nodeChanges.find(node => node.name === "Blurred");
+        mutate(node.effects.at(-1), node);
+        const buffer = new ByteBuffer();
+        codec.encode(definition, input, buffer);
+        return wrapFigmaClipboardHtml({ meta, binary: buildFigKiwi(schema, buffer.toUint8Array()) });
+      };
+      const before = view.snapshot(), beforeNodes = structuredClone([...target.nodes]);
+      for (const [patch, code = "UNSUPPORTED_CONTENT"] of [
+        [{ type: "BACKGROUND_BLUR" }], [{ type: "NOISE" }], [{ type: "GRAIN" }], [{ type: "GLASS" }],
+        [{ blurOpType: "PROGRESSIVE" }], [{ startRadius: 0 }], [{ startOffset: { x: 0, y: 0 } }],
+        [{ endOffset: { x: 0, y: 1 } }], [{ radiusVar: {} }], [{ count: 1 }],
+        [{ radius: -1 }, "MALFORMED_PAYLOAD"],
+      ]) {
+        await assert.rejects(paste(encode(effect => Object.assign(effect, patch)),
+          undefined, false, "Must not replace refused layers"), { code });
+        assert.deepEqual(view.snapshot(), before);
+        assert.deepEqual([...target.nodes], beforeNodes);
+      }
+      await assert.rejects(paste(encode((_effect, node) => {
+        node.styleIdForEffect = { assetRef: { key: "effect-style" } };
+      })), { code: "UNSUPPORTED_CONTENT" });
+      assert.deepEqual(view.snapshot(), before);
+      assert.deepEqual([...target.nodes], beforeNodes);
+      assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+      await paste(encode(effect => {
+        for (const key of Object.keys(effect)) if (key !== "type") delete effect[key];
+        effect.blurOpType = "NORMAL";
+      }));
+      verify(layers(target));
+    });
+    await reopen(archive, graph => verify(layers(graph)));
+  } finally {
+    archive.close();
+  }
+  console.log("PASS foreground blur Kiwi exchange, Cut/Paste, Undo/Redo, FIG reopen and atomic refusals");
+}
+
 async function importedEffectRefusal() {
   const seed = new SceneGraph();
   const [page] = seed.getPages();
@@ -1594,7 +1722,8 @@ async function importedEffectRefusal() {
   seedLayer("Plain", 0);
   seedLayer("Repeat and shadow", 100, [repeat, { type: "DROP_SHADOW", radius: 4 }]);
   seedLayer("Repeat only", 200, [repeat]);
-  seedLayer("Inner shadow and blur", 300, [{ type: "INNER_SHADOW", radius: 4 }, { type: "FOREGROUND_BLUR", radius: 5 }]);
+  seedLayer("Foreground and background blur", 300,
+    [{ type: "FOREGROUND_BLUR", radius: 4 }, { type: "BACKGROUND_BLUR", radius: 5 }]);
   const style = { assetRef: { key: "effect-style" } };
   seedLayer("Inner shadow with unresolved style", 400, [{ type: "INNER_SHADOW", radius: 4 }], {
     styleIdForEffect: style,
@@ -1607,7 +1736,7 @@ async function importedEffectRefusal() {
     const graph = archive.graph;
     const [plain, ...layers] = graph.getChildren(graph.getPages()[0].id);
     const rawTypes = node => node.source.fig.rawNodeFields.effects.map(effect => effect.type);
-    const expectedRawTypes = [["REPEAT", "DROP_SHADOW"], ["REPEAT"], ["INNER_SHADOW", "FOREGROUND_BLUR"],
+    const expectedRawTypes = [["REPEAT", "DROP_SHADOW"], ["REPEAT"], ["FOREGROUND_BLUR", "BACKGROUND_BLUR"],
       ["INNER_SHADOW"], ["INNER_SHADOW"]];
     assert.deepEqual(layers.map(node => node.effects.map(effect => effect.type)),
       expectedRawTypes.map(types => types.filter(type => type !== "REPEAT")));
@@ -2139,6 +2268,7 @@ await pastePageContainers();
 await paintedStrokeClipboard();
 await shadowClipboard("INNER_SHADOW");
 await shadowClipboard("DROP_SHADOW");
+await foregroundBlurClipboard();
 await importedEffectRefusal();
 await vectorAndIconClipboard();
 await booleanClipboard();
