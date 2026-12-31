@@ -1780,6 +1780,11 @@ extension Board {
     try click("room-show-resolved")
     try await testSplitPinZoom(peer: peer, thread: margins, content: content)
     try click("room-show-resolved")
+    let right = tip(on: self, at: CGPoint(x: margins.x, y: margins.y), pane: 1)
+    guard roomComments.first?.resolved == true, try hasPin(self, tip: right, resolved: true),
+          let png = try capture(content, content.bounds).representation(using: .png, properties: [:])
+    else { throw Failure("Missing resolved pin after Zoom In") }
+    try png.write(to: folder.appendingPathComponent("native-rooms-split-zoom.png"))
     try await chooseRoomThread(margins.text, picker: picker)
     guard editor(margins)?.string == "Margins reply draft", pageInput.stringValue == "Margins page draft"
     else { throw Failure("Split zoom lost the second page drafts") }
@@ -1864,9 +1869,6 @@ extension Board {
           zoomed.dirty == focused.dirty, zoomed.undo == focused.undo, zoomed.redo == focused.redo,
           peer.state?.revision == guest.revision + 2, peer.state?.paneCameras == guest.paneCameras
     else { throw Failure("Zoom In did not isolate the resolved pin pane") }
-    guard let png = try capture(content, content.bounds).representation(using: .png, properties: [:])
-    else { throw Failure("Missing split zoom PNG") }
-    try png.write(to: folder.appendingPathComponent("native-rooms-split-zoom.png"))
     print("PASS inactive Resolve kept canvas focus through a peer move and Zoom In changed only the right pane")
   }
 
