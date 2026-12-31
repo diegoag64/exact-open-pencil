@@ -2707,13 +2707,14 @@ async function applyVariableOrStyleEdit(request) {
 
 // A default can extend the ink of an instance inside a much wider frame,
 // even on another page. Include the complete rasters in the same trial.
-function swapDefaultRoots(id) {
+function swapDefaultRoots({ id, propertyId }) {
   populateAllFigPages(graph);
   const owner = graph.getNode(id);
   const components = owner.type === "COMPONENT_SET" ? graph.getChildren(id) : [owner];
   const roots = new Set();
   for (const component of components) {
     for (const instance of graph.getInstances(component.id)) {
+      if (Object.hasOwn(instance.componentPropertyAssignments, propertyId)) continue;
       const page = graph.getNode(graph.pageOf(instance.id));
       if (!page || page.internalOnly) continue;
       const root = graph.closest(instance.id, node => node.parentId === page.id);
@@ -2745,7 +2746,7 @@ async function applyComponent(request, current, intent) {
   // The chosen component can live on a different page with no instance here yet.
   const swap = propertySwapId(graph, intent);
   const componentId = definition?.id ?? set ?? swap ?? intent.componentId;
-  const roots = swap && intent.kind === "componentPropertyDefault" ? swapDefaultRoots(intent.id) : new Set();
+  const roots = swap && intent.kind === "componentPropertyDefault" ? swapDefaultRoots(intent) : new Set();
   const ids = [page, ...targets, ...(owner ? [owner.id] : []), ...(componentId ? [componentId] : []), ...roots];
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: ids });
   const trial = bindDocument(crypto.randomUUID(), preview);

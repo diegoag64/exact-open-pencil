@@ -1,4 +1,4 @@
-import { createDocumentGraph } from "@open-pencil/core";
+import { createDocumentGraph, createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
 import { createComponentPropertyId } from "@open-pencil/scene-graph/components";
 
@@ -50,4 +50,16 @@ const frame = swaps.createNode("FRAME", swaps.addPage("Instances").id, {
   name: "Strip", width: 32, height: 32, clipsContent: false, fills,
 });
 swaps.createInstance(card.id, frame.id, { x: 8000 });
+// A different page already exceeds the budget. Its explicit assignment
+// keeps the same ink when the default changes.
+const fixed = swaps.createNode("FRAME", swaps.addPage("Overrides").id, {
+  name: "Unrelated", width: 32, height: 32, clipsContent: false, fills,
+});
+const overridden = swaps.createInstance(card.id, fixed.id, { x: 8000 });
+const editor = createEditor({ graph: swaps });
+editor.setInstanceComponentProperty(overridden.id, propertyId, large.id);
+editor.flushComponentSync();
+if (overridden.componentPropertyAssignments[propertyId] !== large.id) throw Error("Missing swap override");
 await Bun.write(process.argv[2], (await figFormat.writeDocument(swaps)).data);
+editor.dispose();
+editor.releaseGraphResources();

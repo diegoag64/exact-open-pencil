@@ -79,6 +79,6 @@ Before accepting components in the FIG worker, test propagation across panes. Du
 
 [Step 26 evidence](../evidence/0301.md#step-26-edit-a-swap-default-on-the-definition) covers the missing default picker. Changing Accessory from Button to Premium updates Card and its inheriting instance while the explicit Basic override survives undo, redo and FIG reopen. The session rejects cycles and locked sources and remaps generated choices on replay. The Chromium capture shows both results after reopen. Exact checks passed for packaged web and macOS. Hostless verification still reports the same root findings as the base.
 
-The worker also checks the raster of an instance inside a frame on another page before committing a new default. It refused the oversized swap that previously blocked navigation and accepted a smaller choice on both visited and unopened pages.
+The worker checks the rasters of inheriting instances across pages before committing a new default. It refused the oversized swap that previously blocked navigation and accepted a smaller choice on both visited and unopened pages, even with an oversized explicit override on a third page.
 
 `0301/components` remains `unmeasured` for the full authoring workflow. Next, edit a swap default shared by variants in a component set and check each linked layer and its overrides through FIG reopen. Native workspace parity remains open.
