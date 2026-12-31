@@ -1177,7 +1177,7 @@ function swapFixture(generate) {
   return { graph, card, button, outer, locked, loop, star };
 }
 
-function sharedSwapFixture(generate) {
+function sharedSwapFixture(generate, extraLayer = false) {
   const graph = new SceneGraph(generate), [page] = graph.getPages();
   const [basic, premium, custom] = ["Basic", "Premium", "Custom"].map(name =>
     graph.createNode("COMPONENT", page.id, { name }));
@@ -1187,6 +1187,7 @@ function sharedSwapFixture(generate) {
   const rows = ["Light", "Dark"].map((State, index) => {
     const member = graph.createNode("COMPONENT", set.id, { name: "State=" + State, componentPropertyValues: { State } });
     const layer = graph.createInstance(index ? custom.id : basic.id, member.id);
+    if (extraLayer && !index) graph.createInstance(premium.id, member.id);
     return { member, layer, inherited: graph.createInstance(member.id, page.id),
       explicit: graph.createInstance(member.id, page.id) };
   });
@@ -1206,6 +1207,34 @@ function sharedSwapState({ graph, set, rows }) {
 }
 
 export function componentCases(test, equal, ids, send) {
+  test("Linking another layer honors earlier swap assignments", () => {
+    const { graph, set, rows: [first], basic, premium, custom } = sharedSwapFixture(ids(), true);
+    const session = bindDocument("earlier swap", graph);
+    try {
+      const writer = session.attach("writer");
+      const { propertyId } = send(writer, { kind: "componentPropertyExpose", id: first.layer.id,
+        field: "INSTANCE_SWAP", name: "Badge" });
+      send(writer, { kind: "instancePropertySet", id: first.explicit.id, propertyId, value: custom.id });
+      const check = (linked, value) => {
+        for (const owner of [first.member, first.inherited, first.explicit]) {
+          const expected = owner === first.explicit ? custom.id : value;
+          equal(graph.getChildren(owner.id).map(child => child.componentId), [expected, linked ? expected : premium.id]);
+          equal(owner.componentPropertyAssignments[propertyId] ?? null, owner === first.explicit ? custom.id : null);
+        }
+      };
+      check(false, basic.id);
+      send(writer, { kind: "componentSwapBind", id: set.id, layerId: first.member.childIds[1], propertyId });
+      check(true, basic.id);
+      send(writer, undo);
+      check(false, basic.id);
+      send(writer, redo);
+      check(true, basic.id);
+      send(writer, { kind: "componentPropertyDefault", id: set.id, propertyId, value: premium.id });
+      check(true, premium.id);
+    } finally {
+      session.close();
+    }
+  });
   test("A set shares a swap default across linked variants through history and replay", () => {
     const port = sharedSwapFixture(ids()), core = sharedSwapFixture(ids());
     const { graph, set, rows: [first, second], basic, premium, custom } = port;

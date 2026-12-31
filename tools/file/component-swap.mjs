@@ -82,14 +82,14 @@ if (process.argv[2]) {
     return badge;
   });
   const cards = design.createNode("COMPONENT_SET", sheet.id, {
-    name: "Cards", y: 84, width: 186, height: 258, componentPropertyDefinitions: [
+    name: "Cards", y: 84, width: 186, height: 314, componentPropertyDefinitions: [
       { id: "prop:state", name: "State", type: "VARIANT", defaultValue: "Light", variantOptions: ["Light", "Dark"] },
     ],
   });
   const author = createEditor({ graph: design });
   for (const [i, state] of ["Light", "Dark"].entries()) {
     const variant = design.createNode("COMPONENT", cards.id, {
-      name: "State=" + state, y: i * 142, width: 186, height: 116, cornerRadius: 16,
+      name: "State=" + state, y: i * 198, width: 186, height: i ? 116 : 172, cornerRadius: 16,
       componentPropertyValues: { State: state }, fills: i ? fill(0.13, 0.16, 0.25) : white,
     });
     design.createNode("TEXT", variant.id, {
@@ -98,10 +98,14 @@ if (process.argv[2]) {
     });
     const layer = design.createInstance(i ? custom.id : basic.id, variant.id);
     design.updateNode(layer.id, { name: "Badge", x: 16, y: 54 });
-    if (!i) author.exposeComponentProperty(layer.id, "INSTANCE_SWAP", "Badge");
+    if (!i) {
+      author.exposeComponentProperty(layer.id, "INSTANCE_SWAP", "Badge");
+      const extra = design.createInstance(basic.id, variant.id);
+      design.updateNode(extra.id, { name: "Second", x: 16, y: 110 });
+    }
     for (const [column, role] of ["inherited", "explicit"].entries()) {
       const instance = design.createInstance(variant.id, sheet.id);
-      design.updateNode(instance.id, { name: state + " " + role, x: 206 * (column + 1), y: 84 + i * 142 });
+      design.updateNode(instance.id, { name: state + " " + role, x: 206 * (column + 1), y: 84 + i * 198 });
     }
   }
   author.flushComponentSync();

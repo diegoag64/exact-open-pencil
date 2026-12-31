@@ -245,7 +245,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
 
     const shared = swaps.getByRole("combobox", { name: /^Badge / });
     const link = swaps.getByRole("combobox", { name: "Link layer: Badge", exact: true });
-    const checkShared = async (linked, value, overrides = []) => {
+    const checkShared = async (linked, value, overrides = [], extraLinked = false) => {
       const result = await tab.workers()[0].evaluate(() => {
         const graph = self.viewportTestGraph();
         const roots = graph.getChildren(graph.getPages()[0].id);
@@ -256,12 +256,14 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
           property: [def.name, name(def.defaultValue)],
           rows: graph.getChildren(cards.id).map(member => {
             const state = member.componentPropertyValues.State;
-            const [, badge] = graph.getChildren(member.id);
+            const badges = graph.getChildren(member.id).slice(1);
             const instances = ["inherited", "explicit"].map(role =>
               roots.find(node => node.name === state + " " + role));
             return {
-              state, bindings: badge.componentPropertyReferences.map(ref => [ref.field, ref.propertyId === def.id]),
-              children: [member, ...instances].map(node => name(graph.getChildren(node.id)[1].componentId)),
+              state, bindings: badges.map(badge => badge.componentPropertyReferences
+                .map(ref => [ref.field, ref.propertyId === def.id])),
+              children: [member, ...instances].map(node =>
+                graph.getChildren(node.id).slice(1).map(child => name(child.componentId))),
               assignments: instances.map(node => Object.entries(node.componentPropertyAssignments)
                 .map(([id, value]) => [id === def.id, name(value)])),
             };
@@ -273,9 +275,11 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
         rows: ["Light", "Dark"].map((state, index) => {
           const bound = !index || linked;
           const inherited = bound ? value : "Custom";
+          const binding = [["INSTANCE_SWAP", true]];
           return {
-            state, bindings: bound ? [["INSTANCE_SWAP", true]] : [],
-            children: [inherited, inherited, overrides[index] ?? inherited],
+            state, bindings: index ? [bound ? binding : []] : [binding, extraLinked ? binding : []],
+            children: [inherited, inherited, overrides[index] ?? inherited].map(choice =>
+              index ? [choice] : [choice, extraLinked ? choice : "Basic"]),
             assignments: [[], overrides[index] ? [[true, overrides[index]]] : []],
           };
         }),
@@ -285,11 +289,11 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await select("Cards");
     await checkShared(false, "Basic");
     await expect(shared.locator("option")).toHaveText(["Basic", "Custom", "Premium"]);
-    await expect(link.locator("option")).toHaveText(["Choose a layer", "State=Dark / Badge"]);
+    await expect(link.locator("option")).toHaveText(["Choose a layer", "State=Light / Second", "State=Dark / Badge"]);
     await link.selectOption({ label: "State=Dark / Badge" });
     await ready(1);
     await checkShared(true, "Basic");
-    await expect(link).toHaveCount(0);
+    await expect(link.locator("option")).toHaveText(["Choose a layer", "State=Light / Second"]);
     await tab.getByTestId("undo").click();
     await ready(2);
     await checkShared(false, "Basic");
@@ -315,8 +319,18 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await tab.getByTestId("redo").click();
     await ready(8);
     await checkShared(true, "Premium", overrides);
-    await reopen(8, "shared-swap");
+    await link.selectOption({ label: "State=Light / Second" });
+    await ready(9);
+    await checkShared(true, "Premium", overrides, true);
+    await expect(link).toHaveCount(0);
+    await tab.getByTestId("undo").click();
+    await ready(10);
     await checkShared(true, "Premium", overrides);
+    await tab.getByTestId("redo").click();
+    await ready(11);
+    await checkShared(true, "Premium", overrides, true);
+    await reopen(11, "shared-swap");
+    await checkShared(true, "Premium", overrides, true);
     for (const state of ["Light", "Dark"]) {
       await select(state + " inherited");
       await expect(shared).toHaveAccessibleName("Badge Inherited");

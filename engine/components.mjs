@@ -865,6 +865,23 @@ export function unchangedComponent(graph, intent, selection) {
   return intent.kind === "instanceSwap" && graph.getNode(intent.id).componentId === intent.componentId;
 }
 
+function bindSwapLayer(editor, { layerId, propertyId }) {
+  const { graph } = editor;
+  const { component } = componentAuthoringContext(graph, layerId);
+  editor.recordEdit({ label: "Link component property", selection: "keep" }, () => {
+    editor.bindComponentProperty(layerId, "INSTANCE_SWAP", propertyId);
+    // Sync keeps swaps by layer path. An earlier assignment has no entry for this new path.
+    for (const instance of graph.getInstances(component.id)) {
+      const value = instance.componentPropertyAssignments[propertyId];
+      if (value === undefined) continue;
+      const target = resolveComponentPropertyValue(graph, value);
+      const copy = findComponentPropertyTargets(graph, instance, propertyId)
+        .find(item => item.source.id === layerId)?.node;
+      if (target && copy) graph.swapInstanceComponent(copy.id, target.id);
+    }
+  });
+}
+
 export function editComponent(editor, page, intent) {
   const { kind, id, componentId, x, y } = intent;
   if (slotContentEdits.has(kind)) {
@@ -892,7 +909,7 @@ export function editComponent(editor, page, intent) {
     case "componentPropertyExpose":
       return editor.exposeComponentProperty(id, intent.field ?? "VISIBLE", intent.name);
     case "componentSwapBind":
-      editor.bindComponentProperty(intent.layerId, "INSTANCE_SWAP", intent.propertyId);
+      bindSwapLayer(editor, intent);
       break;
     case "componentPropertyDefault":
       editor.setComponentPropertyDefault(id, intent.propertyId, intent.value);
