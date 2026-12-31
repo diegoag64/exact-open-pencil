@@ -3087,7 +3087,11 @@ async function renderBehaviour(run, viewport, time, triggers) {
     if (behaviourRun !== run) throw Error("Stale behaviour run");
     const { hitBounds, shown } = behaviourPlacement(preview, rootId);
     const panels = [];
+    const optionPaths = new Set();
     const controls = sample.controls.map(control => {
+      // Controls are outermost first. While a Select lists an instance,
+      // its option role owns the hit area in place of the instance's role.
+      if (optionPaths.has(control.path)) return { ...control, shown: false };
       // A variant may replace a control with a frame at the same path.
       // Only install its hit targets when the sampled instance still owns it.
       const node = findLayerByPath(preview, rootId, control.path);
@@ -3097,12 +3101,18 @@ async function renderBehaviour(run, viewport, time, triggers) {
       if (isOverlay(control.kind)) {
         const trigger = control.trigger && findLayerByPath(preview, rootId, control.trigger);
         const content = control.open && findLayerByPath(preview, rootId, control.content);
+        if (content && control.kind === "select") {
+          for (const item of control.options) optionPaths.add(item.path);
+        }
         const dialog = control.kind === "dialog";
         if (dialog && content && shown(control.content)) panels.push(content);
         const partText = path => path && shown(path) ? behaviourText(preview, findLayerByPath(preview, rootId, path)) : "";
         return { ...control, name: behaviourText(preview, trigger) || trigger?.name,
           shown: shown(control.path),
           bounds: hitBounds(trigger),
+          ...(control.kind === "select" && { options: control.options.map(item => ({
+            ...item, bounds: hitBounds(findLayerByPath(preview, rootId, item.path)),
+          })) }),
           ...(dialog && { title: partText(control.title) || content?.name }),
           description: dialog ? partText(control.description) : behaviourText(preview, content) || content?.name,
           contentBounds: hitBounds(content) };
