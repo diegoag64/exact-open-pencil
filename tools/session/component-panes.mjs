@@ -1,5 +1,6 @@
-import { createDocumentGraph } from "@open-pencil/core";
+import { createDocumentGraph, createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
+import { createComponentPropertyId } from "@open-pencil/scene-graph/components";
 
 const graph = createDocumentGraph("design", "light");
 const [definitions] = graph.getPages();
@@ -27,3 +28,45 @@ graph.createNode("COMPONENT", set.id, {
   name: "State=Alt", x: 64, width: 60, height: 40,
 });
 await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
+
+// The swap fits the definition but extends an instance's frame past 8192 px.
+const swaps = createDocumentGraph("design", "light");
+const [page] = swaps.getPages();
+const fills = [{ type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, opacity: 1, visible: true }];
+const small = swaps.createNode("COMPONENT", page.id, { name: "Small", width: 32, height: 32, fills });
+const large = swaps.createNode("COMPONENT", page.id, {
+  name: "Large", x: 60, width: 32, height: 32, clipsContent: false, fills,
+});
+swaps.createNode("RECTANGLE", large.id, { x: 300, width: 32, height: 32, fills });
+const medium = swaps.createNode("COMPONENT", page.id, { name: "Medium", x: 500, width: 64, height: 32, fills });
+const propertyId = createComponentPropertyId();
+const card = swaps.createNode("COMPONENT", page.id, {
+  name: "Card", x: 440, width: 32, height: 32, clipsContent: false,
+  componentPropertyDefinitions: [{ id: propertyId, name: "Accessory", type: "INSTANCE_SWAP", defaultValue: small.id }],
+});
+const child = swaps.createInstance(small.id, card.id);
+swaps.updateNode(child.id, { componentPropertyReferences: [{ propertyId, field: "INSTANCE_SWAP" }] });
+const frame = swaps.createNode("FRAME", swaps.addPage("Instances").id, {
+  name: "Strip", width: 32, height: 32, clipsContent: false, fills,
+});
+const instance = swaps.createInstance(card.id, frame.id, { x: 8000 });
+// A different page already exceeds the budget. Its explicit assignment
+// keeps the same ink when the default changes.
+const fixed = swaps.createNode("FRAME", swaps.addPage("Overrides").id, {
+  name: "Unrelated", width: 32, height: 32, clipsContent: false, fills,
+});
+const overridden = swaps.createInstance(card.id, fixed.id, { x: 8000 });
+const editor = createEditor({ graph: swaps });
+editor.setInstanceComponentProperty(overridden.id, propertyId, large.id);
+editor.flushComponentSync();
+if (overridden.componentPropertyAssignments[propertyId] !== large.id) throw Error("Missing swap override");
+await Bun.write(process.argv[2], (await figFormat.writeDocument(swaps)).data);
+// The assignment fixes the component but its painted box can inherit a new width.
+swaps.deleteNode(fixed.id);
+swaps.updateNode(large.id, { width: 332 });
+editor.setInstanceComponentProperty(instance.id, propertyId, medium.id);
+editor.flushComponentSync();
+if (instance.componentPropertyAssignments[propertyId] !== medium.id) throw Error("Missing width override");
+await Bun.write(process.argv[3], (await figFormat.writeDocument(swaps)).data);
+editor.dispose();
+editor.releaseGraphResources();

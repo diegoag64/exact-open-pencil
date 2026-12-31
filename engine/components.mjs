@@ -494,19 +494,28 @@ export function switchedVariant(graph, { kind, id, propertyId, value }) {
 
 // Only swap values are component IDs. Text can literally contain the same string.
 export function propertySwapId(graph, { kind, id, propertyId, value }) {
-  if (kind !== "instancePropertySet") return;
-  const instance = graph.getNode(id);
-  if (instance && componentPropertyDefinitions(graph, instance)
-      .some(def => def.id === propertyId && def.type === "INSTANCE_SWAP")) return value;
+  if (kind !== "instancePropertySet" && kind !== "componentPropertyDefault") return;
+  const node = graph.getNode(id);
+  if (!node) return;
+  const definitions = kind === "componentPropertyDefault"
+    ? node.componentPropertyDefinitions : componentPropertyDefinitions(graph, node);
+  if (definitions.some(def => def.id === propertyId && def.type === "INSTANCE_SWAP")) return value;
 }
 
 // Core can record the assignment even if one of the linked layers refuses the swap.
 // Check every destination before offering a component or accepting the edit.
-function swapParents(graph, page, instance, propertyId) {
-  const targets = findComponentPropertyTargets(graph, instance, propertyId);
+function swapParents(graph, page, owner, propertyId) {
+  const instance = owner.type === "INSTANCE";
+  const targets = instance ? findComponentPropertyTargets(graph, owner, propertyId)
+    : componentPropertySources(graph, owner.id, propertyId);
   if (targets.some(({ field, node }) => field !== "INSTANCE_SWAP" || node.type !== "INSTANCE" ||
-      propertyTargetError(graph, page, node, true))) return [];
-  return [...new Set(targets.map(({ node }) => node.parentId))];
+      propertyTargetError(graph, page, node, instance))) return [];
+  const parents = new Set(targets.map(({ node }) => node.parentId));
+  // An unbound default must still fit every component that can use it.
+  if (owner.type === "COMPONENT") parents.add(owner.id);
+  if (owner.type === "COMPONENT_SET")
+    for (const variant of getComponentSetVariants(graph, owner.id)) parents.add(variant.id);
+  return [...parents];
 }
 
 function allowedSwap(graph, parents, component) {
@@ -517,7 +526,8 @@ function allowedSwap(graph, parents, component) {
 function propertyError(graph, page, intent) {
   const { kind, id, field = "VISIBLE", name, propertyId, value, exposed } = intent;
   const node = typeof id === "string" && graph.getNode(id);
-  const targetError = propertyTargetError(graph, page, node, propertySwapId(graph, intent) !== undefined);
+  const targetError = propertyTargetError(graph, page, node,
+    kind === "instancePropertySet" && propertySwapId(graph, intent) !== undefined);
   if (targetError) return targetError;
   if (kind === "componentPropertyExpose") {
     const owner = propertyExposureOwner(graph, node, field);
@@ -544,6 +554,9 @@ function propertyError(graph, page, intent) {
       return typeof name === "string" && name.trim() &&
         !componentPropertyNameExists(graph, node, name.trim(), propertyId) ? null : "invalid";
     }
+    if (def.type === "INSTANCE_SWAP")
+      return typeof value === "string" && allowedSwap(graph, swapParents(graph, page, node, propertyId),
+        graph.getNode(value)) ? null : "invalid";
     if (!propertyTypes.has(def.type) || typeof value !== "string" ||
         (def.type === "BOOLEAN" && value !== "true" && value !== "false")) return "invalid";
     for (const { node: source, field: sourceField } of componentPropertySources(graph, id, propertyId)) {
@@ -604,19 +617,25 @@ function layerPath(graph, layer, ownerId) {
   return path.join(" / ");
 }
 
-function propertyValues(graph, page, kind, id, projected, definition = false) {
+function propertyValues(graph, page, kind, id, projected, definition, components) {
   const assignments = projected.componentPropertyAssignments;
   return (projected.componentPropertyDefinitions ?? [])
     .filter(def => propertyTypes.has(def.type) || (definition && def.type === "INSTANCE_SWAP"))
     .map(({ id: propertyId, name, defaultValue, type }) => {
+      const manageable = definition &&
+        !propertyError(graph, page, { kind: "componentPropertyDelete", id, propertyId });
+      const management = definition && { canRename: manageable, canDelete: manageable };
+      if (type === "INSTANCE_SWAP") {
+        const owner = graph.getNode(id);
+        const def = owner.componentPropertyDefinitions.find(item => item.id === propertyId);
+        return { type, management, ...swapControl(graph, page, owner, def, manageable && projected.access === "edit", components) };
+      }
       const assignment = assignments?.[propertyId];
       const value = assignment ?? defaultValue;
       const candidate = type === "BOOLEAN" ? String(value !== "true") : value;
-      const manageable = definition &&
-        !propertyError(graph, page, { kind: "componentPropertyDelete", id, propertyId });
       return { id: propertyId, name, type, value, overridden: assignment !== undefined,
         disabled: !!propertyError(graph, page, { kind, id, propertyId, value: candidate }),
-        ...(definition && { management: { canRename: manageable, canDelete: manageable } }) };
+        ...(definition && { management }) };
     });
 }
 
@@ -654,23 +673,26 @@ function variantControls(graph, page, node, definitions, access) {
   }) };
 }
 
-function swapControls(graph, page, instance, access, components) {
-  return componentPropertyDefinitions(graph, instance).filter(def => def.type === "INSTANCE_SWAP").map(def => {
-    const assigned = instance.componentPropertyAssignments[def.id];
-    const raw = assigned ?? def.defaultValue;
-    const current = resolveComponentPropertyValue(graph, raw);
-    const value = current?.id ?? raw;
-    const parents = swapParents(graph, page, instance, def.id);
-    const options = components().filter(component => allowedSwap(graph, parents, component)).map(component => {
-      const parent = graph.getNode(component.parentId);
-      const label = parent?.type === "COMPONENT_SET" ? parent.name + " / " + component.name : component.name;
-      return { id: component.id, label, preferred: isPreferredComponent(component, def.preferredValues) };
-    });
-    if (!options.some(option => option.id === value))
-      options.push({ id: value, label: current?.name ?? value, disabled: true });
-    return { id: def.id, name: def.name, value, options, overridden: assigned !== undefined,
-      disabled: access !== "edit" || !options.some(option => option.id !== value) };
+function swapControl(graph, page, owner, def, editable, components) {
+  const assigned = owner.type === "INSTANCE" ? owner.componentPropertyAssignments[def.id] : undefined;
+  const raw = assigned ?? def.defaultValue;
+  const current = resolveComponentPropertyValue(graph, raw);
+  const value = current?.id ?? raw;
+  const parents = swapParents(graph, page, owner, def.id);
+  const options = components().filter(component => allowedSwap(graph, parents, component)).map(component => {
+    const parent = graph.getNode(component.parentId);
+    const label = parent?.type === "COMPONENT_SET" ? parent.name + " / " + component.name : component.name;
+    return { id: component.id, label, preferred: isPreferredComponent(component, def.preferredValues) };
   });
+  if (!options.some(option => option.id === value))
+    options.push({ id: value, label: current?.name ?? value, disabled: true });
+  return { id: def.id, name: def.name, value, options, overridden: assigned !== undefined,
+    disabled: !editable || !options.some(option => option.id !== value) };
+}
+
+function swapControls(graph, page, instance, access, components) {
+  return componentPropertyDefinitions(graph, instance).filter(def => def.type === "INSTANCE_SWAP")
+    .map(def => swapControl(graph, page, instance, def, access === "edit", components));
 }
 
 function slotOptions(graph, instance) {
@@ -729,7 +751,9 @@ export function projectPropertyControls(graph, page, node, projected) {
   const instance = type === "INSTANCE";
   const definition = type === "COMPONENT" || type === "COMPONENT_SET";
   const kind = instance ? "instancePropertySet" : "componentPropertyDefault";
-  const properties = propertyValues(graph, page, kind, id, projected, definition);
+  let components;
+  const loadedComponents = () => components ??= [...graph.getAllNodes()].filter(node => node.type === "COMPONENT");
+  const properties = propertyValues(graph, page, kind, id, projected, definition, loadedComponents);
   const variants = variantControls(graph, page, node, projected.componentPropertyDefinitions, projected.access);
   const nestedInstances = (definition ? exposableInstances(graph, id) : []).map(nested => {
     const exposed = nested.isExposedInstance;
@@ -737,8 +761,6 @@ export function projectPropertyControls(graph, page, node, projected) {
     return { id: nested.id, name: layerPath(graph, nested, id), exposed, disabled,
       empty: disabled && !exposed && instanceExposureIssue(graph, nested) === "nothing-to-expose" };
   });
-  let components;
-  const loadedComponents = () => components ??= [...graph.getAllNodes()].filter(node => node.type === "COMPONENT");
   const swaps = instance && node.parentId === page ? swapControls(graph, page, node, projected.access, loadedComponents) : [];
   const exposedGroups = (instance ? projected.exposedInstances ?? [] : []).map(nested => {
     const occurrence = graph.getNode(nested.id);

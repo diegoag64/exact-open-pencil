@@ -124,7 +124,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     const swaps = tab.getByRole("region", { name: "Instance swap properties" });
     const source = swaps.getByRole("combobox", { name: "Layer", exact: true });
     const choice = swaps.getByRole("combobox", { name: /^Accessory / });
-    const checkAccessory = async (bound, override) => {
+    const checkAccessory = async (bound, override, defaultName = "Button") => {
       const state = await tab.workers()[0].evaluate(() => {
         const graph = self.viewportTestGraph();
         const roots = graph.getChildren(graph.getPages()[0].id);
@@ -144,9 +144,9 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
           }),
         };
       });
-      const inherited = [["Button", "Button"], []];
+      const inherited = [["Button", defaultName], []];
       assert.deepEqual(state, {
-        definitions: bound ? [["Accessory", "INSTANCE_SWAP", "Button"]] : [],
+        definitions: bound ? [["Accessory", "INSTANCE_SWAP", defaultName]] : [],
         bindings: bound ? [["INSTANCE_SWAP", true]] : [],
         instances: [inherited, inherited, override ? [["Button", override], [[true, override]]] : inherited],
       });
@@ -204,10 +204,44 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await ready(2);
     await checkAccessory(true, "Premium");
     await expect(choice.locator("option:checked")).toHaveText("Premium");
-    await tab.getByTestId("save").click();
-    await tab.locator('[data-saved="2"][aria-busy="false"]').waitFor();
-    await tab.getByTestId("close").click();
     console.log("Passed swap creation, page instance override, history and FIG reopen", engine, browser.version());
+
+    await tab.getByTestId("redo").click();
+    await ready(3);
+    await checkAccessory(true, "Basic");
+    await visit("next");
+    await select("Premium");
+    await visit("previous");
+    await select("Card");
+    await expect(choice).toHaveAccessibleName("Accessory Default");
+    await expect(choice.locator("option")).toHaveText(["Basic", "Button", "Premium"]);
+    await expect(choice.locator("option:checked")).toHaveText("Button");
+    await choice.selectOption({ label: "Premium" });
+    await ready(4);
+    await checkAccessory(true, "Basic", "Premium");
+    await tab.getByTestId("undo").click();
+    await ready(5);
+    await checkAccessory(true, "Basic");
+    await tab.getByTestId("redo").click();
+    await ready(6);
+    await checkAccessory(true, "Basic", "Premium");
+    await reopen(6, "swap-default");
+    await select("Locked card");
+    await expect(choice).toHaveAccessibleName("Accessory Inherited");
+    await expect(choice.locator("option:checked")).toHaveText("Premium");
+    await expect(choice).toBeDisabled();
+    await select("Editable card");
+    await expect(choice).toHaveAccessibleName("Accessory Override");
+    await expect(choice.locator("option:checked")).toHaveText("Basic");
+    await select("Card");
+    await expect(choice).toHaveAccessibleName("Accessory Default");
+    await expect(choice.locator("option:checked")).toHaveText("Premium");
+    await checkAccessory(true, "Basic", "Premium");
+    await swaps.scrollIntoViewIfNeeded();
+    if (engine === "chromium" && process.env.PENCIL_SWAP_DEFAULT_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_SWAP_DEFAULT_PNG });
+    await tab.getByTestId("close").click();
+    console.log("Passed swap default, inheritance, override, history and FIG reopen", engine, browser.version());
 
     const checkCards = async state => {
       const cards = await tab.workers()[0].evaluate(() => {

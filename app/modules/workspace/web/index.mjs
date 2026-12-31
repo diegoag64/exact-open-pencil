@@ -11170,7 +11170,15 @@ class Workspace {
       event.preventDefault();
       event.stopPropagation();
       const targets = this.dialogTargets(run.dialog);
-      const index = targets.indexOf(run.overlay.getRootNode().activeElement);
+      const active = run.overlay.getRootNode().activeElement;
+      // An option is programmatically focused, outside the tab sequence.
+      // Resume just after its trigger, including a delegated Button.
+      if (run.dialog.children.has(active?.parentNode)) {
+        const picker = [...run.overlays.values()].find(layer => layer.content === active.parentNode);
+        const trigger = targets.findLastIndex(target => picker.targets.includes(target));
+        if (trigger >= 0) targets.splice(trigger + 1, 0, active);
+      }
+      const index = targets.indexOf(active);
       const next = event.shiftKey ? (index <= 0 ? targets.length - 1 : index - 1) : (index + 1) % targets.length;
       (targets[next] ?? run.overlay).focus({ preventScroll: true });
       return;
@@ -11256,7 +11264,7 @@ class Workspace {
       }
     }
   }
-  placeBehaviourLayer(viewport, layer, bounds) {
+  placeBehaviourLayer(viewport, layer, bounds, parent = viewport) {
     if (!bounds) {
       layer.hidden = true;
       return;
@@ -11265,29 +11273,32 @@ class Workspace {
     const left = (bounds.x - viewport.x) * scale, top = (bounds.y - viewport.y) * scale;
     const width = bounds.width * scale, height = bounds.height * scale;
     layer.hidden = left >= viewport.width || top >= viewport.height || left + width <= 0 || top + height <= 0;
-    Object.assign(layer.style, { left: left + "px", top: top + "px", width: width + "px", height: height + "px" });
+    Object.assign(layer.style, { left: (bounds.x - parent.x) * scale + "px",
+      top: (bounds.y - parent.y) * scale + "px", width: width + "px", height: height + "px" });
     layer.style.clipPath = bounds.clip ?? "";
     layer.style.zIndex = bounds.zIndex ?? "";
   }
   bindBehaviourOverlay(run, control) {
     const { path, kind } = control;
     const dialog = kind === "dialog";
-    const press = dialog || kind === "popover";
+    const select = kind === "select";
+    const press = kind !== "tooltip";
     const content = document.createElement("div");
     content.id = `preview-${kind}-${run.runId}-${run.overlays.size}`;
     content.style.position = "absolute";
-    if (!dialog) content.setAttribute("role", press ? "group" : "tooltip");
+    if (!dialog) content.setAttribute("role", select ? "listbox" : press ? "group" : "tooltip");
     // The content hit area sits below its interactive children in paint order.
     run.buttons.get(path).after(content);
     const listeners = new AbortController();
     let timer, hovered, focused;
-    const setOpen = open => {
+    const dismiss = { dialog: "closeDialog", select: "closeSelect", popover: "closePopover", tooltip: "closeTooltip" };
+    const setOpen = (open, choice) => {
       clearTimeout(timer);
       if (open === layer.open || (open && control.disabled)) return;
       layer.open = open;
+      if (!open) layer.focusFirst = false;
       const activate = press ? "click" : "openTooltip";
-      const dismiss = dialog ? "closeDialog" : press ? "closePopover" : "closeTooltip";
-      this.triggerBehaviour(run, path, open ? activate : dismiss);
+      this.triggerBehaviour(run, path, open ? activate : choice ?? dismiss[kind]);
     };
     const inside = node => layer.targets.includes(node) || node === content || layer.children.has(node);
     const outside = event => {
@@ -11305,11 +11316,11 @@ class Workspace {
     };
     const layer = {
       kind, content, targets: [], children: new Set(), open: control.open,
-      escape() {
+      escape(choice) {
         const active = run.overlay.getRootNode().activeElement;
         // The closed variant can delegate focus to a different Button.
-        if (press && (inside(active) || dialog)) layer.returnFrom = active;
-        setOpen(false);
+        if (press && (inside(active) || content.contains(active) || dialog || choice)) layer.returnFrom = active;
+        setOpen(false, choice);
       },
       dispose() {
         clearTimeout(timer);
@@ -11325,14 +11336,35 @@ class Workspace {
         if (run.dialog !== layer || !layer.open) return;
         const targets = this.dialogTargets(layer);
         const active = event.composedPath()[0];
+        if (layer.children.has(active.parentNode)) return;
         if (targets.length ? !targets.includes(active) : active !== run.overlay)
           (targets[0] ?? run.overlay).focus({ preventScroll: true });
       }, capture);
     }
     if (press) {
+      const wrapper = run.buttons.get(path);
+      if (select) {
+        run.overlay.addEventListener("keydown", event => {
+          if (control.disabled || event.isComposing || !layer.targets.includes(event.target)) return;
+          const arrow = event.key === "ArrowDown" || event.key === "ArrowUp";
+          if (!arrow && (event.target !== wrapper || (event.key !== "Enter" && event.key !== " "))) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (layer.open && !arrow) return setOpen(false);
+          layer.focusFirst = true;
+          setOpen(true);
+          if (!content.hidden) this.focusBehaviourOption(layer, "Home");
+        }, capture);
+        content.onkeydown = event => {
+          if (event.isComposing || !layer.open) return;
+          if (event.key === "Enter" || event.key === " ") event.target.click();
+          else if (!this.focusBehaviourOption(layer, event.key)) return;
+          event.preventDefault();
+          event.stopPropagation();
+        };
+      }
       // Keep the padding of a delegated trigger clickable without giving
       // the wrapper a second focus stop.
-      const wrapper = run.buttons.get(path);
       wrapper.addEventListener("pointerdown", event => {
         if (wrapper.tabIndex === -1) event.preventDefault();
       }, capture);
@@ -11374,6 +11406,44 @@ class Workspace {
   dialogTargets(layer) {
     return [...layer.children].filter(node => !node.hidden && !node.disabled && node.tabIndex >= 0);
   }
+  focusBehaviourOption(layer, key) {
+    const items = [...layer.content.children].filter(item => !item.hidden);
+    if (!items.length) return false;
+    const active = items.indexOf(layer.content.getRootNode().activeElement);
+    let index;
+    if (key === "Home") index = 0;
+    else if (key === "End") index = items.length - 1;
+    else if (key === "ArrowDown") index = (active + 1) % items.length;
+    else if (key === "ArrowUp") index = (active + items.length - 1) % items.length;
+    else return false;
+    layer.focusFirst = false;
+    items[index].focus({ preventScroll: true });
+    return true;
+  }
+  placeBehaviourOptions(run, layer, control) {
+    const { content } = layer;
+    if (content.hidden || !control.options.length) {
+      content.replaceChildren();
+      return;
+    }
+    // The option hit areas live inside their listbox. Keep stable nodes
+    // through worker repaints so moving focus does not reset the cursor.
+    const { viewport } = run;
+    for (const [index, item] of control.options.entries()) {
+      let option = content.children[index];
+      if (!option) {
+        option = document.createElement("div");
+        option.tabIndex = -1;
+        option.setAttribute("role", "option");
+        content.append(option);
+      }
+      option.setAttribute("aria-label", item.text);
+      option.setAttribute("aria-selected", String(item.path === control.selected));
+      option.setAttribute("aria-disabled", String(control.disabled));
+      option.onclick = control.disabled ? null : () => layer.escape({ option: item.path });
+      this.placeBehaviourLayer(viewport, option, item.bounds, control.contentBounds);
+    }
+  }
   placeBehaviourDialog(run, dialog) {
     // All hit targets share the raster's coordinate system. Use their
     // common container as the focus scope, leaving only panel controls live.
@@ -11392,7 +11462,8 @@ class Workspace {
     if (dialog.description) overlay.setAttribute("aria-description", dialog.description);
     else overlay.removeAttribute("aria-description");
     const targets = this.dialogTargets(dialog);
-    if (dialog.open && !targets.includes(overlay.getRootNode().activeElement))
+    const active = overlay.getRootNode().activeElement;
+    if (dialog.open && !targets.includes(active) && !dialog.children.has(active?.parentNode))
       (targets[0] ?? overlay).focus({ preventScroll: true });
   }
   placeBehaviourControls(run, controls) {
@@ -11434,7 +11505,7 @@ class Workspace {
       else button.removeAttribute("aria-invalid");
       if (kind === "switch") button.setAttribute("aria-checked", String(checked));
       // An authored-open panel can replace its trigger completely.
-      if ((kind === "popover" || kind === "dialog" || kind === "tooltip") && !run.overlays.has(path))
+      if ((kind === "popover" || kind === "dialog" || kind === "tooltip" || kind === "select") && !run.overlays.has(path))
         this.bindBehaviourOverlay(run, control);
     }
     let dialog;
@@ -11479,11 +11550,14 @@ class Workspace {
           layer.title = control.title || control.name || control.path;
           layer.description = control.description;
         }
+      } else if (control.kind === "select") {
+        content.setAttribute("aria-label", control.name || control.path);
+        this.placeBehaviourOptions(run, layer, control);
       } else content.setAttribute("aria-label", control.description || "");
       for (const target of targets) {
         target.setAttribute("aria-expanded", String(control.open));
         if (press) {
-          target.setAttribute("aria-haspopup", "dialog");
+          target.setAttribute("aria-haspopup", control.kind === "select" ? "listbox" : "dialog");
           target.setAttribute("aria-controls", content.id);
         } else if (control.open) target.setAttribute("aria-describedby", content.id);
         else target.removeAttribute("aria-describedby");
@@ -11492,6 +11566,7 @@ class Workspace {
     this.placeBehaviourDialog(run, dialog);
     for (const control of controls) {
       const layer = run.overlays.get(control.path);
+      if (layer?.focusFirst && control.open) this.focusBehaviourOption(layer, "Home");
       if (layer?.returnFrom && !control.open) {
         if (active === layer.returnFrom)
           layer.targets.find(target => !target.hidden && !target.disabled && target.tabIndex >= 0)?.focus({ preventScroll: true });
@@ -15542,7 +15617,7 @@ class Workspace {
     heading.textContent = title;
     this.renderPropertyValues(values, view.kind, view.id, properties, changed);
     config.selection = selection;
-    if (pickers) this.renderInstancePickers(pickers, view.id, swaps);
+    if (pickers) this.renderPropertyPickers(pickers, view.id, view.kind, swaps);
     const [layerField, nameField, button] = form.children;
     const [layerText, source] = layerField.children;
     const [nameText, name] = nameField.children;
@@ -15576,7 +15651,9 @@ class Workspace {
         const row = document.createElement(text ? "form" : "label");
         (wrapper || row).dataset.propertyId = id;
         if (wrapper && type === "INSTANCE_SWAP") {
-          wrapper.append(this.makeManagementForm("property-management"));
+          const picker = document.createElement("fieldset");
+          picker.className = "property-create";
+          wrapper.append(picker, this.makeManagementForm("property-management"));
           return wrapper;
         }
         const label = text ? document.createElement("label") : row;
@@ -15603,7 +15680,10 @@ class Workspace {
       const { id, name, type, value, overridden: assigned, disabled, management } = property;
       const entry = values.children[i];
       if (management) this.inspectPropertyManagement(entry.lastElementChild, target, property);
-      if (type === "INSTANCE_SWAP") return;
+      if (type === "INSTANCE_SWAP") {
+        this.renderPropertyPickers(entry.firstElementChild, target, kind, [property]);
+        return;
+      }
       const row = management ? entry.firstElementChild : entry;
       const input = row.querySelector("input,textarea");
       const description = row.querySelector("span");
@@ -15771,14 +15851,14 @@ class Workspace {
     groups.forEach(({ id, name, variants, swaps, properties }, i) => {
       const [label, axes, values] = exposed.children[i].children;
       label.firstElementChild.textContent = name;
-      this.renderInstancePickers(axes, id, swaps, variants);
+      this.renderPropertyPickers(axes, id, view.kind, swaps, variants);
       this.renderPropertyValues(values, view.kind, id, properties, changed);
     });
   }
-  renderInstancePickers(fields, id, swaps, variants) {
+  renderPropertyPickers(fields, id, kind, swaps, variants) {
     fields.hidden = !variants && !swaps.length;
     fields.disabled = this.busy;
-    const signature = JSON.stringify([this.active, id, this.language, variants, swaps]);
+    const signature = JSON.stringify([this.active, id, kind, this.language, variants, swaps]);
     if (fields.dataset.signature === signature) return;
     fields.dataset.signature = signature;
     const apply = intent => {
@@ -15786,7 +15866,7 @@ class Workspace {
         this.apply({ id, ...intent });
     };
     fields.replaceChildren(...instanceVariantPickers(variants?.axes ?? [], apply, variants?.disabled),
-      ...swaps.map(swap => instanceSwapPicker(swap, this.language, apply)));
+      ...swaps.map(swap => instanceSwapPicker(swap, this.language, kind, apply)));
   }
   inspectLibrary() {
     const libraries = this.state?.libraries ?? [];
