@@ -32,8 +32,10 @@ const solid = (r, g, b) => [{ type: "SOLID", visible: true, opacity: 1,
 function popoverDocument(generateId, fixture) {
   const nested = fixture === "nested-popover";
   const unbound = fixture === "unbound-popover";
-  const panelOnly = fixture === "panel-only-popover";
+  const overflow = fixture === "overflow-popover";
+  const panelOnly = fixture === "panel-only-popover" || overflow;
   const replacement = fixture === "replacement-popover";
+  const replacedChild = fixture === "replaced-child-popover";
   const initiallyOpen = fixture === "open-popover" || unbound || panelOnly;
   const graph = new SceneGraph(generateId);
   const [page] = graph.getPages();
@@ -72,7 +74,7 @@ function popoverDocument(generateId, fixture) {
       name: `Open=${value}, Interaction=${interaction}`, x: 12 + index * 264, y: 12 + row * 180,
       width: 240, height: 160, componentPropertyValues: { Open: value, Interaction: interaction },
     });
-    const hasTrigger = index ? !(panelOnly || replacement) : fixture !== "unreachable-popover";
+    const hasTrigger = index ? !(panelOnly || replacement) : fixture !== "unreachable-popover" && !replacedChild;
     if (hasTrigger) {
       const trigger = graph.createNode("FRAME", component.id, {
         name: fixture === "open-popover" && !index ? "Panel" : "Trigger",
@@ -84,17 +86,52 @@ function popoverDocument(generateId, fixture) {
     }
     if (index) {
       const content = graph.createNode("FRAME", component.id, {
-        name: replacement ? "Trigger" : "Panel", y: 72, width: 240, height: 80, cornerRadius: 14,
+        name: replacement ? "Trigger" : "Panel", x: overflow ? 2400 : 0, y: 72, width: 240, height: 80, cornerRadius: 14,
+        ...(overflow && { clipsContent: false }),
         componentPropertyReferences: slot("panel"), fills: solid(28, 35, 60), visible: false,
       });
       label(content, "Wi-Fi", 128);
-      graph.createInstance(toggle[0].id, content.id, { name: "Wi-Fi", x: 128, y: 16 });
+      graph.createInstance(toggle[0].id, content.id, { name: "Wi-Fi", x: 128 - content.x, y: 16 });
     }
     return component;
   }));
   const root = graph.createNode("FRAME", page.id, {
     name: "Popover stage", width: 440, height: 280, fills: solid(245, 247, 255),
   });
+  if (replacedChild || fixture === "stacked-popover") {
+    const parent = graph.createNode("COMPONENT_SET", page.id, {
+      name: "Account", y: 1010, width: 600, height: 280,
+      componentPropertyDefinitions: set.componentPropertyDefinitions, pluginData: graph.getNode(set.id).pluginData,
+    });
+    for (const value of ["Off", "On"]) {
+      const layout = graph.createNode("COMPONENT", parent.id, {
+        name: `Open=${value}, Interaction=Default`, width: 280, height: 260, x: value === "On" ? 300 : 0,
+        componentPropertyValues: { Open: value, Interaction: "Default" },
+      });
+      const trigger = graph.createNode("FRAME", layout.id, {
+        name: "Trigger", x: 68, width: 144, height: 48, cornerRadius: 10,
+        componentPropertyReferences: slot("target"), fills: solid(28, 35, 60),
+      });
+      label(trigger, "Account");
+      if (value === "Off" && !replacedChild) continue;
+      const panel = graph.createNode("FRAME", layout.id, {
+        name: "Panel", y: 64, width: 280, height: 184, cornerRadius: 16,
+        componentPropertyReferences: slot("panel"), fills: solid(206, 215, 244), visible: false,
+      });
+      const child = { name: "Network", x: 20, y: 12 };
+      if (value === "Off") {
+        // This child has no trigger. The open layout replaces it at the same path.
+        graph.createInstance(closed.id, panel.id, child);
+      } else if (replacedChild) {
+        const frame = graph.createNode("FRAME", panel.id, { ...child, width: 240, height: 160 });
+        graph.createInstance(toggle[0].id, frame.id, { name: "Wi-Fi", x: 72, y: 56 });
+      } else {
+        graph.createInstance(opened.id, panel.id, child);
+      }
+    }
+    graph.createInstance(graph.getChildren(parent.id)[0].id, root.id, { x: 80, y: 12 });
+    return graph;
+  }
   const instance = graph.createInstance(initiallyOpen ? opened.id : closed.id, root.id, { x: 100, y: 60 });
   if (nested) {
     // The next tab stop sits directly beneath the open panel's Switch.
@@ -196,6 +233,8 @@ if (mode === "compare") {
     console.log("PASS", browser, "open Tooltip copy retains visibility, slots, text and authored variant");
     assert.deepEqual(await projection(browser + "-popover"), popover, browser + " open Popover FIG");
     console.log("PASS", browser, "open Popover copy retains the authored panel and Switch");
+    assert.deepEqual(await projection(browser + "-stacked-popover"), await projection("stacked-popover"),
+      browser + " stacked Popover FIG");
   }
 } else {
   let localId = 0;
@@ -222,7 +261,8 @@ if (mode === "compare") {
   const tooltip = tooltipDocument(() => `2:${++localId}`);
   await Bun.write(file("tooltip"), (await figFormat.writeDocument(tooltip)).data);
   for (const fixture of ["popover", "nested-popover", "open-popover", "unbound-popover",
-    "replacement-popover", "panel-only-popover", "unreachable-popover"]) {
+    "replacement-popover", "panel-only-popover", "overflow-popover", "unreachable-popover",
+    "replaced-child-popover", "stacked-popover"]) {
     const popover = popoverDocument(() => `2:${++localId}`, fixture);
     await Bun.write(file(fixture), (await figFormat.writeDocument(popover)).data);
   }
