@@ -988,7 +988,7 @@ const booleanOperations = new Map([
 const propertyPanels = [
   { key: "visibility", field: "VISIBLE", type: "BOOLEAN" },
   { key: "text", field: "TEXT", type: "TEXT" },
-  { key: "instance-swap", type: "INSTANCE_SWAP" },
+  { key: "instance-swap", field: "INSTANCE_SWAP", type: "INSTANCE_SWAP" },
 ];
 const componentCommands = new Set(["componentCreate", "componentSetCreate", "instanceCreate", "instanceReset", "instanceDetach"]);
 
@@ -1434,9 +1434,8 @@ function eventLabels(language) {
 function recentDiagnostics(events, language, labels) {
   const clock = new Intl.DateTimeFormat(language, { timeStyle: "medium" });
   return events.map(event => {
-    const { id, level, label, detail, fields } = summarizeDiagnosticEvent(event, labels);
-    const expanded = fields.map(([name, value]) => `${name}: ${value}`).join(" · ");
-    return [id, clock.format(event.timestamp), level, (label ?? event.name).slice(0, 96), detail?.slice(0, 96), expanded]
+    const { id, level, label, detail } = summarizeDiagnosticEvent(event, labels);
+    return [id, clock.format(event.timestamp), level, (label ?? event.name).slice(0, 96), detail?.slice(0, 96)]
       .map(value => String(value ?? "").replace(/[|\r\n]/g, " ")).join("|").slice(0, 384);
   });
 }
@@ -1809,11 +1808,12 @@ class Workspace {
           <div class="component-properties" id="${key}-properties" role="region" aria-labelledby="${key}-properties-heading" hidden>
             <h3 id="${key}-properties-heading"></h3>
             <div class="property-values"></div>
-            ${field ? `<form class="property-create" hidden>
+            <form class="property-create" hidden>
               <label><span></span><select required></select></label>
               <label><span></span><input type="text" dir="auto" autocomplete="off" required></label>
               <button type="submit" disabled></button>
-            </form>` : ""}
+            </form>
+            ${field === "INSTANCE_SWAP" ? '<fieldset class="property-create" hidden></fieldset>' : ""}
           </div>`).join("")}
           <div class="component-properties" id="variant-properties" role="region" aria-labelledby="variants-heading" hidden>
             <h3 id="variants-heading"></h3>
@@ -2289,7 +2289,6 @@ class Workspace {
     this.propertyPanels = propertyPanels.map(config => {
       const panel = this.find("#" + config.key + "-properties");
       const form = panel.querySelector(".property-create");
-      if (!form) return { ...config, panel };
       const source = form.querySelector("select");
       const name = form.querySelector("input");
       name.oninput = source.onchange = () => {
@@ -6021,6 +6020,7 @@ class Workspace {
     }
     if (name === "watchDiagnostics") return this.watchDiagnostics(args.shown);
     if (name === "filterDiagnostics") return this.filterDiagnostics(args.level, args.category);
+    if (name === "inspectDiagnostic") return this.inspectDiagnostic(args.id);
     if (name === "showMoreDiagnostics") return this.showMoreDiagnostics();
     if (name === "setDiagnosticsRetention") return void this.changeDiagnosticsRetention(args.value);
     if (name === "clearDiagnostics") return void this.clearDiagnostics();
@@ -6468,6 +6468,15 @@ class Workspace {
     page.limit = diagnosticsPageSize;
     page.matches = matchingDiagnostics(page.events, level, category);
     this.publishDiagnostics("filtered");
+  }
+  inspectDiagnostic(id) {
+    // Fields and stacks may contain both row delimiters. Send the selected
+    // event's text directly, outside the bounded summary batches.
+    const event = this.diagnosticsPage?.matches.find(entry => entry.id === id);
+    if (!event) return;
+    const { fields, stack } = summarizeDiagnosticEvent(event, eventLabels(this.language));
+    this.events.emit("diagnosticFields", fields.map(([name, value]) => `${name}: ${value}`).join(" · "));
+    this.events.emit("diagnosticStack", stack ?? "");
   }
   showMoreDiagnostics() {
     const page = this.diagnosticsPage;
@@ -15376,21 +15385,23 @@ class Workspace {
     const view = this.state?.componentPropertyControls;
     const properties = view?.properties.filter(property => property.type === type) ?? [];
     const sources = view?.sources.filter(source => source.fields.includes(field)) ?? [];
-    panel.hidden = !properties.length && !sources.length;
+    const swaps = type === "INSTANCE_SWAP" ? view?.swaps ?? [] : [];
+    panel.hidden = !properties.length && !sources.length && !swaps.length;
     if (panel.hidden) {
       config.selection = null;
       return;
     }
-    const [heading, values, form] = panel.children;
+    const [heading, values, form, pickers] = panel.children;
     const [visibilityTitle, layer, choose, nameLabel, visibilityCreate] = visibilityPropertyLabels[this.language];
-    const [title, create] = type === "INSTANCE_SWAP" ? propertyManagementLabels[this.language] :
+    const [swapTitle, , , swapCreate] = propertyManagementLabels[this.language];
+    const [title, create] = type === "INSTANCE_SWAP" ? [swapTitle, swapCreate] :
       type === "TEXT" ? textPropertyLabels[this.language] : [visibilityTitle, visibilityCreate];
     const selection = [this.active, view.id];
     const changed = selection.some((value, i) => value !== config.selection?.[i]);
     heading.textContent = title;
     this.renderPropertyValues(values, view.kind, view.id, properties, changed);
     config.selection = selection;
-    if (!form) return;
+    if (pickers) this.renderInstancePickers(pickers, view.id, swaps);
     const [layerField, nameField, button] = form.children;
     const [layerText, source] = layerField.children;
     const [nameText, name] = nameField.children;
@@ -15619,20 +15630,22 @@ class Workspace {
     groups.forEach(({ id, name, variants, swaps, properties }, i) => {
       const [label, axes, values] = exposed.children[i].children;
       label.firstElementChild.textContent = name;
-      axes.hidden = !variants && !swaps.length;
-      axes.disabled = this.busy;
-      const signature = JSON.stringify([this.language, variants, swaps]);
-      if (axes.dataset.signature !== signature) {
-        axes.dataset.signature = signature;
-        const apply = intent => {
-          if (!this.busy && !axes.disabled && axes.isConnected && axes.dataset.signature === signature)
-            this.apply({ id, ...intent });
-        };
-        axes.replaceChildren(...instanceVariantPickers(variants?.axes ?? [], apply, variants?.disabled),
-          ...swaps.map(swap => instanceSwapPicker(swap, this.language, apply)));
-      }
+      this.renderInstancePickers(axes, id, swaps, variants);
       this.renderPropertyValues(values, view.kind, id, properties, changed);
     });
+  }
+  renderInstancePickers(fields, id, swaps, variants) {
+    fields.hidden = !variants && !swaps.length;
+    fields.disabled = this.busy;
+    const signature = JSON.stringify([this.active, id, this.language, variants, swaps]);
+    if (fields.dataset.signature === signature) return;
+    fields.dataset.signature = signature;
+    const apply = intent => {
+      if (!this.busy && !fields.disabled && fields.isConnected && fields.dataset.signature === signature)
+        this.apply({ id, ...intent });
+    };
+    fields.replaceChildren(...instanceVariantPickers(variants?.axes ?? [], apply, variants?.disabled),
+      ...swaps.map(swap => instanceSwapPicker(swap, this.language, apply)));
   }
   inspectLibrary() {
     const libraries = this.state?.libraries ?? [];

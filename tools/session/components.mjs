@@ -1174,7 +1174,7 @@ function swapFixture(generate) {
   graph.updateNode(locked.id, { locked: true });
   const loop = graph.createNode("COMPONENT", page.id, { name: "Loop" });
   graph.createInstance(card.id, loop.id);
-  return { graph, card, button, outer, locked, loop };
+  return { graph, card, button, outer, locked, loop, star };
 }
 
 export function componentCases(test, equal, ids, send) {
@@ -1186,6 +1186,43 @@ export function componentCases(test, equal, ids, send) {
   test("Component property rename and delete match Core through history and replay", () => propertyRenameDeleteCase(equal, ids, send));
   test("Component set property mutations match Core's types and name scope", () => propertySetMutationCase(equal, ids, send));
   test("Exposed nested instances match Core through history and replay", () => nestedExposureCase(equal, ids, send));
+  test("A new swap binding edits one page instance and replays with its new property ID", () => {
+    const { graph, card, button, outer, locked, loop, star } = swapFixture(ids());
+    const session = bindDocument("page swap", graph);
+    try {
+      const writer = session.attach("writer");
+      const [, source] = graph.getChildren(card.id);
+      const expose = { kind: "componentPropertyExpose", id: source.id, field: "INSTANCE_SWAP", name: "Accessory" };
+      const { propertyId } = send(writer, expose);
+      const swap = { kind: "instancePropertySet", id: outer.id, propertyId, value: star.id };
+      const before = writer.snapshot();
+      for (const intent of [
+        { ...expose, name: "Second binding" }, { ...expose, id: outer.childIds[1] },
+        { ...swap, id: locked.id }, { ...swap, value: card.id }, { ...swap, value: loop.id },
+      ]) equal(writer.apply(writer.request(intent)).reason, "invalid");
+      equal(writer.snapshot(), before);
+      const check = ({ graph, card, outer }) => {
+        const [definition] = card.componentPropertyDefinitions;
+        equal(definition.defaultValue, button.id);
+        equal(graph.getChildren(card.id)[1].componentPropertyReferences,
+          [{ propertyId: definition.id, field: "INSTANCE_SWAP" }]);
+        equal(outer.componentPropertyAssignments, { [definition.id]: star.id });
+        equal(graph.getChildren(outer.id).map(layer => layer.componentId), [button.id, star.id]);
+      };
+      send(writer, swap);
+      check({ graph, card, outer });
+      const copy = swapFixture(ids());
+      const playback = replay("page swap replay", session.log(), undefined, copy.graph);
+      try {
+        equal(copy.card.componentPropertyDefinitions[0].id !== propertyId, true);
+        check(copy);
+      } finally {
+        playback.session.close();
+      }
+    } finally {
+      session.close();
+    }
+  });
   test("An exposed swap rejects cycles and replays a newly created choice by ID", () => {
     const { graph, card, button, outer, locked, loop } = swapFixture(ids());
     const session = bindDocument("swap", graph);
