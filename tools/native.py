@@ -274,7 +274,10 @@ window.exchange = async message => {
         manifest.write_text(manifest.read_text().replace("dev.exact.openpencil", "dev.exact.openpencil.witness"))
         # Address an exact event in the AppKit script, including the focus target after paging.
         contract = app / "app.contract"
-        contract.write_text(contract.read_text().replace('testId="diagnostics-event"', 'testId=`diagnostic-${entry.id}`'))
+        rows = 'column(max-height=(expandedDiagnostic == "" ? 240 : 400),'
+        contract.write_text(contract.read_text()
+                            .replace('testId="diagnostics-event"', 'testId=`diagnostic-${entry.id}`')
+                            .replace(rows, rows + ' testId="diagnostics-list",'))
         board = module / "Board.swift"
         call = "chooseSaveURL(window, name: name, fileExtension: snapshot.fileExtension) {"
         if board.read_text().count(call) != 1:
@@ -4800,6 +4803,15 @@ def verify_document_failures(product, folder, visual_out=None):
     print("Passed native drop and export diagnostics, opt-out, cancellation and retry")
 
 
+def check_ai_event(event, started, name, level, attributes):
+    assert re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", event["id"])
+    assert started <= event["timestamp"] <= time.time_ns() // 1_000_000
+    assert event == {
+        "id": event["id"], "timestamp": event["timestamp"], "category": "ai",
+        "name": name, "level": level, "attributes": attributes,
+    }
+
+
 def check_chat_diagnostics(events, outcomes, started):
     attributes = {
         "failed": {"errorName": "AgentTurnError", "errorCode": None, "message": None, "stack": None},
@@ -4808,13 +4820,28 @@ def check_chat_diagnostics(events, outcomes, started):
     }
     assert len(events) == len({event["id"] for event in events}) == len(outcomes)
     for event, outcome in zip(events, outcomes):
-        assert re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", event["id"])
-        assert started <= event["timestamp"] <= time.time_ns() // 1_000_000
-        assert event == {
-            "id": event["id"], "timestamp": event["timestamp"],
-            "category": "ai", "level": "error" if outcome == "failed" else "info",
-            "name": "chat." + outcome, "attributes": attributes[outcome],
-        }
+        level = "error" if outcome == "failed" else "info"
+        check_ai_event(event, started, "chat." + outcome, level, attributes[outcome])
+
+
+def check_tool_diagnostics(events, started):
+    # Commits precede Stop. The six validation exceptions precede completion.
+    check_chat_diagnostics([events[3], events[-1]], ["stopped", "completed"], started)
+    moves = events[:3] + events[4:-1]
+    expected = [
+        ("info", None), ("info", None), ("warning", None),
+        ("warning", "Error"), ("warning", "TypeError"), ("error", "TypeError"),
+        ("error", "RangeError"), ("error", "ReferenceError"), ("warning", "UnknownError"),
+    ]
+    assert len(moves) == len(expected)
+    for event, (level, error) in zip(moves, expected):
+        ms = event["attributes"]["durationMs"]
+        assert type(ms) is int and ms >= 0
+        attributes = {"tool": "move", "durationMs": ms, "mutates": True, "failed": level != "info"}
+        if error:
+            attributes["errorName"] = error
+        assert type(event["attributes"]["mutates"]) is bool and type(event["attributes"]["failed"]) is bool
+        check_ai_event(event, started, "tool.completed", level, attributes)
 
 
 def verify_chat_diagnostics(product, folder, visual_out=None):
@@ -4851,6 +4878,27 @@ def verify_chat_diagnostics(product, folder, visual_out=None):
         visual_out.mkdir(parents=True, exist_ok=True)
         shutil.copy(work / (trial + "-host.png"), visual_out / "0404-native-chat.png")
     print("Passed native chat failure, Stop and completion diagnostics, opt-out, late replies and retry")
+
+    output = launch(product, work, prefix + "tools", "press:open;wait:8000")
+    assert "tool diagnostics settled" in output and "unexpected diagnostics request" not in output
+    log, = work.glob("*/storage-v1/diagnostics.json")
+    events = json.loads(log.read_bytes())
+    assert len({event["id"] for event in events}) == len(events) and events[:4] == resumed
+    check_tool_diagnostics(events[4:], started)
+    trial = prefix + "tool-fields"
+    row = "diagnostic-" + events[6]["id"]
+    script = (f"press:settings-open;wait:500;focus:{row};press:{row};wait:400;"
+              "scroll:settings-scroll:350;scroll:diagnostics-list:350;wait:250")
+    output = launch(product, work, trial, script, "light")
+    assert "unexpected diagnostics request" not in output
+    texts = json.loads((work / (trial + ".json")).read_text())["texts"]
+    assert texts.count("Tool: move") == 2 and texts.count("Tool failed: move") == 7
+    assert not any("PRIVATE_" in text for text in texts)
+    ms = events[6]["attributes"]["durationMs"]
+    assert f"tool: move · durationMs: {ms} · mutates: true · failed: true" in texts
+    if visual_out:
+        shutil.copy(work / (trial + "-host.png"), visual_out / "0404-native-tools.png")
+    print("Passed native move diagnostics, duplicate calls, exceptions, reply undo and restore")
 
 
 def verify_diagnostics(product, folder, visual_out=None):

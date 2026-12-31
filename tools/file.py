@@ -576,6 +576,13 @@ def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_conte
                              'self.testPathFont = data => fontManager.markLoaded("Path Arabic", "Regular", data);\n')
             elif entry == "mac-host.mjs":
                 module.write('self.testDeleteLayer = id => view.apply(view.request({ kind: "delete", id }));\n')
+        if entry == "mac-host.mjs":
+            # Only the witness can inject an engine exception. Companion messages are data.
+            document = work / "engine/fig-document.mjs"
+            source = document.read_text()
+            check = "function checkMove(intent) {"
+            assert source.count(check) == 1
+            document.write_text(source.replace(check, check + "\n    self.testMoveValidation?.();"))
         if settle_frame:
             session = work / "engine/session.mjs"
             source = session.read_text()

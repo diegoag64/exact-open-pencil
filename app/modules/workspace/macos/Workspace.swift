@@ -1005,9 +1005,10 @@ private final class Drawing: LocalWorkspace_DrawingView {
     case .chatCompleted(let reason): return (label("chatCompleted"), reason)
     case .chatStopped: return (label("chatStopped"), "")
     case .chatFailed: return (label("chatFailed"), "AgentTurnError")
-    case .toolFailure(let tool, let duration):
+    case .tool(let tool, let duration, let failed):
       let detail = duration.map { label("durationMs").replacingOccurrences(of: "{ms}", with: String($0)) }
-      return (label("toolFailed").replacingOccurrences(of: "{tool}", with: tool), detail ?? "")
+      let title = label(failed ? "toolFailed" : "toolCompleted")
+      return (title.replacingOccurrences(of: "{tool}", with: tool), detail ?? "")
     case .rendererSample: return ("renderer.sample", "")
     }
   }
