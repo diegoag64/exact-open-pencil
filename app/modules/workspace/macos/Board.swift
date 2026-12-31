@@ -4836,12 +4836,20 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     for count in counts {
       drawBubble(CGPath(ellipseIn: count.frame, transform: nil), selected: false)
     }
+    let selected = pins.first(where: \.selected)
     for count in counts {
+      // The open pin can sit exactly over the other pins' mean. Keep the
+      // count in the free half of the rim without moving either hit target.
+      let box = count.frame
+      var offset: CGFloat = 0
+      if let selected, selected.frame.intersects(box.insetBy(dx: 20, dy: 24)) {
+        offset = selected.frame.midY < box.midY ? 24 : -24
+      }
       let label = NSAttributedString(string: String(count.count), attributes: [
-        .font: NSFont.systemFont(ofSize: 14, weight: .medium), .foregroundColor: NSColor.labelColor
+        .font: NSFont.systemFont(ofSize: offset == 0 ? 14 : 12, weight: .medium), .foregroundColor: NSColor.labelColor
       ])
       let size = label.size()
-      label.draw(at: CGPoint(x: count.frame.midX - size.width / 2, y: count.frame.midY - size.height / 2))
+      label.draw(at: CGPoint(x: box.midX - size.width / 2, y: box.midY + offset - size.height / 2))
     }
 
     for pin in pins {

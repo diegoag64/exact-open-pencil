@@ -858,13 +858,14 @@ def verify_rooms_pins(product, folder, bun, negative, visual_out, *, threads=Fal
             raise SystemExit("Negative control: dropped resolution left the peer clustered")
         assert "PASS native counts split per pane and respected local resolution visibility" in lines, output
         assert not any(line.startswith("FAIL native rooms:") for line in lines), output
-        png = (folder / "native-rooms-pin-clusters.png").read_bytes()
-        assert png.startswith(b"\x89PNG\r\n\x1a\n")
-        if visual_out:
-            visual_out.mkdir(parents=True, exist_ok=True)
-            capture = visual_out / "0402-step39-native-room-pin-clusters.png"
-            capture.write_bytes(png)
-            print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
+        for case in ("clusters", "overlap"):
+            png = (folder / f"native-rooms-pin-{case}.png").read_bytes()
+            assert png.startswith(b"\x89PNG\r\n\x1a\n")
+            if visual_out:
+                visual_out.mkdir(parents=True, exist_ok=True)
+                capture = visual_out / f"0402-step39-native-room-pin-{case}.png"
+                capture.write_bytes(png)
+                print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
         return
     assert "PASS native room pins followed the layer on the author board" in lines, output
     if negative:

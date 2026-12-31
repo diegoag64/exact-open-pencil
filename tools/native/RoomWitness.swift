@@ -123,7 +123,7 @@ extension Board {
     // At 100% only the third pin can connect the two endpoints.
     let middle = CGPoint(x: initial.x + 24, y: initial.y)
     let end = CGPoint(x: initial.x + 48, y: initial.y)
-    func bubble(_ board: Board) throws -> Bool {
+    func bubble(_ board: Board, numeralY: Int = 0) throws -> Bool {
       let anchor = tip(on: board, at: middle)
       let area = CGRect(x: floor(anchor.x) - 20, y: floor(anchor.y) - 52, width: 72, height: 72)
       let bitmap = try capture(board, area)
@@ -133,10 +133,13 @@ extension Board {
         else { throw Failure("Missing cluster pixel") }
         return color.redComponent > 0.74 && color.greenComponent > 0.74
       }
-      for (x, y) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+      for (x, y) in [(1, 0), (-1, 0), (0, 1)] {
         guard try light(x * 29, y * 29), try !light(x * 35, y * 35) else { return false }
       }
-      for y in -5...5 {
+      // At 50% the layer ends just above the bubble. Sample the upper
+      // edge diagonally to keep both pixels on the layer and off the text.
+      guard try light(20, -20), try !light(25, -25) else { return false }
+      for y in (numeralY - 3)...(numeralY + 3) {
         if try !light(0, y) { return true }
       }
       return false
@@ -176,6 +179,20 @@ extension Board {
           pressRoomPin(at: CGPoint(x: activeTip.x + 16, y: activeTip.y - 16)),
           selectedRoomPin == nil, try bubble(self), try bubble(peer)
     else { throw Failure("Open pin joined the count or did not regroup on close") }
+    // At 50% the two endpoints form a count centered on the open bridge.
+    try await zoom(self, 2)
+    func pressBridge() -> Bool {
+      let point = tip(on: self, at: middle)
+      return pressRoomPin(at: CGPoint(x: point.x + 16, y: point.y - 16))
+    }
+    guard pressBridge(), selectedRoomPin?.thread == bridge.id else { throw Failure("Bridge did not open") }
+    try await zoom(self, 0.5)
+    guard try bubble(self, numeralY: -24),
+          let overlap = try capture(content, content.bounds).representation(using: .png, properties: [:])
+    else { throw Failure("Open bridge obscured the count") }
+    try overlap.write(to: folder.appendingPathComponent("native-rooms-pin-overlap.png"))
+    guard pressBridge(), selectedRoomPin == nil else { throw Failure("Open bridge lost its hit target") }
+    try await zoom(self, 1)
     split(down: false)
     try await untilRoom("Missing split for clusters") { !busy && state?.activePane == 1 }
     try await zoom(self, 2, pane: 1)
