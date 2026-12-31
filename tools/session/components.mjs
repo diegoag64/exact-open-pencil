@@ -43,6 +43,10 @@ function visibilityFixture(ids) {
   const [page] = graph.getPages();
   const component = graph.createNode("COMPONENT", page.id, { name: "Badge component", width: 80, height: 60 });
   const badge = graph.createNode("RECTANGLE", component.id, { name: "Badge", width: 48, height: 32 });
+  const icon = graph.createNode("RECTANGLE", component.id, { name: "Icon", width: 12, height: 12 });
+  const locked = graph.createNode("RECTANGLE", component.id, { name: "Accent", locked: true });
+  const frame = graph.createNode("FRAME", component.id, { locked: true });
+  const inside = graph.createNode("RECTANGLE", frame.id, {});
   const inherited = graph.createInstance(component.id, page.id);
   const overridden = graph.createInstance(component.id, page.id);
   const protectedComponent = graph.createNode("COMPONENT", page.id, { librarySource: {
@@ -50,7 +54,7 @@ function visibilityFixture(ids) {
     identity: { libraryId: "library", assetKey: "badge", revisionId: "v1" },
   } });
   const protectedBadge = graph.createNode("RECTANGLE", protectedComponent.id, {});
-  return { graph, component, badge, inherited, overridden, protectedComponent, protectedBadge };
+  return { graph, component, badge, icon, locked, inside, inherited, overridden, protectedComponent, protectedBadge };
 }
 
 function visibilityState(graph, { component, badge, inherited, overridden }) {
@@ -159,6 +163,90 @@ export function visibilityArchiveCase(equal, ids, send) {
   });
 }
 
+export async function linkedVisibilityArchiveCase(equal, ids, send) {
+  const { openArchive } = await import("../../engine/archive.mjs");
+  const port = visibilityFixture(ids), core = visibilityFixture(ids);
+  const source = createEditor({ graph: core.graph });
+  const session = bindDocument("linked visibility", port.graph);
+  const writer = session.attach("writer");
+  const { component, badge, icon, overridden, inherited } = port;
+  const read = graph => {
+    const [definition] = graph.getNode(component.id).componentPropertyDefinitions;
+    return {
+      ...visibilityState(graph, port),
+      bindings: [badge, icon].map(layer => graph.getNode(layer.id).componentPropertyReferences
+        .map(ref => [ref.field, ref.propertyId === definition.id])),
+      inherited: graph.getNode(inherited.id).componentPropertyAssignments,
+      override: graph.getNode(overridden.id).componentPropertyAssignments[definition.id],
+      icons: [component, inherited, overridden].map(layer => graph.getChildren(layer.id)[1].visible),
+    };
+  };
+  const compare = async linked => {
+    source.flushComponentSync();
+    const { undo, redo } = writer.snapshot();
+    equal([undo, redo], [source.undo.undoLabel, source.undo.redoLabel]);
+    const expected = read(core.graph);
+    equal(expected.layers, [true, true, false]);
+    equal(expected.icons, [true, true, !linked]);
+    equal(expected.inherited, {});
+    equal(expected.override, "false");
+    equal(expected.bindings, [[["VISIBLE", true]], linked ? [["VISIBLE", true]] : []]);
+    equal(read(port.graph), expected);
+    const reference = await parseFigFile((await figFormat.writeDocument(core.graph)).data);
+    const copy = await openArchive((await figFormat.writeDocument(port.graph)).data);
+    try {
+      equal(read(reference), expected);
+      equal(read(copy.graph), expected);
+    } finally {
+      copy.close();
+    }
+  };
+  try {
+    const name = "Show badge";
+    const coreId = source.exposeComponentProperty(core.badge.id, "VISIBLE", name);
+    source.setInstanceComponentProperty(core.overridden.id, coreId, "false");
+    const { propertyId } = send(writer, { kind: "componentPropertyExpose", id: badge.id, name });
+    send(writer, { kind: "instancePropertySet", id: overridden.id, propertyId, value: "false" });
+    const bind = { kind: "componentVisibilityBind", id: component.id, propertyId, layerId: icon.id };
+    const controls = access => projectPropertyControls(port.graph, component.parentId, component, {
+      access, componentPropertyDefinitions: component.componentPropertyDefinitions,
+    }).properties[0];
+    equal(controls("edit").linkable.map(layer => layer.id), [icon.id]);
+    equal(controls("read").linkable, undefined);
+    const reader = session.attach("reader", "read");
+    equal(reader.apply(reader.request(bind)).reason, "forbidden");
+    const before = writer.snapshot();
+    for (const layer of [badge, port.locked, port.inside, inherited, port.protectedBadge]) {
+      equal(writer.apply(writer.request({ ...bind, layerId: layer.id })).reason, "invalid");
+    }
+    equal(writer.apply(writer.request({ ...bind, propertyId: "missing" })).reason, "invalid");
+    equal(writer.apply(writer.request({ ...bind, id: port.protectedComponent.id })).reason, "library-definition");
+    equal(writer.snapshot(), before);
+    equal(source.bindComponentProperty(core.icon.id, "VISIBLE", coreId), true);
+    equal(send(writer, bind).revision, before.revision + 1);
+    equal(controls("edit").linkable, []);
+    await compare(true);
+    send(writer, undo);
+    source.undo.undo();
+    await compare(false);
+    send(writer, redo);
+    source.undo.redo();
+    source.flushComponentSync();
+    equal(read(port.graph), read(core.graph));
+    const copy = visibilityFixture(ids);
+    const playback = replay("linked replay", session.log(), undefined, copy.graph);
+    try {
+      equal(read(copy.graph), read(port.graph));
+    } finally {
+      playback.session.close();
+    }
+  } finally {
+    session.close();
+    source.dispose();
+    source.releaseGraphResources();
+  }
+}
+
 function textPropertyFixture(ids) {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
@@ -230,6 +318,7 @@ function textPropertyCase(equal, ids, send, save) {
     for (const [intent, reason] of [
       [{ ...expose, name: "  " }, "invalid"],
       [{ ...expose, name: " Label " }, "invalid"],
+      [{ kind: "componentVisibilityBind", id: port.component.id, layerId: port.icon.id, propertyId }, "invalid"],
       [{ ...expose, field: "INSTANCE_SWAP", name: "Other" }, "invalid"],
       [{ ...expose, field: "", name: "Other" }, "invalid"],
       [{ ...expose, id: port.icon.id, name: "Icon text" }, "invalid"],
