@@ -1174,6 +1174,7 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
     assert "PASS mixed room Delete reply in both directions with native draft intact" in output, output
     assert "PASS mixed room Cancel and whole-thread Delete in both directions" in output, output
     assert "PASS mixed room pin previews, Escape, both drops and stale release" in output, output
+    assert "PASS native Share centered the moved pin at 150% and retained the local draft" in output, output
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { figFormat } from "@open-pencil/core/io";
@@ -1286,11 +1287,14 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
       assert.ok(canvas.updatedAt > start.updatedAt);
       assert.deepEqual(canvas, { ...start, x: 140, y: 160, nodeId: null, nodeName: null,
         offsetX: 0, offsetY: 0, updatedAt: canvas.updatedAt });
-      const layer = await pinPair("pin-layer", { x: 180, y: 100, nodeName: "Native guest edit" });
+      const destination = { x: 180, y: 100, nodeName: "Native guest edit" };
+      const layer = await pinPair("pin-layer", destination);
       assert.ok(layer.updatedAt > canvas.updatedAt && layer.nodeId && layer.nodeId !== start.nodeId);
       assert.deepEqual(layer, { ...start, x: 180, y: 100, nodeId: layer.nodeId, nodeName: "Native guest edit",
         offsetX: 20, offsetY: 20, updatedAt: layer.updatedAt });
       console.log("PASS eight mixed room FIGs preserved pin cancellation, canvas and layer anchors");
+      assert.deepEqual(await pinPair("share-moved", destination), layer, "Share changed the saved thread");
+      console.log("PASS both Share FIGs kept the moved layer anchor and conversation unchanged");
     """, folder], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
@@ -1323,7 +1327,7 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
         for side in ("native", "browser"):
             stages = ["native-resolved", "native-reopened", "both-replies", "native-deleted", "browser-deleted",
                       "native-cancel", "native-removed", "browser-cancel", "browser-removed",
-                      "pin-start", "pin-canvas", "pin-layer"]
+                      "pin-start", "pin-canvas", "pin-layer", "share-moved"]
             if side == "browser":
                 stages.append("confirm")
             for stage in stages:
@@ -1335,6 +1339,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                     capture = visual_out / f"0402-step56-{side}-{stage}.png"
                 elif stage.startswith("pin-"):
                     capture = visual_out / f"0402-step58-{side}-{stage}.png"
+                elif stage == "share-moved":
+                    capture = visual_out / f"0402-step59-{side}-{stage}.png"
                 else:
                     capture = visual_out / f"0402-step57-{side}-{stage}.png"
                 capture.write_bytes(png)

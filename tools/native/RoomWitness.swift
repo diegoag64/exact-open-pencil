@@ -3555,12 +3555,26 @@ extension Board {
     guard let engine, let window, let posted = state, let prior = revision, posted.revision == prior + 1,
           let pin = roomComments.first, pin.author == "Browser Indigo", pin.nodeName == "Browser host layer",
           pin.x == 80, pin.y == 110 else { throw Failure("Wrong starting pin") }
+    guard let composer = find(controls, "room-comment-input") as? NSTextField,
+          window.makeFirstResponder(composer), let pageDraft = composer.currentEditor() as? NSTextView
+    else { throw Failure("Missing page comment editor before moving the pin") }
+    pageDraft.insertText("Native page draft", replacementRange: pageDraft.selectedRange())
+    try await chooseRoomThread(pin.text, picker: picker)
+    guard let pinDraft = reply.currentEditor() as? NSTextView, pinDraft.string.isEmpty else {
+      throw Failure("Expected an empty Reply for the new pin")
+    }
+    pinDraft.insertText("Native pin draft", replacementRange: pinDraft.selectedRange())
+    picker.menu?.performActionForItem(at: 0)
     try button("room-panel").performClick(nil)
-    let zoomed: Snapshot = try await engine.request(["op": "zoomPane", "revision": posted.revision,
-      "visit": posted.visit, "index": 0, "camera": ["x": 130, "y": 110, "zoom": 1.5]])
-    anchors.removeValue(forKey: 0)
-    try show(zoomed)
-    content.layoutSubtreeIfNeeded()
+    func positionCamera(_ snapshot: Snapshot, x: CGFloat, y: CGFloat) async throws -> Snapshot {
+      let zoomed: Snapshot = try await engine.request(["op": "zoomPane", "revision": snapshot.revision,
+        "visit": snapshot.visit, "index": 0, "camera": ["x": x, "y": y, "zoom": 1.5]])
+      anchors.removeValue(forKey: 0)
+      try show(zoomed)
+      content.layoutSubtreeIfNeeded()
+      return zoomed
+    }
+    let zoomed = try await positionCamera(posted, x: 130, y: 110)
     let start = CGPoint(x: 80, y: 110)
     let canvas = CGPoint(x: 140, y: 160)
     let layer = CGPoint(x: 180, y: 100)
@@ -3621,6 +3635,35 @@ extension Board {
     guard state?.revision == dropped, state?.dirty == true else { throw Failure("Stale release changed the drop") }
     try await save("pin-layer", capturePNG: true)
     print("PASS mixed room pin previews, Escape, both drops and stale release")
+
+    guard let saved = state, let movedPin = roomComments.first else { throw Failure("Missing saved pin") }
+    let distant = try await positionCamera(saved, x: -900, y: 500)
+    try button("room-panel").performClick(nil)
+    _ = try await waitForMarker("browser-away.txt")
+    guard !singlePane.bounds.contains(tip(on: self, at: layer)), singlePane.scale == 1.5,
+          state?.paneCameras == distant.paneCameras, selectedRoomPin == nil, picker.indexOfSelectedItem == 0
+    else { throw Failure("Expected an offscreen, unselected native pin") }
+    try await chooseRoomThread(pin.text, picker: picker)
+    func checkOpenedPin() throws {
+      let at = tip(on: self, at: layer)
+      let pane = singlePane
+      let marks = roomPins(in: pane, index: 0, page: saved.page, pan: .zero)
+      guard abs(at.x - pane.bounds.midX) < 0.01, abs(at.y - pane.bounds.midY) < 0.01,
+            pane.scale == 1.5, let mark = marks.pins.first, mark.selected, mark.thread.id == pin.id,
+            mark.frame.minX == at.x, mark.frame.maxY == at.y
+      else { throw Failure("Native Share did not center the moved pin at 150%") }
+      guard composer.stringValue == "Native page draft", (reply.currentEditor() as? NSTextView)?.string == "Native pin draft",
+            let state, !busy, !state.dirty, state.revision == dropped, roomComments == [movedPin],
+            state.page == saved.page, state.visit == saved.visit, state.selection == saved.selection,
+            state.undo == saved.undo, state.redo == saved.redo
+      else { throw Failure("Share lost native Reply focus or draft, or changed the document") }
+    }
+    try checkOpenedPin()
+    try writeMarker("native-opened.txt")
+    _ = try await waitForMarker("browser-opened.txt")
+    try checkOpenedPin()
+    try await save("share-moved", capturePNG: true)
+    print("PASS native Share centered the moved pin at 150% and retained the local draft")
     _ = try await waitForMarker("interop-done.txt")
     print("PASS native-to-browser room interop, reconnect convergence, and reverse join")
   }
