@@ -508,6 +508,7 @@ extension Board {
     let moved = CGPoint(x: initial.x + 64, y: initial.y + 48)
     guard try !hasPin(self, tip: tip(on: self, at: initial)),
           try !hasPin(peer, tip: tip(on: peer, at: initial)) else { throw Failure("An empty room rendered a pin") }
+    let initialName = room?.guestName ?? ""
     let _: Bool = try await engine.request(["op": "roomSetGuestName", "roomId": roomId, "name": "Native Amber"])
     guard let baseline = state, let remoteBaseline = peer.state,
           try await engine.addRoomComment(text: "Check the anchor", roomId: roomId, pageId: page, visit: baseline.visit, at: initial)
@@ -528,7 +529,8 @@ extension Board {
       return
     }
     if threads {
-      try await testRoomsPinThreads(peer: peer, first: thread, window: window, content: content, controls: host.rooms)
+      try await testRoomsPinThreads(peer: peer, first: thread, window: window, content: content,
+                                    controls: host.rooms, initialName: initialName)
       return
     }
 
@@ -674,7 +676,7 @@ extension Board {
   }
 
   private func testRoomsPinThreads(peer: Board, first: RoomComment, window: NSWindow, content: NSView,
-                                   controls: RoomControls) async throws {
+                                   controls: RoomControls, initialName: String) async throws {
     func find(_ view: NSView, _ id: String) -> NSView? {
       if view.identifier?.rawValue == id { return view }
       return view.subviews.lazy.compactMap { find($0, id) }.first
@@ -856,6 +858,36 @@ extension Board {
           try edgeColor(first) != idle else { throw Failure("Search changed the selected pin or reply target") }
     try searchFor("from canvas", [first])
     for term in ["amber", "Anchor layer", "anchor revıew", "   "] { try searchFor(term, [first, second]) }
+    guard let mine = find(controls, "room-only-mine") as? NSButton, mine.state == .off,
+          mine.title == "Only my threads", controls.stops.dropFirst(searchIndex + 2).first === mine,
+          let name = find(controls, "room-guest-name") as? NSTextField, let action = name.action,
+          let fallback = peer.room?.guestName, fallback != "Guest", !fallback.isEmpty else {
+      throw Failure("Missing native Only my threads or generated guest name")
+    }
+    func rename(_ value: String, to expected: String) async throws {
+      name.stringValue = value
+      guard name.sendAction(action, to: name.target) else { throw Failure("Guest name did not commit") }
+      try await untilRoom("Guest name did not refresh") { room?.guestName == expected }
+    }
+    try click("room-only-mine")
+    try searchFor("", [first, second])
+    try await rename("native amber", to: "native amber")
+    guard list.string == "No comments match.", picker.itemArray.dropFirst().allSatisfy(\.isHidden),
+          picker.selectedItem?.title.contains(first.text) == true,
+          roomPins(in: singlePane, index: 0, page: page, pan: .zero).pins.count == 2,
+          try edgeColor(first) != idle else { throw Failure("Only my threads ignored case or changed pins") }
+    try await rename("  Native Amber  ", to: "Native Amber")
+    guard list.string.contains(second.text) else { throw Failure("Rename did not restore a started thread") }
+    try await rename("   ", to: initialName)
+    guard name.stringValue.split(separator: " ").count == 2, list.string == "No comments match." else {
+      throw Failure("Clearing the guest name did not restore the generated name")
+    }
+    try await rename("Peer Indigo", to: "Peer Indigo")
+    guard list.string == "No comments match." else { throw Failure("Matched before participation") }
+    let restored = Board(frame: .zero)
+    defer { restored.dispose() }
+    guard let restoredFilter = find(RoomControls(board: restored), "room-only-mine") as? NSButton,
+          restoredFilter.state == .on else { throw Failure("Only my threads preference was not restored") }
     try searchFor("Adjusted", [])
     query.doCommand(by: #selector(NSResponder.insertNewline(_:)))
     guard list.string == "No comments match.", let after = state, after.revision == before.revision,
@@ -884,6 +916,12 @@ extension Board {
     guard let searchPNG = try capture(content, content.bounds).representation(using: .png, properties: [:])
     else { throw Failure("Missing search PNG") }
     try searchPNG.write(to: folder.appendingPathComponent("native-rooms-search.png"))
+    try searchFor("spacing", [])
+    try searchFor("", [first])
+    guard let peerMine = find(peerControls, "room-only-mine") as? NSButton, peerMine.state == .off,
+          mine.state == .on, let minePNG = try capture(content, content.bounds).representation(using: .png, properties: [:])
+    else { throw Failure("Only my threads leaked to the peer or failed to capture") }
+    try minePNG.write(to: folder.appendingPathComponent("native-rooms-my-threads.png"))
     try searchFor("indigo", [first])
     try await chooseRoomThread(first.text, picker: picker)
     guard editor(first)?.string == "Keep anchor draft" else { throw Failure("Filtered result lost Reply focus") }
@@ -909,6 +947,9 @@ extension Board {
     }
     clear.selectAll(nil)
     clear.deleteBackward(nil)
+    guard list.string == "No comments match." else { throw Failure("Clearing search cleared Only my threads") }
+    try click("room-only-mine")
+    print("PASS native Only my threads followed names, live replies, search and resolution locally")
     guard list.string.contains(second.text), !list.string.contains(first.text) else {
       throw Failure("Clearing search did not restore the open list")
     }

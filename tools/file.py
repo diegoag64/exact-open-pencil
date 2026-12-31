@@ -579,6 +579,7 @@ def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_conte
         "--alias:raster-selection=" + str(SOURCE / "packages/core/dist/io/formats/raster/render.js"),
         "--alias:selection-placement=" + str(SOURCE / "packages/core/src/canvas/labels/transform.ts"),
         "--alias:viewport-fit=" + str(SOURCE / "packages/core/src/editor/viewport/actions.ts"),
+        "--alias:guest-name=" + str(SOURCE / "src/app/collab/guest-name.ts"),
         "--alias:local-fonts=" + str(SOURCE / "packages/core/src/text/font/local.ts"),
         "--external:undici", *online,
         "--define:FIXED_TEST_IDS=" + str(fixed).lower(), "--minify-syntax",
