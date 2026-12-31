@@ -39,18 +39,28 @@
 
 // Retain an event already read from the child with its original turn callback.
 @MainActor private final class DelayedCompanion: AgentCompanion {
+  typealias Commit = (id: Int, deliver: @MainActor () async throws -> Void)
   let process: ProcessCompanion
   var holdCommit = false
-  var deliver: (@MainActor () async throws -> Void)?
+  var held: Commit?
+  var observed: [String: Any]?
 
   init(_ process: ProcessCompanion) { self.process = process }
 
   func receive(_ request: [String: Any], reply: @escaping ProcessCompanion.Reply) {
+    if request["type"] as? String == "observed" {
+      observed = request
+      return
+    }
     process.receive(request) { message in
-      if self.holdCommit, let event = message["event"] as? [String: Any],
+      if self.holdCommit, let id = request["id"] as? Int, let event = message["event"] as? [String: Any],
          event["type"] as? String == "commit" {
         self.holdCommit = false
-        self.deliver = { try await reply(message) }
+        self.held = (id, {
+          var tagged = message
+          tagged["witness"] = true
+          try await reply(tagged)
+        })
       } else {
         try await reply(message)
       }
@@ -562,17 +572,24 @@ extension Board {
     try capture("fresh-undo")
 
     try FileManager.default.removeItem(at: release)
-    delayed.holdCommit = true
-    mode = "delayed"
-    controls.again.performClick(nil)
-    try await wait("held commit during preview") {
-      delayed.deliver != nil && client.state?.preview?.intent.x == 240 &&
-        controls.stop.isEnabled && !client.acting
+    func heldRetry(_ childMode: String, x: CGFloat, revision: Int) async throws -> DelayedCompanion.Commit {
+      let count = children.count
+      delayed.held = nil
+      delayed.holdCommit = true
+      mode = childMode
+      controls.again.performClick(nil)
+      try await wait("held commit during preview") {
+        delayed.held != nil && client.state?.preview?.intent.x == x &&
+          controls.stop.isEnabled && controls.revoke.isEnabled && !client.acting
+      }
+      guard let held = delayed.held, children.count == count + 1, children[count].isRunning,
+            client.state?.preview?.revision == revision, processCalls() == ["preview"] else {
+        throw Failure("Missing live child or queued commit")
+      }
+      try checkCard(revision, 96, 80)
+      return held
     }
-    guard let deliver = delayed.deliver, children.count == 10, children[9].isRunning else {
-      throw Failure("Missing live child or queued commit")
-    }
-    try checkCard(24, 96, 80)
+    let stopped = try await heldRetry("delayed", x: 240, revision: 24)
     try capture("retry-preview", preview: true, previewX: 240)
     controls.stop.performClick(nil)
     try await wait("stopped retry") {
@@ -589,7 +606,7 @@ extension Board {
       client.state?.preview?.intent.x == 300 && !client.acting
     }
     try expect(children.count == 11 && children[10].isRunning, "Missing subsequent retry")
-    try await deliver()
+    try await stopped.deliver()
     // A new preview on the same port fences the old commit before we release the live one.
     try Data().write(to: URL(fileURLWithPath: "late.sent"))
     try await wait("preview update after late delivery") {
@@ -618,5 +635,42 @@ extension Board {
                replies?.first?.calls.map(\.state) == ["discarded"] && state?.redo != nil &&
                client.state?.canUndo == false, "Undo lost the stopped reply or crossed the manual edit")
     try capture("retry-undone")
+
+    let prior = try await heldRetry("delayed", x: 240, revision: 26)
+    controls.stop.performClick(nil)
+    try await wait("stopped before revocation") {
+      !children[11].isRunning && controls.status.stringValue == "Stopped" && controls.again.isEnabled
+    }
+    try expect(processCalls() == ["discarded"] && client.state?.preview == nil, "Kept stopped preview")
+    let revoked = try await heldRetry("revoke", x: 340, revision: 26)
+    try expect(prior.id != revoked.id, "Reused the stopped request")
+    try capture("revoke-preview", preview: true)
+    controls.revoke.performClick(nil)
+    try await wait("revoked during retry") {
+      !children[12].isRunning && controls.status.stringValue == "Access revoked" && !client.acting
+    }
+    for (commit, x) in [(prior, 240), (revoked, 340)] {
+      delayed.observed = nil
+      try await commit.deliver()
+      try await wait("late retry commit at the host") { delayed.observed != nil && !client.acting }
+      let receipt = delayed.observed
+      try expect(receipt?["id"] as? Int == commit.id && receipt?["callId"] as? String == "one" &&
+                 receipt?["x"] as? Int == x && receipt?["revision"] as? Int == 26,
+                 "Wrong late commit or document revision for X \(x)")
+      try checkCard(26, 96, 80)
+    }
+    let ended = client.state?.conversation.suffix(2)
+    try expect(ended?.map(\.state) == ["stopped", "revoked"] &&
+               ended?.first?.calls.map(\.state) == ["discarded"] && processCalls() == ["refused"] &&
+               ended?.last?.calls.first?.reason == "revoked" && client.state?.preview == nil &&
+               client.state?.granted == false && client.state?.canUndo == false && state?.redo != nil &&
+               controls.transcript.string.contains("Move · Refused · Revoked") &&
+               !controls.input.isEditable && controls.send.isHidden && controls.revoke.isHidden &&
+               controls.stop.isHidden && controls.again.isHidden && controls.undo.isHidden,
+               "Late delivery changed revoked history or controls")
+    try capture("revoke-late")
+    history("undo")
+    try await wait("undo manual move after revocation") { state?.revision == 27 }
+    try checkCard(27, 72, 80)
   }
 }

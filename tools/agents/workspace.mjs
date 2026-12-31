@@ -280,26 +280,30 @@ async function run(engine, origin) {
     assert.equal((await card(a.id)).x, 300);
     await shot("fresh-undo");
 
-    await button("Regenerate").click();
-    const stopped = await turn("B");
-    assert.equal(stopped.open.prompt, current.open.prompt);
     const abandoned = move(b, 240, 160);
-    await stopped.preview("replacement", abandoned);
-    await expect(latest).toContainText("Preview at X 240, Y 160");
-    await expect.poll(previewPixels).toBeGreaterThan(100);
-    await checkRevision(6);
-    await shot("retry-preview");
-    await button("Stop").click();
-    assert.equal((await next("B", "abort")).id, stopped.open.id);
     const discarded = { state: "stopped", calls: ["discarded"] };
-    assert.deepEqual((await settled(b.id, 4)).at(-1), discarded);
-    await expect(latest).toContainText("Move · Discarded");
-    await expect(button("Undo reply")).toHaveCount(0);
-    await expect.poll(previewPixels).toBe(0);
-    await checkRevision(6);
-    assert.equal((await card(b.id)).x, 96);
-    await shot("retry-stopped");
+    async function stopRetry(revision, count, prefix) {
+      await button("Regenerate").click();
+      const retry = await turn("B");
+      assert.equal(retry.open.prompt, current.open.prompt);
+      await retry.preview("replacement", abandoned);
+      await expect(latest).toContainText("Preview at X 240, Y 160");
+      await expect.poll(previewPixels).toBeGreaterThan(100);
+      await checkRevision(revision);
+      await shot(prefix + "-preview");
+      await button("Stop").click();
+      assert.equal((await next("B", "abort")).id, retry.open.id);
+      assert.deepEqual((await settled(b.id, count)).at(-1), discarded);
+      await expect(latest).toContainText("Move · Discarded");
+      await expect(button("Undo reply")).toHaveCount(0);
+      await expect.poll(previewPixels).toBe(0);
+      await checkRevision(revision);
+      assert.equal((await card(b.id)).x, 96);
+      await shot(prefix + "-stopped");
+      return retry;
+    }
 
+    const stopped = await stopRetry(6, 4, "retry");
     await button("Regenerate").click();
     const live = await turn("B");
     assert.notEqual(live.open.id, stopped.open.id);
@@ -334,18 +338,50 @@ async function run(engine, origin) {
     assert.deepEqual([(await card(b.id)).x, (await card(b.id)).y], [96, 40]);
     assert.equal((await card(a.id)).x, 300);
     await shot("retry-undone");
+
+    const manual = await projection(b.id);
+    assert.ok(manual.redo);
+    const prior = await stopRetry(8, 6, "before-revoke");
+    await button("Regenerate").click();
+    const revoked = await turn("B");
+    assert.notEqual(revoked.open.id, prior.open.id);
+    assert.equal(revoked.open.prompt, prior.open.prompt);
+    await revoked.preview("replacement", fresh);
+    await expect(latest).toContainText("Preview at X 320, Y 160");
+    await expect.poll(previewPixels).toBeGreaterThan(100);
+    assert.equal((await state(b.id)).preview.revision, 8);
+    await shot("revoke-preview");
+    await button("Revoke access").click();
+    assert.equal((await next("B", "abort")).id, revoked.open.id);
+    await expect(chat).toContainText("Access revoked");
+    await expect(latest).toContainText("Move · Refused · Revoked");
+    await expect.poll(previewPixels).toBe(0);
+    for (const [request, intent] of [[prior, abandoned], [revoked, fresh]]) {
+      const id = request.open.id;
+      const callId = "replacement";
+      await reply("B", { id, type: "event", witness: true, event: { type: "commit", callId, intent } });
+      assert.deepEqual(await next("B", "observed"), { type: "observed", id, callId, x: intent.x, revision: 8 });
+      await checkRevision(8);
+      assert.deepEqual(await projection(b.id), manual);
+      assert.equal((await card(a.id)).x, 300);
+    }
+    assert.deepEqual((await settled(b.id, 7)).slice(-2), [discarded, { state: "revoked", calls: ["refused"] }]);
+    const ended = await state(b.id);
+    assert.deepEqual([ended.granted, ended.canUndo, ended.preview], [false, false, null]);
+    assert.equal(ended.conversation.at(-1).calls[0].reason, "revoked");
+    await expect(prompt).toBeDisabled();
+    for (const name of ["Send", "Stop", "Regenerate", "Undo reply", "Revoke access"])
+      await expect(button(name)).toHaveCount(0);
+    await expect.poll(previewPixels).toBe(0);
+    await shot("revoke-late");
     await byId("undo").click();
     await checkRevision(9);
     assert.equal((await card(b.id)).x, 40);
-    console.log("Stopped commit ignored during retry, Undo reply restored x=96, document Undo restored x=40");
+    console.log("Stopped and revoked commits ignored at x=96, document Undo restored x=40");
 
-    await control(b.id, "send", "Close me");
-    await turn("B");
     await byId("close").click();
     await byId("close-discard").click();
     await expect(byId("tab-" + b.id)).toHaveCount(0);
-    await next("B", "abort");
-    console.log("Close tab mid-stream: provider aborted");
 
     await page.locator("#open-fig-file").setInputFiles(join(capture, "nested.fig"));
     await checkRevision(0);
@@ -385,6 +421,14 @@ async function run(engine, origin) {
     await expect(chat.getByRole("article")).toHaveCount(8);
     await expect(chat).not.toContainText("Move a nested frame");
     console.log("Chat composer, preview pixels, redaction, reply controls, tab isolation and bounded history passed");
+
+    await control(nested.id, "send", "Close me");
+    const closing = await turn("nested");
+    await byId("close").click();
+    await byId("close-discard").click();
+    await expect(byId("tab-" + nested.id)).toHaveCount(0);
+    assert.equal((await next("nested", "abort")).id, closing.open.id);
+    console.log("Close tab mid-stream: provider aborted");
 
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");
