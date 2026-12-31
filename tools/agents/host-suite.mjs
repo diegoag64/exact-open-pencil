@@ -924,5 +924,48 @@ async function regenerateOnBranch(retry, previousId, manualStep, discardedStep) 
 await check(() => regenerateStoppedReply(false));
 await check(() => regenerateStoppedReply(true));
 
+await check(async () => {
+  const f = fixture(), agent = f.connect();
+  const edit = intent => assert.equal(f.canvas.apply(f.canvas.request(intent)).reason, undefined);
+  edit(f.move(5));
+  const manual = f.canvas.undoStep();
+  await f.host.control("send", "Move twice");
+  const turn = await agent.turn();
+  turn.commit("one", f.move(10));
+  await until(() => f.x() === 10, "first move");
+  const first = f.canvas.undoStep();
+  turn.commit("two", f.move(20));
+  turn.done();
+  await f.settled(1, "two moves");
+  const second = f.canvas.undoStep();
+  assert.equal(new Set([manual, first, second]).size, 3);
+
+  function checkHistory(x, step, calls, canUndo, canRestore) {
+    assert.deepEqual([f.x(), f.canvas.undoStep()], [x, step]);
+    assert.deepEqual(f.turns(), [{ state: "completed", calls }]);
+    assert.deepEqual([f.state.published.canUndo, f.state.published.canRestore], [canUndo, canRestore]);
+  }
+  edit({ kind: "undo" });
+  await f.host.control("snapshot");
+  checkHistory(10, first, ["committed", "undone"], true, true);
+  await f.host.control("restore");
+  checkHistory(20, second, ["committed", "committed"], true, false);
+  await f.host.control("undo");
+  checkHistory(5, manual, ["undone", "undone"], false, true);
+  edit({ kind: "redo" });
+  await f.host.control("snapshot");
+  checkHistory(10, first, ["committed", "undone"], true, true);
+  await f.host.control("undo");
+  checkHistory(5, manual, ["undone", "undone"], false, true);
+  edit({ kind: "undo" });
+  const beforeManual = f.canvas.sync(-1);
+  await f.host.control("restore");
+  assert.equal(f.x(), 0);
+  assert.deepEqual(f.canvas.sync(-1), beforeManual);
+  assert.equal(f.state.published.canRestore, false);
+  edit({ kind: "redo" });
+  assert.equal(f.canvas.undoStep(), manual);
+});
+
 for (const port of open) port.close();
 console.log("Agent host wiring checks passed:", checks);
