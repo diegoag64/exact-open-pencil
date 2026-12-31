@@ -1,5 +1,17 @@
 @MainActor let roomWitnessPasteboard = NSPasteboard.withUniqueName()
-@MainActor private var refuseRoomCopy = false
+private enum CopyFault { case stage, write, lostOwnership }
+@MainActor private var copyFault: CopyFault?
+@MainActor private func refuseRoomCopy(_ fault: CopyFault) -> Bool {
+  if fault == .write, copyFault == .lostOwnership {
+    roomWitnessPasteboard.clearContents()
+    roomWitnessPasteboard.setString("New owner", forType: .string)
+    copyFault = nil
+    return true
+  }
+  guard copyFault == fault else { return false }
+  copyFault = nil
+  return true
+}
 
 extension Board {
   private static var roomSavePanel: ((URL?) -> Void)?
@@ -1178,7 +1190,7 @@ extension Board {
       guard let item = menu?.item(withTitle: "Copy text") else { throw Failure("Missing pin Copy text") }
       return item
     }
-    func checkCopy(resolved: Bool, refuse: Bool = false, liveBody: String? = nil) throws {
+    func checkCopy(resolved: Bool, fault: CopyFault? = nil, liveBody: String? = nil) throws {
       guard let before = state, let comments = native.room?.comments,
             let thread = comments.threads.first(where: { $0.id == second.id }), thread.resolved == resolved else {
         throw Failure("Wrong thread before Copy text")
@@ -1199,13 +1211,18 @@ extension Board {
       clipboard.clearContents()
       guard clipboard.setString("Previous", forType: .string) else { throw Failure("Could not seed test clipboard") }
       let change = clipboard.changeCount
-      refuseRoomCopy = refuse
+      copyFault = fault
       try sendPinAction(copy)
-      let expected = refuse ? "Previous" : liveBody ?? thread.text
-      guard !refuseRoomCopy, (clipboard.changeCount == change) == refuse,
+      let expected: String
+      switch fault {
+      case .stage: expected = "Previous"
+      case .lostOwnership: expected = "New owner"
+      default: expected = liveBody ?? thread.text
+      }
+      guard copyFault == nil, (clipboard.changeCount == change) == (fault == .stage),
             clipboard.string(forType: .string)?.utf8.elementsEqual(expected.utf8) == true,
             clipboard.pasteboardItems?.count == 1, clipboard.pasteboardItems?.first?.types == [.string] else {
-        throw Failure("Wrong plain text or clipboard change after pin Copy text (refused: \(refuse))")
+        throw Failure("Wrong plain text or clipboard change after pin Copy text (fault: \(String(describing: fault)))")
       }
       guard let after = state, !busy, after.revision == before.revision, after.dirty == before.dirty,
             after.undo == before.undo, after.redo == before.redo, after.activePane == before.activePane,
@@ -1313,7 +1330,9 @@ extension Board {
     try copyPNG.write(to: folder.appendingPathComponent("native-rooms-pin-copy.png"))
     field.selectAll(nil)
     field.deleteBackward(nil)
-    try checkCopy(resolved: true, refuse: true)
+    try checkCopy(resolved: true, fault: .stage)
+    try checkCopy(resolved: true, fault: .write)
+    try checkCopy(resolved: true, fault: .lostOwnership)
     let reopen = try pinItem("Reopen")
     guard let resolvedPNG = try capture(content, content.bounds).representation(using: .png, properties: [:])
     else { throw Failure("Missing resolved pin PNG") }

@@ -425,9 +425,13 @@ window.exchange = async message => {
             assert source.count("NSPasteboard.general") == 2
             provider.write_text(source.replace("NSPasteboard.general", "roomWitnessPasteboard"))
             source = board.read_text()
-            claim = "NSPasteboard.general.clearContents()"
-            assert source.count(claim) == 1
-            source = source.replace(claim, "if refuseRoomCopy { refuseRoomCopy = false; return false }\n    " + claim)
+            canvas = "var canvasClipboard: () -> NSPasteboard = { .general }"
+            assert source.count(canvas) == 1
+            source = source.replace(canvas, canvas.replace(".general", "roomWitnessPasteboard"))
+            for operation, fault in [("body.setString(text, forType: .string)", "stage"),
+                                     ("clipboard.writeObjects([body])", "write")]:
+                assert source.count(operation) == 1
+                source = source.replace(operation, f"(!refuseRoomCopy(.{fault}) && {operation})")
             board.write_text(source.replace("NSPasteboard.general", "roomWitnessPasteboard"))
         if automation:
             consent = "try? self?.emitAutomationConsent(value)"

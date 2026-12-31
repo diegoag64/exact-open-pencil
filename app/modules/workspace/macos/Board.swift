@@ -8576,9 +8576,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard let menu = roomPinMenu, item.menu === menu,
           let target = item.representedObject as? PinMenuTarget,
           let thread = menuThread(target) else { return }
+    let text = thread.text
     let body = NSPasteboardItem()
-    guard body.setString(thread.text, forType: .string) else { return }
-    _ = Self.writeText(body)
+    guard body.setString(text, forType: .string) else { return }
+    let clipboard = canvasClipboard()
+    let claim = clipboard.clearContents()
+    // Retry a refused item as plain text only while we still own the pasteboard.
+    if !clipboard.writeObjects([body]), clipboard.changeCount == claim {
+      clipboard.setString(text, forType: .string)
+    }
   }
 
   @objc private func hidePins() {
