@@ -271,6 +271,9 @@ window.exchange = async message => {
 """)
         manifest = app / "app.json"
         manifest.write_text(manifest.read_text().replace("dev.exact.openpencil", "dev.exact.openpencil.witness"))
+        # Address an exact event in the AppKit script, including the focus target after paging.
+        contract = app / "app.contract"
+        contract.write_text(contract.read_text().replace('testId="diagnostics-event"', 'testId=`diagnostic-${entry.id}`'))
         board = module / "Board.swift"
         call = "chooseSaveURL(window, name: name, fileExtension: snapshot.fileExtension) {"
         if board.read_text().count(call) != 1:
@@ -4154,7 +4157,7 @@ def verify_diagnostics(product, folder, visual_out=None):
         script = "press:settings-open;wait:500"
         if name == "larger":
             events[0]["sessionId"] += "x"
-            script += ";press:diagnostics-event;wait:250;select:settings-language:fr;wait:500"
+            script += f";press:diagnostic-{events[-1]['id']};wait:250;select:settings-language:fr;wait:500"
         data = b"{" if name == "malformed" else json.dumps(events, indent=2).encode()
         logs[0].write_bytes(data)
         trial = "welcome-diagnostics-" + name
@@ -4191,7 +4194,8 @@ def verify_diagnostics(product, folder, visual_out=None):
     try_empty = ";focus:settings-clear-diagnostics;wait:200;key:\r:36;wait:300"
     failed = "Could not clear diagnostics. Try again."
     cleared = "Diagnostics cleared."
-    expand = ";focus:diagnostics-event;wait:200;press:diagnostics-event;wait:300"
+    first = "diagnostic-" + events[0]["id"]
+    expand = f";focus:{first};wait:200;press:{first};wait:300"
     fields = "operation: save · format: fig · errorName: QuotaExceededError · errorCode: 22 · retryable: false"
 
     def check_rows(texts, *, removed=False, expanded=True):
@@ -4200,9 +4204,9 @@ def verify_diagnostics(product, folder, visual_out=None):
             [] if removed else ["QuotaExceededError", "Error"])
         assert [t for t in texts if t.startswith("operation:")] == ([fields] if expanded and not removed else [])
 
-    check_rows(settings("welcome-diagnostics-expanded", show + expand, "2 events · 2 KB", focus="diagnostics-event"))
-    check_rows(settings("welcome-diagnostics-collapsed", show + expand + ";press:diagnostics-event;wait:300",
-                        "2 events · 2 KB", focus="diagnostics-event"), expanded=False)
+    check_rows(settings("welcome-diagnostics-expanded", show + expand, "2 events · 2 KB", focus=first))
+    check_rows(settings("welcome-diagnostics-collapsed", show + expand + f";press:{first};wait:300",
+                        "2 events · 2 KB", focus=first), expanded=False)
     check_rows(settings("welcome-diagnostics-reopened", show + expand + ";press:app-settings-done;wait:400;" + show,
                         "2 events · 2 KB"), expanded=False)
 
@@ -4241,6 +4245,12 @@ def verify_diagnostics(product, folder, visual_out=None):
     # Reverse insertion order and primary keys relative to timestamps, as on web.
     seeded = [dict(open_failure, timestamp=i * 1000, id=open_failure["id"][:-3] + f"{103-i:03}",
                    sessionId="検" * (1021 if i == 53 else 17)) for i in range(1, 103)]
+    seeded[-21]["attributes"] = dict(events[0]["attributes"], errorName="PRIVATE_ERROR", errorCode="PRIVATE_CODE")
+    older_fields = "operation: save · format: fig · errorName: Error · retryable: false"
+    row21 = "diagnostic-" + seeded[-21]["id"]
+    row41 = "diagnostic-" + seeded[-41]["id"]
+    more = ";focus:diagnostics-more;wait:150;press:diagnostics-more;wait:400"
+    inspect_older = more + f";press:{row21};wait:300"
     log.write_text(json.dumps(seeded[::-1]))
     limit = log.parent / "preferences/diagnostics-retention"
     choose = ";select:settings-diagnostics-retention:"
@@ -4251,18 +4261,25 @@ def verify_diagnostics(product, folder, visual_out=None):
     refused = "Could not save this setting on this device."
     overflow = "Older events could not be removed."
 
-    def retention(name, script, saved, expected, *, error=None, focus=None, enabled=False, draft=None):
-        trial = "welcome-diagnostics-retention-" + name
+    def summary(expected):
         compact = json.dumps(expected, ensure_ascii=False, separators=(",", ":"))
         kb = (len(compact.encode("utf-16-le")) + 2047) // 2048
-        texts = settings(trial, show + script + ";wait:500", f"{len(expected)} events · {kb} KB", focus=focus)
-        assert texts.count("Document operation failed") == 20, trial
-        if name == "retry":
-            assert "operation: open · format: fig · errorName: Error" in texts, trial
+        return f"{len(expected)} events · {kb} KB"
+
+    def retention(name, script, saved, expected, *, error=None, focus=None, enabled=False, draft=None,
+                  shown=20, expanded=False):
+        trial = "welcome-diagnostics-retention-" + name
+        texts = settings(trial, show + script + ";wait:500", summary(expected), focus=focus)
+        assert texts.count("Document operation failed") == shown, trial
+        assert ("Show more" in texts) == (shown < len(expected)), trial
+        progress = [t for t in texts if re.fullmatch(r"\d+ of \d+", t)]
+        assert progress == ([f"{shown} of {len(expected)}"] if shown < len(expected) else []), trial
+        assert [t for t in texts if t.startswith("operation:")] == ([older_fields] if expanded else []), trial
         if name != "appended":
             clocks = [re.sub(r"\s+", " ", t) for t in texts if re.match(r"^\d+:\d\d:\d\d", t)]
-            assert clocks == [f"12:01:{second:02} AM" for second in range(42, 22, -1)], (trial, clocks)
-        assert [t for t in texts if t in (invalid, refused, overflow)] == ([error] if error else []), trial
+            seconds = range(102, 102 - shown, -1)
+            assert clocks == [time.strftime("%I:%M:%S %p", time.gmtime(i)) for i in seconds], (trial, clocks)
+        assert [t for t in texts if t in (invalid, refused, overflow, failed)] == ([error] if error else []), trial
         assert ("Retry" in texts) == (error == overflow), trial
         selected = texts[texts.index("Diagnostics retention") + 1]
         if draft is not None or saved not in ("100", "500", "1000"):
@@ -4306,13 +4323,31 @@ def verify_diagnostics(product, folder, visual_out=None):
         limit.parent.chmod(0o700)
     try:
         log.parent.chmod(0o500)
-        retention("overflow", lower, "50", kept, error=overflow)
+        retention("overflow", lower + ";wait:500" + more, "50", kept, error=overflow, shown=40, focus=row21)
         assert log.read_bytes() == before
     finally:
         log.parent.chmod(permissions)
     retention("interrupted", "", "50", kept, error=overflow)
-    retention("retry", expand + ";press:retention-retry", "50", seeded[-50:])
+    retention("retry", inspect_older + ";press:retention-retry", "50", seeded[-50:], shown=40, expanded=True)
     retention("relaunch", ";focus:retention-input", "50", seeded[-50:], focus="retention-input")
+    retention("older", inspect_older, "50", seeded[-50:], shown=40, expanded=True, focus=row21)
+    retention("last", inspect_older + more, "50", seeded[-50:], shown=50, expanded=True, focus=row41)
+    retention("reopen", inspect_older + ";press:app-settings-done;wait:400;" + show, "50", seeded[-50:])
+    retention("cancel", inspect_older + ask + ";press:cancel-diagnostics", "50", seeded[-50:],
+              shown=40, expanded=True, focus="settings-clear-diagnostics")
+    before = log.read_bytes()
+    try:
+        log.parent.chmod(0o500)
+        retention("failed", inspect_older + ask + confirm + more, "50", seeded[-50:],
+                  error=failed, shown=50, expanded=True, focus=row41)
+        assert log.read_bytes() == before
+    finally:
+        log.parent.chmod(permissions)
+    french = settings("welcome-diagnostics-french", show + inspect_older + ";select:settings-language:fr;wait:500",
+                      summary(seeded[-50:]).replace("events", "événements").replace("KB", "Ko"))
+    assert french.count("Échec de l’opération sur le document") == 40
+    assert {"Afficher plus", "40 sur 50", older_fields} <= set(french)
+    (work / "language.txt").write_text("en")
     retention("enable", ";press:settings-diagnostics", "50", seeded[-50:], enabled=True)
     fixture.write_bytes(b"PRIVATE_BODY")
     try:
@@ -4324,12 +4359,20 @@ def verify_diagnostics(product, folder, visual_out=None):
     appended = json.loads(log.read_bytes())[-1]
     assert appended["timestamp"] > seeded[-1]["timestamp"] and appended["name"] == "document.operation.failed"
     retention("appended", "", "50", seeded[-49:] + [appended], enabled=True)
+    texts = settings("welcome-diagnostics-refill", show + inspect_older + ask + confirm + ";wait:1500",
+                     "21 events · 6 KB", focus="settings-clear-diagnostics")
+    assert len(json.loads(log.read_bytes())) == 21
+    assert texts.count("Document operation failed") == 20 and {"20 of 21", "Show more"} <= set(texts)
+    assert not any(t.startswith("operation:") for t in texts)
+    assert preference.read_text() == "true" and limit.read_text() == "50"
+    assert sibling.read_bytes() == b"other storage record" and fixture.read_bytes() == original
     if visual_out:
         visual_out.mkdir(parents=True, exist_ok=True)
         shutil.copy(work / "welcome-diagnostics-relaunch-host.png", visual_out / "0404-native-diagnostics.png")
         shutil.copy(work / "welcome-diagnostics-recorded-host.png", visual_out / "0404-native-stats.png")
         shutil.copy(work / "welcome-diagnostics-relaunch-open-host.png", visual_out / "0404-native-open.png")
-        for name in ("expanded", "prompt", "failed", "cleared", "retention-overflow", "retention-relaunch"):
+        for name in ("expanded", "prompt", "failed", "cleared", "retention-overflow", "retention-relaunch",
+                     "retention-older", "retention-last", "refill"):
             shutil.copy(work / f"welcome-diagnostics-{name}-host.png", visual_out / f"0404-native-{name}.png")
     print("Passed native diagnostics preference, FIG failures, sizes, recent events, details, Clear, retention and retry")
 
