@@ -4071,6 +4071,74 @@ test("variable reorder journal remaps newly created collection and variable IDs"
   doc.close();
 });
 
+test("variable group moves validate the whole batch and preserve exact leaf names", () => {
+  const { graph, variable } = variables();
+  graph.variableCollections.get("theme").key = "library";
+  graph.variables.get("size").key = "library-size";
+  graph.variables.get("accent").name = "Old/  Accent ";
+  variable("trailing", "FLOAT", "primitives", { base: 24 }, { name: "Old/" });
+  const doc = bindDocument("variable group refusals", graph);
+  const view = doc.attach("writer");
+  const intent = { kind: "variableMoveToGroup", variableIds: ["accent", "trailing", "accent"], group: " / Brand // Primary / " };
+  const reader = doc.attach("reader", "read");
+  const before = view.snapshot(), journal = doc.log();
+  const records = structuredClone([...graph.variables]);
+  reject(reader, intent, "forbidden");
+  for (const variableIds of [undefined, null, "accent", []])
+    reject(view, { ...intent, variableIds }, "invalid");
+  for (const group of [undefined, null, 1, "A\0B"])
+    reject(view, { ...intent, group }, "invalid");
+  reject(view, { ...intent, variableIds: ["accent", "missing"] }, "unknown-variable");
+  reject(view, { ...intent, variableIds: ["accent", "size"] }, "read-only");
+  equal(view.snapshot(), before);
+  equal(doc.log(), journal);
+  equal([...graph.variables], records);
+  send(view, intent);
+  const names = () => intent.variableIds.map(id => graph.variables.get(id).name);
+  equal(names(), ["Brand/Primary/  Accent ", "Brand/Primary/", "Brand/Primary/  Accent "]);
+  equal(view.snapshot().revision, before.revision + 1);
+  equal(view.snapshot().undo, "Move variables to group");
+  const moved = view.snapshot(), movedJournal = doc.log();
+  send(view, { ...intent, group: "Brand/Primary" });
+  equal(view.snapshot(), moved);
+  equal(doc.log(), movedJournal);
+  send(view, { ...intent, group: " / / " });
+  equal(names(), ["  Accent ", "", "  Accent "]);
+  send(view, undo);
+  equal(names(), ["Brand/Primary/  Accent ", "Brand/Primary/", "Brand/Primary/  Accent "]);
+  send(view, undo);
+  equal([...graph.variables], records);
+  send(view, redo);
+  equal(names(), ["Brand/Primary/  Accent ", "Brand/Primary/", "Brand/Primary/  Accent "]);
+  send(view, redo);
+  equal(names(), ["  Accent ", "", "  Accent "]);
+  doc.close();
+});
+
+test("variable group move journal remaps newly added variable IDs", () => {
+  const { graph } = variables(ids(4800));
+  const doc = bindDocument("group created variables", graph);
+  const view = doc.attach("writer");
+  const add = { kind: "variableAdd", collectionId: "primitives", type: "FLOAT" };
+  const { created: first } = send(view, { ...add, name: "Old/First" });
+  const { created: second } = send(view, { ...add, name: "Second" });
+  send(view, { kind: "variableMoveToGroup", variableIds: [first, second], group: "Brand" });
+  const copy = variables(ids(4900)).graph;
+  const playback = replay("replay grouped variables", doc.log(), undefined, copy);
+  const [replayedFirst, replayedSecond] = copy.variableCollections.get("primitives").variableIds.slice(-2);
+  equal([replayedFirst === first, replayedSecond === second], [false, false]);
+  const names = () => [replayedFirst, replayedSecond].map(id => copy.variables.get(id).name);
+  equal(names(), ["Brand/First", "Brand/Second"]);
+  const writer = playback.views.get("writer");
+  equal(writer.snapshot().revision, view.snapshot().revision);
+  send(writer, undo);
+  equal(names(), ["Old/First", "Second"]);
+  send(writer, redo);
+  equal(names(), ["Brand/First", "Brand/Second"]);
+  playback.session.close();
+  doc.close();
+});
+
 test("remove variable matches Core records, layout and history", () => {
   const port = variables(), reference = variables();
   for (const { graph, leaf, page, variable } of [port, reference]) {
@@ -5528,7 +5596,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 146 : 145;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 148 : 147;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
@@ -5539,7 +5607,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 222 : 204;
+const expected = typeof WorkerGlobalScope === "undefined" ? 224 : 206;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");

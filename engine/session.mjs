@@ -37,9 +37,9 @@ import { slotOwner, slotScope } from "@open-pencil/scene-graph/slots";
 import { createSlide, createSlideGrid, createSlideRow, defaultSlideSettings, slideNumbers } from "@open-pencil/scene-graph/slides";
 import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
-import { bindingError, collectionEdits, collectionError, editCollection, importedTokenIds, losesPathLettering, modeError, needsTextMeasurer,
+import { bindingError, collectionEdits, collectionError, editCollection, importedTokenIds, losesPathLettering, modeError, moveVariablesToGroup, needsTextMeasurer,
   onPage, planDesignTokens, remapVariableValue, reorderVariable, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, validDesignTokenFiles,
-  variableDefinition, variableTargetError, variableRenameError, variableDuplicateError, variableReorderError } from "./variables.mjs";
+  variableDefinition, variableTargetError, variableRenameError, variableMoveToGroupError, variableDuplicateError, variableReorderError } from "./variables.mjs";
 import { editStyle, styleEdits, styleError, unchangedStyle } from "./styles.mjs";
 import { editStatus, projectStatuses, statusEdits, statusError, statusReview, unchangedStatus } from "./statuses.mjs";
 import {
@@ -301,7 +301,7 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "variableRename", "variableDuplicate", "variableReorder", "variableRemove", "designTokensImport", ...collectionEdits, ...styleEdits]);
+export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "variableRename", "variableMoveToGroup", "variableDuplicate", "variableReorder", "variableRemove", "designTokensImport", ...collectionEdits, ...styleEdits]);
 const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "slideAddFirst", "slideAdd", "slideDuplicate", "slideDelete", "slideResize", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
@@ -1413,6 +1413,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return variableDefinition(graph, intent).reason ?? null;
       case "variableRename":
         return variableRenameError(graph, intent);
+      case "variableMoveToGroup":
+        return variableMoveToGroupError(graph, intent);
       case "variableDuplicate":
         return variableDuplicateError(graph, intent);
       case "variableReorder":
@@ -2236,6 +2238,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "variableRename":
         editor.renameVariable(intent.variableId, intent.name.trim());
         break;
+      case "variableMoveToGroup":
+        moveVariablesToGroup(editor, intent);
+        break;
       case "variableDuplicate":
         created = editor.duplicateVariable(intent.variableId, intent.name.trim());
         break;
@@ -2403,7 +2408,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   }
 
   function laysVariables(kind) {
-    return (kind !== "variableRename" && kind !== "variableDuplicate" && kind !== "variableReorder" && variableEdits.has(kind)) || kind === "replaceFindMatches" ||
+    return (kind !== "variableRename" && kind !== "variableMoveToGroup" && kind !== "variableDuplicate" && kind !== "variableReorder" && variableEdits.has(kind)) || kind === "replaceFindMatches" ||
       (kind === "undo" && (variableEntries.has(history.peekUndo()) || measuredEntries.has(history.peekUndo()))) ||
       (kind === "redo" && (variableEntries.has(history.peekRedo()) || measuredEntries.has(history.peekRedo())));
   }
@@ -2918,6 +2923,7 @@ function* replaySteps(session, log, graph) {
         if (ids.has(next[field])) next[field] = ids.get(next[field]);
       }
       if (intent.kind === "variableValue") next.value = remapVariableValue(intent.value, ids);
+      if (intent.kind === "variableMoveToGroup") next.variableIds = intent.variableIds.map(id => ids.get(id) ?? id);
       return next;
     }
     return intent;

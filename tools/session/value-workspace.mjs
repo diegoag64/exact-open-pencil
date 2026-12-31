@@ -23,6 +23,7 @@ const { values } = parseArgs({ args, options: {
   "write-variable-remove-visual": { type: "string" },
   "write-variable-duplicate-visual": { type: "string" },
   "write-variable-reorder-visual": { type: "string" },
+  "write-variable-group-visual": { type: "string" },
 } });
 const { chromium, webkit } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const useWebKit = process.env.PORT_VALUES_BROWSER === "webkit";
@@ -1452,9 +1453,9 @@ try {
     kind: "variableReorder", collectionId: "910:1", variableId: widthId, index: 1,
   });
   const reorderStep = "Reorder variables";
-  const checkOrder = async (order, revision, undo, redo) => {
+  const checkOrder = async (order, revision, undo, redo, browsedVariable = originalOrderState.browsedVariable) => {
     assert.deepEqual(await reorderRows(), order);
-    assert.deepEqual(await tokenState(), { ...originalOrderState, revision, undo, redo });
+    assert.deepEqual(await tokenState(), { ...originalOrderState, revision, undo, redo, browsedVariable });
     assert.deepEqual(await snapshot(), { ...originalOrderPicture, revision });
     assert.equal(await widthBinding.getAttribute("value"), widthId);
   };
@@ -1492,6 +1493,27 @@ try {
   assert.deepEqual(await reorderRows(), initialOrder.filter(([id]) => id !== "910:5"));
   assert.equal((await tokenState()).revision, 1, "only removal records an edit");
   console.log("Collection order matched pinned Core through keyboard reorder, undo, redo and two FIG reopens; library, singleton, boundaries, read-only and stale moves checked");
+
+  await openAddFixture("reorder-variables.fig");
+  await select("Child");
+  await tab.evaluate(variableIds => workspace.apply({
+    kind: "variableMoveToGroup", variableIds, group: " Brand / Primary ",
+  }), ["910:5", widthId]);
+  await settled();
+  assert.equal((await tokenState()).undo, "Move variables to group");
+  await reopenFig(1);
+  await select("Child");
+  await browseForRename(widthId);
+  const groupedOrder = initialOrder.map(([id, name]) =>
+    [id, id === "910:5" || id === widthId ? `Brand/Primary/${name}` : name]);
+  await checkOrder(groupedOrder, 0, null, null,
+    { ...originalOrderState.browsedVariable, name: "Brand/Primary/CardWidth" });
+  assert.equal(await renameField.inputValue(), "Brand/Primary/CardWidth");
+  if (values["write-variable-group-visual"]) {
+    await collectionOrder.evaluate(list => list.parentElement.scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-variable-group-visual"] });
+  }
+  console.log("Reopened FIG shows the grouped names in the existing Design inspector; order, binding and pixels stayed unchanged");
 
   await openAddFixture("rename-variables.fig");
   await browseForRename(coreRename.id);
