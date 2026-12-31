@@ -51,12 +51,16 @@ async function check(browser, name) {
       await page.getByTestId("open").click();
       await (await chooser).setFiles(capture + "/" + path + ".fig");
     }
-    async function saveCopy(suffix) {
+    async function saveCopy(suffix, openTooltip) {
       const link = page.getByRole("link", { name: "Download FIG" });
       const previous = await link.isVisible() ? await link.getAttribute("href") : null;
-      await page.getByTestId("save").click();
+      const save = page.getByTestId("save");
+      // Activate Save Copy without moving focus or dismissing a held Tooltip on pointerdown.
+      if (openTooltip) await save.dispatchEvent("click");
+      else await save.click();
       await expect(page.getByText("Copy saved · revision 0", { exact: true })).toBeVisible();
       if (previous) await expect(link).not.toHaveAttribute("href", previous);
+      if (openTooltip) await expect(openTooltip).toBeVisible();
       const download = page.waitForEvent("download");
       await link.click();
       await (await download).saveAs(capture + "/" + name + "-" + suffix + ".fig");
@@ -253,6 +257,66 @@ async function check(browser, name) {
     console.log("PASS", name, "timed Switch pixels", start.join(","), midpoint.join(","), end.join(","),
       "and no idle, settled or cancelled sampling");
     console.log("PASS", name, "mid-flight reversal pixel", beforeReverse.join(","), "stays continuous and returns to", start.join(","));
+
+    await page.keyboard.press("Escape");
+    await open("tooltip");
+    await expect(page.getByTestId("document")).toContainText("tooltip.fig");
+    await board.waitFor();
+    await page.locator(".layers button").filter({ hasText: "Tooltip stage" }).click();
+    await expect(preview, "Tooltip alone enables preview").toBeVisible();
+    const initial = await state();
+    await preview.click();
+    const trigger = overlay.getByRole("button", { name: "Export" });
+    const tip = overlay.getByRole("tooltip");
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    const box = await trigger.boundingBox();
+    const unit = box.width / 120;
+    const sample = { x: box.x - 15 * unit, y: box.y - 35 * unit };
+    const closed = [245, 247, 255];
+    await color(sample, closed, "hidden tooltip");
+    await trigger.hover();
+    await page.clock.fastForward(299);
+    await expect(tip).toHaveCount(0);
+    await page.mouse.move(0, 0);
+    await page.clock.fastForward(500);
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await trigger.hover();
+    await page.clock.fastForward(300);
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await expect(trigger).toHaveAccessibleDescription("Save a local copy");
+    await expect(tip).toBeVisible();
+    await color(sample, [28, 35, 60], "revealed tooltip");
+    if (name === "chromium" && process.env.BEHAVIOUR_TOOLTIP_SCREENSHOT)
+      await page.screenshot({ path: process.env.BEHAVIOUR_TOOLTIP_SCREENSHOT });
+    await page.keyboard.press("Escape");
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(trigger).toHaveAccessibleDescription("");
+    await color(sample, closed, "Escape dismisses only the tooltip");
+    await page.mouse.move(0, 0);
+    await page.keyboard.press(tab);
+    await expect(trigger).toBeFocused();
+    await expect(tip).toBeVisible();
+    await trigger.hover();
+    await page.mouse.move(0, 0);
+    await expect(tip).toBeVisible();
+    await overlay.focus();
+    await expect(tip).toHaveCount(0);
+    await trigger.hover();
+    await page.clock.fastForward(300);
+    await expect(tip).toBeVisible();
+    await page.mouse.move(0, 0);
+    await color(sample, closed, "pointer exit closes unfocused tooltip");
+    await trigger.focus();
+    await expect(tip).toBeVisible();
+    assert.deepEqual(await state(), initial, "Tooltip playback leaves editing state alone");
+    await saveCopy("tooltip", tip);
+    await expect(tip, "outside press dismisses Tooltip").toHaveCount(0);
+    await overlay.focus();
+    await page.keyboard.press("Escape");
+    await expect(preview).toBeFocused();
+    assert.deepEqual(await state(), initial);
+    assert.deepEqual(errors, [], name + " uncaught Tooltip errors");
+    console.log("PASS", name, "Tooltip hover delay, focus hold, description, Escape, pixels and Save Copy");
   } finally {
     await context.close();
   }

@@ -11,7 +11,7 @@ import { populateAllFigPages, populateFigPage } from "@open-pencil/core/io/forma
 import { drawnFontAxes, faceForStyle, nearestFamilyFace, standardFace, textStyleName, fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
 import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { getTextMeasurer, withTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
-import { behaviourControls, tokenStylesheet } from "@open-pencil/dom-css/export";
+import { behaviourControls, openedControls, tokenStylesheet } from "@open-pencil/dom-css/export";
 import { rangeBindingChanges } from "../node_modules/@open-pencil/core/dist/figma-api/text/bindings.js";
 import { resolveEffectiveBindingValue } from "../node_modules/@open-pencil/vue/src/controls/binding-provider/resolution.ts";
 import { replacedText } from "../node_modules/@open-pencil/core/dist/editor/find/replacement.js";
@@ -2618,7 +2618,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (rootId === view.page || !onPage(graph, view.page, rootId)) return refuse("unknown-layer");
         const visit = view.visit, startedAt = revision;
         const playback = createBehaviourSession(graph, rootId, {
-          behaviourControls, resolvePlayState, resolveTransition, easingPosition, findLayerByPath, layerPath,
+          behaviourControls, openedControls, resolvePlayState, resolveTransition, easingPosition, findLayerByPath, layerPath,
           status: () => !active() ? "detached" : specWork ? "spec-busy"
             : view.visit !== visit || revision !== startedAt ? "stale" : undefined,
         });

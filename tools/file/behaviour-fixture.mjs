@@ -26,19 +26,69 @@ function variants(graph, page, kind, y, property, palette, binding) {
   });
 }
 
+function tooltipDocument(generateId) {
+  const graph = new SceneGraph(generateId);
+  const [page] = graph.getPages();
+  const solid = (r, g, b) => [{ type: "SOLID", visible: true, opacity: 1,
+    color: { r: r / 255, g: g / 255, b: b / 255, a: 1 } }];
+  const set = graph.createNode("COMPONENT_SET", page.id, {
+    name: "Tooltip", y: 280, width: 390, height: 144,
+    componentPropertyDefinitions: [{ id: "Open", name: "Open", type: "VARIANT",
+      defaultValue: "Off", variantOptions: ["Off", "On"] }],
+  });
+  graph.updateNode(set.id, { pluginData: withBehaviour(set, {
+    kind: "tooltip", booleans: { open: { propertyId: "Open", off: "Off", on: "On" } },
+    parts: { trigger: "target", content: "hint" }, texts: {}, numbers: {},
+  }) });
+  const slot = propertyId => [{ field: "SLOT_CONTENT", propertyId }];
+  const [closed] = ["Off", "On"].map((value, index) => {
+    const component = graph.createNode("COMPONENT", set.id, {
+      name: "Open=" + value, x: 12 + index * 192, y: 12, width: 176, height: 120,
+      componentPropertyValues: { Open: value },
+    });
+    const trigger = graph.createNode("FRAME", component.id, {
+      name: "Trigger", x: 28, y: 64, width: 120, height: 44, cornerRadius: 10,
+      componentPropertyReferences: slot("target"), fills: solid(72, 66, 210),
+    });
+    function label(frame, text) {
+      graph.createNode("TEXT", frame.id, {
+        name: "Label", text, fontFamily: "Inter", fontSize: 16, width: frame.width, height: frame.height,
+        textAlignHorizontal: "CENTER", textAlignVertical: "CENTER", fills: solid(255, 255, 255),
+      });
+    }
+    label(trigger, "Export");
+    if (value === "On") {
+      const content = graph.createNode("FRAME", component.id, {
+        name: "Content", y: 8, width: 176, height: 42, cornerRadius: 8,
+        componentPropertyReferences: slot("hint"), fills: solid(28, 35, 60), visible: false,
+      });
+      label(content, "Save a local copy");
+    }
+    return component;
+  });
+  const root = graph.createNode("FRAME", page.id, {
+    name: "Tooltip stage", width: 390, height: 220, fills: solid(245, 247, 255),
+  });
+  graph.createInstance(closed.id, root.id, { x: 107, y: 50 });
+  return graph;
+}
+
 if (mode === "compare") {
   async function projection(name) {
     const input = file(name);
     const { graph } = await figFormat.readDocument({ name: input.name, data: await input.arrayBuffer() });
     return graph.getPages().map(page => graph.flattenTree(page.id).map(({ node }) => {
       const { id, parentId, childIds, name, type, x, y, width, height, opacity, fills, componentId,
-        componentPropertyDefinitions, componentPropertyValues, pluginData, instanceOverrides } = node;
+        componentPropertyDefinitions, componentPropertyValues, pluginData, instanceOverrides,
+        visible, text, componentPropertyReferences } = node;
       return { id, parentId, childIds, name, type, x, y, width, height, opacity, fills, componentId,
-        componentPropertyDefinitions, componentPropertyValues, pluginData, instanceOverrides };
+        componentPropertyDefinitions, componentPropertyValues, pluginData, instanceOverrides,
+        visible, text, componentPropertyReferences };
     }));
   }
   const original = await projection("behaviours");
   const transition = await projection("transition");
+  const tooltip = await projection("tooltip");
   for (const browser of ["chromium", "webkit"]) {
     const before = await projection(browser + "-before");
     const after = await projection(browser + "-after");
@@ -48,6 +98,8 @@ if (mode === "compare") {
     for (const when of ["before", "midpoint", "reversing"])
       assert.deepEqual(await projection(browser + "-timed-" + when), transition, browser + " " + when + " timed FIG");
     console.log("PASS", browser, "before/midpoint/reversing FIG retains authored opacity, structure and behaviour metadata");
+    assert.deepEqual(await projection(browser + "-tooltip"), tooltip, browser + " open Tooltip FIG");
+    console.log("PASS", browser, "open Tooltip copy retains visibility, slots, text and authored variant");
   }
 } else {
   let localId = 0;
@@ -71,4 +123,6 @@ if (mode === "compare") {
   const { behaviourTransitionDocument } = await import(process.env.BEHAVIOUR_TRANSITION_FIXTURE);
   const timed = behaviourTransitionDocument(() => `2:${++localId}`);
   await Bun.write(file("transition"), (await figFormat.writeDocument(timed.graph)).data);
+  const tooltip = tooltipDocument(() => `2:${++localId}`);
+  await Bun.write(file("tooltip"), (await figFormat.writeDocument(tooltip)).data);
 }

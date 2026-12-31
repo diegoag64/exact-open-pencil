@@ -124,6 +124,48 @@ assert.equal(createBehaviourSession(graph, "empty", resolvers).reason, "no-contr
 assert.deepEqual({ graph, view }, before, "playback must leave graph, revision, undo and selection unchanged");
 console.log("PASS disabled/invalid precedence blocks activation, missing mappings use rest, document state unchanged");
 
+const tooltip = {
+  ...control("tooltip", "Hint", { open: bound(false, "Open") }),
+  parts: { trigger: "Hint/Trigger", content: "Hint/Content" }, reveal: ["Hint/Content"],
+};
+function previewTooltip(model) {
+  return createBehaviourSession(graph, "root", {
+    behaviourControls: () => new Map([[model.path, model]]),
+    resolvePlayState(_graph, _root, overrides) {
+      const content = { id: "content", visible: true };
+      return { content, override: overrides.get("Hint"),
+        updateNodePreview(id, changes) {
+          assert.equal(id, content.id);
+          Object.assign(content, changes);
+        } };
+    },
+    findLayerByPath(preview, root, path) {
+      assert.equal(root, "root");
+      assert.equal(path, tooltip.parts.content);
+      return preview.content;
+    },
+  });
+}
+const hint = previewTooltip(tooltip);
+assert.equal(hint.sampleGraph().preview.content.visible, false);
+assert.equal(hint.trigger("Hint", "click").open, false);
+assert.equal(hint.trigger("Hint", "openTooltip").open, true);
+const opened = hint.sampleGraph().preview;
+assert.equal(opened.override.variants.Open, "On");
+assert.deepEqual(opened.override.reveal, ["Hint/Content"]);
+assert.equal(hint.trigger("Hint", "closeTooltip").open, false);
+assert.equal(hint.sampleGraph(undefined, 0).preview.override.variants.Open, "Off");
+assert.equal(opened.content.visible, true);
+const fixed = previewTooltip({ ...tooltip, booleans: {} });
+assert.equal(fixed.sampleGraph().preview.content.visible, false);
+assert.equal(fixed.trigger("Hint", "openTooltip").open, true);
+assert.equal(fixed.reset().controls[0].open, false);
+const unavailable = previewTooltip({ ...tooltip, booleans: { disabled: bound(true) } });
+assert.equal(unavailable.trigger("Hint", "openTooltip").open, false);
+assert.equal(previewTooltip({ ...tooltip, booleans: {}, parts: { trigger: "Hint/Trigger" } }).reason, "no-controls");
+assert.equal(trigger("Button", "openTooltip").reason, "invalid");
+console.log("PASS Tooltip slots, variant, unbound visibility, disabled, missing part and reset");
+
 assert.equal(trigger("Group/Switch", "click").checked, true);
 view.busy = true;
 assert.equal(play.sample().reason, "spec-busy");

@@ -27,7 +27,7 @@ import { textParagraphRanges, textVerticalOffset } from "@open-pencil/scene-grap
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { componentPropertyDefinitions, exposableInstances, exposedInstances } from "@open-pencil/scene-graph/components";
 import { findLayerByPath, layerPath } from "@open-pencil/scene-graph/behaviours";
-import { behaviourControls } from "@open-pencil/dom-css/export";
+import { behaviourControls, openedControls } from "@open-pencil/dom-css/export";
 import { instanceMainComponent } from "@open-pencil/scene-graph/instances";
 import { slotPropertyId } from "@open-pencil/scene-graph/slots";
 import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
@@ -62,7 +62,7 @@ import { TextEditor, automaticUnderline, getStyleAt, fontFeaturesSync, documentF
 
 import { readBrowserFonts } from "./browser-fonts.mjs";
 import { boardEdits, boardProfile, supportedShapeWithTextSize } from "./boards.mjs";
-import { behaviourBounds } from "./behaviours.mjs";
+import { behaviourBounds, playbackControls } from "./behaviours.mjs";
 import { statusEdits } from "./statuses.mjs";
 import { asyncSpecEdits, readSpec } from "./specs.mjs";
 import {
@@ -382,7 +382,7 @@ function behaviourRoot(state) {
 
 function behaviourTarget(state) {
   const rootId = behaviourRoot(state);
-  if (rootId && [...behaviourControls(graph, rootId).values()].some(({ kind }) => kind === "button" || kind === "switch"))
+  if (rootId && playbackControls(graph, rootId, { behaviourControls, openedControls, resolvePlayState }).size)
     return { rootId };
 }
 
@@ -2948,6 +2948,12 @@ function releaseStaleBehaviour(state) {
       run.activePane !== (tree ? leaves(tree).indexOf(view) : 0))) closeBehaviourRun();
 }
 
+function behaviourText(preview, node) {
+  if (!node?.visible) return "";
+  if (node.type === "TEXT") return node.text;
+  return preview.getChildren(node.id).map(child => behaviourText(preview, child)).filter(Boolean).join(" ");
+}
+
 async function renderBehaviour(run, viewport, time, triggers) {
   const { page, rootId } = run;
   const { width, height } = viewport;
@@ -2960,8 +2966,9 @@ async function renderBehaviour(run, viewport, time, triggers) {
         () => {
           const project = (source, root, overrides) => {
             const prefix = layerPath(source, page, root);
+            const onPage = path => path ? `${prefix}/${path}` : prefix;
             return resolvePlayState(source, page, new Map([...overrides].map(([path, value]) =>
-              [path ? `${prefix}/${path}` : prefix, value])));
+              [onPage(path), { ...value, reveal: value.reveal.map(onPage) }])));
           };
           let at = time;
           for (const { path, type, time: inputTime } of triggers) {
@@ -2981,6 +2988,14 @@ async function renderBehaviour(run, viewport, time, triggers) {
     releaseStaleBehaviour(view.snapshot());
     if (behaviourRun !== run) throw Error("Stale behaviour run");
     const controls = sample.controls.map(control => {
+      if (control.kind === "tooltip") {
+        const trigger = findLayerByPath(preview, rootId, control.trigger);
+        const content = control.open && findLayerByPath(preview, rootId, control.content);
+        return { ...control, name: behaviourText(preview, trigger) || trigger?.name,
+          bounds: behaviourBounds(preview, trigger, getWorldMatrix, clipsChildren),
+          description: behaviourText(preview, content) || content?.name,
+          contentBounds: behaviourBounds(preview, content, getWorldMatrix, clipsChildren) };
+      }
       const node = findLayerByPath(preview, rootId, control.path);
       return { ...control, name: node?.name,
         bounds: behaviourBounds(preview, node, getWorldMatrix, clipsChildren) };

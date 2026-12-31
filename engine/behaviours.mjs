@@ -25,15 +25,39 @@ function values(control, state) {
   return { disabled, invalid, interaction: shown, value: mapped?.[shown] ?? states?.rest };
 }
 
+function playableControl({ kind, parts }) {
+  return kind === "button" || kind === "switch" ||
+    (kind === "tooltip" && Boolean(parts.trigger && parts.content && parts.trigger !== parts.content));
+}
+
+export function playbackControls(graph, rootId, { behaviourControls, openedControls, resolvePlayState }) {
+  const designed = behaviourControls(graph, rootId);
+  // The content slot can exist only in the Open variant. Discover its path
+  // on a private graph, retaining the values designed on the closed instance.
+  const open = new Map();
+  for (const [path, control] of designed) {
+    if (control.kind === "tooltip" && control.parts.trigger && !control.parts.content && control.booleans.open)
+      open.set(path, instanceState(control, { open: true }));
+  }
+  let controls = designed;
+  if (open.size) {
+    const preview = resolvePlayState(graph, rootId, open);
+    controls = openedControls(designed, behaviourControls(preview, rootId));
+  }
+  return new Map([...controls].filter(([, control]) => playableControl(control)));
+}
+
 function describe(control, state) {
   return { path: control.path, kind: control.kind, ...values(control, state),
+    ...(control.kind === "tooltip" && { open: state.open, trigger: control.parts.trigger, content: control.parts.content }),
     ...(control.kind === "switch" && { checked: state.checked }) };
 }
 
 function instanceState(control, state) {
   const variants = {}, properties = {}, prefer = {};
   for (const [key, { designed, definition, on, off }] of Object.entries(control.booleans)) {
-    const checked = key === "value" && control.kind === "switch" ? state.checked : designed;
+    const checked = key === "value" && control.kind === "switch" ? state.checked
+      : key === "open" && control.kind === "tooltip" ? state.open : designed;
     if (definition.type === "BOOLEAN") properties[definition.id] = String(checked);
     else if (definition.type === "VARIANT") {
       const value = checked ? on : off;
@@ -42,15 +66,14 @@ function instanceState(control, state) {
   }
   const { value } = values(control, state);
   if (value) prefer[control.states.name] = value;
-  return { variants, properties, prefer, reveal: [...control.reveal] };
+  const reveal = control.kind === "tooltip" && !state.open ? [] : [...control.reveal];
+  return { variants, properties, prefer, reveal };
 }
 
-export function createBehaviourSession(graph, rootId, {
-  behaviourControls, resolvePlayState, resolveTransition, easingPosition, findLayerByPath, layerPath,
-  status = () => undefined,
-}) {
-  const controls = new Map([...behaviourControls(graph, rootId)].filter(([, control]) =>
-    control.kind === "button" || control.kind === "switch"));
+export function createBehaviourSession(graph, rootId, resolvers) {
+  const { resolvePlayState, resolveTransition, easingPosition, findLayerByPath, layerPath,
+    status = () => undefined } = resolvers;
+  const controls = playbackControls(graph, rootId, resolvers);
   if (!controls.size) return { reason: "no-controls" };
 
   let active = true, transition;
@@ -59,7 +82,8 @@ export function createBehaviourSession(graph, rootId, {
     transition = undefined;
     states.clear();
     for (const [path, control] of controls) {
-      states.set(path, { hovered: false, pressed: false, focused: false, checked: control.booleans.value?.designed ?? false });
+      states.set(path, { hovered: false, pressed: false, focused: false,
+        checked: control.booleans.value?.designed ?? false, open: control.booleans.open?.designed ?? false });
     }
   }
   function inspect() {
@@ -105,12 +129,18 @@ export function createBehaviourSession(graph, rootId, {
   function sampleGraph(project = resolvePlayState, time) {
     const refusal = reason();
     if (refusal) return { reason: refusal };
-    if (time === undefined) return { ...inspect(), preview: project(graph, rootId, overrides()) };
-    if (typeof time !== "number" || !Number.isFinite(time)) return { reason: "invalid" };
-    const duration = transition?.duration ?? 0;
-    const at = Math.min(Math.max(time, 0), duration);
+    if (time !== undefined && !Number.isFinite(time)) return { reason: "invalid" };
     const current = overrides();
     const preview = project(graph, rootId, current);
+    // Unbound content may be visible in the design even when the tooltip is closed.
+    for (const [path, control] of controls) {
+      if (control.kind !== "tooltip" || states.get(path).open) continue;
+      const content = findLayerByPath(preview, rootId, control.parts.content);
+      if (content?.visible) preview.updateNodePreview(content.id, { visible: false });
+    }
+    if (time === undefined) return { ...inspect(), preview };
+    const duration = transition?.duration ?? 0;
+    const at = Math.min(Math.max(time, 0), duration);
     const progress = at < duration ? easingPosition(transition.easing, at, duration) : 1;
     if (at < duration) {
       const from = project(graph, rootId, new Map(current).set(transition.path, transition.previous));
@@ -127,10 +157,16 @@ export function createBehaviourSession(graph, rootId, {
     trigger(path, type, time, project = resolvePlayState) {
       const refusal = reason();
       if (refusal) return { reason: refusal };
-      if (typeof path !== "string" || (!activation.has(type) && !interaction.has(type))) return { reason: "invalid" };
+      const tooltip = type === "openTooltip" || type === "closeTooltip";
+      if (typeof path !== "string" || (!activation.has(type) && !interaction.has(type) && !tooltip)) return { reason: "invalid" };
       const control = controls.get(path);
       if (!control) return { reason: "unknown-control" };
       const state = states.get(path);
+      if (tooltip) {
+        if (control.kind !== "tooltip") return { reason: "invalid" };
+        if (type === "closeTooltip" || !values(control, state).disabled) state.open = type === "openTooltip";
+        return { ...describe(control, state), activated: false, restarted: false };
+      }
       const nextState = { ...state };
       const previous = instanceState(control, state);
       let activated = activation.has(type);

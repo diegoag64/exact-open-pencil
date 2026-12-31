@@ -106,7 +106,9 @@ Step 43 connects one Switch opacity transition to the selected-root web preview 
 
 Step 44 starts a reversed Switch fade at the opacity sampled at the input clock, not the previous variant's authored opacity. The checked state changes immediately. The return uses the source CSS shortening rule and leaves the document unchanged.
 
-Next: add read-only overlay playback to the selected-root web preview. Dialog/popover handling and Lottie remain open. Native presenter keyboard parity awaits a native presenter route.
+Step 45 lets a Tooltip alone enable selected-root web playback. A private Open variant supplies missing content slots. Hover for 300 ms or focus the trigger to reveal its description. Escape dismisses the Tooltip first. Chromium and WebKit preserved the authored FIG while open. Removing the page prefix broke the description and doubling the delay missed the opening frame. The [Step 45 proof](../evidence/0303.md#step-45-read-only-tooltip-playback) records the pixels, Exact checks and hostless limits.
+
+Next: add read-only Popover playback with outside dismissal and focus return. Dialog handling and Lottie remain open. Native presenter keyboard parity awaits a native presenter route.
 
 ## Verification
 
@@ -157,3 +159,4 @@ Next: add read-only overlay playback to the selected-root web preview. Dialog/po
 - [Step 42: Held-clock Switch opacity](../evidence/0303.md#step-42-held-clock-switch-opacity)
 - [Step 43: Timed web Switch opacity](../evidence/0303.md#step-43-timed-web-switch-opacity)
 - [Step 44: Mid-flight Switch opacity reversal](../evidence/0303.md#step-44-mid-flight-switch-opacity-reversal)
+- [Step 45: Read-only Tooltip playback](../evidence/0303.md#step-45-read-only-tooltip-playback)
