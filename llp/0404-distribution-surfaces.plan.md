@@ -34,6 +34,7 @@
 | `0404/native-fig-diagnostics` | A malformed local FIG records one classified native failure. Opt-out preserves it across relaunch, re-enable resumes recording and a valid retry leaves the log intact. The HTTP sink stays silent. (Step 20) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-diagnostics-stats` | Native Settings shows the local event count and rounded compact JSON size, including the empty log and retained events after opt-out and relaunch. It leaves malformed logs intact. (Step 21) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-clear-diagnostics` | Native Settings confirms Clear. Cancel, Escape and failed deletion retain local events. Retry clears only the log and preserves the recording preference across relaunch. (Step 22) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
+| `0404/native-diagnostics-retention` | Native Settings keeps the newest events at the chosen limit through relaunch and later FIG failures. Invalid or refused edits preserve the log and limit. Failed pruning offers Retry even after relaunch. (Step 23) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -269,6 +270,16 @@ Both headless browsers and Exact Contract, web, macOS and test passed.
 Hostless verify retained the Step 21 findings. The replay covers
 synthetic stores and process-local updates.
 
-Next open step (Step 23) is native diagnostics retention. Compare presets,
-custom limits, pruning failure and retry with Step 8. Verify that the
-newest events and selected limit survive relaunch.
+Step 23, [Native diagnostics retention](../evidence/0404.md#step-23-native-diagnostics-retention),
+replaces the fixed 500-event cap with Step 8's presets and custom limits.
+The AppKit captures show Retry after refusal and the newest 50 events
+after relaunch. Invalid input and a refused preference write preserved
+the previous selection and log. Skipping pruning, keeping the oldest
+events or restoring the fixed append cap failed the controls. Both
+headless browsers and Exact Contract, web, macOS and test passed.
+Hostless verify retained the Step 22 findings. Native storage checks
+cover a single process at a time with synthetic records.
+
+Next open step (Step 24) is recent native diagnostics. Compare the
+newest 20 local events, expanded fields and the effect of Cancel,
+failed deletion and successful Clear with Step 10.
