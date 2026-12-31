@@ -63,6 +63,7 @@
 | `0402/native-split-pane-focus` | Resolving an inactive pin keeps canvas focus through a peer edit. Zoom In sends no command while the split room snapshot is pending. The next Zoom In changes only the resolved pin's pane. (Step 54) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-browser-resolution` | Native and browser guests can each resolve and reopen the same thread. Each action dirties both copies once. Both saved FIGs preserve the conversation and agree on resolution and timestamps after every action. (Step 55) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-reply-delete` | Native and browser guests can each delete the other guest's reply. Each deletion advances both copies once. The open thread and drafts survive, and both FIGs retain the deleted replies by ID. (Step 56) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
+| `0402/native-browser-thread-delete` | Cancelling keeps both guests' drafts and saved conversation. Either guest can confirm deletion of the other's thread while both prompts are open. Both views clear the pin and Share entry in one revision and both FIGs retain the deleted thread and all replies. (Step 57) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 
 ## Implementation
 
@@ -551,3 +552,16 @@ Chromium and the Exact checks and test passed. Hostless verify and
 governs repeated the earlier findings. Foreground input and shipping
 Safari remain open. Next, qualify mixed-host deletion of the whole
 thread, including cancellation and both saved FIGs as in Step 51.
+
+[Step 57 evidence](../evidence/0402.md#step-57-mixed-native-and-browser-thread-deletion)
+extends the open thread with a live reply beside the two deleted
+replies. Cancel and browser Escape kept the drafts and conversation.
+Each guest then confirmed deletion of the other's thread while both
+prompts were open. Both hosts cleared the pin and Share entry. Six
+pairs of FIGs agreed through cancellation and both thread tombstones.
+Dropping a deletion or substituting a stale FIG failed the witness.
+Background AppKit, headless Chromium and the prepared Exact checks
+and test passed. Hostless verify and governs repeated the earlier
+findings. Foreground input and shipping Safari remain open. Next,
+qualify mixed-host pin dragging, cancellation and anchor persistence
+in both FIGs as in Steps 15 and 41.
