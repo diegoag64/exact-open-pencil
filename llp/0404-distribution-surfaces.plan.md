@@ -31,7 +31,7 @@
 | `0404/chat-diagnostics` | A failed synthetic web chat turn records one classified error without private conversation or provider data. Opt-out works across windows and reload. Repeated snapshots, Stop and successful retry add no errors. The workspace request sink stays silent. (Step 17) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/chat-outcomes` | Stopping and completing synthetic web replies each record one local AI info event without private fields. Late messages, repeated snapshots and opt-out add no events. The workspace request sink stays silent. (Step 18) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/native-diagnostics-preference` | Native Settings defaults local diagnostics on, remembers opt-out and re-enable across background relaunches, reports a refused re-enable and sends no HTTP requests through the witness sink. (Step 19) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
-| `0404/native-fig-diagnostics` | A malformed local FIG records one classified native failure. Opt-out preserves it across relaunch, re-enable resumes recording and a valid retry leaves the log intact. The HTTP sink stays silent. (Step 20) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
+| `0404/native-fig-diagnostics` | A malformed local FIG records one classified document operation failure. Opt-out preserves it across relaunch, re-enable resumes recording and a valid retry adds no operation failure. The HTTP sink stays silent. (Step 20) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-diagnostics-stats` | Native Settings shows the local event count and rounded compact JSON size, including the empty log and retained events after opt-out and relaunch. It leaves malformed logs intact. (Step 21) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-clear-diagnostics` | Native Settings confirms Clear. Cancel, Escape and failed deletion retain local events. Retry clears only the log and preserves the recording preference across relaunch. (Step 22) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-diagnostics-retention` | Native Settings keeps the newest events at the chosen limit through relaunch and later FIG failures. Invalid or refused edits preserve the log and limit. Failed pruning offers Retry even after relaunch. (Step 23) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
@@ -40,6 +40,7 @@
 | `0404/native-diagnostics-filters` | Native Settings filters classified events by level and category before paging. Either change starts at the newest 20 matches. Choices and Clear totals cover the full classified fixture. (Step 26) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-diagnostics-details` | Native Settings keeps false and zero in classified runtime fields and excludes raw messages, stacks and session identifiers. At 390 points, Tab reaches the fields and long synthetic details scroll independently by keyboard. (Step 27) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-runtime-diagnostics` | Native document engines record classified window errors and unhandled rejections locally. They suppress repeats for two seconds, skip thrown values while disabled and resume after re-enable. The synthetic request sinks stay silent. (Step 28) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
+| `0404/native-preparation-diagnostics` | Opening a local FIG in AppKit records one classified preparation in Settings with the terminal phase and a duration bucket. Teardown cancels once. Opt-out suppresses the event, private file data stays out of the log and the synthetic request sink stays silent. (Step 29) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -250,8 +251,8 @@ Step 20, [Native FIG failure recording](../evidence/0404.md#step-20-native-fig-f
 adds a local event for failed engine opens of FIG files. The old
 host reported the error without an event. The background replay
 now matches the pinned fields, preserves the first event through
-opt-out and relaunch, records again after re-enable and leaves
-the log intact on a failed FigJam open and a successful FIG retry.
+opt-out and relaunch, records again after re-enable and adds no
+operation error on a failed FigJam open or a successful FIG retry.
 The HTTP sink stayed silent.
 Both headless browsers and Exact Contract, web, macOS and test
 passed. Hostless verify retained the Step 19 findings.
@@ -333,6 +334,16 @@ fields, repeated writes, disabled inspection and network requests.
 Exact Contract, web, macOS and test passed. Hostless verify retained
 Step 27's findings. The replay uses synthetic stores in one window.
 
-Next open step (Step 29) is native preparation diagnostics. Compare
-Step 15's local FIG open outcomes, terminal phases, cancellation and
-opt-out with synthetic files. Keep paths and content private.
+Step 29, [Native FIG preparation diagnostics](../evidence/0404.md#step-29-native-fig-preparation-diagnostics),
+connects the previously discarded phase updates to a local timer.
+Background Settings now shows classified outcomes, including the
+expanded render failure in the capture. Synthetic opens covered
+Recents, three failure phases, teardown before a late reply and
+opt-out. Controls caught a shifted time boundary and private fields.
+Exact Contract, web, macOS and test passed. Hostless verify and
+governs retained Step 28's findings. Coverage is one background
+window with synthetic files and preferences.
+
+Next open step (Step 30) is native recovery preparation diagnostics.
+Compare Step 15's recovery-restore outcomes, cancellation and
+opt-out with synthetic drafts, including mixed success and failure.
