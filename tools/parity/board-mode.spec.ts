@@ -3,11 +3,84 @@ import { join } from 'node:path'
 import { expect, test, useEditorSetup } from '#tests/e2e/fixtures'
 import { boardDriver } from '#tests/helpers/canvas/board-driver'
 import { waitForSettledScene } from '#tests/helpers/canvas/page-scene'
+import { specDriver } from '#tests/helpers/canvas/spec-driver'
+import type { SceneNode } from '@open-pencil/scene-graph'
 
 const editor = useEditorSetup()
 const board = boardDriver(() => editor.page)
 
 test.use({ colorScheme: 'light' })
+
+test('edit a Markdown paragraph, undo, redo and reopen its FIG', async () => {
+  const { page, canvas } = editor
+  const spec = specDriver(() => page)
+  const source = '# Release notes\n\nVerify the workspace.\n\n- [x] Native edit\n'
+  const extra = ' Review the updated toolbar and confirm that saved designs reopen with their latest edits.'
+  const edited = source.replace('workspace.', 'workspace.' + extra)
+  await canvas.clearCanvas()
+  await canvas.setView({ zoom: 1, panX: -200, panY: -80 })
+  await page.getByTestId('properties-tab-design').click()
+  const id = await page.evaluate(() => {
+    const store = window.openPencil?.getStore?.()
+    if (!store) throw new Error('Missing reference editor')
+    return store.createSpec(store.state.currentPageId, { x: 250, y: 165 }).spec.id
+  })
+  await spec.setMarkdown(id, source)
+
+  async function record(phase: string, markdown: string) {
+    await expect.poll(async () => (await spec.specs()).map(s => s.markdown)).toEqual([markdown])
+    await expect.poll(spec.fontsReady).toBe(true)
+    await waitForSettledScene(page)
+    const [current] = await spec.specs()
+    expect(current.id).toBe(id)
+    const snapshot = await page.evaluate(id => {
+      const store = window.openPencil?.getStore?.()
+      const root = store?.graph.getNode(id)
+      if (!store || !root) throw new Error('Missing spec')
+      const graph = store.graph
+      function visit(node: SceneNode): object {
+        const { type, text, x, y, width, height, textParagraphs } = node
+        return {
+          type, text, box: [x, y, width, height],
+          lists: textParagraphs.map(p => p.listType + (p.checked ? '+' : '')),
+          children: graph.getChildren(node.id).map(visit)
+        }
+      }
+      return { tree: visit(root), undo: store.undo.undoLabel ?? '', redo: store.undo.redoLabel ?? '' }
+    }, current.id)
+    const kinds = current.blocks.map(block => block.kind)
+    const blockIds = current.blocks.map(block => block.id)
+    expect(kinds).toEqual(['heading', 'paragraph', 'list'])
+    console.log('0302 M ' + JSON.stringify({
+      phase, markdown: current.markdown, ...snapshot, tree: { ...snapshot.tree, kinds, blockIds }
+    }))
+    const output = process.env.BOARD_MODE_VISUAL_OUT
+    if (output && phase === 'edited') {
+      await page.screenshot({ path: join(output, '0302-openpencil-markdown.png') })
+    }
+  }
+
+  await record('before', source)
+  await page.getByTestId('spec-edit-markdown').click()
+  await expect(page.getByTestId('code-panel-source')).toHaveText('Markdown')
+  await page.locator('[data-slot="code-editor"] .cm-content').getByText('Verify the workspace.').click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText(extra)
+  await record('edited', edited)
+  await spec.undo()
+  await record('undo', source)
+  await page.evaluate(() => window.openPencil?.getStore?.().redoAction())
+  await record('redo', edited)
+  await page.evaluate(async () => {
+    const store = window.openPencil?.getStore?.()
+    if (!store) throw new Error('Missing reference editor')
+    let saved: Uint8Array | undefined
+    await store.saveFigFileCopy(async bytes => { saved = bytes })
+    if (!saved) throw new Error('No FIG copy')
+    await store.openFigFile(new File([new Uint8Array(saved)], 'Release.fig'))
+  })
+  await record('reopen', edited)
+})
 
 test('R draws the mode-specific node from a host drag', async () => {
   const { page, canvas } = editor
