@@ -61,6 +61,7 @@
 | `0402/native-pin-reply-delete` | Either guest can immediately delete an individual reply from the open pin. Both peers keep the thread, other replies and drafts. Focus stays in the thread. Both FIGs retain the reply tombstone. A stale visit or missing target cannot delete. (Step 52) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-thread-actions` | More actions on the selected native thread offers Resolve/Reopen, Copy text and confirmed Delete. Copy and Cancel preserve drafts and clean revisions. Peer changes invalidate stale actions. Both saved FIGs retain the deleted thread and reply tombstones. (Step 53) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-split-pane-focus` | Resolving an inactive pin keeps canvas focus through a peer edit. Zoom In sends no command while the split room snapshot is pending. The next Zoom In changes only the resolved pin's pane. (Step 54) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
+| `0402/native-browser-resolution` | Native and browser guests can each resolve and reopen the same thread. Each action dirties both copies once. Both saved FIGs preserve the conversation and agree on resolution and timestamps after every action. (Step 55) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 
 ## Implementation
 
@@ -529,3 +530,13 @@ checks and test passed. Hostless verify and governs repeated the
 earlier findings. Foreground input remains open. Next, qualify comment
 resolution and reopening between native and browser guests using
 Step 31's local relay.
+
+[Step 55 evidence](../evidence/0402.md#step-55-mixed-native-and-browser-resolve-and-reopen)
+extends Step 31's reverse join beyond layer edits. AppKit and
+Chromium each resolved and reopened the same conversation. All
+five pairs of decoded FIGs matched. Dropping native updates broke
+convergence. A stale browser FIG failed the reopened comparison.
+The signed background witness and Exact checks and test passed.
+Hostless verify and governs repeated the earlier findings. Foreground
+input and shipping Safari remain open. Next, qualify mixed-host
+reply deletion and its FIG tombstone as in Step 52.
