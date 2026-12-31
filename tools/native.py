@@ -1011,6 +1011,7 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
     assert "PASS guest Delete invalidated both prompts, preserved other drafts and saved both copies" in lines, "\n".join(lines)
     assert "PASS both peers deleted individual replies and preserved drafts, focus and the resolved pin" in lines, "\n".join(lines)
     assert "PASS selected More actions, peer resolution, Copy text, Cancel and confirmed Delete" in lines, "\n".join(lines)
+    assert "PASS inactive Resolve kept canvas focus through a peer move and Zoom In changed only the right pane" in lines, "\n".join(lines)
     assert "PASS leaving the room cleared the selected pin thread" in lines, "\n".join(lines)
     assert not any(line.startswith("FAIL native rooms:") for line in lines), "\n".join(lines)
     subprocess.run([bun, "-e", """
@@ -1069,7 +1070,7 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
     for step, name in [(38, "pin-threads"), (42, "share-thread"), (43, "search"), (44, "my-threads"),
                        (45, "thread-sort"), (46, "thread-numbers"), (47, "thread-pages"), (48, "hidden"),
                        (49, "pin-resolution"), (50, "pin-copy"), (51, "pin-delete"), (52, "pin-replies"),
-                       (53, "thread-actions")]:
+                       (53, "thread-actions"), (54, "split-zoom")]:
         png = (folder / f"native-rooms-{name}.png").read_bytes()
         assert png.startswith(b"\x89PNG\r\n\x1a\n")
         if visual_out:
