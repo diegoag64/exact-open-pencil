@@ -1294,7 +1294,13 @@ struct CanvasTransferReply: Decodable {
     } else if message.name == "automationChanged" {
       engine.onAutomationChanged?()
     } else {
+      // Snapshots repeat, including after opt-in. Only count a new failure.
+      let wasStreaming = engine.agent.state?.conversation.last?.state == "streaming"
       engine.agent.receive(message)
+      if wasStreaming, engine.agent.state?.conversation.last?.state == "failed",
+         engine.diagnosticsEnabled?() == true {
+        Task { try? await ScopedFileRecords.shared.recordChatFailure() }
+      }
     }
   }
 }

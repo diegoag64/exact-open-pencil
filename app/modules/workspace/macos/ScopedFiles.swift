@@ -239,6 +239,7 @@ actor ScopedFileRecords {
       case runtime(String)
       case toolFailure(String, Int?)
       case chatCompleted(String)
+      case chatFailed
       case rendererSample
     }
 
@@ -324,6 +325,9 @@ actor ScopedFileRecords {
         }
         if let ms = duration(entry.event["durationMs"]) { fields += " · durationMs: \(ms)" }
         return row(.runtime(errorName), fields)
+      case ("ai", "error", "chat.failed"):
+        guard name == "AgentTurnError" else { return nil }
+        return row(.chatFailed, "errorName: AgentTurnError")
       case ("ai", "info", "chat.completed"):
         let reason = attributes["finishReason"] as? String ?? ""
         let knownReasons = ["stop", "length", "content-filter", "tool-calls", "error", "other", "unknown"]
@@ -395,6 +399,13 @@ actor ScopedFileRecords {
     try await appendDiagnostic(category: "document", name: "document.operation.failed", attributes: [
       "operation": operation, "format": format, "errorName": "Error",
       "errorCode": NSNull(), "retryable": NSNull()
+    ])
+  }
+
+  func recordChatFailure() async throws {
+    // A turn outcome carries no trusted provider details.
+    try await appendDiagnostic(category: "ai", name: "chat.failed", attributes: [
+      "errorName": "AgentTurnError", "errorCode": NSNull(), "message": NSNull(), "stack": NSNull()
     ])
   }
 

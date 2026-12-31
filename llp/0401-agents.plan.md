@@ -85,6 +85,8 @@
 
 **Step 42.** Use both document Redos before releasing the stopped request's X 340 commit. Require a revision 10 receipt with X 320, one of two changes undone and Redo empty. Undo the manual replacement to X 180 and verify that its original step ID is next in Redo.
 
+**Step 43.** Hold the stopped commit through both document Redos and Undo of the manual replacement. Require its receipt at revision 11 with X 180 and the original replacement ID next in Redo. Redo that move to X 320 at revision 12 and verify one of two changes undone and empty Redo.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -171,4 +173,6 @@
 
 [Step 42 evidence](../evidence/0401.md#step-42-deliver-the-held-commit-after-both-redos) extends delivery from revisions 8 and 9 to revision 10. Chromium, WebKit and background AppKit kept X 320, one of two changes undone and Redo empty. Captures matched across delivery. Undo restored X 180. The host verified the original Redo ID against pinned behavior and caught seven faults that passed Step 41. Exact host checks passed. Hostless verification and ownership findings matched the base.
 
-Next, hold the commit through both Redos and the manual Undo. Require a revision 11 receipt at X 180 with the original replacement ID next in Redo. Redo to X 320 and check the partial count and empty Redo. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 43 evidence](../evidence/0401.md#step-43-deliver-the-held-commit-after-manual-undo) extends delivery to revision 11 after manual Undo. Chromium, WebKit and background AppKit kept X 180 with matching captures across delivery. Redo restored X 320 with one of two changes undone and empty Redo. The host verified the original replacement ID and caught eight faults that passed Step 42. Chromium rejected a revision 10 receipt. Exact host checks passed. Hostless verification and ownership findings matched the base.
+
+Next, hold the commit through both Redos and two document Undos. Require a revision 12 receipt at X 96 with the original first and manual replacement IDs in Redo order. Replay both steps to X 180 then X 320 and check the partial count and empty Redo. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
