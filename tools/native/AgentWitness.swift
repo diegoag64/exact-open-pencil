@@ -1037,7 +1037,7 @@ extension Board {
     try FileManager.default.removeItem(at: release)
     mode = "gated"
     let (liveLayer, liveAgent, liveBridge, liveChat, liveLookup) = try await holdRetry()
-    defer { liveBridge.close() }
+    defer { liveAgent.close() }
     let liveTab = active
     guard let liveEngine = engine, liveTab != oldTab, liveLookup.id == discardedCommit.id else {
       throw Failure("Expected matching local request numbers")
@@ -1081,6 +1081,12 @@ extension Board {
     history("undo")
     try await wait("live document Undo") { state?.revision == 5 }
     try await checkTabHistory(liveTab, liveEngine, liveLayer, 5, 40, 40, undo: undone.undo, redo: "Move")
+    try await checkTabHistory(newTab, newEngine, newLayer, 4, 96, 40, undo: "Move", redo: nil)
+    closeTab { _ in }
+    try expect(pendingClose?.id == liveTab, "Missing completed reply close prompt")
+    resolveClose("discard")
+    try await wait("discard completed reply") { !order.contains(liveTab) && active == newTab }
+    try expect(liveBridge.abortsAtClose == [], "Completed reply was aborted on close")
     try await checkTabHistory(newTab, newEngine, newLayer, 4, 96, 40, undo: "Move", redo: nil)
   }
 }

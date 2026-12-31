@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { bindDocument } from "../../engine/session.mjs";
 
@@ -536,6 +537,10 @@ async function checkDiscard(duringPreview) {
   if (duringPreview) await previewRetry(owner, 40);
   const closedDocument = f.canvas.sync(-1);
   const lastChat = f.state.published;
+  // Bun drops the port's listeners on close. Retain the actual receiver
+  // to deliver an event that was already dispatched before teardown.
+  const receivers = getEventListeners(agent.host, "message");
+  assert.equal(receivers.length, 1);
   f.host.close();
   assert.equal((await agent.next("abort")).id, replacement.id);
   f.host.close();
@@ -545,12 +550,11 @@ async function checkDiscard(duringPreview) {
   const live = duringPreview ? await previewRetry(next, 50) : null;
   const waiting = next.f.state.published;
   const manual = next.f.canvas.sync(-1);
-  // Simulate a message already dispatched when the port closed. Posting
-  // through the disconnected peer alone could never exercise the receiver.
   const data = duringPreview
     ? { type: "event", id: replacement.id, event: { type: "commit", callId: "one", intent: f.move(40) } }
     : { type: "credential", id: replacement.id, credential: "closed fixture" };
-  agent.host.dispatchEvent(new MessageEvent("message", { data }));
+  receivers[0].call(agent.host, new MessageEvent("message", { data }));
+  await new Promise(resolve => setImmediate(resolve));
   await f.host.control("regenerate");
   await next.f.host.control("snapshot");
   assert.deepEqual(next.f.state.published, waiting);
