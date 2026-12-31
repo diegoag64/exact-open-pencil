@@ -48,6 +48,7 @@
 | `0402/native-room-pin-clusters` | Native comment pins less than 28 points apart on both axes form a count centered on their bubbles. Each pane uses its own zoom, excludes its selected pin and honors local resolved visibility. Resolving a bridging pin splits the count on both peers. (Step 39) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-clusters` | holds |
 | `0402/native-room-cluster-activation` | Clicking a native count fits the member tips in the clicked pane, including an inactive pane. The other pane and peer keep their cameras. Coincident tips stay grouped at 256×. (Step 40) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-clusters` | holds |
 | `0402/native-room-pin-drag` | Dragging a pin at least 3 points previews it in the pressed pane. Release updates its anchor at that pane's zoom on both peers and in both FIG copies. Escape, window resignation and a peer edit cancel the drag. (Step 41) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-drag` | holds |
+| `0402/native-share-thread` | Choosing a current-page thread in native Share centers its tip at the active pane's zoom, stops following and focuses Reply with its draft. Other cameras and document history stay fixed. (Step 42) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 
 ## Implementation
 
@@ -373,4 +374,15 @@ Release now moves the anchor 20 document units on each axis. Escape,
 window resignation and a peer reply discard the preview. Dropping the
 update left the peer at the original tip. A click preserves peer
 following. A peer zoom during a drag waits until release to update
-the camera. Next, qualify centering a native thread from Share.
+the camera.
+
+[Step 42 evidence](../evidence/0402.md#step-42-native-room-threads-from-share)
+shows the selected tip centered at 200% beside a 100% pane. Choosing
+a member of a 50% cluster selects it separately. The previous board
+left the first tip offscreen. Forcing 100% failed the zoom check.
+Share waits for a Properties edit before resolving the tip and keeps
+the Fit scale measured before Reply takes space from the canvas.
+The signed Exact build passed. Hostless verification still reports
+the baseline control and termination findings. The witness uses
+background AppKit menu actions on the current page. Next, qualify
+native Share comment search.
