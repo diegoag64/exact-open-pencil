@@ -18,7 +18,7 @@ import { ByteBuffer, compileSchema, decodeBinarySchema } from "@open-pencil/kiwi
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { collectionAssetKey, variableAssetKey } from "@open-pencil/scene-graph/asset-keys";
 import { convertColor, normalizeColor } from "@open-pencil/scene-graph/color";
-import { BLACK, UNSET_GLASS, UNSET_NOISE } from "@open-pencil/scene-graph/constants";
+import { BLACK, UNSET_GLASS, UNSET_NOISE, UNSET_TEXTURE } from "@open-pencil/scene-graph/constants";
 import { mapEffectColors } from "@open-pencil/scene-graph/copy";
 import { getAxisAlignedWorldBounds } from "@open-pencil/scene-graph/coordinate";
 import { computeImageHash, coverImageTransform, imageHeader } from "@open-pencil/scene-graph/images";
@@ -87,6 +87,7 @@ const glassKeys = Object.keys(glassFields);
 const wireGlassKeys = new Set([...Object.values(glassFields), "bevelSize"]);
 const noiseTypes = new Set(["MONOTONE", "DUOTONE", "MULTITONE"]);
 const noiseKeys = new Set(["noiseType", "noiseSize", "density", "seed", "secondaryColor", "opacity"]);
+const textureKeys = new Set(["noiseSize", "clipToShape", "seed"]);
 const matrixKeys = ["m00", "m01", "m02", "m10", "m11", "m12"];
 const arcKeys = ["startingAngle", "endingAngle", "innerRadius"];
 const cornerKeys = ["topLeftRadius", "topRightRadius", "bottomLeftRadius", "bottomRightRadius"];
@@ -279,6 +280,15 @@ function clipboardGlass(effect, wire) {
   return { ...UNSET_GLASS, ...fields(glass, glassKeys, finiteFloat) };
 }
 
+function clipboardGrainSize(size, fallback) {
+  if (size === undefined) return { ...fallback };
+  const noiseSize = paintRecord(size, offsetKeys, unsupportedEffect);
+  if (Object.values(noiseSize).some(size => size < 0 || size > 100)) throw bad();
+  return noiseSize;
+}
+
+const grainSeed = value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+
 function clipboardNoise(effect, wire, color) {
   const noise = wire ? effect : effect.noise === undefined ? UNSET_NOISE : effect.noise;
   if (!noise || typeof noise !== "object" || Array.isArray(noise)) throw bad();
@@ -287,14 +297,11 @@ function clipboardNoise(effect, wire, color) {
   if (!noiseTypes.has(noiseType) ||
       (noiseType !== "DUOTONE" && Object.hasOwn(noise, "secondaryColor")) ||
       (noiseType !== "MULTITONE" && Object.hasOwn(noise, "opacity"))) throw unsupportedEffect();
-  const noiseSize = noise.noiseSize === undefined ? { ...UNSET_NOISE.noiseSize } :
-    paintRecord(noise.noiseSize, offsetKeys, unsupportedEffect);
-  if (Object.values(noiseSize).some(size => size < 0 || size > 100)) throw bad();
   return {
-    noiseType, noiseSize,
+    noiseType, noiseSize: clipboardGrainSize(noise.noiseSize, UNSET_NOISE.noiseSize),
     density: UNSET_NOISE.density,
     ...fields(noise, ["density"], unitFloat),
-    ...fields(noise, ["seed"], value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff),
+    ...fields(noise, ["seed"], grainSeed),
     ...(noiseType === "DUOTONE" ? {
       secondaryColor: noise.secondaryColor === undefined ? { ...color } :
         paintRecord(noise.secondaryColor, colorKeys, unsupportedEffect),
@@ -303,20 +310,35 @@ function clipboardNoise(effect, wire, color) {
   };
 }
 
+function clipboardTexture(effect, wire) {
+  const texture = wire ? effect : effect.texture === undefined ? UNSET_TEXTURE : effect.texture;
+  if (!texture || typeof texture !== "object" || Array.isArray(texture)) throw bad();
+  if (!wire && Object.keys(texture).some(key => !textureKeys.has(key))) throw unsupportedEffect();
+  return {
+    noiseSize: clipboardGrainSize(texture.noiseSize, UNSET_TEXTURE.noiseSize),
+    clipToShape: UNSET_TEXTURE.clipToShape,
+    ...fields(texture, ["clipToShape"], value => typeof value === "boolean"),
+    ...fields(texture, ["seed"], grainSeed),
+  };
+}
+
 function clipboardEffect(effect, wire) {
   if (!effect || typeof effect !== "object" || Array.isArray(effect) || effect.type === undefined) throw bad();
-  const type = !wire && effect.type === "LAYER_BLUR" ? "FOREGROUND_BLUR" : effect.type;
+  const type = wire && effect.type === "GRAIN" ? "TEXTURE" :
+    !wire && effect.type === "LAYER_BLUR" ? "FOREGROUND_BLUR" : effect.type;
   const blur = blurTypes.has(type);
   const glass = type === "GLASS";
   const noise = type === "NOISE";
+  const texture = wire ? effect.type === "GRAIN" : type === "TEXTURE";
   const uniformBlur = blur && effect.blurOpType === "NORMAL";
   const progressive = type === "BACKGROUND_BLUR" &&
     (wire ? effect.blurOpType === "PROGRESSIVE" : effect.progressive !== undefined);
-  if ((!blur && !glass && !noise && !shadowTypes.has(type)) || Object.keys(effect).some(key =>
+  if ((!blur && !glass && !noise && !texture && !shadowTypes.has(type)) || Object.keys(effect).some(key =>
     !effectKeys.has(key) && !(key === "blurOpType" && uniformBlur) &&
     !(progressive && (wire ? key === "blurOpType" || rampKeys.has(key) : key === "progressive")) &&
     !(glass && (wire ? wireGlassKeys.has(key) : key === "glass")) &&
     !(noise && (wire ? noiseKeys.has(key) : key === "noise")) &&
+    !(texture && (wire ? textureKeys.has(key) : key === "texture")) &&
     (wire || effect[key] !== undefined)))
     throw unsupportedEffect();
   if (wire && Object.hasOwn(effect, "blendMode") && !blendModes.has(effect.blendMode)) throw bad();
@@ -326,7 +348,7 @@ function clipboardEffect(effect, wire) {
     color,
     offset: effect.offset === undefined ? { x: 0, y: 0 } : paintRecord(effect.offset, offsetKeys, unsupportedEffect),
     radius: 0, spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: true,
-    ...fields(effect, ["radius"], value => finiteFloat(value) && value >= 0),
+    ...fields(effect, ["radius"], value => finiteFloat(value) && value >= 0 && (!texture || value <= 100)),
     ...fields(effect, ["spread"], finiteFloat),
     ...fields(effect, ["visible", "showShadowBehindNode"], value => typeof value === "boolean"),
     ...fields(effect, ["blendMode"], value => blendModes.has(value)),
@@ -335,6 +357,7 @@ function clipboardEffect(effect, wire) {
     } : effect.progressive) } : {}),
     ...(glass ? { glass: clipboardGlass(effect, wire) } : {}),
     ...(noise ? { noise: clipboardNoise(effect, wire, color) } : {}),
+    ...(texture ? { texture: clipboardTexture(effect, wire) } : {}),
   };
 }
 

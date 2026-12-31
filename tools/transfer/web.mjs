@@ -171,7 +171,7 @@ try {
   else if (mode === "--boolean") await verifyBoolean();
   else if (mode === "--strokes") await verifyStrokes();
   else if (["--drop-shadow", "--inner-shadow", "--foreground-blur", "--background-blur",
-    "--progressive-background-blur", "--glass", "--noise"].includes(mode))
+    "--progressive-background-blur", "--glass", "--noise", "--texture"].includes(mode))
     await verifyEffect(mode.slice(2));
   else if (mode === "--shapes") await verifyShapes();
   else if (mode === "--groups") await verifyGroups();
@@ -631,10 +631,11 @@ try {
     const progressive = kind === "progressive-background-blur";
     const glass = kind === "glass";
     const noise = kind === "noise";
+    const texture = kind === "texture";
     const backdrop = glass || progressive || kind === "background-blur";
-    const inFrame = backdrop || noise;
+    const inFrame = backdrop || noise || texture;
     const name = `${kind}.fig`;
-    const layerName = noise ? "Noise rectangle" : glass ? "Glass rectangle" :
+    const layerName = texture ? "Texture rectangle" : noise ? "Noise rectangle" : glass ? "Glass rectangle" :
       blur || backdrop ? "Blurred rectangle" : "Shadowed rectangle";
     const input = resolve(`.parity/${name}`);
     execFileSync(process.env.BUN || "bun", ["-e", `
@@ -645,7 +646,7 @@ try {
       const white = [{ type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 }, visible: true, opacity: 1 }];
       const host = ${inFrame} ? graph.createNode("FRAME", page.id, {
         name: "Backdrop", width: ${glass ? 256 : 220}, height: ${glass ? 256 : 180},
-        ...(${noise} ? { fills: white } : {}),
+        ...(${noise || texture} ? { fills: white } : {}),
       }) : page;
       if (${backdrop}) {
         const stripes = ${glass}
@@ -666,10 +667,12 @@ try {
         effects: [{ type: "${glass ? "GLASS" : backdrop ? "BACKGROUND_BLUR" : kind.toUpperCase().replace("-", "_")}",
           color: ${noise} ? { r: 0, g: 0, b: 0, a: 1 } : { r: 0.875, g: 0.125, b: 0.25, a: 1 },
           offset: { x: ${inner || blur || inFrame ? 0 : 24}, y: ${blur || inFrame ? 0 : 20} },
-          radius: ${glass || noise ? 0 : progressive ? 26 : blur || backdrop ? 16 : 4}, spread: 0, visible: true, blendMode: "NORMAL",
+          radius: ${glass || noise ? 0 : texture ? 8 : progressive ? 26 : blur || backdrop ? 16 : 4},
+          spread: 0, visible: true, blendMode: "NORMAL",
           showShadowBehindNode: false,
           ...(${glass} ? { glass: { refraction: 1, depth: 40, lightAngle: 0, lightIntensity: 0, dispersion: 0 } } : {}),
           ...(${noise} ? { noise: { noiseType: "MONOTONE", noiseSize: { x: 1, y: 1 }, density: 1, seed: 23 } } : {}),
+          ...(${texture} ? { texture: { noiseSize: { x: 5, y: 7 }, clipToShape: false, seed: 23 } } : {}),
           ...(${progressive} ? { progressive: { startRadius: 0, startOffset: { x: 0.5, y: 0.25 },
             endOffset: { x: 0.5, y: 0.75 } } } : {}) }],
       });
@@ -684,23 +687,32 @@ try {
     const original = inFrame
       ? await page.locator("button[data-layer]").filter({ hasText: layerName }).getAttribute("data-layer")
       : initial.children;
-    const noisePixels = () => canvas.evaluate(element => {
+    const grainPixels = () => canvas.evaluate((element, texture) => {
       const ctx = element.getContext("2d");
-      const origin = new DOMPoint(68, 66).matrixTransform(ctx.getTransform());
-      const data = ctx.getImageData(Math.round(origin.x), Math.round(origin.y), 64, 48).data;
-      return Array.from({ length: data.length / 4 }, (_, i) => data[i * 4]);
-    });
+      const origin = new DOMPoint(68, texture ? 31 : 66).matrixTransform(ctx.getTransform());
+      const width = texture ? 100 : 64;
+      const data = ctx.getImageData(Math.round(origin.x), Math.round(origin.y), width, texture ? 18 : 48).data;
+      const edge = new DOMPoint(68, 40).matrixTransform(ctx.getTransform()).y - Math.round(origin.y);
+      return { red: Array.from({ length: data.length / 4 }, (_, i) => data[i * 4]), width, edge };
+    }, texture);
     let originalGrain;
     if (noise) await expect.poll(async () => {
-      originalGrain = await noisePixels();
+      ({ red: originalGrain } = await grainPixels());
       const average = originalGrain.reduce((sum, value) => sum + value, 0) / originalGrain.length;
       return average > 90 && average < 165 && new Set(originalGrain).size > 8;
     }).toBe(true);
-    const verifyBareNoise = () => expect.poll(async () =>
-      (await noisePixels()).every(red => red === 255)).toBe(true);
-    const verifyNoise = () => expect.poll(async () => {
-      const pixels = await noisePixels();
-      return pixels.every((red, index) => red === originalGrain[index]);
+    if (texture) await expect.poll(async () => {
+      const { red, width, edge } = await grainPixels();
+      originalGrain = red;
+      const spill = red.filter((value, index) => value < 128 && Math.floor(index / width) < edge - 1).length;
+      const missing = red.filter((value, index) => value > 128 && Math.floor(index / width) > edge + 1).length;
+      return spill > 8 && missing > 8;
+    }).toBe(true);
+    const verifyBareGrain = () => expect.poll(async () =>
+      (await grainPixels()).red.every(red => red === 255)).toBe(true);
+    const verifyGrain = () => expect.poll(async () => {
+      const { red } = await grainPixels();
+      return red.every((value, index) => value === originalGrain[index]);
     }).toBe(true);
     await layer(original).click();
     await expect(board).toHaveAttribute("data-selection", original);
@@ -741,7 +753,7 @@ try {
     }).toEqual([true, true, true]);
     if (inFrame) {
       if (glass) await expect.poll(glassPixels).toEqual(bareStripes);
-      else if (noise) await verifyBareNoise();
+      else if (noise || texture) await verifyBareGrain();
       else await expect.poll(backdropPixels).toEqual(sharpBackdrop);
       await layer(frame).click();
       await expect(board).toHaveAttribute("data-selection", frame);
@@ -752,10 +764,10 @@ try {
     assert.ok(replacement && replacement !== original);
     assert.deepEqual([pasted.children, pasted.undo], [frame ?? replacement, "Paste"]);
     if (inFrame) await expect(layer(replacement)).toHaveAttribute("data-parent", frame);
-    if (glass || noise) {
+    if (glass || noise || texture) {
       await canvas.press("Escape");
       await expect(board).toHaveAttribute("data-selection", "");
-      if (noise) await verifyNoise();
+      if (noise || texture) await verifyGrain();
       else await verifyGlass();
     }
     if (progressive) await verifyProgressiveBackdrop();
@@ -763,7 +775,7 @@ try {
     assert.equal((await snapshot(3)).children, frame ?? "");
     await expect(layer(replacement)).toHaveCount(0);
     if (glass) await expect.poll(glassPixels).toEqual(bareStripes);
-    if (noise) await verifyBareNoise();
+    if (noise || texture) await verifyBareGrain();
     if (progressive) await expect.poll(backdropPixels).toEqual(sharpBackdrop);
     await canvas.press(mod + "+Shift+z");
     assert.equal((await snapshot(4)).selection, replacement);
@@ -772,7 +784,7 @@ try {
     await canvas.press("Escape");
     await expect(board).toHaveAttribute("data-selection", "");
     if (glass) await verifyGlass();
-    else if (noise) await verifyNoise();
+    else if (noise || texture) await verifyGrain();
     else if (progressive) await verifyProgressiveBackdrop();
     else if (backdrop) {
       await expect.poll(async () => {
