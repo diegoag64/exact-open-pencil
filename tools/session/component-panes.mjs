@@ -126,3 +126,31 @@ author.flushComponentSync();
 await Bun.write(process.argv[7], (await figFormat.writeDocument(visibility)).data);
 author.dispose();
 author.releaseGraphResources();
+
+// The small original label fits on Instances. Giving the same text to
+// a larger auto-width layer at the far edge would exceed the raster limit.
+const text = createDocumentGraph("design", "light");
+const cardText = text.createNode("COMPONENT", text.getPages()[0].id, {
+  name: "Title", width: 160, height: 64, clipsContent: false, fills,
+});
+const title = text.createNode("TEXT", cardText.id, {
+  name: "Label", text: "Go", fontFamily: "Inter", fontSize: 12, textAutoResize: "NONE",
+  width: 100, height: 20, fills,
+});
+for (const [name, x] of [["Far", 140], ["Near", 0]]) {
+  text.createNode("TEXT", cardText.id, {
+    name, x, y: 20, text: "I", fontFamily: "Inter", fontSize: 28, textAutoResize: "WIDTH_AND_HEIGHT",
+    width: 12, height: 34, fills,
+  });
+}
+const container = text.createNode("FRAME", text.addPage("Instances").id, {
+  width: 32, height: 64, clipsContent: false, fills,
+});
+const occurrence = text.createInstance(cardText.id, container.id, { x: 8000 });
+const textEditor = createEditor({ graph: text });
+const labelId = textEditor.exposeComponentProperty(title.id, "TEXT", "Label");
+textEditor.setInstanceComponentProperty(occurrence.id, labelId, "Upgrade");
+textEditor.flushComponentSync();
+await Bun.write(process.argv[8], (await figFormat.writeDocument(text)).data);
+textEditor.dispose();
+textEditor.releaseGraphResources();

@@ -72,11 +72,11 @@ try {
     };
     const instance = async id => [layer(id).componentId, await painted(id)];
     try {
-      const visibilityBounds = [];
-      for (const action of ["link", "detach", "move"]) for (const visited of [true, false]) {
+      const bindingBounds = [];
+      for (const action of ["link", "detach", "move", "text"]) for (const visited of [true, false]) {
         start();
-        const file = { link: "visibility-bind", detach: "visibility-unbind", move: "visibility-move" }[action];
-        await send("open", { name: "Visibility.fig", data: await (await fetch("/" + file + ".fig")).arrayBuffer() });
+        const file = { link: "visibility-bind", detach: "visibility-unbind", move: "visibility-move", text: "text-bind" }[action];
+        await send("open", { name: file + ".fig", data: await (await fetch("/" + file + ".fig")).arrayBuffer() });
         if (visited) {
           await send("nextPage");
           await send("previousPage");
@@ -85,8 +85,9 @@ try {
         await select(id);
         const edit = (name, operation = action) => {
           const [property, target] = state.componentPropertyControls.properties;
-          const layers = operation === "link" ? property.linkable : property.detachable;
+          const layers = operation === "link" || operation === "text" ? property.linkable : property.detachable;
           const layerId = layers.find(layer => layer.name === name).id;
+          if (operation === "text") return { kind: "componentTextBind", id, propertyId: property.id, layerId };
           if (operation === "move")
             return { kind: "componentVisibilityBind", id, propertyId: target.id, fromPropertyId: property.id, layerId };
           const kind = operation === "detach" ? "componentVisibilityUnbind" : "componentVisibilityBind";
@@ -99,7 +100,7 @@ try {
           await apply("componentPropertyDefault", { id, propertyId: property.id, value: "true" });
         }
         const overflow = await ask("apply", { intent: edit("Far") });
-        if (overflow.result) throw Error(action + " accepted an oversized visibility change");
+        if (overflow.result) throw Error(action + " accepted an oversized binding change");
         await send("refreshImages");
         edit("Far"); // The refused layer must still be in its original picker.
         const near = edit("Near");
@@ -108,7 +109,7 @@ try {
         await send("previousPage");
         await send("apply", { intent: near });
         await send("nextPage");
-        visibilityBounds.push({ action, refused, revision: state.revision, size: await painted(state.rows[0].id) });
+        bindingBounds.push({ action, refused, revision: state.revision, size: await painted(state.rows[0].id) });
       }
       const swapBounds = [];
       for (const file of ["swap-bounds", "swap-width", "swap-bind"]) for (const visited of [true, false]) {
@@ -548,7 +549,7 @@ try {
       const boundText = await probeBoundText();
       const variants = await probeVariants();
       const slots = await probeSlots();
-      return { visibilityBounds, swapBounds, empty, invalid, tooWide, noWrap, source, noOp, eligible, options, commands, created, combined, missing, unchanged,
+      return { bindingBounds, swapBounds, empty, invalid, tooWide, noWrap, source, noOp, eligible, options, commands, created, combined, missing, unchanged,
         swapped, undone, redone, reset, detached, restored, reopened, reopenedDetached, short, wide, panes, libraryFlow, publishing,
         visibility, textProperty, mutation, nestedExposure, boundText, variants, slots };
     } finally {
@@ -887,7 +888,12 @@ try {
   });
   const { short, wide } = trace;
   assert.deepEqual(external, []);
-  for (const { action, refused, revision, size } of trace.visibilityBounds) {
+  for (const { action, refused, revision, size } of trace.bindingBounds) {
+    if (action === "text") {
+      assert.deepEqual(refused, ["Unsupported page contents", 0, [8160, 64]]);
+      assert.deepEqual([revision, size], [1, [8160, 64]]);
+      continue;
+    }
     const before = action === "detach" ? 3 : 0;
     assert.deepEqual(refused, ["Unsupported page contents", before, [8032, 32]]);
     assert.deepEqual([revision, size], [before + 1, [8064, 32]]);
