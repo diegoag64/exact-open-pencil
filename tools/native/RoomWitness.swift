@@ -311,12 +311,24 @@ extension Board {
       "visit": snapshot.visit, "index": 0, "camera": ["x": initial.x, "y": initial.y, "zoom": 2]])
     anchors.removeValue(forKey: 0)
     try show(zoomed)
-    split(down: false)
+    let split: Snapshot = try await engine.request(["op": "splitRight", "index": 0,
+      "revision": zoomed.revision, "visit": zoomed.visit])
+    // Give the active pane its own visit and zoom, so using either
+    // value for a drop in the inactive pane fails this check.
+    let next: Snapshot = try await engine.request(["op": "nextPage", "index": 1,
+      "revision": split.revision, "visit": split.visit])
+    let back: Snapshot = try await engine.request(["op": "previousPage", "index": 1,
+      "revision": next.revision, "visit": next.visit])
+    let right: Snapshot = try await engine.request(["op": "zoomPane", "index": 1,
+      "revision": back.revision, "visit": back.visit, "camera": ["x": initial.x, "y": initial.y, "zoom": 1]])
+    anchors.removeAll()
+    try show(right)
     try await untilRoom("Missing split for pin drag") { !busy && state?.activePane == 1 }
     let origin = tip(on: self, at: initial)
     let target = tip(on: self, at: moved)
-    guard let before = state, let other = peer.state, target.x - origin.x == 40 else {
-      throw Failure("Expected a 200% left pane")
+    guard let before = state, let other = peer.state, target.x - origin.x == 40,
+          panes[1].scale == 1, right.visit != zoomed.visit else {
+      throw Failure("Expected separate visits at 200% and 100%")
     }
     func mouse(_ type: NSEvent.EventType, _ delta: CGFloat) throws {
       try roomMouse(type, at: CGPoint(x: origin.x + 8 + delta, y: origin.y - 8 + delta))
@@ -356,6 +368,7 @@ extension Board {
       try !busy && state?.revision == before.revision + 1 && hasPin(self, tip: target)
     }
     guard state?.activePane == 1, state?.paneSelections == before.paneSelections,
+          state?.paneCameras == before.paneCameras, peer.state?.paneCameras == other.paneCameras,
           state?.undo == before.undo, state?.redo == before.redo, selectedRoomPin == nil,
           try hasPin(self, tip: tip(on: self, at: moved, pane: 1)) else { throw Failure("Drop changed view or history") }
     print("PASS native pin moved once at 200% in the inactive pane")
@@ -364,12 +377,13 @@ extension Board {
         let drops: Int = try await engine.request(["op": "testDroppedRoomUpdates"])
         return drops > 0
       }
+      guard peer.state?.revision == other.revision, try hasPin(peer, tip: tip(on: peer, at: initial)),
+            try !hasPin(peer, tip: tip(on: peer, at: moved)) else { throw Failure("Peer lost the original pin") }
+      throw Failure("dropped move left the peer at the original tip")
     }
-    try await untilRoom(negative ? "dropped move left the peer at the original tip" : "Peer missed the pin move",
-                        timeout: negative ? .seconds(2) : .seconds(12)) {
+    try await untilRoom("Peer missed the pin move") {
       try !peer.busy && peer.state?.revision == other.revision + 1 && hasPin(peer, tip: tip(on: peer, at: moved))
     }
-    guard !negative else { throw Failure("Dropped move unexpectedly reached the peer") }
 
     try mouse(.leftMouseDown, 40)
     try mouse(.leftMouseDragged, 0)
