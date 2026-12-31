@@ -1777,9 +1777,9 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
     const properties = design => design.getNode(set.id).componentPropertyDefinitions.filter(def => def.type === "INSTANCE_SWAP");
     const owners = [member, inherited, explicit, dark.member, dark.inherited, dark.explicit];
     const instances = [inherited, explicit, dark.inherited, dark.explicit];
-    const overrides = design => ({
-      name: hasLayerOverride(design, design.getNode(explicit.id), "name"),
-      swaps: design.getChildren(explicit.id).map(child => hasLayerOverride(design, child, "componentId")),
+    const overrides = (design, instance = explicit) => ({
+      name: hasLayerOverride(design, design.getNode(instance.id), "name"),
+      swaps: design.getChildren(instance.id).map(child => hasLayerOverride(design, child, "componentId")),
     });
     const read = design => {
       const defs = properties(design);
@@ -1804,26 +1804,28 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
         : { kind: "componentSwapUnbind", id: set.id, propertyId: badge.id, layerId: second };
       const childIds = design => owners.map(node => [...design.getNode(node.id).childIds]);
       const originalIds = childIds(reference);
-      const compare = async (linked, switched) => {
+      const compare = async (linked, state = {}) => {
         editor.flushComponentSync();
         const { undo, redo } = writer.snapshot();
         equal([undo, redo], [editor.undo.undoLabel, editor.undo.redoLabel]);
         const expected = read(reference);
         const link = [["INSTANCE_SWAP", "Badge"]];
         const otherLink = moving ? [["INSTANCE_SWAP", "Other"]] : [];
-        const pair = [basic.id, moving && !linked ? premium.id : basic.id];
-        const otherChild = [moving ? premium.id : custom.id];
-        const current = switched?.member ?? member.id;
-        const badges = switched?.badges ?? [custom.id, assignFirst ? pair[1] : custom.id];
+        const otherDefault = state.otherDefault ?? premium.id;
+        const pair = [basic.id, moving && !linked ? otherDefault : basic.id];
+        const darkChild = moving ? otherDefault : custom.id;
+        const current = state.member ?? member.id;
+        const badges = state.badges ?? [custom.id, assignFirst ? pair[1] : custom.id];
+        const lightAssignments = special ? [["Badge", custom.id], ["Other", special.id]] : [["Badge", custom.id]];
         equal(expected, {
-          properties: moving ? [["Badge", basic.id], ["Other", premium.id]] : [["Badge", basic.id]],
+          properties: moving ? [["Badge", basic.id], ["Other", otherDefault]] : [["Badge", basic.id]],
           links: [link, linked ? link : otherLink, otherLink],
           members: [member.id, current, dark.member.id, dark.member.id],
-          assignments: [[], special ? [["Badge", custom.id], ["Other", special.id]] : [["Badge", custom.id]], [], []],
-          children: [pair, pair, badges, otherChild, otherChild, otherChild],
+          assignments: [[], lightAssignments, [], state.darkOverride ? [["Other", state.darkOverride]] : []],
+          children: [pair, pair, badges, [darkChild], [darkChild], [state.darkOverride ?? darkChild]],
         });
         equal(read(port), expected);
-        equal(overrides(port), overrides(reference));
+        for (const instance of instances) equal(overrides(port, instance), overrides(reference, instance));
         const expectedIds = originalIds.slice();
         if (current === dark.member.id) expectedIds[owners.indexOf(explicit)] = [`I${explicit.id};${dark.layer.id}`];
         equal(childIds(reference), expectedIds);
@@ -1833,7 +1835,7 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
         try {
           equal(read(reopened), expected);
           equal(read(copy.graph), expected);
-          equal(overrides(copy.graph), overrides(reopened));
+          for (const instance of instances) equal(overrides(copy.graph, instance), overrides(reopened, instance));
           equal(childIds(copy.graph), childIds(reopened));
         } finally {
           copy.close();
@@ -1939,6 +1941,22 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
         equal(send(writer, { kind: "instanceReset", id: explicit.id }).revision, revision);
         await compare(false, reset);
         await checkHistory(recorded ? returned : onDark, reset);
+
+        // Give one Dark card its own swap so both variants have a control
+        // when the same default changes on Light / Second and Dark / Badge.
+        const otherId = properties(reference)[1].id;
+        editor.setInstanceComponentProperty(dark.explicit.id, otherId, basic.id);
+        const assignDark = { kind: "instancePropertySet", id: dark.explicit.id, propertyId: other.id, value: basic.id };
+        equal(send(writer, assignDark).revision, ++revision);
+        const assigned = { ...reset, darkOverride: basic.id };
+        await compare(false, assigned);
+
+        equal(editor.setComponentPropertyDefault(set.id, otherId, custom.id), true);
+        const change = { kind: "componentPropertyDefault", id: set.id, propertyId: other.id, value: custom.id };
+        equal(send(writer, change).revision, ++revision);
+        const changed = { ...assigned, otherDefault: custom.id, badges: [custom.id, special?.id ?? custom.id] };
+        await compare(false, changed);
+        await checkHistory(assigned, changed);
       } finally {
         session.close();
         editor.dispose();
