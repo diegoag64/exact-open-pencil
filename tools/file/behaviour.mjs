@@ -315,11 +315,15 @@ async function check(browser, name) {
     await page.keyboard.press("Escape");
     await expect(preview).toBeFocused();
     assert.deepEqual(await state(), initial);
-    await open("nested-tooltip");
-    await expect(page.getByTestId("document")).toContainText("nested-tooltip.fig");
-    await board.waitFor();
-    await page.locator(".layers button").filter({ hasText: "Tooltip stage" }).click();
-    await preview.click();
+    async function nestedPreview(state) {
+      await open(state + "-tooltip");
+      await expect(page.getByTestId("document")).toContainText(state + "-tooltip.fig");
+      await board.waitFor();
+      await page.locator(".layers button").filter({ hasText: "Tooltip stage" }).click();
+      await preview.click();
+      await expect(overlay.getByRole("button").first()).toBeVisible();
+    }
+    await nestedPreview("enabled");
     const nested = overlay.getByRole("button");
     await expect(nested, "trigger frame leaves its role to the nested Button").toHaveCount(1);
     await page.keyboard.press(tab);
@@ -329,6 +333,14 @@ async function check(browser, name) {
     await color(await center(nested), [40, 140, 220], "nested Button hover remains active");
     await page.keyboard.press("Escape");
     await expect(nested).toHaveAttribute("aria-expanded", "false");
+    await page.keyboard.press("Escape");
+    await nestedPreview("disabled");
+    await expect(overlay.locator("button:disabled")).toHaveCount(1);
+    await page.keyboard.press(tab);
+    const fallback = overlay.locator("button:enabled");
+    await expect(fallback, "enabled Tooltip around a disabled Button remains reachable").toBeFocused();
+    await expect(fallback).toHaveAccessibleDescription("Save a local copy");
+    await expect(overlay.locator("button:disabled")).toBeDisabled();
     assert.deepEqual(errors, [], name + " uncaught Tooltip errors");
     console.log("PASS", name, "Tooltip hover delay, focus hold, description, Escape, pixels and Save Copy");
   } finally {

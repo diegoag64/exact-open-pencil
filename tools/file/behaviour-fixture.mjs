@@ -26,7 +26,7 @@ function variants(graph, page, kind, y, property, palette, binding) {
   });
 }
 
-function tooltipDocument(generateId, nested = false) {
+function tooltipDocument(generateId, nested) {
   const graph = new SceneGraph(generateId);
   const [page] = graph.getPages();
   const solid = (r, g, b) => [{ type: "SOLID", visible: true, opacity: 1,
@@ -41,9 +41,10 @@ function tooltipDocument(generateId, nested = false) {
     parts: { trigger: "target", content: "hint" }, texts: {}, numbers: {},
   }) });
   const slot = propertyId => [{ field: "SLOT_CONTENT", propertyId }];
-  const [button] = nested ? variants(graph, page, "button", 470, "Interaction", {
-    Default: [48, 80, 180], Hover: [40, 140, 220],
-  }, { states: { propertyId: "Interaction", rest: "Default", hover: "Hover" } }) : [];
+  const [enabled, , disabled] = nested ? variants(graph, page, "button", 470, "Interaction", {
+    Default: [48, 80, 180], Hover: [40, 140, 220], Disabled: [110, 110, 110],
+  }, { states: { propertyId: "Interaction", rest: "Default", hover: "Hover", disabled: "Disabled" } }) : [];
+  const button = nested === "disabled" ? disabled : enabled;
   const [closed] = ["Off", "On"].map((value, index) => {
     const component = graph.createNode("COMPONENT", set.id, {
       name: "Open=" + value, x: 12 + index * 192, y: 12, width: 176, height: 120,
@@ -129,6 +130,8 @@ if (mode === "compare") {
   await Bun.write(file("transition"), (await figFormat.writeDocument(timed.graph)).data);
   const tooltip = tooltipDocument(() => `2:${++localId}`);
   await Bun.write(file("tooltip"), (await figFormat.writeDocument(tooltip)).data);
-  const nestedTooltip = tooltipDocument(() => `2:${++localId}`, true);
-  await Bun.write(file("nested-tooltip"), (await figFormat.writeDocument(nestedTooltip)).data);
+  for (const state of ["enabled", "disabled"]) {
+    const nestedTooltip = tooltipDocument(() => `2:${++localId}`, state);
+    await Bun.write(file(state + "-tooltip"), (await figFormat.writeDocument(nestedTooltip)).data);
+  }
 }

@@ -10908,8 +10908,9 @@ class Workspace {
       const { path, kind, name, disabled, invalid, checked, bounds } = control;
       let button = buttons.get(path);
       if (!button) {
-        // Leave the role and tab stop to the control inside the trigger slot.
-        const frame = kind === "tooltip" && controls.some(child => child.path.startsWith(control.trigger + "/"));
+        // Only delegate the tab stop when the trigger contains a focusable control.
+        const frame = kind === "tooltip" && controls.some(child =>
+          !child.disabled && child.bounds && child.path.startsWith(control.trigger + "/"));
         button = document.createElement(frame ? "div" : "button");
         if (frame) button.style.position = "absolute";
         else button.type = "button";
