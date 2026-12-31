@@ -35,6 +35,7 @@ const { values } = parseArgs({ args, options: {
   "write-variable-expression-visual": { type: "string" },
   "write-css-picker-visual": { type: "string" },
   "write-css-completion-visual": { type: "string" },
+  "write-css-pill-visual": { type: "string" },
 } });
 const { chromium, webkit } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const useWebKit = process.env.PORT_VALUES_BROWSER === "webkit";
@@ -1208,6 +1209,60 @@ try {
   assert.equal(await completions.count(), 0);
   assert.equal(await cssPreview(dayCss).textContent(), "16px");
   assert.deepEqual(await snapshot(), cssBefore);
+  const pills = tab.locator(".variable-css-expression").filter({ has: dayCss }).locator("[data-reference]");
+  assert.deepEqual(await pills.allTextContents(), ["--computed-width"], "completion renders a property pill");
+  const { pillDraft, pills: expectedPills } = cssReference;
+  await dayCss.fill(pillDraft);
+  assert.equal(await pills.count(), 2);
+  for (const [index, { source, tooltip }] of expectedPills.entries()) {
+    const pill = pills.nth(index);
+    assert.equal(await pill.textContent(), source);
+    assert.equal(await pill.getAttribute("title"), tooltip);
+    assert.equal(await pill.evaluate(node => node.isContentEditable), false);
+  }
+  const { from, to } = expectedPills[0];
+  await dayCss.evaluate(input => input.scrollIntoView({ block: "center" }));
+  const box = await pills.first().boundingBox();
+  assert.ok(box, "the first resolved reference is visible");
+  await tab.mouse.click(box.x + 0.75 * box.width, box.y + box.height / 2);
+  assert.equal(await dayCss.getAttribute("title"), expectedPills[0].tooltip);
+  assert.deepEqual(await range(dayCss), [true, to, to]);
+  await dayCss.press("ArrowLeft");
+  assert.deepEqual(await range(dayCss), [true, from, from]);
+  await dayCss.press("ArrowRight");
+  assert.deepEqual(await range(dayCss), [true, to, to]);
+  await dayCss.press("Shift+ArrowLeft");
+  assert.deepEqual(await range(dayCss), [true, from, to]);
+  assert.equal(await dayCss.evaluate(input => input.value.slice(input.selectionStart, input.selectionEnd)),
+    expectedPills[0].source);
+  await dayCss.press("Shift+ArrowRight");
+  assert.deepEqual(await range(dayCss), [true, to, to]);
+  await dayCss.press("Shift+ArrowLeft");
+  await dayCss.press("ArrowRight");
+  await dayCss.press("Backspace");
+  assert.equal(await dayCss.inputValue(), "calc(var() + var(--computed-width))");
+  assert.deepEqual(await range(dayCss), [true, from, from]);
+  assert.deepEqual(await pills.allTextContents(), ["--computed-width"]);
+  await dayCss.fill(pillDraft);
+  assert.equal(await pills.count(), 2);
+  const operator = pillDraft.indexOf("+");
+  await dayCss.evaluate((input, at) => input.setSelectionRange(at, at + 1), operator);
+  await dayCss.press("-");
+  assert.equal(await dayCss.inputValue(), pillDraft.replace("+", "-"));
+  assert.equal(await pills.count(), 2);
+  await dayCss.evaluate((input, start) => input.setSelectionRange(start, start), from);
+  await dayCss.press("Shift+ArrowRight");
+  assert.deepEqual(await range(dayCss), [true, from, to]);
+  await dayCss.press("ArrowLeft");
+  await dayCss.press("Delete");
+  assert.equal(await dayCss.inputValue(), "calc(var() - var(--computed-width))");
+  await dayCss.fill("calc(var(--radius) +\n  var(--computed-width))");
+  assert.deepEqual(await pills.allTextContents(), expectedPills.map(pill => pill.source));
+  if (values["write-css-pill-visual"])
+    await tab.screenshot({ path: values["write-css-pill-visual"] });
+  await dayCss.fill("var(--missing) + --radius + var(--radius, 1px) + var(--radius");
+  assert.equal(await pills.count(), 0);
+  assert.deepEqual(await snapshot(), cssBefore);
   await dayCss.fill("calc() + 1rem");
   await dayCss.evaluate(input => input.setSelectionRange(5, 5));
   await dayCss.pressSequentially("--rad");
@@ -1312,7 +1367,7 @@ try {
     await dayCss.press("Enter");
     assert.ok(await dayCss.evaluate(input => input.matches(":focus") && input.ariaInvalid === "true"));
     if (invalid.includes("--missing"))
-      assert.equal(await dayCss.evaluate(input => input.nextElementSibling.textContent), "No token is named --missing");
+      assert.equal(await dayCss.evaluate(input => input.closest(".variable-css-editor").querySelector('[role="alert"]').textContent), "No token is named --missing");
   }
   await dayCss.press("Escape");
   assert.equal(await dayCss.count(), 0);
@@ -1422,6 +1477,13 @@ try {
   assert.equal(await dayCss.inputValue(), cssReference.responsive, "browser Undo restores the selected text");
   await tab.evaluate(() => document.execCommand("redo"));
   assert.equal(await dayCss.inputValue(), replaced);
+  assert.deepEqual(await pills.allTextContents(), ["--computed-width"]);
+  await dayCss.evaluate(input => input.setSelectionRange(10, 10));
+  await dayCss.press("Delete");
+  assert.equal(await dayCss.inputValue(), "clamp(var(), 4vw, 64px)");
+  await tab.evaluate(() => document.execCommand("undo"));
+  assert.equal(await dayCss.inputValue(), replaced);
+  assert.deepEqual(await pills.allTextContents(), ["--computed-width"]);
   await dayCss.press("Escape");
   await checkExpression(0);
   await cssAction("Remove", "Day").click();
