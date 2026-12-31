@@ -757,7 +757,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
 
+  private var openRoomThread: String?
+
   func retainRoomPin(for thread: String?) {
+    if openRoomThread != thread {
+      openRoomThread = thread
+      refreshRoomPinMenu()
+    }
     guard let pin = selectedRoomPin else { return }
     if pin.tab != active || pin.room != room?.id || pin.page != state?.page ||
        pin.pane != (state?.activePane ?? 0) || pin.thread != thread {
@@ -8525,10 +8531,16 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     NSMenu.popUpContextMenu($0, with: $1, for: $2)
   }
 
+  var presentRoomThreadMenu: (NSMenu, NSButton) -> Void = { menu, button in
+    let edge = button.isFlipped ? button.bounds.maxY + 4 : button.bounds.minY - 4
+    menu.popUp(positioning: nil, at: NSPoint(x: 0, y: edge), in: button)
+  }
+
   private struct PinMenuTarget {
     let pin: RoomPinSelection
     let visit, paneCount: Int
-    let resolved: Bool
+    var resolved: Bool
+    var source: (view: String, button: NSButton)?
   }
   private weak var roomPinMenu: NSMenu?
   private var pinDeletion: (target: PinMenuTarget, alert: NSAlert)?
@@ -8545,10 +8557,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   private func menuThread(_ target: PinMenuTarget) -> RoomComment? {
     let pin = target.pin
-    guard !closed, !hideRoomComments, active == pin.tab, room?.id == pin.room, let state, !state.tour,
+    guard !closed, active == pin.tab, room?.id == pin.room, let state, !state.tour,
           (state.paneSelections?.count ?? 1) == target.paneCount,
           (state.panePages?[pin.pane].page ?? state.page) == pin.page,
           (state.paneVisits?[pin.pane] ?? state.visit) == target.visit else { return nil }
+    // A canvas menu can target an inactive pane. Share belongs to the open editor only.
+    if let source = target.source {
+      guard state.view == source.view, (state.activePane ?? 0) == pin.pane,
+            openRoomThread == pin.thread else { return nil }
+    } else if hideRoomComments { return nil }
     return roomComments(on: pin.page).first { $0.id == pin.thread }
   }
 
@@ -8569,8 +8586,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     // Never turn a held Resolve into Reopen on mouse-up.
     if menu.highlightedItem === item { menu.cancelTracking() }
     menu.removeItem(item)
-    insertResolution(PinMenuTarget(pin: target.pin, visit: target.visit, paneCount: target.paneCount,
-                                   resolved: thread.resolved), in: menu)
+    var updated = target
+    updated.resolved = thread.resolved
+    insertResolution(updated, in: menu)
   }
 
   @objc private func resolvePin(_ item: NSMenuItem) {
@@ -8624,6 +8642,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     presentPinDeletion(alert, window) { [weak self, weak alert, weak window] response in
       guard let self, let alert, pinDeletion?.alert === alert else { return }
       pinDeletion = nil
+      if response != .alertSecondButtonReturn, let source = target.source, menuThread(target) != nil {
+        window?.makeFirstResponder(source.button)
+        return
+      }
       window?.makeFirstResponder(self)
       guard response == .alertSecondButtonReturn, let engine else { return }
       let apply = { [weak self, weak engine] in
@@ -8647,6 +8669,32 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   @objc private func hidePins() {
     if !hideRoomComments { toggleRoomComments() }
+  }
+
+  func showThreadActions(from button: NSButton) {
+    guard let state, let room, let thread = roomComments.first(where: { $0.id == openRoomThread }),
+          window?.makeFirstResponder(button) == true else { return }
+    let pin = RoomPinSelection(tab: active, room: room.id, page: state.page, thread: thread.id,
+                               pane: state.activePane ?? 0)
+    let target = PinMenuTarget(pin: pin, visit: state.visit, paneCount: state.paneSelections?.count ?? 1,
+                               resolved: thread.resolved, source: (state.view, button))
+    presentRoomThreadMenu(commentMenu(target), button)
+  }
+
+  private func commentMenu(_ target: PinMenuTarget) -> NSMenu {
+    let menu = NSMenu()
+    roomPinMenu = menu
+    insertResolution(target, in: menu)
+    let copy = menu.addItem(withTitle: roomLabels["copyText"] ?? "Copy text",
+                            action: #selector(copyPinText(_:)), keyEquivalent: "")
+    copy.target = self
+    copy.representedObject = target
+    menu.addItem(.separator())
+    let delete = menu.addItem(withTitle: roomLabels["delete"] ?? "Delete",
+                              action: #selector(requestPinDeletion(_:)), keyEquivalent: "")
+    delete.target = self
+    delete.representedObject = target
+    return menu
   }
 
   private func pressRoomPin(at point: CGPoint, menuEvent: NSEvent?) -> Bool {
@@ -8674,20 +8722,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard window?.makeFirstResponder(self) == true else { return true }
     clearHover()
     if let menuEvent {
-      let menu = NSMenu()
-      roomPinMenu = menu
       let target = PinMenuTarget(pin: selection, visit: state.paneVisits?[index] ?? state.visit,
                                  paneCount: surfaces.count, resolved: pin.thread.resolved)
-      insertResolution(target, in: menu)
-      let copy = menu.addItem(withTitle: roomLabels["copyText"] ?? "Copy text",
-                              action: #selector(copyPinText(_:)), keyEquivalent: "")
-      copy.target = self
-      copy.representedObject = target
-      menu.addItem(.separator())
-      let delete = menu.addItem(withTitle: roomLabels["delete"] ?? "Delete",
-                                action: #selector(requestPinDeletion(_:)), keyEquivalent: "")
-      delete.target = self
-      delete.representedObject = target
+      let menu = commentMenu(target)
       menu.addItem(.separator())
       menu.addItem(withTitle: roomLabels["hideComments"] ?? "Hide comments",
                    action: #selector(hidePins), keyEquivalent: "").target = self

@@ -2336,6 +2336,21 @@ export const roomCommentLabels = {
   "zh-CN": ["评论列表", "添加评论", "发表评论", "无法发表评论。请重试。"],
 };
 
+export const roomMoreActionsLabels = {
+  "en": "More actions",
+  "ar": "مزيد من الإجراءات",
+  "de": "Weitere Aktionen",
+  "es": "Más acciones",
+  "fr": "Plus d’actions",
+  "it": "Altre azioni",
+  "ja": "その他の操作",
+  "ko": "추가 작업",
+  "pl": "Więcej działań",
+  "pt-BR": "Mais ações",
+  "ru": "Другие действия",
+  "zh-CN": "更多操作",
+};
+
 export const roomCopyTextLabels = {
   "en": "Copy text",
   "ar": "نسخ النص",

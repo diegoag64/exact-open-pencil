@@ -1,5 +1,5 @@
 import { pagePaint, paintBackdrop, drawRaster } from "./composition.mjs";
-import { behaviourPlaybackLabels, boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomCopyTextLabels, roomDeleteLabels, roomDeleteReplyLabels, roomHideLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideAddLabels, slideDeleteLabels, slideDestinationLabels, slideDuplicateLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
+import { behaviourPlaybackLabels, boardWorkspaceLabels, findKindLabels, findLabels, motionScrubLabels, newBoardLabels, presentationLabels, roomCommentLabels, roomCopyTextLabels, roomDeleteLabels, roomDeleteReplyLabels, roomHideLabels, roomMoreActionsLabels, roomReopenLabels, roomReplyLabels, roomResolveLabels, roomSearchLabels, roomSortLabels, slideAddLabels, slideDeleteLabels, slideDestinationLabels, slideDuplicateLabels, slideMoveLabels, slideRowLabels, slideSkipLabels, speakerNotesLabels } from "./locale.mjs";
 import { sceneCandidates } from "./chunks.mjs";
 import { appendReplies, clusterCamera, commentEntry, groupCommentPins, placeThreadCard, renderThreadReplies, threadLabel, trackPinDrag } from "./comment-pins.mjs";
 import { roomClusterLabels, slideAddFirstLabels, slideFilmstripLabels, slideResizeLabels, slideSizePresetLabels, slideStageLabels } from "./locale.mjs";
@@ -69,21 +69,6 @@ function paintWithHue(color, hue) {
 // The board currently presents Display P3 files in sRGB. Mix the
 // stored components before clipping, as in the pinned picker.
 const pickerCSS = color => colorToProfileCSS(color, "display-p3", "srgb");
-
-const roomMoreActionsLabels = {
-  "en": "More actions",
-  "ar": "مزيد من الإجراءات",
-  "de": "Weitere Aktionen",
-  "es": "Más acciones",
-  "fr": "Plus d’actions",
-  "it": "Altre azioni",
-  "ja": "その他の操作",
-  "ko": "추가 작업",
-  "pl": "Więcej działań",
-  "pt-BR": "Mais ações",
-  "ru": "Другие действия",
-  "zh-CN": "更多操作",
-};
 
 async function copyCommentText(text, root) {
   try {

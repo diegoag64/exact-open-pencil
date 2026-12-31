@@ -40,9 +40,11 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
   private lazy var commentRow = NSStackView(views: [commentInput, commentSend])
   private let replyThread = RoomThreadPicker(frame: .zero, pullsDown: false)
   private var restorePickerFocus = false
+  private let moreActions = RoomActionButton(title: "", target: nil, action: nil)
   private let resolveThread = RoomButton(title: "", target: nil, action: nil)
+  private let closeThread = RoomActionButton(title: "", target: nil, action: nil)
   private let resolutionError = NSTextField(wrappingLabelWithString: "")
-  private lazy var threadRow = NSStackView(views: [replyThread, resolveThread])
+  private lazy var threadRow = NSStackView(views: [replyThread, moreActions, resolveThread, closeThread])
   private let replyScroll = NSScrollView()
   private let replyList = NSStackView()
   private var replyListHeight: NSLayoutConstraint!
@@ -109,13 +111,16 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     onlyPage.state = board.onlyCurrentPage ? .on : .off
     hideComments.identifier = .init("room-hide-comments")
     hideComments.setButtonType(.switch)
+    moreActions.identifier = .init("room-more-actions")
     resolveThread.identifier = .init("room-resolve-thread")
+    closeThread.identifier = .init("room-close-thread")
     for (button, action) in [(toggle, #selector(toggleDetails)), (share, #selector(shareRoom)),
                              (copy, #selector(copyRoom)), (leave, #selector(leaveRoom)), (join, #selector(joinRoom)),
                              (commentSend, #selector(sendRoomComment)), (replySend, #selector(sendRoomReply)),
                              (showResolved, #selector(toggleResolvedComments)), (onlyMine, #selector(toggleOnlyMine)),
                              (onlyPage, #selector(toggleOnlyPage)), (hideComments, #selector(toggleHideComments)),
-                             (resolveThread, #selector(changeThreadResolution))] {
+                             (moreActions, #selector(showThreadActions)), (resolveThread, #selector(changeThreadResolution)),
+                             (closeThread, #selector(dismissThread))] {
       button.setAccessibilityIdentifier(button.identifier!.rawValue)
       button.target = self
       button.action = action
@@ -230,7 +235,8 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     let fields: [NSControl] = [share, copy, leave, input, join, guestName]
     let peers = peerList.arrangedSubviews.compactMap { $0 as? NSControl }
     return [toggle] + (open ? (fields + peers + [commentSort, commentSearch, showResolved, onlyMine, onlyPage, hideComments,
-                                                commentInput, commentSend, replyThread, resolveThread] + replyDeleteStops + [replyInput, replySend])
+                                                commentInput, commentSend, replyThread, moreActions, resolveThread,
+                                                closeThread] + replyDeleteStops + [replyInput, replySend])
       .filter { !$0.isHiddenOrHasHiddenAncestor && $0.isEnabled } : [])
   }
 
@@ -268,11 +274,16 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     replyInput.setAccessibilityLabel(replyInput.placeholderString)
     replyThread.setAccessibilityLabel(replyInput.placeholderString)
     replyThread.item(at: 0)?.title = replyInput.placeholderString ?? ""
+    moreActions.title = labels["moreActions"] ?? "More actions"
+    moreActions.toolTip = moreActions.title
+    moreActions.setAccessibilityLabel(moreActions.title)
+    closeThread.title = labels["close"] ?? "Close"
     replySend.title = labels["postReply"] ?? "Post reply"
     replyError.stringValue = commentError.stringValue
     for view in [details, presence, peerList, roomRow, joinRow, guestName, peersTitle,
                  comments, commentRow, commentInput, commentHeader, commentTitle, commentSort, commentList, commentError,
-                 filters, commentSearch, showResolved, onlyMine, onlyPage, hideComments, threadRow, replyThread, resolveThread, resolutionError, replyRow, replyInput, replyError] {
+                 filters, commentSearch, showResolved, onlyMine, onlyPage, hideComments, threadRow, replyThread,
+                 moreActions, resolveThread, closeThread, resolutionError, replyRow, replyInput, replyError] {
       view.userInterfaceLayoutDirection = userInterfaceLayoutDirection
     }
     link.setAccessibilityLabel(labels["roomLink"] ?? "Room link")
@@ -374,6 +385,7 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     for (item, choice) in zip(replyThread.itemArray.dropFirst(), choices) {
       item.isHidden = !visible.contains(choice.id)
     }
+    let actionFocused = window?.firstResponder === moreActions || window?.firstResponder === closeThread
     let lostFocus = window?.firstResponder === resolveThread || replyButtons.values.contains { window?.firstResponder === $0 } ||
       (replyInput.currentEditor().map { window?.firstResponder === $0 } ?? false)
     let previousTarget = replyTarget
@@ -395,7 +407,9 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     let selected = threads.first { $0.id == replyTarget?.thread }
     resolveThread.title = selected?.resolved == true ? labels["reopen"] ?? "Reopen" : labels["resolve"] ?? "Resolve"
     resolveThread.isEnabled = replyTarget.map { board.canPostRoomComment && resolutionRequests[$0] == nil } ?? false
+    moreActions.isHidden = selected == nil
     resolveThread.isHidden = selected == nil
+    closeThread.isHidden = selected == nil
     replyThread.isHidden = matches.isEmpty && selected == nil
     // AppKit moves focus to the window when navigation disables the picker.
     if replyThread.isEnabled && !board.canPostRoomComment {
@@ -417,7 +431,9 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
         "Could not resolve the comment. Try again.")
     } ?? ""
     resolutionError.isHidden = resolutionFailure == nil
-    if lostFocus && previousTarget != nil && replyTarget == nil && !details.isHidden && !comments.isHidden {
+    if actionFocused && replyTarget == nil {
+      window?.makeFirstResponder(board)
+    } else if lostFocus && previousTarget != nil && replyTarget == nil && !details.isHidden && !comments.isHidden {
       window?.makeFirstResponder(replyThread.isHidden ? showResolved : replyThread)
     }
     func isOpen(_ page: ReplyPage) -> Bool {
@@ -515,6 +531,14 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     refresh()
   }
 
+  @objc private func showThreadActions() {
+    board.showThreadActions(from: moreActions)
+  }
+
+  @objc private func dismissThread() {
+    openPinThread(nil)
+  }
+
   @objc private func changeThreadResolution() {
     guard resolveThread.isEnabled, let target = replyTarget, let visit = board.state?.visit,
           let thread = board.roomComments.first(where: { $0.id == target.thread }) else { return }
@@ -561,7 +585,7 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
       if let existing = replyButtons[action] {
         button = existing
       } else {
-        button = DeleteReplyButton(title: title, target: self, action: #selector(deleteReply(_:)))
+        button = RoomActionButton(title: title, target: self, action: #selector(deleteReply(_:)))
         let identifier = "room-delete-reply-" + reply.id
         button.identifier = .init(identifier)
         button.setAccessibilityIdentifier(identifier)
@@ -837,7 +861,7 @@ private class RoomButton: NSButton {
 
 // Activate on release so a held Space or Return cannot repeat into the
 // next Delete reply button or the draft field when focus moves.
-private final class DeleteReplyButton: RoomButton {
+private final class RoomActionButton: RoomButton {
   private var pressed: UInt16?
 
   override func keyDown(with event: NSEvent) {
@@ -1075,6 +1099,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if let search = module.forProperty("roomSearchLabels")?.forProperty(code)?.toArray() as? [String] {
       for (key, label) in zip(["searchComments", "noMatches", "onlyMine", "onlyPage"], search) { rooms[key] = label }
     }
+    rooms["close"] = close
+    rooms["moreActions"] = module.forProperty("roomMoreActionsLabels")?.forProperty(code)?.toString()
     rooms["copyText"] = module.forProperty("roomCopyTextLabels")?.forProperty(code)?.toString()
     if let deleteReply = module.forProperty("roomDeleteReplyLabels")?.forProperty(code)?.toArray() as? [String] {
       for (key, label) in zip(["deleteReply", "deleteReplyError"], deleteReply) { rooms[key] = label }
