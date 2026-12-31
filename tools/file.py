@@ -945,11 +945,15 @@ if __name__ == "__main__":
             capture = work / "behaviours"
             capture.mkdir()
             fixture = (ROOT / "tools/file/behaviour-fixture.mjs").read_text()
-            subprocess.run([bun, "-e", fixture, "--", capture], cwd=SOURCE, check=True)
+            env = {**os.environ, "BEHAVIOUR_TRANSITION_FIXTURE":
+                   str(ROOT / "tools/session/behaviour-transition-fixture.mjs")}
+            subprocess.run([bun, "-e", fixture, "--", capture], cwd=SOURCE, env=env, check=True)
             subprocess.run(["node", ROOT / "tools/file/behaviour.mjs", SOURCE, dist, capture], check=True)
             subprocess.run([bun, "-e", fixture, "--", capture, "compare"], cwd=SOURCE, check=True)
             if "BEHAVIOUR_SCREENSHOT" in os.environ:
                 shutil.copyfile(capture / "chromium-preview.png", os.environ["BEHAVIOUR_SCREENSHOT"])
+            if "BEHAVIOUR_TRANSITION_SCREENSHOT" in os.environ:
+                shutil.copyfile(capture / "chromium-transition.png", os.environ["BEHAVIOUR_TRANSITION_SCREENSHOT"])
         elif options.motion or options.motion_negative_control:
             capture = work / "motion"
             capture.mkdir()

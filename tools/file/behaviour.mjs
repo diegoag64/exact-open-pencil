@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, resolve } from "node:path";
 
@@ -35,7 +35,16 @@ async function check(browser, name) {
     page.setDefaultTimeout(8000);
     await context.route("**/*", route =>
       new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
-    await context.addInitScript(() => localStorage.setItem("pencil.welcome.v1", "done"));
+    await context.addInitScript(() => {
+      localStorage.setItem("pencil.welcome.v1", "done");
+      window.behaviourSamples = 0;
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message?.op === "sampleBehaviour") window.behaviourSamples++;
+        return post.call(this, message, ...args);
+      };
+    });
+    await page.clock.install();
     await page.goto(origin);
     async function open(path) {
       const chooser = page.waitForEvent("filechooser");
@@ -148,8 +157,75 @@ async function check(browser, name) {
     await preview.click();
     await expect(first).toHaveAttribute("aria-checked", "false");
     await expect(second).toHaveAttribute("aria-checked", "false");
-    assert.deepEqual(errors, [], name + " uncaught browser errors");
+    const samples = () => page.evaluate(() => window.behaviourSamples);
+    assert.equal(await samples(), 0, "instant previews do not sample animation frames");
     console.log("PASS", name, "Button pixels and focus, nested Switch pointer/Space/Enter, Escape, reset and FIG reopen");
+
+    await page.keyboard.press("Escape");
+    await open("transition");
+    await expect(page.getByTestId("document")).toContainText("transition.fig");
+    await board.waitFor();
+    await page.locator(".layers button").filter({ hasText: "Transition stage" }).click();
+    const authored = await state();
+    await saveCopy("timed-before");
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+    await preview.click();
+    await expect(first).toHaveAttribute("aria-checked", "false");
+    const point = await center(first);
+    const { x, y, width, height } = await first.boundingBox();
+    const background = await pixel({ x: Math.round(x + width / 8), y: point.y });
+    const opacityRGB = opacity => background.map(channel => Math.round(channel * (1 - opacity)));
+    const start = opacityRGB(0.25), middle = opacityRGB(0.763482), end = [0, 0, 0];
+    const strip = await page.evaluateHandle(() => Object.assign(document.createElement("canvas"), { width: 304, height: 92 }));
+    async function captureFrame(index, label) {
+      await canvas.evaluate((c, { x, y, width, height, index, label, strip }) => {
+        const box = c.getBoundingClientRect();
+        const sx = c.width / box.width, sy = c.height / box.height;
+        const ctx = strip.getContext("2d");
+        const left = index * 104;
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(left, 0, 96, 92);
+        ctx.drawImage(c, (x - box.left) * sx, (y - box.top) * sy, width * sx, height * sy, left, 0, 96, 72);
+        ctx.fillStyle = "#111111";
+        ctx.font = "12px sans-serif";
+        ctx.fillText(label, left + 8, 86);
+      }, { x, y, width, height, index, label, strip });
+    }
+    await color(point, start, "authored off opacity");
+    await page.clock.fastForward(1000);
+    assert.equal(await samples(), 0, "an idle authored transition does not sample animation frames");
+    await first.press("Space");
+    await expect(first).toHaveAttribute("aria-checked", "true");
+    await color(point, start, "timed trigger must keep start opacity");
+    await captureFrame(0, "Start · 0 ms");
+    await page.clock.fastForward(200);
+    await expect.poll(async () => (await pixel(point)).every((channel, i) => Math.abs(channel - middle[i]) <= 8),
+      { message: name + " eased midpoint pixel" }).toBe(true);
+    const midpoint = await pixel(point);
+    await captureFrame(1, "Mid · 200 ms");
+    assert.deepEqual(await state(), authored, "mid-transition rendering must not edit the workspace");
+    await saveCopy("timed-midpoint");
+    await page.clock.fastForward(240);
+    await color(point, end, "transition settles");
+    await captureFrame(2, "End · 400 ms");
+    const settledCount = await samples();
+    await page.clock.fastForward(1000);
+    assert.equal(await samples(), settledCount, "settled preview stops sampling");
+    await first.press("Enter");
+    await expect(first).toHaveAttribute("aria-checked", "false");
+    await color(point, end, "reverse starts at the on opacity");
+    await page.keyboard.press("Escape");
+    await expect(preview).toBeFocused();
+    const cancelledCount = await samples();
+    await page.clock.fastForward(1000);
+    assert.equal(await samples(), cancelledCount, "ending a transition cancels sampling");
+    assert.deepEqual(await state(), authored, "timed playback and cancellation do not edit the workspace");
+    const png = await strip.evaluate(c => c.toDataURL());
+    await strip.dispose();
+    await writeFile(capture + "/" + name + "-transition.png", Buffer.from(png.split(",")[1], "base64"));
+    assert.deepEqual(errors, [], name + " uncaught browser errors");
+    console.log("PASS", name, "timed Switch pixels", start.join(","), midpoint.join(","), end.join(","),
+      "and no idle, settled or cancelled sampling");
   } finally {
     await context.close();
   }

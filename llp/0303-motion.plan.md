@@ -102,7 +102,9 @@ Step 41 verifies Step 40 in packaged Chromium and WebKit. A synthetic FIG exerci
 
 Step 42 samples one Switch opacity transition on a private graph at a held clock. It matches layers by path across the variant change and uses pinned easing and duration. Chromium CSS and Skia agree at three clocks; FIG reopen retains the authored opacity and transition. No-clock playback still snaps to the target.
 
-Next: connect this verified opacity sample to timed web behaviour playback. Overlay/dialog/popover handling and Lottie remain open. Native presenter keyboard parity awaits a native presenter route.
+Step 43 connects one Switch opacity transition to the selected-root web preview clock. The worker samples the private graph from the start through settlement. Instant controls schedule no frames, and leaving or changing the preview scope cancels sampling without committing the preview.
+
+Next: verify continuity when a second activation reverses a still-running opacity transition. Overlay/dialog/popover handling and Lottie remain open. Native presenter keyboard parity awaits a native presenter route.
 
 ## Verification
 
@@ -151,3 +153,4 @@ Next: connect this verified opacity sample to timed web behaviour playback. Over
 - [Step 40: Web Button and Switch playback](../evidence/0303.md#step-40-web-button-and-switch-playback)
 - [Step 41: Packaged Button and Switch playback](../evidence/0303.md#step-41-packaged-button-and-switch-playback)
 - [Step 42: Held-clock Switch opacity](../evidence/0303.md#step-42-held-clock-switch-opacity)
+- [Step 43: Timed web Switch opacity](../evidence/0303.md#step-43-timed-web-switch-opacity)

@@ -122,7 +122,8 @@ export function createBehaviourSession(graph, rootId, {
       } else {
         Object.assign(state, interaction.get(type));
       }
-      if (JSON.stringify(previous) !== JSON.stringify(instanceState(control, state))) {
+      const changed = JSON.stringify(previous) !== JSON.stringify(instanceState(control, state));
+      if (changed) {
         const instance = control.behaviour?.transition && findLayerByPath(graph, rootId, path);
         const resolved = instance && resolveTransition(graph, control.behaviour, instance.id);
         transition = undefined;
@@ -132,7 +133,7 @@ export function createBehaviourSession(graph, rootId, {
           transition = { ...resolved, from, to };
         }
       }
-      return { ...describe(control, state), activated };
+      return { ...describe(control, state), activated, changed };
     },
     sample(time) {
       const { preview, ...state } = sampleGraph(undefined, time);
