@@ -277,6 +277,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     resetCaretBlink()
     motionChanged?(value)
   }
+  // Only an absent local preference defaults on. Sharing has separate consent.
+  private let diagnosticsKey = "open-pencil:diagnostics-enabled"
+  var diagnosticsEnabled: Bool {
+    get {
+      guard let value = recentStore.object(forKey: diagnosticsKey) else { return true }
+      return value as? Bool == true
+    }
+    set { recentStore.set(newValue, forKey: diagnosticsKey) }
+  }
   // Off until asked for. The engine reads the choice with every request.
   var onlineFontsChanged: ((String) -> Void)?
   private let onlineFontsKey = "pencil.onlineFonts"
