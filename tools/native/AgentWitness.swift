@@ -133,14 +133,14 @@ extension Board {
       }
       throw Failure("Timed out waiting for " + label)
     }
-    func capture(_ name: String, preview: Bool = false, previewX: CGFloat = 340) throws {
+    func capture(_ name: String, preview: Bool = false, previewX: CGFloat = 340, scroll: Bool = true) throws {
       guard let content = window?.contentView,
             let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
         throw Failure("Missing native view")
       }
       content.layoutSubtreeIfNeeded()
       // Show the current call even after the transcript outgrows the panel.
-      chat?.transcript.scrollToEndOfDocument(nil)
+      if scroll { chat?.transcript.scrollToEndOfDocument(nil) }
       content.cacheDisplay(in: content.bounds, to: bitmap)
       // Count the dashed purple top edge in board coordinates. A transcript
       // with correct coordinates cannot satisfy the canvas check by itself.
@@ -1373,5 +1373,62 @@ extension Board {
     try await stopSecondPreview(.undo)
     try await stopSecondPreview(.regenerate)
     try await stopSecondPreview(.editThenRegenerate)
+
+    func twoMoveReply() async throws {
+      mode = "pair"
+      let (card, pair, pairBridge, panel, lookup) = try await holdRetry()
+      defer { pair.close() }
+      let tab = active
+      guard let document = engine else { throw Failure("Missing two-move document") }
+      try await lookup.reply(["type": "credential", "credential": current])
+      let both = ["committed", "committed"]
+      let firstOnly = ["committed", "undone"]
+      let neither = ["undone", "undone"]
+      func checkPair(_ revision: Int, _ suffix: String, _ calls: [String], _ x: CGFloat, _ y: CGFloat,
+                     canUndo: Bool, canRestore: Bool) async throws {
+        try await wait("two moves " + suffix) {
+          state?.revision == revision && panel.status.stringValue == "Completed" && !pair.acting &&
+            pair.state?.conversation.last?.calls.map(\.state) == calls && panel.again.isEnabled
+        }
+        try await checkTabHistory(tab, document, card, revision, x, y,
+                                  undo: x == 40 ? undone.undo : "Move", redo: x == 240 ? nil : "Move")
+        try expect(chat === panel && xField.doubleValue == Double(x) && pairBridge.opens == [lookup.id] &&
+                   pair.state?.conversation.map(\.state) == ["failed", "completed"] && pair.state?.preview == nil &&
+                   pair.state?.canUndo == canUndo && pair.state?.canRestore == canRestore,
+                   "Wrong reply state after " + suffix)
+        for (button, shown) in [(panel.undo, canUndo), (panel.restore, canRestore), (panel.again, true)] {
+          try expect(button.isHidden == !shown && panel.stops.contains(button) == shown,
+                     "Unexpected chat controls after " + suffix)
+          if shown {
+            let center = NSPoint(x: button.frame.midX, y: button.frame.midY)
+            try expect(panel.hitTest(panel.convert(center, to: panel.superview)) === button,
+                       "Obstructed " + button.title + " after " + suffix)
+          }
+        }
+        let moves = panel.transcript.string.components(separatedBy: "\n").filter { $0.hasPrefix("Move · ") }
+        try expect(moves == calls.map { "Move · " + $0.capitalized }, "Wrong call labels after " + suffix)
+        try expect(panel.transcript.string.contains("1 of 2 changes undone") == (x == 180),
+                   "Wrong partial Undo count after " + suffix)
+        if canUndo && canRestore {
+          try expect(panel.transcript.visibleRect.maxY >= panel.transcript.bounds.maxY - 2,
+                     "Partial count scrolled out of view after " + suffix)
+        }
+        try capture("pair-" + suffix, previewX: 240, scroll: false)
+      }
+      try await checkPair(4, "committed", both, 240, 160, canUndo: true, canRestore: false)
+      history("undo")
+      try await checkPair(5, "partial", firstOnly, 180, 80, canUndo: true, canRestore: true)
+      panel.restore.performClick(nil)
+      try await checkPair(6, "restored", both, 240, 160, canUndo: true, canRestore: false)
+      panel.undo.performClick(nil)
+      try await checkPair(8, "undone", neither, 96, 40, canUndo: false, canRestore: true)
+      history("redo")
+      try await checkPair(9, "partial-redo", firstOnly, 180, 80, canUndo: true, canRestore: true)
+      panel.undo.performClick(nil)
+      try await checkPair(10, "remaining", neither, 96, 40, canUndo: false, canRestore: true)
+      history("undo")
+      try await checkPair(11, "manual", neither, 40, 40, canUndo: false, canRestore: false)
+    }
+    try await twoMoveReply()
   }
 }

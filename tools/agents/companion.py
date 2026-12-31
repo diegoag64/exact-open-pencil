@@ -23,12 +23,12 @@ def wait_for(path):
 
 
 call = "one"
-if mode in ("partial", "delayed-second"):
+if mode in ("partial", "delayed-second", "pair"):
     print(move("commit", call, 180, 80))
     call = "two"
 if mode == "delayed-second":
     mode = "delayed"
-destination = 340
+destination = 240 if mode == "pair" else 340
 if mode in ("gated-second", "branch"):
     # Reuse the call ID across retries, with a distinct move on the manual branch.
     if mode == "branch":
@@ -48,7 +48,7 @@ if mode == "resume":
 print(move("preview", call, destination), flush=True)
 if mode in ("gated", "resume"):
     wait_for("retry.ready")
-if mode in ("retry", "gated", "resume"):
+if mode in ("retry", "gated", "resume", "pair"):
     print(move("commit", call, destination))
     print(move("commit", call, destination))
     print('{"type":"done"}', flush=True)
