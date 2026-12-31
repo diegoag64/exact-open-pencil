@@ -611,7 +611,8 @@ async function check(browser, name) {
       await expect(preview, "Dialog alone enables preview").toBeVisible();
       const baseline = await state();
       await preview.click();
-      await expect(launch).toHaveAttribute("aria-haspopup", "dialog");
+      if (file === "open-dialog-select") await expect(dialog).toBeVisible();
+      else await expect(launch).toHaveAttribute("aria-haspopup", "dialog");
       return baseline;
     }
     async function checkDialogSelect() {
@@ -695,6 +696,13 @@ async function check(browser, name) {
       await expect(list).toHaveCount(0);
       await stop.click();
       assert.deepEqual(await state(), selectState);
+      await startDialog("open-dialog-select");
+      await expect(picker).toBeFocused();
+      await page.keyboard.press("ArrowDown");
+      await expect(studio).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(picker).toHaveAccessibleName("Studio");
+      await stop.click();
       console.log("PASS", name, "Dialog Select options, keyboard and pointer choice, Escape, raster and reset");
     }
     await checkDialogSelect();

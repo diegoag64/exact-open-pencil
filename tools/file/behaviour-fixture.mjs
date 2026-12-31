@@ -223,7 +223,8 @@ function dialogDocument(generateId, fixture) {
   const [page] = graph.getPages();
   const slot = propertyId => [{ field: "SLOT_CONTENT", propertyId }];
   const empty = fixture === "empty-dialog";
-  const picker = fixture === "dialog-select" && networkSelect(graph, page, slot);
+  const initiallyOpen = fixture === "open-dialog-select";
+  const picker = (initiallyOpen || fixture === "dialog-select") && networkSelect(graph, page, slot);
   function label(parent, text, size = 16) {
     graph.createNode("TEXT", parent.id, {
       name: "Label", text, fontFamily: "Inter", fontSize: size, width: parent.width, height: parent.height,
@@ -251,7 +252,7 @@ function dialogDocument(generateId, fixture) {
     parts: { trigger: "launch", content: "panel", title: "heading", description: "summary" },
     texts: {}, numbers: {},
   }) });
-  const [closed] = ["Off", "On"].map((value, index) => {
+  const [closed, opened] = ["Off", "On"].map((value, index) => {
     const component = graph.createNode("COMPONENT", set.id, {
       name: "Open=" + value, x: 12 + index * 356, y: 12, width: 336, height: 268,
       componentPropertyValues: { Open: value },
@@ -287,7 +288,7 @@ function dialogDocument(generateId, fixture) {
   });
   const theme = graph.createNode("FRAME", root.id, { name: "Theme", width: 336, height: 268,
     x: 102, y: 32, variableModes: { "900:1": "900:3" } });
-  graph.createInstance(closed.id, theme.id);
+  graph.createInstance(initiallyOpen ? opened.id : closed.id, theme.id);
   // The later sibling must paint behind the panel and cannot receive a backdrop press.
   if (!empty) graph.createInstance(toggles[0].id, root.id, { name: "Behind", x: 36, y: 178 });
   return graph;
@@ -415,7 +416,7 @@ if (mode === "compare") {
   await Bun.write(file("transition"), (await figFormat.writeDocument(timed.graph)).data);
   const tooltip = tooltipDocument(() => `2:${++localId}`);
   await Bun.write(file("tooltip"), (await figFormat.writeDocument(tooltip)).data);
-  for (const fixture of ["dialog", "empty-dialog", "dialog-select"]) {
+  for (const fixture of ["dialog", "empty-dialog", "dialog-select", "open-dialog-select"]) {
     const dialog = dialogDocument(() => `2:${++localId}`, fixture);
     await Bun.write(file(fixture), (await figFormat.writeDocument(dialog)).data);
   }

@@ -80,28 +80,37 @@ function variantControls(graph, rootId, resolvers, outer) {
     // A Dialog can introduce a closed Popover. Inspect the variants of
     // newly revealed controls once, with the parent still open.
     const other = outer ? behaviourControls(preview, rootId) : variantControls(preview, rootId, resolvers, designed);
+    // Closing an authored-open Dialog can remove its Select before the
+    // Select's other variant is inspected. Swap those pickers together
+    // with their ancestors left as designed.
+    const missing = new Map([...alternate].filter(([path]) =>
+      designed.get(path).kind === "select" && other.get(path)?.kind !== "select"));
+    const retained = missing.size && resolvePlayState(graph, rootId, missing);
+    const pickers = retained && behaviourControls(retained, rootId);
     controls = openedControls(designed, other);
     for (const path of alternate.keys()) {
       const control = controls.get(path);
       const initiallyOpen = control.booleans.open.designed;
-      const closed = initiallyOpen ? other.get(path) : designed.get(path);
-      const opened = initiallyOpen ? designed.get(path) : other.get(path);
+      const scene = missing.has(path) ? retained : preview;
+      const layout = missing.has(path) ? pickers : other;
+      const closed = initiallyOpen ? layout.get(path) : designed.get(path);
+      const opened = initiallyOpen ? designed.get(path) : layout.get(path);
       if (!opened?.parts.content) continue;
       // Use the merged trigger binding only where its frame still exists.
       // Keep content local: its path can name the trigger in the other layout.
       const trigger = control.parts.trigger;
-      function slots(layout, scene) {
-        const parts = layout?.parts ?? {};
+      function slots(model, source) {
+        const parts = model?.parts ?? {};
         if (parts.trigger || !trigger || parts.content === trigger) return parts;
         // A static instance can draw the trigger. An independent control
         // replacing it at this path owns the hit area in its own layout.
-        const layoutControls = scene === graph ? designed : other;
-        if (layoutControls.has(trigger) || !findLayerByPath(scene, rootId, trigger)) return parts;
+        const layoutControls = source === graph ? designed : layout;
+        if (layoutControls.has(trigger) || !findLayerByPath(source, rootId, trigger)) return parts;
         return { ...parts, trigger };
       }
       controls.set(path, {
-        ...control, parts: slots(closed, initiallyOpen ? preview : graph),
-        openParts: slots(opened, initiallyOpen ? graph : preview), reveal: opened.reveal,
+        ...control, parts: slots(closed, initiallyOpen ? scene : graph),
+        openParts: slots(opened, initiallyOpen ? graph : scene), reveal: opened.reveal,
         ...(control.kind === "select" && { options: opened.options }),
       });
     }
