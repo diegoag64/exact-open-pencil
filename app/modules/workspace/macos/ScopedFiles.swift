@@ -211,22 +211,34 @@ actor ScopedFileRecords {
       let known = ["TypeError", "RangeError", "AbortError", "NotReadableError", "QuotaExceededError",
                    "SecurityError", "InvalidStateError", "DataError", "UnknownError"]
       let errorName = known.contains(name) ? name : "Error"
-      switch (category, level, event) {
-      case ("document", "error", "document.operation.failed"):
-        guard attributes["format"] as? String == "fig",
-              let operation = attributes["operation"] as? String, ["open", "save"].contains(operation)
-        else { return nil }
-        var fields = "operation: \(operation) · format: fig · errorName: \(errorName)"
+      func errorFields() -> String {
+        var fields = "errorName: \(errorName)"
         if let code = attributes["errorCode"] as? String, let number = Int(code), (0...25).contains(number) {
           fields += " · errorCode: \(number)"
         }
         if let retryable = attributes["retryable"] as? NSNumber, CFGetTypeID(retryable) == CFBooleanGetTypeID() {
           fields += " · retryable: \(retryable.boolValue)"
         }
-        return row(.document(errorName), fields)
+        return fields
+      }
+      func duration(_ value: Any?) -> Int? {
+        guard let ms = value as? NSNumber, CFGetTypeID(ms) != CFBooleanGetTypeID(),
+              let rounded = Int(exactly: ms.doubleValue.rounded()), rounded >= 0 else { return nil }
+        return rounded
+      }
+      switch (category, level, event) {
+      case ("document", "error", "document.operation.failed"):
+        guard attributes["format"] as? String == "fig",
+              let operation = attributes["operation"] as? String, ["open", "save"].contains(operation)
+        else { return nil }
+        return row(.document(errorName), "operation: \(operation) · format: fig · " + errorFields())
       case ("runtime", "error", "runtime.error"):
-        let source = attributes["source"] as? String == "window" ? " · source: window" : ""
-        return row(.runtime(errorName), "errorName: \(errorName)" + source)
+        var fields = errorFields()
+        if let source = attributes["source"] as? String, ["window", "rejection", "vue"].contains(source) {
+          fields += " · source: \(source)"
+        }
+        if let ms = duration(entry.event["durationMs"]) { fields += " · durationMs: \(ms)" }
+        return row(.runtime(errorName), fields)
       case ("ai", "info", "chat.completed"):
         let reason = attributes["finishReason"] as? String ?? ""
         let knownReasons = ["stop", "length", "content-filter", "tool-calls", "error", "other", "unknown"]
@@ -238,16 +250,12 @@ actor ScopedFileRecords {
         // Tool names can come from external providers. Only show known local names.
         let tool = attributes["tool"] as? String == "get_selection" ? "get_selection" : "?"
         var fields = "tool: \(tool)"
-        var duration: Int?
-        if let ms = attributes["durationMs"] as? NSNumber, CFGetTypeID(ms) != CFBooleanGetTypeID(),
-           let rounded = Int(exactly: ms.doubleValue.rounded()), rounded >= 0 {
-          duration = rounded
-          fields += " · durationMs: \(rounded)"
-        }
+        let ms = duration(attributes["durationMs"])
+        if let ms { fields += " · durationMs: \(ms)" }
         if let mutates = attributes["mutates"] as? NSNumber, CFGetTypeID(mutates) == CFBooleanGetTypeID() {
           fields += " · mutates: \(mutates.boolValue)"
         }
-        return row(.toolFailure(tool, duration), fields + " · failed: true")
+        return row(.toolFailure(tool, ms), fields + " · failed: true")
       case ("renderer", "debug", "renderer.sample"):
         return row(.rendererSample, "category: renderer · level: debug")
       default:

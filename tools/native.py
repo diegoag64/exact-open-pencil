@@ -443,6 +443,9 @@ window.exchange = async message => {
             provider.write_text(provider.read_text().replace(
                 consent, "self?.board.testAutomationConsent(value); " + consent))
         provider_text = provider.read_text()
+        if "func testDiagnosticFields(" in witness_source:
+            provider_text = provider_text.replace("emitDiagnosticFields(row.fields)",
+                                                  "emitDiagnosticFields(board.testDiagnosticFields(row.fields))")
         if negative_control and agents:
             hook = "self?.refreshExternal(tabId, target: target)"
             assert board.read_text().count(hook) == 1
@@ -4141,8 +4144,12 @@ def verify_diagnostics(product, folder, visual_out=None):
     events = []
     previous = None
 
+    viewports = {}
+
     def settings(trial, script, expected, *, dialogs=1, focus=None):
         output = launch(product, work, trial, script, "light", environment={"TZ": "UTC"})
+        if "fields viewport " in output:
+            viewports[trial] = list(map(float, output.split("fields viewport ", 1)[1].splitlines()[0].split()))
         assert "unexpected diagnostics request" not in output, trial
         report = json.loads((work / (trial + ".json")).read_text())
         assert report["dialogs_open"] == dialogs, trial
@@ -4444,9 +4451,9 @@ def verify_diagnostics(product, folder, visual_out=None):
     assert sibling.read_bytes() == b"other storage record" and fixture.read_bytes() == original
 
     # Use the same 24 cycles as the reference and web workspace, with native UUIDs.
-    mixed = json.loads(subprocess.check_output(["node", "--input-type=module", "-e", """
-      import { mixedEvents } from "./tools/diagnostics/workspace.mjs";
-      console.log(JSON.stringify(mixedEvents));
+    mixed, long_event = json.loads(subprocess.check_output(["node", "--input-type=module", "-e", """
+      import { mixedEvents, longEvent } from "./tools/diagnostics/workspace.mjs";
+      console.log(JSON.stringify([mixedEvents, longEvent]));
     """], cwd=ROOT))
     for index, event in enumerate(mixed, 1):
         event["id"] = f"00000000-0000-0000-0000-{index:012}"
@@ -4528,13 +4535,59 @@ def verify_diagnostics(product, folder, visual_out=None):
     assert tool_fields in texts and limit.read_text() == "50"
     filtered("clear", problems + debug + ask + confirm, [], 0, expected=[], focus="settings-clear-diagnostics")
     assert limit.read_text() == "50"
+
+    # Step 13's 500-character message and 4,000-character stack must stay local.
+    long_event["id"] = "00000000-0000-0000-0000-000000000100"
+    long_event["sessionId"] = "PRIVATE_SESSION"
+    details_log = [newest[0], long_event]
+    stored = json.dumps(details_log).encode()
+    log.write_bytes(stored)
+    row = "diagnostic-" + long_event["id"]
+    next_row = "diagnostic-" + newest[0]["id"]
+    narrow = "resize:390:720;wait:250;" + show + f";focus:{row};wait:200;press:{row};wait:300"
+    fields = "errorName: TypeError · retryable: false · durationMs: 0"
+    tab = ";tab;wait:300"
+
+    def details(name, actions, focus, expected, *, offset=None):
+        trial = "welcome-diagnostics-" + name
+        texts = settings(trial, narrow + actions, summary(details_log), focus=focus)
+        assert [t for t in texts if t.startswith("errorName:")] == ([expected] if expected else []), trial
+        for marker in ("Invalid layer", "drawLayer", "scene.ts", "trace-42", "group_42"):
+            assert not any(marker in text for text in texts), trial
+        assert log.read_bytes() == stored and preference.read_text() == "true", trial
+        assert sibling.read_bytes() == b"other storage record" and fixture.read_bytes() == original
+        if offset is not None:
+            viewport = viewports[trial]
+            y, top, height, content, width, line, panel = viewport
+            assert 0 < line <= width < panel <= 390 and y > 0, (trial, viewport)
+            if name == "fields":
+                assert top == 0 and height == content > 16, viewport
+            else:
+                assert height == 112 and content > 208, viewport
+                assert top == (content - height if offset == "end" else offset), (trial, viewport)
+            return y
+
+    details("details", "", row, fields)
+    details("fields", tab, "diagnostics-fields", fields, offset=0)
+    details("back", tab + ";tab:back;wait:300", row, fields)
+    details("collapse", tab + f";tab:back;press:{row};wait:300", row, None)
+    details("replace", tab + tab + f";press:{next_row};wait:300", next_row, "errorName: TypeError · source: window")
+    wrapped = " · ".join([fields] * 12)
+    page = ";key:\uf72d:121;wait:300"
+    end = ";key:\uf72b:119;wait:300"
+    home = ";key:\uf729:115;wait:300"
+    y = details("wrap-top", tab, "diagnostics-fields", wrapped, offset=0)
+    assert details("wrap-page", tab + page, "diagnostics-fields", wrapped, offset=96) == y
+    assert details("wrap-end", tab + end, "diagnostics-fields", wrapped, offset="end") == y
+    assert details("wrap-home", tab + end + home, "diagnostics-fields", wrapped, offset=0) == y
     if visual_out:
         visual_out.mkdir(parents=True, exist_ok=True)
         shutil.copy(work / "welcome-diagnostics-relaunch-host.png", visual_out / "0404-native-diagnostics.png")
         shutil.copy(work / "welcome-diagnostics-recorded-host.png", visual_out / "0404-native-stats.png")
         shutil.copy(work / "welcome-diagnostics-relaunch-open-host.png", visual_out / "0404-native-open.png")
         for name in ("expanded", "prompt", "failed", "cleared", "retention-overflow", "retention-relaunch",
-                     "retention-older", "retention-last", "refill", "filter-expanded", "filter-empty"):
+                     "retention-older", "retention-last", "refill", "filter-expanded", "filter-empty",
+                     "fields", "wrap-top", "wrap-end"):
             shutil.copy(work / f"welcome-diagnostics-{name}-host.png", visual_out / f"0404-native-{name}.png")
     print("Passed native diagnostics preference, FIG failures, sizes, filters, paging, details, Clear, retention and retry")
 
