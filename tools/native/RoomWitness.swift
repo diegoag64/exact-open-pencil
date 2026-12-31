@@ -1214,6 +1214,14 @@ extension Board {
     paneCommand("focusPane", index: 1)
     try await untilRoom("Missing inactive pin page") { !busy && state?.page == margins.pageId }
     let resolve = try pinItem("Resolve")
+    guard let visit = state?.paneVisits?[0] else { throw Failure("Missing pin pane visit") }
+    do {
+      _ = try await native.setRoomCommentResolved(true, roomId: roomId, pageId: page,
+                                                visit: visit + 1, threadId: second.id, pane: 0)
+      throw Failure("Inactive pin accepted a stale visit")
+    } catch {
+      guard error.localizedDescription.contains("Page changed") else { throw error }
+    }
     guard let splitBefore = state, let peerVisit = peer.state?.visit,
           try await remote.addRoomReply(text: "Spacing reviewed", roomId: roomId, pageId: page,
                                        visit: peerVisit, threadId: second.id, replyToResolved: false) else {
