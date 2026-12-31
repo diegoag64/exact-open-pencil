@@ -108,6 +108,15 @@ if (process.argv[2]) {
       design.updateNode(instance.id, { name: state + " " + role, x: 206 * (column + 1), y: 84 + i * 198 });
     }
   }
+  const pairs = design.addPage("Pairs");
+  const [, dark] = design.getChildren(cards.id);
+  const pair = design.createNode("COMPONENT", pairs.id, {
+    name: "Pair", width: 218, height: 340, cornerRadius: 20, fills: fill(0.88, 0.9, 0.95),
+  });
+  for (const [index, name] of ["Action", "Secondary"].entries())
+    design.createInstance(dark.id, pair.id, { name, x: 16, y: 16 + index * 192, isExposedInstance: true });
+  design.createInstance(pair.id, pairs.id, { name: "Peer", x: 240 });
+  design.createInstance(pair.id, pairs.id, { name: "Editable pair", x: 480 });
   author.flushComponentSync();
   await Bun.write(process.argv[2], (await figFormat.writeDocument(design)).data);
   author.dispose();
