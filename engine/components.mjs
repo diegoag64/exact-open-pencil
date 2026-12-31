@@ -506,7 +506,7 @@ export function propertySwapId(graph, { kind, id, propertyId, value }) {
 function swapParents(graph, page, instance, propertyId) {
   const targets = findComponentPropertyTargets(graph, instance, propertyId);
   if (targets.some(({ field, node }) => field !== "INSTANCE_SWAP" || node.type !== "INSTANCE" ||
-      propertyTargetError(graph, page, node))) return [];
+      propertyTargetError(graph, page, node, true))) return [];
   return [...new Set(targets.map(({ node }) => node.parentId))];
 }
 
@@ -518,7 +518,7 @@ function allowedSwap(graph, parents, component) {
 function propertyError(graph, page, intent) {
   const { kind, id, field = "VISIBLE", name, propertyId, value, exposed } = intent;
   const node = typeof id === "string" && graph.getNode(id);
-  const targetError = propertyTargetError(graph, page, node);
+  const targetError = propertyTargetError(graph, page, node, propertySwapId(graph, intent) !== undefined);
   if (targetError) return targetError;
   if (kind === "componentPropertyExpose") {
     const owner = propertyExposureOwner(graph, node, field);
@@ -570,11 +570,18 @@ function propertyError(graph, page, intent) {
   return def && propertyTypes.has(def.type) && (def.type !== "BOOLEAN" || value === "true" || value === "false") ? null : "invalid";
 }
 
-function propertyTargetError(graph, page, node) {
+function propertyTargetError(graph, page, node, swap = false) {
   if (!node || node.id === page || node.internalOnly || graph.pageOf(node.id) !== page) return "unknown-layer";
   const capability = getNodeEditCapability(graph, node.id);
   if (!capability.editable) return capability.reason;
-  return graph.closest(node.id, layer => layer.locked || layer.internalOnly) ? "invalid" : null;
+  const blocked = graph.closest(node.id, layer => {
+    if (layer.internalOnly) return true;
+    if (!swap || !layer.locked) return layer.locked;
+    // Library copies inherit definition locks. The swap belongs to the occurrence.
+    const source = instanceLayerSource(graph, layer);
+    return !source?.locked || getNodeEditCapability(graph, source.id).editable;
+  });
+  return blocked ? "invalid" : null;
 }
 
 function propertyExposureOwner(graph, node, field) {

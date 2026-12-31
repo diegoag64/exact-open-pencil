@@ -33,8 +33,9 @@ function addForm(labels, action, commit) {
   return form;
 }
 
-function valuePicker(axis, current, commit) {
+function valuePicker(axis, current, commit, disabled = false) {
   const select = document.createElement("select");
+  select.disabled = disabled;
   for (const value of axis.variantOptions) {
     const option = new Option(value, value);
     option.disabled = !!axis.available && !axis.available.includes(value);
@@ -44,14 +45,14 @@ function valuePicker(axis, current, commit) {
   select.onchange = () => {
     const value = select.value;
     select.value = current;
-    if (value !== current) commit(value);
+    if (!select.disabled && value !== current) commit(value);
   };
   return field(axis.name, select);
 }
 
-export function instanceVariantPickers(axes, apply) {
+export function instanceVariantPickers(axes, apply, disabled = false) {
   return axes.map(axis => valuePicker(axis, axis.value, value =>
-    apply({ kind: "instancePropertySet", propertyId: axis.id, value })));
+    apply({ kind: "instancePropertySet", propertyId: axis.id, value }), disabled));
 }
 
 export function instanceSwapPicker(swap, language, apply) {

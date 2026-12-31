@@ -15584,15 +15584,15 @@ class Workspace {
       const [label, axes, values] = exposed.children[i].children;
       label.firstElementChild.textContent = name;
       axes.hidden = !variants && !swaps.length;
-      axes.disabled = this.busy || !!variants?.disabled;
-      const signature = JSON.stringify([this.language, variants?.axes, swaps]);
+      axes.disabled = this.busy;
+      const signature = JSON.stringify([this.language, variants, swaps]);
       if (axes.dataset.signature !== signature) {
         axes.dataset.signature = signature;
         const apply = intent => {
           if (!this.busy && !axes.disabled && axes.isConnected && axes.dataset.signature === signature)
             this.apply({ id, ...intent });
         };
-        axes.replaceChildren(...instanceVariantPickers(variants?.axes ?? [], apply),
+        axes.replaceChildren(...instanceVariantPickers(variants?.axes ?? [], apply, variants?.disabled),
           ...swaps.map(swap => instanceSwapPicker(swap, this.language, apply)));
       }
       this.renderPropertyValues(values, view.kind, id, properties, changed);

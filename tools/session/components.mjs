@@ -1157,6 +1157,26 @@ export async function slotArchiveCase(equal, ids, send) {
   }
 }
 
+function swapFixture(generate) {
+  const graph = new SceneGraph(generate), [page] = graph.getPages();
+  const star = graph.createNode("COMPONENT", page.id, { name: "Star" });
+  const button = graph.createNode("COMPONENT", page.id, { name: "Button", componentPropertyDefinitions: [
+    { id: "10:1", type: "INSTANCE_SWAP", name: "Icon", defaultValue: star.id },
+  ] });
+  const icon = graph.createInstance(star.id, button.id);
+  graph.updateNode(icon.id, { componentPropertyReferences: [{ propertyId: "10:1", field: "INSTANCE_SWAP" }] });
+  const card = graph.createNode("COMPONENT", page.id, { name: "Card" });
+  const action = graph.createInstance(button.id, card.id);
+  graph.updateNode(action.id, { isExposedInstance: true });
+  graph.createInstance(button.id, card.id);
+  const outer = graph.createInstance(card.id, page.id);
+  const locked = graph.createInstance(card.id, page.id);
+  graph.updateNode(locked.id, { locked: true });
+  const loop = graph.createNode("COMPONENT", page.id, { name: "Loop" });
+  graph.createInstance(card.id, loop.id);
+  return { graph, card, button, outer, locked, loop };
+}
+
 export function componentCases(test, equal, ids, send) {
   test("Slot authoring matches Core through history and replay", () => slotCase(equal, ids, send));
   test("Variant axes and values match Core through history and replay", () => variantCase(equal, ids, send));
@@ -1167,26 +1187,7 @@ export function componentCases(test, equal, ids, send) {
   test("Component set property mutations match Core's types and name scope", () => propertySetMutationCase(equal, ids, send));
   test("Exposed nested instances match Core through history and replay", () => nestedExposureCase(equal, ids, send));
   test("An exposed swap rejects cycles and replays a newly created choice by ID", () => {
-    const fixture = (generate = ids()) => {
-      const graph = new SceneGraph(generate), [page] = graph.getPages();
-      const star = graph.createNode("COMPONENT", page.id, { name: "Star" });
-      const button = graph.createNode("COMPONENT", page.id, { name: "Button", componentPropertyDefinitions: [
-        { id: "10:1", type: "INSTANCE_SWAP", name: "Icon", defaultValue: star.id },
-      ] });
-      const icon = graph.createInstance(star.id, button.id);
-      graph.updateNode(icon.id, { componentPropertyReferences: [{ propertyId: "10:1", field: "INSTANCE_SWAP" }] });
-      const card = graph.createNode("COMPONENT", page.id, { name: "Card" });
-      const action = graph.createInstance(button.id, card.id);
-      graph.updateNode(action.id, { isExposedInstance: true });
-      graph.createInstance(button.id, card.id);
-      const outer = graph.createInstance(card.id, page.id);
-      const locked = graph.createInstance(card.id, page.id);
-      graph.updateNode(locked.id, { locked: true });
-      const loop = graph.createNode("COMPONENT", page.id, { name: "Loop" });
-      graph.createInstance(card.id, loop.id);
-      return { graph, card, button, outer, locked, loop };
-    };
-    const { graph, card, button, outer, locked, loop } = fixture();
+    const { graph, card, button, outer, locked, loop } = swapFixture(ids());
     const session = bindDocument("swap", graph);
     try {
       const writer = session.attach("writer");
@@ -1199,11 +1200,16 @@ export function componentCases(test, equal, ids, send) {
         equal(writer.apply(writer.request({ ...swap, value })).reason, "invalid");
       for (const id of [hidden.id, locked.childIds[0]])
         equal(writer.apply(writer.request({ ...swap, id })).reason, "invalid");
+      for (const layer of [action, graph.getChildren(action.id)[0]]) {
+        graph.updateNode(layer.id, { locked: true });
+        equal(writer.apply(writer.request(swap)).reason, "invalid");
+        graph.updateNode(layer.id, { locked: false });
+      }
       equal(writer.snapshot(), before);
       send(writer, swap);
       equal(graph.getChildren(action.id)[0].componentId, replacement);
       let generate = ids();
-      const copy = fixture(() => generate());
+      const copy = swapFixture(() => generate());
       generate = ids(5252);
       const playback = replay("swap replay", session.log(), undefined, copy.graph);
       try {
@@ -1635,7 +1641,45 @@ export async function nestedComponentArchiveCase(equal, ids, send) {
   }
 }
 
+async function librarySwapCase(equal, ids, send) {
+  const { graph: library, card } = swapFixture(ids());
+  library.updateNode(card.id, { componentKey: "card" });
+  const libraryId = "cards";
+  const revision = await publishLibraryInDocument(library, { libraryId, name: "Cards" });
+  const graph = new SceneGraph(ids(5252));
+  const session = bindDocument("library swap", graph);
+  try {
+    const writer = session.attach("writer");
+    const { created } = send(writer, { type: "libraryInsert", libraryId, revision, assetKey: "card", x: 0, y: 0 });
+    const instance = graph.getNode(created);
+    const [action] = exposedInstances(graph, instance);
+    const [icon] = graph.getChildren(action.id);
+    const original = icon.componentId;
+    const replacement = graph.createNode("COMPONENT", instance.parentId, { name: "Local" });
+    const definitions = componentPropertyDefinitions(graph, action);
+    const swap = { kind: "instancePropertySet", id: action.id, propertyId: definitions[0].id, value: replacement.id };
+    const picker = () => projectPropertyControls(graph, instance.parentId, instance, {
+      access: "edit", componentPropertyDefinitions: [],
+      exposedInstances: [{ id: action.id, componentPropertyDefinitions: definitions }],
+    }).exposedGroups[0].swaps[0];
+    equal([instance.locked, action.locked, icon.locked, picker().disabled], [false, true, true, false]);
+    graph.updateNode(created, { locked: true });
+    equal(picker().disabled, true);
+    equal(writer.apply(writer.request(swap)).reason, "invalid");
+    graph.updateNode(created, { locked: false });
+    send(writer, swap);
+    equal([icon.componentId, picker().value], [replacement.id, replacement.id]);
+    const [source] = graph.getChildren(instance.componentId);
+    equal(graph.getChildren(source.id)[0].componentId, original);
+    send(writer, undo);
+    equal(graph.getChildren(action.id)[0].componentId, original);
+  } finally {
+    session.close();
+  }
+}
+
 export async function libraryComponentArchiveCase(equal, ids, send) {
+  await librarySwapCase(equal, ids, send);
   const { openArchive } = await import("../../engine/archive.mjs");
   const { graph: library, first, second } = nestedFixture(ids);
   const libraryId = "components";
