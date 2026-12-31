@@ -626,6 +626,8 @@ async function run(engine, origin) {
     await checkRevision(4);
     await expect(chat).toContainText("Move · Undone");
     await expect(button("Undo reply")).toHaveCount(0);
+    await expect(x).toHaveValue("96");
+    assert.deepEqual(await settled(d.id, 2), [failedLookup, { state: "completed", calls: ["undone"] }]);
     assert.deepEqual(await projection(d.id), { ...ownerEdit, revision: 4, redo: "Move" });
     assert.deepEqual(await page.evaluate(() => window.providers.D.received.map(message => message.type)),
       ["credential", "credential", "open"]);
