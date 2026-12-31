@@ -849,6 +849,7 @@ struct Snapshot: Decodable {
   let visit: Int
   let hasPreviousPage, hasNextPage: Bool
   let panePages: [PanePage]?
+  let paneVisits: [Int]?
   let guides: [CanvasGuide]?
   let pageColor: PagePaint
   let colorSpace: String?

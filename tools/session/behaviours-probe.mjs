@@ -128,7 +128,7 @@ const tooltip = {
   ...control("tooltip", "Hint", { open: bound(false, "Open") }),
   parts: { trigger: "Hint/Trigger", content: "Hint/Content" }, reveal: ["Hint/Content"],
 };
-function previewTooltip(model) {
+function previewOverlay(model) {
   return createBehaviourSession(graph, "root", {
     behaviourControls: () => new Map([[model.path, model]]),
     openedControls: designed => designed,
@@ -147,7 +147,7 @@ function previewTooltip(model) {
     },
   });
 }
-const hint = previewTooltip(tooltip);
+const hint = previewOverlay(tooltip);
 assert.equal(hint.sampleGraph().preview.content.visible, false);
 assert.equal(hint.trigger("Hint", "click").open, false);
 assert.equal(hint.trigger("Hint", "openTooltip").open, true);
@@ -157,15 +157,38 @@ assert.deepEqual(opened.override.reveal, ["Hint/Content"]);
 assert.equal(hint.trigger("Hint", "closeTooltip").open, false);
 assert.equal(hint.sampleGraph(undefined, 0).preview.override.variants.Open, "Off");
 assert.equal(opened.content.visible, true);
-const fixed = previewTooltip({ ...tooltip, booleans: {} });
+const fixed = previewOverlay({ ...tooltip, booleans: {} });
 assert.equal(fixed.sampleGraph().preview.content.visible, false);
 assert.equal(fixed.trigger("Hint", "openTooltip").open, true);
 assert.equal(fixed.reset().controls[0].open, false);
-const unavailable = previewTooltip({ ...tooltip, booleans: { disabled: bound(true) } });
+const unavailable = previewOverlay({ ...tooltip, booleans: { disabled: bound(true) } });
 assert.equal(unavailable.trigger("Hint", "openTooltip").open, false);
-assert.equal(previewTooltip({ ...tooltip, booleans: {}, parts: { trigger: "Hint/Trigger" } }).reason, "no-controls");
+assert.equal(previewOverlay({ ...tooltip, booleans: {}, parts: { trigger: "Hint/Trigger" } }).reason, "no-controls");
 assert.equal(trigger("Button", "openTooltip").reason, "invalid");
 console.log("PASS Tooltip slots, variant, unbound visibility, disabled, missing part and reset");
+
+const popover = { ...tooltip, kind: "popover" };
+const pop = previewOverlay(popover);
+assert.equal(pop.reason, undefined, "Popover alone enables playback");
+assert.equal(pop.trigger("Hint", "pointerEnter").open, false);
+assert.equal(pop.trigger("Hint", "focusVisible").open, false);
+assert.equal(pop.trigger("Hint", "openTooltip").reason, "invalid");
+assert.equal(pop.trigger("Hint", "Enter").open, true);
+assert.equal(pop.sampleGraph().preview.override.variants.Open, "On");
+assert.equal(pop.trigger("Hint", "Space").open, false);
+assert.equal(pop.sampleGraph().preview.content.visible, false);
+assert.equal(pop.trigger("Hint", "click").open, true);
+assert.equal(pop.trigger("Hint", "closePopover").open, false);
+assert.equal(pop.trigger("Hint", "closePopover").open, false);
+assert.equal(hint.trigger("Hint", "closePopover").reason, "invalid");
+const locked = previewOverlay({ ...popover, booleans: { disabled: bound(true) } });
+assert.equal(locked.trigger("Hint", "click").open, false);
+const unbound = previewOverlay({ ...popover, booleans: {} });
+assert.equal(unbound.sampleGraph().preview.content.visible, false);
+assert.equal(unbound.trigger("Hint", "activate").open, true);
+assert.equal(unbound.sampleGraph().preview.content.visible, true);
+assert.equal(unbound.reset().controls[0].open, false);
+console.log("PASS Popover activation, dismissal, disabled, unbound content and reset");
 
 assert.equal(trigger("Group/Switch", "click").checked, true);
 view.busy = true;
