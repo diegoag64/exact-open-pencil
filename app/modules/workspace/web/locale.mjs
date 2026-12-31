@@ -675,6 +675,21 @@ export const variableOrderLabels = {
   "zh-CN": ["集合顺序", "上移", "下移"],
 };
 
+export const variableGroupLabels = {
+  "en": ["Move to group", "No group", "New group…", "Group name", "Move", "Include in group move"],
+  "ar": ["نقل إلى مجموعة", "بلا مجموعة", "مجموعة جديدة…", "اسم المجموعة", "نقل", "تضمين في النقل إلى المجموعة"],
+  "de": ["In Gruppe verschieben", "Keine Gruppe", "Neue Gruppe…", "Gruppenname", "Verschieben", "Beim Verschieben in die Gruppe einschließen"],
+  "es": ["Mover al grupo", "Sin grupo", "Nuevo grupo…", "Nombre del grupo", "Mover", "Incluir al mover al grupo"],
+  "fr": ["Déplacer vers le groupe", "Aucun groupe", "Nouveau groupe…", "Nom du groupe", "Déplacer", "Inclure dans le déplacement vers le groupe"],
+  "it": ["Sposta nel gruppo", "Nessun gruppo", "Nuovo gruppo…", "Nome del gruppo", "Sposta", "Includi nello spostamento nel gruppo"],
+  "ja": ["グループに移動", "グループなし", "新しいグループ…", "グループ名", "移動", "グループへの移動に含める"],
+  "ko": ["그룹으로 이동", "그룹 없음", "새 그룹…", "그룹 이름", "이동", "그룹 이동에 포함"],
+  "pl": ["Przenieś do grupy", "Bez grupy", "Nowa grupa…", "Nazwa grupy", "Przenieś", "Uwzględnij w przenoszeniu do grupy"],
+  "pt-BR": ["Mover para o grupo", "Sem grupo", "Novo grupo…", "Nome do grupo", "Mover", "Incluir na movimentação para o grupo"],
+  "ru": ["Переместить в группу", "Без группы", "Новая группа…", "Имя группы", "Переместить", "Включить в перемещение в группу"],
+  "zh-CN": ["移至组", "无组", "新建组…", "组名", "移动", "纳入组移动"],
+};
+
 export const variableFormulaLabels = {
   "en": ["Formula", "Edit formula", "The formula could not be applied."],
   "ar": ["الصيغة", "تحرير الصيغة", "تعذر تطبيق الصيغة."],

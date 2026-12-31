@@ -97,7 +97,15 @@ const [brand, accent, width, ...remaining] = initialOrder.map(([id]) => id);
 const reorderEditor = createEditor({ graph: reorderGraph });
 reorderEditor.setVariableOrder(theme, [brand, width, accent, ...remaining]);
 const movedOrder = reorderRows(reorderGraph);
-await Bun.write(join(work, "reorder-variables.json"), JSON.stringify({ initialOrder, movedOrder }));
+reorderEditor.setVariableOrder(theme, initialOrder.map(([id]) => id));
+reorderEditor.undo.runBatch("Move variables to group", () => {
+  for (const id of [accent, width]) {
+    const name = reorderGraph.variables.get(id).name;
+    reorderEditor.renameVariable(id, `Brand/Primary/${name.slice(name.lastIndexOf("/") + 1)}`);
+  }
+});
+const groupedOrder = reorderRows(reorderGraph);
+await Bun.write(join(work, "reorder-variables.json"), JSON.stringify({ initialOrder, movedOrder, groupedOrder }));
 
 const { graph: removalGraph } = await figFormat.readDocument({ name: "Remove.fig", data });
 const removalEditor = createEditor({ graph: removalGraph });
