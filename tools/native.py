@@ -865,6 +865,7 @@ def verify_rooms_pins(product, folder, bun, negative, visual_out, *, threads=Fal
             raise SystemExit("Negative control: dropped resolution left the peer clustered")
         assert "PASS native counts split per pane and respected local resolution visibility" in lines, output
         assert "PASS coincident tips remained clustered at 256x" in lines, output
+        assert "PASS both overlapping numerals fitted their own pins" in lines, output
         assert not any(line.startswith("FAIL native rooms:") for line in lines), output
         for case in ("clusters", "overlap", "fit"):
             png = (folder / f"native-rooms-pin-{case}.png").read_bytes()

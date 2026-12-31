@@ -4797,6 +4797,20 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let page: String
     let ids: Set<String>
     let frame: CGRect
+
+    func numeral(avoiding selected: RoomPin?) -> (text: NSAttributedString, frame: CGRect) {
+      // The open pin can cover the mean. Move the numeral to the free rim.
+      var offset: CGFloat = 0
+      if let selected, selected.frame.intersects(frame.insetBy(dx: 20, dy: 24)) {
+        offset = selected.frame.midY < frame.midY ? 24 : -24
+      }
+      let text = NSAttributedString(string: String(ids.count), attributes: [
+        .font: NSFont.systemFont(ofSize: offset == 0 ? 14 : 12, weight: .medium), .foregroundColor: NSColor.labelColor
+      ])
+      let size = text.size()
+      let origin = CGPoint(x: frame.midX - size.width / 2, y: frame.midY + offset - size.height / 2)
+      return (text, CGRect(origin: origin, size: size))
+    }
   }
 
   private func roomPins(in pane: Pane, index: Int, page: String, pan: CGPoint) -> (pins: [RoomPin], counts: [RoomCount]) {
@@ -4855,18 +4869,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     let selected = pins.first(where: \.selected)
     for count in counts {
-      // The open pin can sit exactly over the other pins' mean. Keep the
-      // count in the free half of the rim without moving either hit target.
-      let box = count.frame
-      var offset: CGFloat = 0
-      if let selected, selected.frame.intersects(box.insetBy(dx: 20, dy: 24)) {
-        offset = selected.frame.midY < box.midY ? 24 : -24
-      }
-      let label = NSAttributedString(string: String(count.ids.count), attributes: [
-        .font: NSFont.systemFont(ofSize: offset == 0 ? 14 : 12, weight: .medium), .foregroundColor: NSColor.labelColor
-      ])
-      let size = label.size()
-      label.draw(at: CGPoint(x: box.midX - size.width / 2, y: box.midY + offset - size.height / 2))
+      let label = count.numeral(avoiding: selected)
+      label.text.draw(at: label.frame.origin)
     }
 
     for pin in pins {
@@ -8302,9 +8306,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let page = state.panePages?[index].page ?? state.page
     let (pins, counts) = roomPins(in: pane, index: index, page: page, pan: displayedPan(in: index))
     guard let pin = pins.reversed().first(where: { $0.frame.contains(point) && $0.path.contains(point) }) else {
-      guard let count = counts.reversed().first(where: {
-        CGPath(ellipseIn: $0.frame, transform: nil).contains(point)
-      }) else { return false }
+      // Match paint order: every numeral sits above all circle backgrounds.
+      let selected = pins.first(where: \.selected)
+      let hits = counts.reversed().filter { CGPath(ellipseIn: $0.frame, transform: nil).contains(point) }
+      guard let count = hits.first(where: { $0.numeral(avoiding: selected).frame.contains(point) }) ?? hits.first
+      else { return false }
       paneCommand("zoomPane", index: index, cluster: count)
       return true
     }

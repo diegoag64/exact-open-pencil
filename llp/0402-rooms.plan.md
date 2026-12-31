@@ -362,5 +362,6 @@ witness now waits for the board to finish refreshing before Save Copy.
 [Step 40 evidence](../evidence/0402.md#step-40-native-room-cluster-activation)
 shows the activated pane at 146% with three separate pins beside a 50%
 pane with a count of three. The previous board consumed the click at
-100%. Coincident tips stayed together at 256×. Next, qualify dragging
-a native pin to a new anchor and cancelling a drag.
+100%. Coincident tips stayed together at 256×. When two count circles
+overlap, each numeral fits its own tips. Next, qualify dragging a
+native pin to a new anchor and cancelling a drag.

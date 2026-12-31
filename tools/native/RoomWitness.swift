@@ -278,6 +278,18 @@ extension Board {
     try await activate(initial, expectedZoom: 256)
     guard try bubble(self, at: initial) else { throw Failure("Coincident pins separated") }
     print("PASS coincident tips remained clustered at 256x")
+    // At 30 points apart each numeral sits inside both 64-point circles.
+    guard let prior = state, try await engine.addRoomComment(text: "Same far end", roomId: roomId,
+        pageId: page, visit: prior.visit, at: end) else { throw Failure("Could not post second pair") }
+    try await untilRoom("Missing second pair") {
+      !busy && (state?.revision ?? 0) > prior.revision && roomComments.count == 4
+    }
+    for point in [initial, end] {
+      try await zoom(self, 30 / 48)
+      try await activate(point, expectedZoom: 256)
+      guard try bubble(self, at: point) else { throw Failure("Wrong overlapping count") }
+    }
+    print("PASS both overlapping numerals fitted their own pins")
   }
 
   private func testRoomsPins(threads: Bool = false, clusters: Bool = false) async throws {
