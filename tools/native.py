@@ -4043,7 +4043,7 @@ def verify_settings(product, folder):
            "press:settings-open;wait:400;type:custom-limit:37;press:app-settings-done;wait:400")
     custom = json.loads((folder / "welcome-limit-custom.json").read_text())
     assert custom["dialogs_open"] == 0 and (folder / "limit.txt").read_text() == "37"
-    assert not any("✓" in t for t in custom["texts"])
+    assert [t for t in custom["texts"] if "✓" in t] == ["✓  Local diagnostics"]
     launch(product, folder, "welcome-limit-reset", "press:settings-open;wait:400;press:reset-limit;wait:300")
     assert (folder / "limit.txt").read_text() == "10"
 
