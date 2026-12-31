@@ -255,6 +255,7 @@ async function checkConversation(page, panel) {
   await save("pin-start", true);
   const clean = await snapshot();
   const [start] = clean.comments;
+  await writeMarker("pin-target.json", JSON.stringify(start));
   await waitForMarker("native-preview.txt");
   await checkTip(0, 0);
   assert.deepEqual(await snapshot(), clean);

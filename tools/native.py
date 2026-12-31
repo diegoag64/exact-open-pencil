@@ -1275,8 +1275,10 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
         return threads.at(-1);
       }
       const origin = { x: 80, y: 110, nodeName: "Browser host layer" };
+      const target = await Bun.file(folder + "/pin-target.json").json();
       const start = await pinPair("pin-start", origin);
       assert.ok(start.id && !deleted.some(t => t.id === start.id) && !start.deleted && !start.resolved);
+      assert.deepEqual([start.id, start.createdAt], [target.id, target.createdAt]);
       assert.deepEqual([start.author, start.text, start.offsetX, start.offsetY, start.replies],
         ["Browser Indigo", "Move this pin", 40, 30, []]);
       assert.deepEqual(await pinPair("pin-cancel", origin), start);

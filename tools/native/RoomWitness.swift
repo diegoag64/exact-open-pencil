@@ -3615,8 +3615,10 @@ extension Board {
     try preview(from: canvas, to: start)
     try writeMarker("native-holding.txt")
     try await moved("browser", to: layer, node: "Native guest edit")
+    let dropped = state?.revision
     try mouse(.leftMouseUp, start)
     try checkTip(layer)
+    guard state?.revision == dropped, state?.dirty == true else { throw Failure("Stale release changed the drop") }
     try await save("pin-layer", capturePNG: true)
     print("PASS mixed room pin previews, Escape, both drops and stale release")
     _ = try await waitForMarker("interop-done.txt")
