@@ -927,6 +927,8 @@ await check(() => regenerateStoppedReply(true));
 async function partiallyUndoneReply() {
   const f = fixture(), agent = f.connect();
   const edit = intent => assert.equal(f.canvas.apply(f.canvas.request(intent)).reason, undefined);
+  const creation = f.canvas.undoStep();
+  const initialRows = f.canvas.sync(-1).rows;
   edit(f.move(5));
   const manual = f.canvas.undoStep();
   await f.host.control("send", "Move twice");
@@ -948,7 +950,7 @@ async function partiallyUndoneReply() {
   edit({ kind: "undo" });
   await f.host.control("snapshot");
   checkHistory(10, first, ["committed", "undone"], true, true);
-  return { f, agent, edit, checkHistory, first, second, manual };
+  return { f, agent, edit, checkHistory, first, second, manual, creation, initialRows };
 }
 
 await check(async () => {
@@ -1127,6 +1129,7 @@ async function redoFirstAfterStop(pair, later = [], revision = 9) {
   edit({ kind: "redo" });
   await f.host.control("snapshot");
   checkStopped(revision, 10, first, partial, later);
+  assert.ok(f.canvas.ownsUndoSuffix([pair.manual, first]));
   assert.deepEqual(f.canvas.sync(-1).rows, pair.beforeRestore.rows);
   assert.ok(f.canvas.ownsRedoPrefix([replacement]));
 }
@@ -1136,6 +1139,7 @@ async function redoReplacement(pair, later = [], revision = 10) {
   edit({ kind: "redo" });
   await f.host.control("snapshot");
   checkStopped(revision, 30, replacement, partial, later);
+  assert.ok(f.canvas.ownsUndoSuffix([pair.manual, pair.first, replacement]));
   assert.deepEqual(f.canvas.sync(-1).rows, edited.rows);
   assert.equal(f.canvas.sync(-1).redo, null);
 }
@@ -1226,13 +1230,31 @@ async function stopFreshPreview(deliveryRevision) {
     checkManualUndo();
     await redoReplacement(pair, discarded, 12);
   }
-  if (deliveryRevision === 12) {
+  if (deliveryRevision >= 12) {
     pair.edit({ kind: "undo" });
     await f.host.control("snapshot");
     checkBothUndone(pair, discarded, 12);
-    await deliver();
-    await redoFirstAfterStop(pair, discarded, 13);
-    await redoReplacement(pair, discarded, 14);
+    if (deliveryRevision === 12) {
+      await deliver();
+    } else {
+      function checkInitialPosition() {
+        checkStopped(13, 0, pair.creation, undonePair.calls, discarded);
+        const snapshot = f.canvas.sync(-1);
+        assert.deepEqual(snapshot.rows, pair.initialRows);
+        assert.equal(snapshot.redo, "Move");
+        assert.ok(f.canvas.ownsRedoPrefix([manual, first, replacement]));
+      }
+      pair.edit({ kind: "undo" });
+      await f.host.control("snapshot");
+      checkInitialPosition();
+      await deliver();
+      checkInitialPosition();
+      pair.edit({ kind: "redo" });
+      await f.host.control("snapshot");
+    }
+    const replyRevision = deliveryRevision === 12 ? 13 : 15;
+    await redoFirstAfterStop(pair, discarded, replyRevision);
+    await redoReplacement(pair, discarded, replyRevision + 1);
   }
   assert.deepEqual(agent.received.map(message => message.type), [...resendMessages, "abort"]);
 }
@@ -1242,6 +1264,7 @@ await check(() => stopFreshPreview(9));
 await check(() => stopFreshPreview(10));
 await check(() => stopFreshPreview(11));
 await check(() => stopFreshPreview(12));
+await check(() => stopFreshPreview(13));
 
 for (const port of open) port.close();
 console.log("Agent host wiring checks passed:", checks);
