@@ -77,7 +77,10 @@ function popoverDocument(generateId, fixture) {
       width: 240, height: 160, componentPropertyValues: { Open: value, Interaction: interaction },
     });
     const hasTrigger = index ? !(panelOnly || replacement) : fixture !== "unreachable-popover" && !replacedChild;
-    if (hasTrigger) {
+    if (index && fixture === "dialog-closed-popover") {
+      // Only the open layout has a Switch at the closed trigger's path.
+      graph.createInstance(toggle[0].id, component.id, { name: "Trigger", x: 72, y: 8 });
+    } else if (hasTrigger) {
       const trigger = graph.createNode("FRAME", component.id, {
         name: fixture === "open-popover" && !index ? "Panel" : "Trigger",
         x: 48, y: 8, width: 144, height: 48, cornerRadius: 10,

@@ -93,7 +93,8 @@ function variantControls(graph, rootId, resolvers, outer) {
       function slots(layout, scene) {
         const parts = layout?.parts ?? {};
         if (parts.trigger || !trigger || parts.content === trigger) return parts;
-        if (!findLayerByPath(scene, rootId, trigger)) return parts;
+        const frame = findLayerByPath(scene, rootId, trigger);
+        if (!frame || frame.type === "INSTANCE") return parts;
         return { ...parts, trigger };
       }
       controls.set(path, {

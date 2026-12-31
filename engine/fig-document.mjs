@@ -26,7 +26,7 @@ import { detectTextDirection, resolveNodeLayoutDirection } from "@open-pencil/sc
 import { textParagraphRanges, textVerticalOffset } from "@open-pencil/scene-graph/text";
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { componentPropertyDefinitions, exposableInstances, exposedInstances } from "@open-pencil/scene-graph/components";
-import { findLayerByPath, layerPath } from "@open-pencil/scene-graph/behaviours";
+import { behaviourOwner, findLayerByPath, layerPath, readBehaviour } from "@open-pencil/scene-graph/behaviours";
 import { behaviourControls, openedControls } from "@open-pencil/dom-css/export";
 import { instanceMainComponent } from "@open-pencil/scene-graph/instances";
 import { slotPropertyId } from "@open-pencil/scene-graph/slots";
@@ -3045,6 +3045,12 @@ async function renderBehaviour(run, viewport, time, triggers) {
     const { hitBounds, shown } = behaviourPlacement(preview, rootId);
     const panels = [];
     const controls = sample.controls.map(control => {
+      // A variant may replace a control with a frame at the same path.
+      // Only install its hit targets when the sampled instance still owns it.
+      const node = findLayerByPath(preview, rootId, control.path);
+      const component = node?.type === "INSTANCE" && instanceMainComponent(preview, node);
+      const owner = component && behaviourOwner(preview, component);
+      if (!owner || readBehaviour(owner)?.kind !== control.kind) return { ...control, shown: false };
       if (isOverlay(control.kind)) {
         const trigger = control.trigger && findLayerByPath(preview, rootId, control.trigger);
         const content = control.open && findLayerByPath(preview, rootId, control.content);
@@ -3058,7 +3064,6 @@ async function renderBehaviour(run, viewport, time, triggers) {
           description: dialog ? partText(control.description) : behaviourText(preview, content) || content?.name,
           contentBounds: hitBounds(content) };
       }
-      const node = findLayerByPath(preview, rootId, control.path);
       return { ...control, name: node?.name,
         bounds: hitBounds(node) };
     });

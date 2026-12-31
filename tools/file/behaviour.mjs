@@ -691,9 +691,17 @@ async function check(browser, name) {
     await account.click();
     await expect(settings, "Dialog reveals a closed Popover").toBeFocused();
     await expect(wifi).toHaveCount(0);
-    await page.keyboard.press("Enter");
+    const replacementSwitch = overlay.getByRole("switch", { name: "Trigger" });
+    await expect(replacementSwitch, "the trigger frame cannot act as a Switch").toHaveCount(0);
+    await settings.click();
+    await expect(replacementSwitch).toHaveAttribute("aria-checked", "false");
+    await expect(overlay.getByRole("button", { name: "Trigger" })).toHaveCount(0);
     await expect(wifi).toHaveAttribute("aria-checked", "false");
     await wifi.click();
+    await expect(wifi).toHaveAttribute("aria-checked", "true");
+    await page.keyboard.press("Escape");
+    await expect(settings).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(wifi).toHaveAttribute("aria-checked", "true");
     await stop.click();
     await popoverPreview("popover-dialog");
