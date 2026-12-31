@@ -141,7 +141,8 @@ Native diagnostics remain open.
 [Older local events](../evidence/0404.md#step-11-older-local-events)
 extends the first 20 rows in web settings. Chromium and WebKit paged
 through 100 events and showed 20 again after Clear and refill in both
-panels. Reversed order, missing append, lost expansion and a retained
+panels. Paging preserves Retry after failed pruning and the error
+after failed Clear. Reversed order, missing append, lost expansion and a retained
 page limit each failed the replay. The capture shows an expanded open
 failure at 40 of 50. Exact Contract, web, macOS and test passed.
 Hostless verify retained the Step 10 findings. Native diagnostics
