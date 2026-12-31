@@ -47,6 +47,11 @@ function valuePicker(axis, current, commit) {
   return field(axis.name, select);
 }
 
+export function instanceVariantPickers(axes, apply) {
+  return axes.map(axis => valuePicker(axis, axis.value, value =>
+    apply({ kind: "instancePropertySet", propertyId: axis.id, value })));
+}
+
 export class VariantInspector {
   constructor(workspace, panel) {
     this.workspace = workspace;
@@ -85,10 +90,7 @@ export class VariantInspector {
     };
     this.fields.replaceChildren();
     if (!members) {
-      for (const axis of axes) {
-        this.fields.append(valuePicker(axis, axis.value, value =>
-          apply({ kind: "instancePropertySet", propertyId: axis.id, value })));
-      }
+      this.fields.append(...instanceVariantPickers(axes, apply));
       return;
     }
     if (members.length && axes.length) {

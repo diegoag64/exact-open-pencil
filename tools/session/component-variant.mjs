@@ -65,5 +65,38 @@ if (process.argv[3]) {
   graph.updateNode(set.id, { locked: true });
   await Bun.write(process.argv[3], (await figFormat.writeDocument(graph)).data);
 }
+if (process.argv[4]) {
+  graph.updateNode(set.id, {
+    locked: false, width: 560,
+    componentPropertyDefinitions: [
+      { ...set.componentPropertyDefinitions[0], variantOptions: ["Default", "Hover", "Pressed", "Loop"] },
+      { id: "prop:size", name: "Size", type: "VARIANT", defaultValue: "Small", variantOptions: ["Small", "Large"] },
+    ],
+  });
+  for (const member of graph.getChildren(set.id))
+    graph.updateNode(member.id, { componentPropertyValues: { ...member.componentPropertyValues, Size: "Small" } });
+  graph.createNode("COMPONENT", set.id, {
+    name: "State=Pressed, Size=Large", x: 280, width: 120, height: 40,
+    componentPropertyValues: { State: "Pressed", Size: "Large" },
+  });
+  const card = graph.createNode("COMPONENT", page.id, {
+    name: "Card", x: 0, y: 72, width: 152, height: 128, fills: [white],
+  });
+  for (const [index, name] of ["Action", "Secondary"].entries()) {
+    const nested = graph.createInstance(normal.id, card.id);
+    graph.updateNode(nested.id, { name, x: 16, y: 16 + 56 * index, isExposedInstance: true });
+  }
+  // Valid at the page root, but swapping Action to this member would nest Card inside itself.
+  const loop = graph.createNode("COMPONENT", set.id, {
+    name: "State=Loop, Size=Small", x: 420, width: 152, height: 128,
+    componentPropertyValues: { State: "Loop", Size: "Small" },
+  });
+  graph.createInstance(card.id, loop.id);
+  for (const [index, name] of ["Locked card", "Editable card"].entries()) {
+    const instance = graph.createInstance(card.id, page.id);
+    graph.updateNode(instance.id, { name, x: (index + 1) * 172, y: 72, locked: index === 0 });
+  }
+  await Bun.write(process.argv[4], (await figFormat.writeDocument(graph)).data);
+}
 editor.dispose();
 editor.releaseGraphResources();
