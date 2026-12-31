@@ -4687,7 +4687,7 @@ def verify_document_failures(product, folder, visual_out=None):
             drafts.rename(work / (name + "-drafts"))
         return json.loads(log.read_bytes())
 
-    failures = [("import", "svg"), ("import", "unknown"), ("export", "svg")]
+    failures = [("import", "svg"), ("import", "unknown"), ("import", "unknown"), ("export", "svg")]
     initial = replay("enabled")
     assert preference.read_text() == "false"
     check_document_failures(initial, failures, started)
@@ -4696,19 +4696,19 @@ def verify_document_failures(product, folder, visual_out=None):
     check_document_failures(resumed, failures + [("export", "svg")], started)
     assert ET.parse(work / "retry.svg").getroot().tag == "{http://www.w3.org/2000/svg}svg"
 
-    for index in (0, 1, 3):
+    for index in (0, 1, 4):
         trial = prefix + str(index)
         row = "diagnostic-" + resumed[index]["id"]
         script = f"press:settings-open;wait:500;focus:{row};press:{row};wait:400;scroll:settings-scroll:350;wait:250"
         output = launch(product, work, trial, script, "light")
         assert "unexpected diagnostics request" not in output
         texts = json.loads((work / (trial + ".json")).read_text())["texts"]
-        assert texts.count("Document operation failed") == 4 and not any("PRIVATE_" in text for text in texts)
+        assert texts.count("Document operation failed") == 5 and not any("PRIVATE_" in text for text in texts)
         attributes = resumed[index]["attributes"]
         assert f"operation: {attributes['operation']} · format: {attributes['format']} · errorName: Error" in texts
     if visual_out:
         visual_out.mkdir(parents=True, exist_ok=True)
-        shutil.copy(work / (prefix + "3-host.png"), visual_out / "0404-native-documents.png")
+        shutil.copy(work / (prefix + "4-host.png"), visual_out / "0404-native-documents.png")
     print("Passed native drop and export diagnostics, opt-out, cancellation and retry")
 
 

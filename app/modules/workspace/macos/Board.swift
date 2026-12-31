@@ -6182,7 +6182,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         return
       } catch where action == "drop" && !files.isEmpty {
         if active == owner, self.engine === engine, diagnosticsEnabled {
-          let svg = files.allSatisfy { ["svg", "svgz"].contains($0.pathExtension.lowercased()) }
+          // Non-media companions go to Open separately but belong to the same drop.
+          let svg = opening.isEmpty && files.allSatisfy { ["svg", "svgz"].contains($0.pathExtension.lowercased()) }
           try? await ScopedFileRecords.shared.recordDocumentFailure(.drop(svg: svg))
         }
         throw error

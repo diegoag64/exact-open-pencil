@@ -446,6 +446,7 @@ extension Board {
       }
     }
     try await drop(["PRIVATE_FILE.SVG"], expecting: "MALFORMED_PAYLOAD")
+    try await drop(["PRIVATE_FILE.SVG", "PRIVATE_DESIGN.pen"], expecting: "PRIVATE_DESIGN.pen")
     try await drop(["PRIVATE_FILE.SVG", "PRIVATE_MISSING.png"], expecting: "Unable to read transfer file")
     insert()
     try await settle()
@@ -474,15 +475,15 @@ extension Board {
     try await export("PRIVATE_ENGINE.svg")
     guard notice.stringValue.contains("PRIVATE_MESSAGE") else { throw Failure("Expected export rejection") }
     let records = ScopedFileRecords.shared
-    guard await records.diagnosticsSnapshot().stats?.count == 3 else {
+    guard await records.diagnosticsSnapshot().stats?.count == 4 else {
       throw Failure("Unexpected drop or engine failure count")
     }
     diagnosticsEnabled = resume
     try await export(nil)
-    guard await records.diagnosticsSnapshot().stats?.count == 3 else { throw Failure("Recorded cancellation") }
+    guard await records.diagnosticsSnapshot().stats?.count == 4 else { throw Failure("Recorded cancellation") }
     try await export("PRIVATE_EXISTING.svg")
     guard notice.stringValue == ScopedFileError.conflict.localizedDescription,
-          await records.diagnosticsSnapshot().stats?.count == (resume ? 4 : 3) else {
+          await records.diagnosticsSnapshot().stats?.count == (resume ? 5 : 4) else {
       throw Failure("Expected conflict: " + notice.stringValue)
     }
     if resume {
