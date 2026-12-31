@@ -459,6 +459,18 @@ function localEffectStyle(node, id, graph, shadowVariables) {
     effects: clipboardEffects(node.effects, false, node.boundVariables), source: { ...createDefaultSourceMetadata(), id } };
 }
 
+function reusableEffectStyle(original, saved, graph) {
+  // A restored driver needs a separate definition to preserve existing users' links.
+  if (!original || Object.values(saved.boundVariables).some(id => !graph.variables.has(id))) return;
+  try {
+    return localEffectStyle(original, original.source.id, graph);
+  } catch (error) {
+    // An unsupported edit since Cut must not invalidate the already checked clipboard copy.
+    if (!(error instanceof TransferError) ||
+        !["UNSUPPORTED_CONTENT", "MALFORMED_PAYLOAD"].includes(error.code)) throw error;
+  }
+}
+
 function validateWireEffects(nodeChanges) {
   const definitions = new Map();
   const variables = new Map();
@@ -1506,11 +1518,8 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
           if (!entry) throw unsupportedEffect();
           style = { ...entry.props };
           resources?.remap(style, false);
-          // Follow edits to the live definition unless Paste has to import a replacement
-          // for a deleted driver. Existing users must keep their original links in that case.
-          const original = entry.original;
-          if (original && Object.values(style.boundVariables).every(id => graph.variables.has(id)))
-            style = localEffectStyle(original, original.source.id, graph);
+          const live = reusableEffectStyle(entry.original, style, graph);
+          if (live) style = live;
           else styles.add(style);
           definitions.set(props.effectStyleId, style);
         }

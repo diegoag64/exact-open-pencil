@@ -2364,6 +2364,40 @@ async function localEffectStyle(graph, plain, styled) {
   console.log("PASS editable local effect style: pinned Kiwi, shared update, Undo/Redo, same-document Cut/Paste and FIG reopen");
 }
 
+async function cutBeforeStyleRebind() {
+  const graph = new SceneGraph();
+  const [page] = graph.getPages();
+  const effects = [{ type: "FOREGROUND_BLUR", color: BLACK, offset: { x: 0, y: 0 }, radius: 6,
+    spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: true }];
+  const style = graph.createNode("RECTANGLE", page.id, {
+    name: "Soft", sharedStyleType: "EFFECT", internalOnly: true, effects,
+  });
+  style.source.id = "1:500";
+  const card = graph.createNode("RECTANGLE", page.id, { name: "Card", effects, effectStyleId: style.source.id });
+  const driver = graph.createVariable("Radius", "FLOAT", graph.createCollection("Blur").id, 12);
+  const alternate = graph.createNode("RECTANGLE", page.id, { name: "Alternate", effects });
+  graph.bindVariable(alternate.id, "effects/0/radius", driver.id);
+  await withClipboard(graph, graph, async ({ cut, paste, view }) => {
+    const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
+    const payload = await cut([card]);
+    send({ kind: "styleUpdate", styleId: style.source.id, name: "Bound", id: alternate.id });
+    assert.equal(style.boundVariables["effects/0/radius"], driver.id);
+    await paste(payload);
+    const pasted = graph.getNode(view.snapshot().selection[0]);
+    assert.notEqual(pasted.effectStyleId, style.source.id);
+    const saved = graph.getSharedStyleNode(pasted.effectStyleId, "EFFECT");
+    assert.equal(saved.name, "Soft");
+    assert.equal(pasted.effects[0].radius, 6);
+    assert.deepEqual(pasted.boundVariables, {});
+    assert.equal(style.boundVariables["effects/0/radius"], driver.id);
+    send({ kind: "undo" });
+    assert.equal(graph.getNode(pasted.id), undefined);
+    assert.ok(!graph.getSharedStyleNode(pasted.effectStyleId, "EFFECT"));
+    send({ kind: "redo" });
+    assert.equal(graph.getNode(pasted.id).effectStyleId, saved.source.id);
+  });
+}
+
 async function shadowRadiusBindings() {
   const seed = new SceneGraph();
   const collection = seed.createCollection("Elevation");
@@ -3783,6 +3817,7 @@ await shadowLengthBindings();
 await shadowColorBindings("display-p3", "srgb");
 await shadowColorBindings("srgb", "display-p3");
 await boundEffectStyle();
+await cutBeforeStyleRebind();
 await deletedShadowCollection();
 await paintedStrokeClipboard();
 await shadowClipboard("INNER_SHADOW");
