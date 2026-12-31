@@ -1185,6 +1185,7 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
     assert "PASS native Share and Reply kept document numbers across pages, deletion and filters" in output, output
     assert "PASS native Share visited off-page pins and restored Reply focus and both pages' drafts" in output, output
     assert "PASS hidden native Share kept picker focus and restored Reply independently" in output, output
+    assert "PASS native pin menu followed browser changes and rejected stale Resolve" in output, output
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { figFormat } from "@open-pencil/core/io";
@@ -1197,7 +1198,7 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
         const { graph } = await figFormat.readDocument({ name, data });
         const threads = readComments(graph);
         const [first, second] = graph.getPages();
-        if (stage.startsWith("numbers-") || stage.startsWith("pages-")) {
+        if (stage.startsWith("numbers-") || stage.startsWith("pages-") || stage.startsWith("menu-")) {
           assert.deepEqual(graph.getPages().map(page => page.name), ["Page 1", "Proofs"], name);
           assert.deepEqual(threads.map(t => t.pageId), [first.id, first.id, first.id, first.id, second.id], name);
           const numbers = commentThreadNumbers(threads);
@@ -1407,6 +1408,19 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
         assert.deepEqual(await numberedPair(stage), filtered, stage);
       }
       console.log("PASS four mixed FIGs kept all comments through hidden visits and showing pins");
+      let lastUpdate = removed.updatedAt;
+      for (const actor of ["native", "browser"]) {
+        for (const resolved of [true, false]) {
+          const stage = "menu-" + actor + (resolved ? "-resolved" : "-reopened");
+          const threads = await numberedPair(stage);
+          const { updatedAt } = threads[2];
+          assert.ok(updatedAt > lastUpdate, stage);
+          const target = { ...filtered[2], resolved, resolvedAt: resolved ? updatedAt : null, updatedAt };
+          assert.deepEqual(threads, filtered.with(2, target), stage);
+          lastUpdate = updatedAt;
+        }
+      }
+      console.log("PASS eight mixed pin menu FIGs changed only #3 resolution and timestamps");
     """, folder], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
@@ -1442,7 +1456,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                       "pin-start", "pin-canvas", "pin-layer", "share-moved", "search-old", "search-new",
                       "mine-before", "mine-replied", "sort-before", "sort-replied", "sort-swapped",
                       "numbers-all", "numbers-filtered", "numbers-restored", "pages-return", "pages-revisit",
-                      "pages-hidden", "pages-shown"]
+                      "pages-hidden", "pages-shown", "menu-native-resolved", "menu-native-reopened",
+                      "menu-browser-resolved", "menu-browser-reopened"]
             if side == "browser":
                 stages.append("confirm")
             for stage in stages:
@@ -1468,6 +1483,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                     capture = visual_out / f"0402-step65-{side}-{stage}.png"
                 elif stage.startswith("pages-"):
                     capture = visual_out / f"0402-step64-{side}-{stage}.png"
+                elif stage.startswith("menu-"):
+                    capture = visual_out / f"0402-step66-{side}-{stage}.png"
                 else:
                     capture = visual_out / f"0402-step57-{side}-{stage}.png"
                 capture.write_bytes(png)
