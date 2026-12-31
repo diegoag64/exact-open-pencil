@@ -34,6 +34,21 @@ function playableControl({ kind, parts }) {
     (isOverlay(kind) && Boolean(parts?.trigger && parts.content && parts.trigger !== parts.content));
 }
 
+// openedControls appends controls found only in the other variant. Place
+// them after their preceding shared control so Tab stays inside the panel
+// before moving on to the next sibling in the authored layout.
+function playbackOrder(controls, designed, other) {
+  const groups = new Map();
+  for (const path of designed.keys()) groups.set(path, [[path, controls.get(path)]]);
+  const leading = [];
+  let group = leading;
+  for (const path of other.keys()) {
+    if (groups.has(path)) group = groups.get(path);
+    else group.push([path, controls.get(path)]);
+  }
+  return new Map([leading, ...groups.values()].flat());
+}
+
 export function playbackControls(graph, rootId, { behaviourControls, openedControls, resolvePlayState }) {
   const designed = behaviourControls(graph, rootId);
   // Either layout can introduce controls or move slots. Inspect the other
@@ -58,6 +73,7 @@ export function playbackControls(graph, rootId, { behaviourControls, openedContr
         openParts: opened.parts, reveal: opened.reveal,
       });
     }
+    controls = playbackOrder(controls, designed, other);
   }
   return new Map([...controls].filter(([, control]) => playableControl(control)));
 }

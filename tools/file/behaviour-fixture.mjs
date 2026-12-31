@@ -84,6 +84,7 @@ function popoverDocument(generateId, fixture) {
     name: "Popover stage", width: 440, height: 280, fills: solid(245, 247, 255),
   });
   graph.createInstance(initiallyOpen ? opened.id : closed.id, root.id, { x: 100, y: 60 });
+  if (nested) graph.createInstance(toggle[0].id, root.id, { name: "Sibling", x: 100, y: 220 });
   return graph;
 }
 

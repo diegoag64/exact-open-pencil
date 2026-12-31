@@ -483,6 +483,10 @@ async function check(browser, name) {
     await page.keyboard.press("Enter");
     await expect(wifi).toBeVisible();
     await page.keyboard.press(tab);
+    await expect(wifi, "Tab enters open content before the following sibling").toBeFocused();
+    await page.keyboard.press(tab);
+    await expect(overlay.getByRole("switch", { name: "Sibling" })).toBeFocused();
+    await page.keyboard.press("Shift+" + tab);
     await expect(wifi).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(settings, "Escape returns to the nested Button").toBeFocused();
