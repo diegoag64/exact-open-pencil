@@ -6,6 +6,7 @@ const object = value => value !== null && typeof value === "object" && !Array.is
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const nextKeys = new Set(["ArrowRight", "ArrowDown", "PageDown", " ", "Enter", "n", "N"]);
 const previousKeys = new Set(["ArrowLeft", "ArrowUp", "PageUp", "Backspace", "p", "P"]);
+const noteScrollKeys = new Set(["ArrowDown", "ArrowUp", "PageDown", "PageUp", " ", "Home", "End"]);
 const noteSizes = [0.875, 1, 1.125, 1.375, 1.625, 2];
 
 function isStatus(value) {
@@ -226,6 +227,7 @@ export function mountSpeakerWindow({ popup, id, labels, language, Channel = popu
   function keydown(event) {
     if (event.altKey || event.ctrlKey || event.metaKey || !status?.slides.length ||
         ((event.key === " " || event.key === "Enter") && event.target?.closest?.("button"))) return;
+    if (noteScrollKeys.has(event.key) && notes.scrollHeight > notes.clientHeight && notes.contains(event.target)) return;
     if (nextKeys.has(event.key)) send("next");
     else if (previousKeys.has(event.key)) send("previous");
     else if (event.key === "Home") send("slide", 0);

@@ -1819,7 +1819,8 @@ class SpeakerChannel extends EventTarget {
 function speakerPopup() {
   function createElement(tag) {
     return Object.assign(element(), { tag, style: {}, getAttribute(name) { return this.attrs[name]; },
-      removeAttribute(name) { delete this.attrs[name]; }, closest: selector => selector === tag ? true : null });
+      removeAttribute(name) { delete this.attrs[name]; }, closest: selector => selector === tag ? true : null,
+      contains(target) { return target === this; } });
   }
   const popup = new EventTarget();
   popup.document = Object.fromEntries(["html", "head", "body"].map(tag => [tag, createElement(tag)]));
@@ -1905,7 +1906,7 @@ window.open = (url, name, features) => {
 };
 const speakerSlides = [
   { id: "blue", duration: 0, notes: "Blue cue\nSecond line", buildDurations: [0, 0],
-    transition: { type: "DISSOLVE", duration: 1 } },
+    transition: { type: "DISSOLVE", duration: 1, delay: 10 } },
   { id: "green", duration: 0, notes: "<em>Green cue</em>" },
   { id: "red", duration: 0 },
 ];
@@ -1952,6 +1953,23 @@ for (const bad of [null, "next", {}, { type: "slide", index: 1.5 }, { type: "sli
 await settle();
 assert.equal(ws.presentation.buildClicks, 0);
 assert.equal(ws.presentation.slideIndex, 0);
+ws.armPresentationDeadline(ws.presentation);
+const deadline = ws.presentation.deadline;
+assert(timers.has(deadline.timer));
+peer.postMessage({ type: "slide", index: 0 });
+await settle();
+assert.equal(ws.presentation.deadline, deadline, "selecting the current speaker thumbnail preserves the deadline");
+assert(timers.has(deadline.timer));
+peer.postMessage({ type: "slide", index: -1 });
+await settle();
+assert.equal(ws.presentation.deadline, deadline, "a clamped same-slide command also preserves the deadline");
+assert(timers.has(deadline.timer));
+Object.assign(ui.notes, { scrollHeight: 200, clientHeight: 100 });
+const beforeScroll = SpeakerChannel.messages.length;
+for (const key of ["ArrowDown", "ArrowUp", "PageDown", "PageUp", " ", "Home", "End"])
+  assert.equal(speakerKey(popup, key, ui.notes), false, `focused notes allow native ${key} scrolling`);
+await settle();
+assert.equal(SpeakerChannel.messages.length, beforeScroll, "scrolling notes sends no presenter commands");
 ui.next.onclick();
 await settle();
 assert.equal(ui.build.textContent, "Step 1 of 1", "speaker Next advances a build");
@@ -1982,6 +2000,14 @@ assert.equal(speakerKey(popup, "Home"), true);
 await settle();
 assert.equal(ui.counter.textContent, "1 / 3");
 assert.equal(speakerKey(popup, "End"), true);
+await settle();
+assert.equal(ui.counter.textContent, "3 / 3");
+ui.notes.scrollHeight = ui.notes.clientHeight;
+assert.equal(speakerKey(popup, "Home", ui.notes), true, "short focused notes do not consume navigation");
+await settle();
+assert.equal(ui.counter.textContent, "1 / 3");
+ui.notes.scrollHeight = 200;
+assert.equal(speakerKey(popup, "End"), true, "overflowing notes do not consume navigation when unfocused");
 await settle();
 assert.equal(ui.counter.textContent, "3 / 3");
 for (let i = 0; i < 8; i++) ui.smaller.onclick();

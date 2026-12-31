@@ -11244,7 +11244,10 @@ class Workspace {
         if (!this.currentPresentation(pres)) return;
         if (command.type === "next") this.stepPresentation(1);
         else if (command.type === "previous") this.stepPresentation(-1);
-        else if (command.type === "slide") this.goToPresentationSlide(command.index);
+        else if (command.type === "slide") {
+          const index = Math.min(Math.max(command.index, 0), this.state.presentationSlides.slides.length - 1);
+          if (index !== pres.slideIndex || pres.transition) this.goToPresentationSlide(index);
+        }
         else this.endPresentation();
       },
     });
