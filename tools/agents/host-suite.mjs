@@ -1179,25 +1179,40 @@ async function stopFreshPreview(deliveryRevision) {
   checkStopped(8, 5, manual, undonePair.calls, discarded);
   assert.deepEqual(f.canvas.sync(-1), baseline);
   assert.ok(f.canvas.ownsRedoPrefix([first, replacement]));
-  if (deliveryRevision === 9) await redoFirstAfterStop(pair, discarded);
-  const before = f.canvas.sync(-1);
-  assert.equal(before.revision, deliveryRevision);
-  const transcript = f.state.published;
-  await deliverSecond({ f, agent, replacement: retry, turn });
-  assert.deepEqual(f.state.published, transcript);
-  assert.deepEqual(f.canvas.sync(-1), before);
+
+  async function deliver() {
+    const before = f.canvas.sync(-1);
+    assert.equal(before.revision, deliveryRevision);
+    const transcript = f.state.published;
+    await deliverSecond({ f, agent, replacement: retry, turn });
+    assert.deepEqual(f.state.published, transcript);
+    assert.deepEqual(f.canvas.sync(-1), before);
+  }
+
+  if (deliveryRevision === 8) await deliver();
+  await redoFirstAfterStop(pair, discarded);
   if (deliveryRevision === 9) {
+    await deliver();
     checkStopped(9, 10, first, pair.partial, discarded);
     assert.ok(f.canvas.ownsRedoPrefix([replacement]));
-  } else {
-    await redoFirstAfterStop(pair, discarded);
   }
   await redoReplacement(pair, discarded);
+  if (deliveryRevision === 10) {
+    await deliver();
+    checkStopped(10, 30, replacement, pair.partial, discarded);
+    pair.edit({ kind: "undo" });
+    await f.host.control("snapshot");
+    checkStopped(11, 10, first, pair.partial, discarded);
+    assert.deepEqual(f.canvas.sync(-1).rows, pair.beforeRestore.rows);
+    assert.equal(f.canvas.sync(-1).redo, "Move");
+    assert.ok(f.canvas.ownsRedoPrefix([replacement]));
+  }
   assert.deepEqual(agent.received.map(message => message.type), [...resendMessages, "abort"]);
 }
 
 await check(() => stopFreshPreview(8));
 await check(() => stopFreshPreview(9));
+await check(() => stopFreshPreview(10));
 
 for (const port of open) port.close();
 console.log("Agent host wiring checks passed:", checks);

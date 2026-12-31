@@ -1277,17 +1277,23 @@ async function run(engine, origin) {
       assert.equal((await next(key, "abort")).id, fresh.open.id);
       const stops = [stoppedLookup, discarded];
       await checkStopped(8, "cancelled", neither, 96, 40, "Move", stops);
-      if (deliveryRevision === 9) await redoFirstAfterStop(checkStopped, stops);
-      const transcript = await state(pair.tab.id);
-      await observeCommit(key, fresh, "two", destination, deliveryRevision);
-      assert.deepEqual(await state(pair.tab.id), transcript);
-      if (deliveryRevision === 9) {
-        await checkStopped(9, "delivered", firstOnly, 180, 80, "Move", stops);
-      } else {
-        await checkStopped(8, "delivered", neither, 96, 40, "Move", stops);
-        await redoFirstAfterStop(checkStopped, stops);
+
+      async function deliver(calls, left, top, redo) {
+        const transcript = await state(pair.tab.id);
+        await observeCommit(key, fresh, "two", destination, deliveryRevision);
+        assert.deepEqual(await state(pair.tab.id), transcript);
+        await checkStopped(deliveryRevision, "delivered", calls, left, top, redo, stops);
       }
+
+      if (deliveryRevision === 8) await deliver(neither, 96, 40, "Move");
+      await redoFirstAfterStop(checkStopped, stops);
+      if (deliveryRevision === 9) await deliver(firstOnly, 180, 80, "Move");
       await redoReplacement(checkStopped, stops);
+      if (deliveryRevision === 10) {
+        await deliver(firstOnly, 320, 80, null);
+        await byId("undo").click();
+        await checkStopped(11, "manual-undo", firstOnly, 180, 80, "Move", stops);
+      }
       assert.deepEqual(await page.evaluate(key => window.providers[key].received.map(message => message.type), key),
         [...resendMessages, "abort", "observed"]);
     }
@@ -1295,6 +1301,8 @@ async function run(engine, origin) {
     console.log("Stop cleared the fresh preview and the late commit preserved both document Redos");
     await stopFreshPreview("T", "pair-between-", 9);
     console.log("Late commit between Redos preserved the partial reply at X 180 and the manual move to X 320");
+    await stopFreshPreview("U", "pair-after-", 10);
+    console.log("Late commit after both Redos kept X 320 and empty Redo, then Undo restored X 180");
 
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");
