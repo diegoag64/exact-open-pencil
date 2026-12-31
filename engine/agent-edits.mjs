@@ -27,7 +27,8 @@ function sameTarget(left, right) {
     left.incarnation === right.incarnation && left.page === right.page;
 }
 
-export function createAgentEdits({ view, resolveCredential, openStream, schedule = work => work(), historyLimit = Infinity }) {
+export function createAgentEdits({ view, resolveCredential, openStream, schedule = work => work(), historyLimit = Infinity,
+  toolCompleted }) {
   if (!["move", "edit"].includes(view.sync(-1).access)) throw new TypeError("Agent edit attachment required");
   let granted = true;
   let credentialRevision = 0;
@@ -79,10 +80,28 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
       finish(turn, "failed");
       return;
     }
-    let renderable = true;
-    if (intent && event.type === "commit" && view.checkMove && view.canMove(intent.id)) {
+    // Time only the first execution. Previews and replayed IDs do not run a tool.
+    const start = Date.now();
+    let outcome;
+    try {
+      outcome = await applyCall(turn, event, prior, intent, signature);
+    } catch (cause) {
+      outcome = { failed: true, cause };
+      throw cause;
+    } finally {
+      if (toolCompleted && event.type === "commit" && outcome) {
+        try { toolCompleted({ ...outcome, durationMs: Math.max(0, Date.now() - start) }); }
+        catch { /* Recording cannot change the result of an edit. */ }
+      }
+    }
+  }
+
+  async function applyCall(turn, { callId, type }, prior, intent, signature) {
+    let failure;
+    if (intent && type === "commit" && view.checkMove && view.canMove(intent.id)) {
       try { await view.checkMove(intent); }
-      catch { renderable = false; }
+      catch (cause) { failure = { failed: true, cause }; }
+      // Stop or disconnect during validation cancels the call before execution.
       if (current !== turn) return;
     }
     const call = prior ?? { requestId: crypto.randomUUID(), tool: "move" };
@@ -93,17 +112,17 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
       call.state = "refused";
       call.reason = reason;
       finish(turn, reason, reason);
-      return;
+      return { failed: true };
     }
     call.signature = signature;
-    if (!intent || !renderable) {
+    if (!intent || failure) {
       call.state = "refused";
       call.reason = "invalid";
-      return;
+      return failure ?? { failed: true };
     }
     // Bind the call on first delivery. A streamed update cannot renew a stale proposal.
     call.baseRevision ??= state.revision;
-    if (event.type === "preview") {
+    if (type === "preview") {
       call.state = "preview";
       call.preview = view.canMove(intent.id) ? { intent, revision: call.baseRevision } : null;
       if (call.preview && view.nestedMoveBounds) call.preview.bounds = view.nestedMoveBounds(intent);
@@ -129,6 +148,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     } else {
       call.state = "unchanged";
     }
+    return { failed: call.state === "refused" };
   }
 
   function send(prompt) {
