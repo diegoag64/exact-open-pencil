@@ -61,8 +61,9 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     };
 
     const nested = tab.getByRole("region", { name: "Nested instances" });
-    const stateOf = name => nested.getByRole("group", { name, exact: true }).getByRole("combobox", { name: "State" });
-    const action = stateOf("Action");
+    const axis = (name, property) => nested.getByRole("group", { name, exact: true })
+      .getByRole("combobox", { name: property, exact: true });
+    const action = axis("Action", "State");
     const checkCards = async state => {
       const cards = await tab.workers()[0].evaluate(() => {
         const graph = self.viewportTestGraph();
@@ -84,6 +85,8 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await select("Editable card");
     await expect(panel).toBeHidden();
     await expect(action).toHaveValue("Default");
+    await expect(axis("Action", "Size")).toHaveValue("Small");
+    await expect(axis("Action", "Size").locator('option[value="Large"]')).toBeDisabled();
     await expect(action.locator('option[value="Pressed"]')).toBeDisabled();
     await checkCards("Default");
     await action.selectOption("Hover");
@@ -98,7 +101,8 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await reopen(3, "nested-variants");
     await select("Editable card");
     await expect(action).toHaveValue("Hover");
-    await expect(stateOf("Secondary")).toHaveValue("Default");
+    await expect(axis("Secondary", "State")).toHaveValue("Default");
+    await action.scrollIntoViewIfNeeded();
     await checkCards("Hover");
     if (engine === "chromium" && process.env.PENCIL_NESTED_VARIANTS_PNG)
       await tab.screenshot({ path: process.env.PENCIL_NESTED_VARIANTS_PNG });
