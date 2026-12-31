@@ -3849,24 +3849,38 @@ extension Board {
     _ = try await positionCamera(clean, x: -900, y: 500)
     selectLayers("selectAll")
     try await untilRoom("Missing native source selection") { !busy && state?.selection.count == 2 }
-    func openAcrossPages(_ target: RoomComment, zoom: CGFloat, pageDraft: String, replyDraft: String) async throws {
-      guard let source = state, source.page != target.pageId else { throw Failure("Expected off-page native result") }
-      try await chooseRoomThread(target.text, picker: picker)
+    let hide = try button("room-hide-comments")
+    func checkVisit(_ target: RoomComment, visit: Int, zoom: CGFloat, pageDraft: String, replyDraft: String?) throws {
+      content.layoutSubtreeIfNeeded()
       let pane = singlePane
       let point = tip(on: self, at: CGPoint(x: target.x, y: target.y))
       let marks = roomPins(in: pane, index: 0, page: target.pageId, pan: .zero)
-      guard let result = state, result.page == target.pageId, result.visit == source.visit + 1,
+      guard let result = state, result.page == target.pageId, result.visit == visit,
             result.selection.isEmpty, result.paneCameras == [PaneCamera(x: target.x, y: target.y, zoom: zoom)],
-            pane.scale == zoom, abs(point.x - pane.bounds.midX) < 0.01, abs(point.y - pane.bounds.midY) < 0.01,
-            marks.pins.count == 1, let mark = marks.pins.first, mark.selected, mark.thread.id == target.id,
-            mark.frame.minX == point.x, mark.frame.maxY == point.y
+            pane.scale == zoom, abs(point.x - pane.bounds.midX) < 0.01, abs(point.y - pane.bounds.midY) < 0.01
       else { throw Failure("Native Share did not visit and center " + target.text) }
       guard picker.selectedItem?.title.contains(target.text) == true, search.stringValue == "Browser Indigo",
-            composer.stringValue == pageDraft, (reply.currentEditor() as? NSTextView)?.string == replyDraft
-      else { throw Failure("Wrong native focus or drafts on " + target.text) }
+            composer.stringValue == pageDraft, marks.counts.isEmpty
+      else { throw Failure("Wrong native Share target or page draft on " + target.text) }
+      if let replyDraft {
+        guard hide.state == .off, marks.pins.count == 1, let mark = marks.pins.first,
+              mark.selected, mark.thread.id == target.id, mark.frame.minX == point.x, mark.frame.maxY == point.y,
+              let editor = reply.currentEditor() as? NSTextView, window.firstResponder === editor,
+              editor.string == replyDraft
+        else { throw Failure("Wrong native pin, focus or reply draft on " + target.text) }
+      } else {
+        guard hide.state == .on, marks.pins.isEmpty, selectedRoomPin == nil, reply.isHiddenOrHasHiddenAncestor,
+              window.firstResponder === picker, hiddenRoomThread == target.id
+        else { throw Failure("Hidden native Share lost picker focus or exposed a pin or reply") }
+      }
       guard !busy, !result.dirty, result.revision == clean.revision, result.undo == clean.undo,
             result.redo == clean.redo, room?.comments?.threads == [updated, folio]
       else { throw Failure("Native Share navigation changed history or comments") }
+    }
+    func openAcrossPages(_ target: RoomComment, zoom: CGFloat, pageDraft: String, replyDraft: String?) async throws {
+      guard let source = state, source.page != target.pageId else { throw Failure("Expected off-page native result") }
+      try await chooseRoomThread(target.text, picker: picker)
+      try checkVisit(target, visit: source.visit + 1, zoom: zoom, pageDraft: pageDraft, replyDraft: replyDraft)
     }
     _ = try await waitForMarker("browser-on-folio.txt")
     guard state?.page == updated.pageId, state?.selection.count == 2,
@@ -3882,9 +3896,28 @@ extension Board {
     try await save("pages-open", capturePNG: false)
     try await openAcrossPages(updated, zoom: 1.5, pageDraft: "Native page draft", replyDraft: "Keep native reply")
     try await save("pages-return", capturePNG: true)
+    // Leave Page 1 off center for the hidden visit.
+    guard let returned = state else { throw Failure("Missing Page 1") }
+    _ = try await positionCamera(returned, x: -900, y: 500)
     try await openAcrossPages(folio, zoom: 1, pageDraft: "Native folio draft", replyDraft: "Native folio reply")
     try await save("pages-revisit", capturePNG: true)
     print("PASS native Share visited off-page pins and restored Reply focus and both pages' drafts")
+
+    _ = try await waitForMarker("browser-before-hide.txt")
+    hide.performClick(nil)
+    try await openAcrossPages(updated, zoom: 1.5, pageDraft: "Native page draft", replyDraft: nil)
+    let visit = returned.visit + 2
+    try writeMarker("native-hidden.txt")
+    _ = try await waitForMarker("browser-hidden.txt")
+    try checkVisit(updated, visit: visit, zoom: 1.5, pageDraft: "Native page draft", replyDraft: nil)
+    try await save("pages-hidden", capturePNG: true)
+
+    hide.performClick(nil)
+    try checkVisit(updated, visit: visit, zoom: 1.5, pageDraft: "Native page draft", replyDraft: "Keep native reply")
+    try writeMarker("native-shown.txt")
+    try await save("pages-shown", capturePNG: true)
+    try checkVisit(updated, visit: visit, zoom: 1.5, pageDraft: "Native page draft", replyDraft: "Keep native reply")
+    print("PASS hidden native Share kept picker focus and restored Reply independently")
     _ = try await waitForMarker("interop-done.txt")
     print("PASS native-to-browser room interop, reconnect convergence, and reverse join")
   }

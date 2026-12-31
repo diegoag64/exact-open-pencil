@@ -561,12 +561,33 @@ async function checkConversation(page, panel) {
   await expect(inlineReply).toHaveValue("Browser folio reply");
 
   const midpoint = await canvasCenter();
-  async function openAcrossPages(target, zoom, visit, replyText, pageText, stage) {
+  const hide = panel.getByRole("checkbox", { name: "Hide comments" });
+  async function openAcrossPages(target, zoom, visit, replyText, pageText, stage, hidden = false) {
     const title = target.author + ": " + target.text;
     const result = action(title);
     await expect(result).toHaveAccessibleDescription("#" + target.number + " · " + target.displayPageName);
     assert.notEqual((await snapshot()).page, target.pageId);
     await result.press("Enter");
+    const destination = { ...origin, page: target.pageId, visit, selection: [],
+      cameras: [{ x: target.x, y: target.y, zoom }] };
+    if (hidden) {
+      async function checkHidden() {
+        await expect.poll(snapshot, { message: "Hidden Share visit" }).toEqual(destination);
+        await expect.poll(() => page.evaluate(() => workspace.roomViewport())).toEqual(destination.cameras[0]);
+        await expect(result).toBeFocused();
+        await expect(hide).toBeChecked();
+        await expect(pageDraft).toHaveValue(pageText);
+        await expect(pin).toHaveCount(0);
+        await expect(page.locator('[data-slot="comment-cluster"]')).toHaveCount(0);
+        await expect(card).toHaveCount(0);
+      }
+      await checkHidden();
+      await writeMarker("browser-hidden.txt");
+      await save("pages-hidden", true);
+      await waitForMarker("native-shown.txt");
+      await checkHidden();
+      await hide.press("Space");
+    }
     await expect(card).toHaveAccessibleName(title);
     await expect(draft).toBeFocused();
     await expect(draft).toHaveValue(replyText);
@@ -575,8 +596,6 @@ async function checkConversation(page, panel) {
     await expect.poll(() => pin.boundingBox()).toEqual({
       x: midpoint.x, y: midpoint.y - 32, width: 32, height: 32,
     });
-    const destination = { ...origin, page: target.pageId, visit, selection: [],
-      cameras: [{ x: target.x, y: target.y, zoom }] };
     await expect.poll(snapshot, { message: stage }).toEqual(destination);
     assert.equal(await page.evaluate(() => workspace.openPin.thread.id), target.id);
     assert.equal(await page.evaluate(() => workspace.panes[0].scale), zoom);
@@ -584,6 +603,7 @@ async function checkConversation(page, panel) {
     await page.keyboard.press("Escape");
     await expect(pin).toBeFocused();
     await share.click();
+    await expect(hide).not.toBeChecked();
     await expect(pageDraft).toHaveValue(pageText);
     await checkOrder("newest", [folio, updated], destination);
   }
@@ -591,8 +611,27 @@ async function checkConversation(page, panel) {
   await page.evaluate(() => workspace.command("selectAll"));
   await expect.poll(snapshot).toMatchObject({ busy: false, selection: [expect.any(String), expect.any(String)] });
   await openAcrossPages(folio, 1.25, origin.visit + 2, "Browser folio reply", "Keep folio draft", "pages-return");
+  // A hidden visit must center Proofs even when its remembered camera is elsewhere.
+  await page.evaluate(view => workspace.navigate(0, view), offPage);
   await openAcrossPages(updated, 2, origin.visit + 3, "Browser layer reply", "Keep browser draft", "pages-revisit");
   console.error("PASS browser Share visited off-page pins and restored focus and both pages' drafts");
+
+  await page.evaluate(() => workspace.command("selectAll"));
+  await expect.poll(snapshot).toMatchObject({ busy: false, selection: [expect.any(String), expect.any(String)] });
+  await pageDraft.focus();
+  const beforeHide = await snapshot();
+  await writeMarker("browser-before-hide.txt");
+  await waitForMarker("native-hidden.txt");
+  await checkOrder("newest", [folio, updated], beforeHide);
+  await expect(pageDraft).toBeFocused();
+  await expect(pageDraft).toHaveValue("Keep browser draft");
+  await expect(hide).not.toBeChecked();
+  await expect(pin).toHaveAccessibleName("Browser Indigo: Move this pin");
+  await hide.press("Space");
+  await expect(hide).toBeChecked();
+  await expect(pin).toHaveCount(0);
+  await openAcrossPages(folio, 1.25, origin.visit + 4, "Browser folio reply", "Keep folio draft", "pages-shown", true);
+  console.error("PASS hidden browser Share kept result focus and restored Reply independently");
 }
 
 const server = createServer(serveWorkspace);
