@@ -1263,6 +1263,8 @@ try {
   });
   await releaseVariableRefresh();
   await settled();
+  assert.deepEqual(await tab.evaluate(() => window.variableCssNameRequests.splice(0)),
+    [{ kind: "variableCssName", variableId: "910:14", cssName: "radius" }]);
   assert.equal((await snapshot()).childWidth, cssReference.width, "the queued formula follows the previewed Radius");
   assert.equal(await formula("CardWidth", "Night").inputValue(), cssReference.formulaText);
   await history("undo");
