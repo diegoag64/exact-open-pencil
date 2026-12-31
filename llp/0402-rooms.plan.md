@@ -73,6 +73,7 @@
 | `0402/native-browser-thread-visits` | Opening an off-page Share result on either guest clears selection, centers the pin at the destination zoom and focuses Reply. Round trips restore each guest's page and reply drafts and preserve history and the comments in both FIGs. (Step 64) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-hidden-visits` | With pins hidden, an off-page result centers at the destination zoom and keeps focus in Share. Showing comments restores the selected pin and focused Reply draft. Each guest keeps its own view and page draft, and both FIGs preserve the comments. (Step 65) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-pin-resolution-menu` | With resolved pins visible, either guest can resolve and reopen the same pin from its menu. Peer updates replace the other guest's action and invalidate a held Resolve. Focus and local drafts survive, and both FIGs agree after each edit. (Step 66) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
+| `0402/native-browser-pin-copy-text` | After a peer resolves or reopens a visible pin, Copy text writes the exact thread body only to the acting guest's clipboard. Both guests keep focus, local drafts and clean history. Both FIGs preserve the comments across each copy round. (Step 67) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 
 ## Implementation
 
@@ -663,5 +664,16 @@ Step 65 missed lost browser menu focus. Step 66 caught that failure
 and a stale AppKit action.
 Prepared Exact checks and test passed. Hostless verify and governs
 repeated the earlier findings. Foreground menu tracking and shipping
-Safari remain open. Next, check Copy text from both pin menus with
-local clipboard isolation and a live peer, as in Steps 24 and 50.
+Safari remain open.
+
+[Step 67 evidence](../evidence/0402.md#step-67-mixed-pin-menu-copy-text)
+shows Chromium keeping Copy text focused through AppKit Resolve
+and AppKit keeping Copy text available through Chromium Reopen.
+Both isolated clipboards received the exact body. The captures show
+the drafts and the eight FIGs preserve all comments. Step 66 missed
+a prepended author. Step 67 detects it on both hosts.
+Prepared Exact checks and test passed. Hostless verify and governs
+repeated the earlier findings. Foreground menu tracking, system
+clipboards and shipping Safari remain open. Next, check pin-menu
+Delete across hosts, including cancellation and saved tombstones,
+as in Steps 25 and 51.
