@@ -163,6 +163,58 @@ await check(async () => {
 
 await check(async () => {
   const f = fixture(), agent = f.connect();
+  await f.host.control("send", "Move the card");
+  const original = await agent.turn();
+  original.preview("one", f.move(10));
+  await until(() => f.state.published.preview, "the initial proposal");
+  f.canvas.apply(f.canvas.request(f.move(20)));
+  const revision = f.canvas.sync(-1).revision;
+  original.commit("one", f.move(10));
+  original.done();
+  await f.settled(1, "stale refusal");
+  const refused = { state: "completed", calls: ["refused:stale"] };
+  assert.deepEqual(f.turns(), [refused]);
+
+  await f.host.control("regenerate");
+  const stopped = await agent.turn();
+  stopped.preview("one", f.move(30));
+  await until(() => f.state.published.preview?.intent.x === 30, "the retry preview");
+  await f.host.control("stop");
+  assert.equal((await agent.next("abort")).id, stopped.open.id);
+  const discarded = { state: "stopped", calls: ["discarded"] };
+  assert.deepEqual(f.turns(), [refused, discarded]);
+  assert.equal(f.state.published.preview, null);
+  assert.equal(f.state.published.canUndo, false);
+
+  await f.host.control("regenerate");
+  const live = await agent.turn();
+  assert.notEqual(live.open.id, stopped.open.id);
+  assert.equal(live.open.prompt, original.open.prompt);
+  live.preview("one", f.move(40));
+  await until(() => f.state.published.preview?.intent.x === 40, "the live preview");
+  stopped.commit("one", f.move(30));
+  // The next preview on the same port proves we passed the late commit.
+  live.preview("one", f.move(50));
+  await until(() => f.state.published.preview?.intent.x === 50 || f.state.changes, "the preview update");
+  assert.deepEqual([f.x(), f.state.changes], [20, 0]);
+  assert.deepEqual(f.turns(), [refused, discarded, { state: "streaming", calls: ["preview"] }]);
+  assert.equal(f.canvas.sync(-1).revision, revision);
+  assert.equal(f.state.published.preview.revision, revision);
+  live.commit("one", f.move(50));
+  live.commit("one", f.move(50));
+  live.done();
+  await f.settled(3, "the live commit");
+  assert.deepEqual([f.x(), f.state.changes, f.state.published.canUndo], [50, 1, true]);
+  assert.equal(f.canvas.sync(-1).revision, revision + 1);
+  await f.host.control("undo");
+  await f.host.control("undo");
+  assert.deepEqual([f.x(), f.state.changes, f.state.published.canUndo], [20, 2, false]);
+  assert.equal(f.canvas.sync(-1).revision, revision + 2);
+  assert.deepEqual(f.turns(), [refused, discarded, { state: "completed", calls: ["undone"] }]);
+});
+
+await check(async () => {
+  const f = fixture(), agent = f.connect();
   await f.host.control("send", "Stop before the queued commit");
   const turn = await agent.turn();
   const release = f.block();
