@@ -2364,6 +2364,132 @@ async function localEffectStyle(graph, plain, styled) {
   console.log("PASS editable local effect style: pinned Kiwi, shared update, Undo/Redo, same-document Cut/Paste and FIG reopen");
 }
 
+async function shadowRadiusBindings() {
+  const seed = new SceneGraph();
+  const collection = seed.createCollection("Elevation");
+  const high = seed.createMode(collection.id, "High");
+  const radius = seed.createVariable("Shadow radius", "FLOAT", collection.id, 6);
+  radius.valuesByMode[high] = 12;
+  const shadow = { type: "DROP_SHADOW", color: BLACK, offset: { x: 3, y: 4 }, radius: 6,
+    spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: true };
+  const card = (name, x, props) => seed.createNode("RECTANGLE", seed.getPages()[0].id, {
+    name, x, width: 80, height: 70, effects: [shadow], ...props,
+  });
+  card("Plain", 0);
+  seed.bindVariable(card("Drop", 120).id, "effects/0/radius", radius.id);
+  seed.bindVariable(card("Inset", 240, {
+    effects: [shadow, { ...shadow, type: "INNER_SHADOW" }], variableModes: { [collection.id]: high },
+  }).id, "effects/1/radius", radius.id);
+  const source = await archiveOf(seed);
+  const target = await archiveOf();
+  const layers = graph => graph.getChildren(graph.getPages()[0].id);
+  const check = (graph, value) => {
+    assert.equal(graph.variables.size, 1);
+    assert.equal(graph.variableCollections.size, 1);
+    const [variable] = graph.variables.values();
+    const modes = graph.variableCollections.get(variable.collectionId);
+    const [plain, drop, inset] = ["Plain", "Drop", "Inset"].map(name => layers(graph).find(node => node.name === name));
+    assert.deepEqual(plain.boundVariables, {});
+    assert.deepEqual(drop.boundVariables, { "effects/0/radius": variable.id });
+    assert.deepEqual(inset.boundVariables, { "effects/1/radius": variable.id });
+    assert.equal(inset.variableModes[modes.id], modes.modes.find(mode => mode.name === "High").modeId);
+    assert.deepEqual([plain, drop, inset].map(node => node.effects.map(effect => effect.radius)), [[6], [value], [6, 12]]);
+    return { id: variable.id, modeId: modes.defaultModeId };
+  };
+  try {
+    const original = layers(source.graph);
+    const editor = createEditor({ graph: source.graph });
+    editor.select(original.map(node => node.id));
+    const { html } = await editor.prepareCopy();
+    const { nodes, blobs } = await parseFigmaClipboard(html);
+    const wire = nodes.find(node => node.name === "Drop");
+    const alias = wire.effects[0].radiusVar;
+    assert.equal(alias.dataType, "ALIAS");
+    assert.equal(alias.resolvedDataType, "FLOAT");
+    check(materializeFigFragment(nodes, blobs).graph, 6);
+    const doc = target.graph;
+    let refuse = true;
+    await withClipboard(source.graph, doc, async ({ copy, paste, view }) => {
+      const payload = await copy(original);
+      const copied = await parseFigmaClipboard(payload);
+      check(materializeFigFragment(copied.nodes, copied.blobs).graph, 6);
+      const clipboard = written;
+      const before = view.snapshot();
+      await assert.rejects(paste(payload), /Refused page/);
+      refuse = false;
+      const unchanged = () => {
+        assert.equal(written, clipboard);
+        assert.deepEqual(view.snapshot(), before);
+        assert.equal(layers(doc).length + doc.variables.size + doc.variableCollections.size, 0);
+      };
+      unchanged();
+      for (const radiusVar of [
+        { ...alias, resolvedDataType: "COLOR" },
+        { ...alias, value: { alias: { guid: { sessionID: 9, localID: 77 } } } },
+        { ...alias, value: { alias: { assetRef: { key: "missing" } } } },
+        { ...alias, value: { alias: { assetRef: { ...alias.value.alias.assetRef, version: "9:77" } } } },
+      ]) {
+        const changes = nodes.map(node => node === wire
+          ? { ...wire, effects: [{ ...wire.effects[0], radiusVar }] } : node);
+        await assert.rejects(paste(encodeFigmaClipboard(changes, blobs, 42), undefined, false, "No fallback"),
+          { code: "UNSUPPORTED_CONTENT" });
+        unchanged();
+      }
+      const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
+      await paste(html);
+      check(doc, 6);
+      send({ kind: "undo" });
+      assert.equal(layers(doc).length + doc.variables.size + doc.variableCollections.size, 0);
+      // A previous non-effect Paste can already own a read-only copy of the temporary asset key.
+      const corner = source.graph.createNode("RECTANGLE", source.graph.getPages()[0].id, {
+        name: "Corner", width: 20, height: 20, cornerRadius: 6,
+      });
+      const [token] = source.graph.variables.values();
+      source.graph.bindVariable(corner.id, "cornerRadius", token.id);
+      await paste(await copy([corner]));
+      await paste(payload);
+      const drop = layers(doc).find(node => node.name === "Drop");
+      const id = drop.boundVariables["effects/0/radius"];
+      const modes = doc.variableCollections.get(doc.variables.get(id).collectionId);
+      send({ kind: "variableValue", id, modeId: modes.defaultModeId, value: 21 });
+      assert.equal(drop.effects[0].radius, 21);
+      assert.equal(layers(doc).find(node => node.name === "Corner").cornerRadius, 6);
+      for (let i = 0; i < 3; i++) send({ kind: "undo" });
+      await paste(payload);
+      const binding = check(doc, 6);
+      assert.equal(doc.variables.get(binding.id).key, undefined);
+      assert.equal([...doc.variableCollections.values()][0].key, undefined);
+      send({ kind: "undo" });
+      assert.equal(layers(doc).length + doc.variables.size + doc.variableCollections.size, 0);
+      send({ kind: "redo" });
+      assert.deepEqual(check(doc, 6), binding);
+      send({ kind: "variableValue", ...binding, value: 18 });
+      check(doc, 18);
+      send({ kind: "undo" });
+      check(doc, 6);
+      send({ kind: "redo" });
+      check(doc, 18);
+      check(source.graph, 6);
+    }, () => {
+      if (refuse) throw Error("Refused page");
+    });
+    await withClipboard(doc, doc, async ({ cut, paste, view }) => {
+      const binding = check(doc, 18);
+      const drop = layers(doc).find(node => node.name === "Drop");
+      const payload = await cut([drop]);
+      assert.equal(doc.getNode(drop.id), undefined);
+      assert.equal(view.apply(view.request({ kind: "variableValue", ...binding, value: 24 })).reason, undefined);
+      await paste(payload);
+      assert.deepEqual(check(doc, 24), binding);
+    });
+    await reopen(target, graph => check(graph, 24));
+  } finally {
+    source.close();
+    target.close();
+  }
+  console.log("PASS direct shadow radius aliases: pinned Kiwi, modes, rollback, Undo/Redo, edits, Cut/Paste and FIG reopen");
+}
+
 async function effectDependencyIsolation() {
   const seed = new SceneGraph();
   const [page] = seed.getPages();
@@ -2987,6 +3113,7 @@ await pasteInPlaceOutsideFrame();
 await pasteInPlaceAtFrameEdge();
 await pastePageContainers();
 await effectDependencyIsolation();
+await shadowRadiusBindings();
 await paintedStrokeClipboard();
 await shadowClipboard("INNER_SHADOW");
 await shadowClipboard("DROP_SHADOW");

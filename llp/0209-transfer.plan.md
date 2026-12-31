@@ -298,8 +298,14 @@ independent editable style. One Undo removes the import. A style update
 reaches both pasted users and survives FIG reopen. Variable-bound effects
 and unresolved style references still refuse the whole batch.
 
-Step 42 will measure a direct local variable binding on a shadow radius,
-including edits after Paste and refusal of unresolved aliases.
+[Step 42 local shadow radii](../evidence/0209.md#step-42) preserves
+direct local FLOAT bindings on drop and inner shadows. Cross-document
+Paste imports an editable variable and its modes. Same-document Paste
+reuses the current value. Edits survive Undo, Redo and FIG reopen.
+Unresolved aliases and scaled bindings still refuse the whole batch.
+
+Step 43 will measure scaled local shadow radii, including edits after
+Paste and refusal of unsupported expressions.
 
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
