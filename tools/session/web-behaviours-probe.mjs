@@ -190,6 +190,18 @@ assert.equal(messages.length, messageCount);
 assert.equal(checkSwitch(disabled), "false");
 console.log("PASS Switch pointer and simulated native Space/Enter clicks; disabled blocks activation");
 
+const input = { ...element(), matches(selector) {
+  return selector.split(",").includes("input");
+} };
+input.focus();
+const inputEscape = { ...event("Escape"), target: input };
+const activePreview = ws.behaviourPreview;
+ws.behaviourKey(inputEscape);
+assert.equal(ws.behaviourPreview, activePreview, "Escape in an input must leave the preview running");
+assert(!inputEscape.defaultPrevented && !inputEscape.stopped);
+assert.equal(focused, input);
+console.log("PASS Escape in an inspector input preserves the preview and field focus");
+
 const escape = event("Escape");
 ws.behaviourKey(escape);
 assert(escape.defaultPrevented && escape.stopped);

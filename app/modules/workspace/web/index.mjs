@@ -10437,6 +10437,7 @@ class Workspace {
   }
   behaviourKey(event) {
     if (!this.behaviourPreview || event.defaultPrevented || event.isComposing || event.key !== "Escape") return;
+    if (event.target?.isContentEditable || event.target?.matches?.("input,textarea,select")) return;
     event.preventDefault();
     event.stopPropagation();
     this.endBehaviourPreview(true, true);
