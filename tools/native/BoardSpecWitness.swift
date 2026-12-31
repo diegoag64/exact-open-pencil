@@ -34,7 +34,10 @@ extension Board {
     let start, end: Endpoint?
   }
   private struct SpecSource: Decodable { let markdown: String }
-  private struct SpecExport: Decodable { let data: Data }
+  private struct SpecExport: Decodable {
+    let fileName: String
+    let data: Data
+  }
   private struct TokenSnapshot: Decodable {
     let collectionId, modeId, trace: String
     let variableId: String?
@@ -360,14 +363,28 @@ extension Board {
 
     let target: [String: Any] = ["scope": "selection", "nodeIds": [spec.id]]
     try await submit(["kind": "exportSetting", "target": target, "op": "add"])
-    for format in ["md", "spec"] {
+    var design: SpecExport?
+    for format in ["md", "spec", "design-md"] {
       try await submit(["kind": "exportSetting", "target": target, "op": "format", "index": 0, "format": format])
       guard let engine, let state else { throw Failure("Missing export document") }
       let file: SpecExport = try await engine.request(["op": "export", "target": target,
         "revision": state.revision, "visit": state.visit])
-      let entry = ["format": format, "data": String(decoding: file.data, as: UTF8.self)]
+      let entry = ["format": format, "data": String(decoding: file.data, as: UTF8.self), "fileName": file.fileName]
       print("0302 E " + String(decoding: try JSONEncoder().encode(entry), as: UTF8.self))
+      if format == "design-md" { design = file }
     }
+
+    guard let design, design.fileName == "DESIGN.md" else { throw Failure("Missing DESIGN.md export") }
+    newDesign()
+    try await settle()
+    try await submit(["kind": "specPlaceMarkdown", "name": "DESIGN", "designSystem": true,
+                      "markdown": String(decoding: design.data, as: UTF8.self), "x": 0, "y": 0])
+    let placed = try await selected("SPEC")
+    guard let designEngine = engine else { throw Failure("Missing DESIGN.md document") }
+    let imported: TokenSnapshot = try await designEngine.request(["op": "testSpecTokens", "id": placed.id,
+                                                                  "markdown": try await markdown()])
+    print("0302 D " + imported.trace)
+    try capture("0302-macos-design-md.png")
 
     newBoard()
     try await settle()
