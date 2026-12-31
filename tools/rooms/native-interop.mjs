@@ -327,40 +327,82 @@ async function checkConversation(page, panel) {
   await expect(inlineReply).toHaveValue("Browser pin draft");
   const search = panel.getByRole("searchbox", { name: "Search comments" });
   const empty = panel.getByText("No comments match.", { exact: true });
-  async function checkSearch(name) {
+  async function checkSearch(name, expected) {
     await expect(search).toBeFocused();
     await expect(search).toHaveValue(name);
     await expect(inlineReply).toHaveValue("Browser pin draft");
     await expect(pin).toHaveAccessibleName("Browser Indigo: Move this pin");
     await checkTip(0, 0);
-    assert.deepEqual(await snapshot(), centered, "Search changed the browser view or document");
+    assert.deepEqual(await snapshot(), expected, "Search changed the browser view or document");
   }
-  async function checkOldLayer() {
+  async function checkEmpty(query, expected) {
     await expect(thread).toHaveCount(0);
     await expect(empty).toBeVisible();
-    await checkSearch("Browser host layer");
+    await checkSearch(query, expected);
+  }
+  async function checkMatch(expected) {
+    await expect(empty).toHaveCount(0);
+    await expect(thread).toHaveCount(1);
+    await expect(open).toBeVisible();
+    await expect(open).toBeEnabled();
+    await expect(open).toHaveAttribute("data-thread", start.id);
+    await expect(open).toContainText("#3 ·");
+    await checkSearch("Native guest edit", expected);
   }
   await search.fill("Browser host layer");
-  await checkOldLayer();
+  await checkEmpty("Browser host layer", centered);
   await writeMarker("browser-filtered.txt");
   await save("search-old", true);
 
   // Native Share now lists the pin while this guest still filters by the old layer.
   await waitForMarker("native-search-new.txt");
-  await checkOldLayer();
+  await checkEmpty("Browser host layer", centered);
   await search.fill("Native guest edit");
-  await expect(empty).toHaveCount(0);
-  await expect(thread).toHaveCount(1);
-  await expect(open).toBeVisible();
-  await expect(open).toBeEnabled();
-  await expect(open).toHaveAttribute("data-thread", start.id);
-  await expect(open).toContainText("#3 ·");
-  await checkSearch("Native guest edit");
+  await checkMatch(centered);
   await save("search-new", true);
   console.error("PASS browser Share found the moved pin only by its new layer");
+
+  const mine = panel.getByRole("checkbox", { name: "Only my threads" });
+  await waitForMarker("native-mine-before.txt");
+  await expect(mine).not.toBeChecked();
+  await checkMatch(centered);
+  await mine.press("Space");
+  await expect(mine).toBeChecked();
+  await search.focus();
+  await checkMatch(centered);
+  await save("mine-before", true);
+
+  // Participation follows the current name. Watch a peer reply reveal a hidden result.
+  await name.fill("Native Amber");
+  await search.focus();
+  await checkEmpty("Native guest edit", centered);
+  await writeMarker("browser-mine-waiting.txt");
+  const replyId = await waitForMarker("pin-reply.txt");
+  const replied = { ...centered, dirty: true, revision: revision + 1, comments: [{
+    ...centered.comments[0], replies: [{ id: replyId, author: "Native Amber", text: "Native pin draft" }],
+  }] };
+  await expect.poll(snapshot, { message: "Mixed room pin reply", timeout }).toEqual(replied);
+  await expect(mine).toBeChecked();
+  await expect(name).toHaveValue("Native Amber");
+  await expect(thread).toContainText("Native Amber");
+  await expect(thread).toContainText("Native pin draft");
+  await checkMatch(replied);
+  await search.fill("Browser host layer");
+  await checkEmpty("Browser host layer", replied);
+  await search.fill("Native guest edit");
+  await checkMatch(replied);
+  await name.fill("native amber");
+  await search.focus();
+  await checkEmpty("Native guest edit", replied);
+  await name.fill("Browser Indigo");
+  await search.focus();
+  await checkMatch(replied);
+  await save("mine-replied", true);
+  assert.equal(await page.evaluate(() => localStorage.getItem("pencil.onlyMyThreads")), "on");
+  console.error("PASS browser Only my threads followed the starter, live peer reply and exact name");
   await panel.getByRole("button", { name: "Cancel reply" }).click();
   await expect(pageDraft).toHaveValue("Browser page draft");
-  assert.deepEqual(await snapshot(), centered);
+  assert.deepEqual(await snapshot(), { ...replied, dirty: false });
   console.error("PASS browser Share centered the moved pin at 200%, retained the local draft and restored focus");
 }
 

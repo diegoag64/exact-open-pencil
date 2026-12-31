@@ -71,7 +71,7 @@ async function run(engine, origin) {
     const reply = (key, message) => page.evaluate(({ key, message }) => window.providers[key].port.postMessage(message),
       { key, message });
     const credentials = { A: secret, B: secret, D: secret, G: secret, H: secret, I: secret, J: secret,
-      K: secret, L: secret, M: secret, N: secret, O: secret, P: secret, Q: secret, nested: secret };
+      K: secret, L: secret, M: secret, N: secret, O: secret, P: secret, Q: secret, R: secret, nested: secret };
     async function turn(key) {
       const { id } = await next(key, "credential");
       return resolveLookup(key, id);
@@ -1134,10 +1134,7 @@ async function run(engine, origin) {
     await checkReplacement(10, "edit-redo", firstOnly, 320, 80, false, false, null);
     console.log("The partial count survived replacement and document Redo restored the manual edit");
 
-    async function pendingRegeneration(key, prefix) {
-      const { pair, checkPair } = await undoManualReplacement(key, prefix);
-      const rolledBack = { ...pair.edited, revision: 8, redo: "Move" };
-      const prior = [failedLookup, { state: "completed", calls: neither }];
+    async function requestRegeneration(key, pair, prior, rolledBack, stage) {
       await button("Regenerate").click();
       const pending = await next(key, "credential");
       assert.ok(pending.id > pair.stream.open.id);
@@ -1148,27 +1145,40 @@ async function run(engine, origin) {
       await expect(x).toHaveValue("96");
       assert.deepEqual(await projection(pair.tab.id), rolledBack);
       assert.deepEqual(turnsOf(await state(pair.tab.id)), [...prior, { state: "streaming", calls: [] }]);
-      await shot(prefix + "lookup");
+      await expect(button("Stop")).toBeEnabled();
+      await expect(byId("redo")).toBeEnabled();
+      await expect.poll(previewPixels).toBe(0);
+      await shot(stage);
+      return pending;
+    }
+
+    async function pendingRegeneration(key, prefix) {
+      const { pair, checkPair } = await undoManualReplacement(key, prefix);
+      const rolledBack = { ...pair.edited, revision: 8, redo: "Move" };
+      const prior = [failedLookup, { state: "completed", calls: neither }];
+      const pending = await requestRegeneration(key, pair, prior, rolledBack, prefix + "lookup");
       return { pair, pending, prior, rolledBack, checkPair };
     }
 
-    async function regenerateAfterReplacement() {
-      const { pair, pending, prior, rolledBack } = await pendingRegeneration("P", "pair-retry-");
-      const fresh = await resolveLookup("P", pending.id);
+    async function completeRegeneration(key, prefix, { pair, pending, prior, rolledBack }) {
+      const fresh = await resolveLookup(key, pending.id);
       assert.equal(fresh.open.prompt, pair.stream.open.prompt);
       const destination = move(pair.tab, 340, 160);
       await fresh.preview("two", destination);
       await expect(chat).toContainText("Preview at X 340, Y 160");
       await expect.poll(previewPixels).toBeGreaterThan(100);
-      const { preview } = await state(pair.tab.id);
+      const snapshot = await state(pair.tab.id);
+      const { preview } = snapshot;
       assert.deepEqual([preview.revision, preview.intent], [8, destination]);
+      assert.deepEqual(turnsOf(snapshot), [...prior, { state: "streaming", calls: ["preview"] }]);
       assert.deepEqual(await projection(pair.tab.id), rolledBack);
-      await shot("pair-retry-preview");
+      await expect(byId("redo")).toBeEnabled();
+      await shot(prefix + "preview");
 
       await fresh.commit("two", destination);
       await fresh.commit("two", destination);
       await fresh.done();
-      assert.deepEqual(await settled(pair.tab.id, 3), [...prior, { state: "completed", calls: ["committed"] }]);
+      assert.deepEqual(await settled(pair.tab.id, prior.length + 1), [...prior, { state: "completed", calls: ["committed"] }]);
       await checkRevision(9);
       await expect.poll(previewPixels).toBe(0);
       await expect(x).toHaveValue("340");
@@ -1176,21 +1186,22 @@ async function run(engine, origin) {
       assert.deepEqual(await projection(pair.tab.id), {
         revision: 9, undo: "Move", redo: null, rows: [{ id: pair.tab.layer, x: 340, y: 160 }],
       });
-      await shot("pair-retry-commit");
+      await shot(prefix + "commit");
       await button("Undo reply").click();
       await checkRevision(10);
       await expect(x).toHaveValue("96");
       await expect(button("Restore reply")).toBeEnabled();
       await expect(button("Undo reply")).toHaveCount(0);
       assert.deepEqual(await projection(pair.tab.id), { ...rolledBack, revision: 10 });
-      assert.deepEqual(await settled(pair.tab.id, 3), [...prior, { state: "completed", calls: ["undone"] }]);
-      await shot("pair-retry-undo");
+      assert.deepEqual(await settled(pair.tab.id, prior.length + 1), [...prior, { state: "completed", calls: ["undone"] }]);
+      await shot(prefix + "undo");
     }
-    await regenerateAfterReplacement();
+    await completeRegeneration("P", "pair-retry-", await pendingRegeneration("P", "pair-retry-"));
     console.log("Regenerate rolled back the remaining move, cleared manual Redo on commit and undid to X 96");
 
-    async function stopRegeneration() {
-      const { pair, pending, checkPair } = await pendingRegeneration("Q", "pair-stop-");
+    async function stopRegeneration(key, prefix) {
+      const retry = await pendingRegeneration(key, prefix);
+      const { pending, checkPair } = retry;
       async function checkStopped(revision, suffix, calls, left, top, redo = "Move") {
         await expect(chat.getByRole("status")).toHaveText("Stopped");
         await expect(button("Stop")).toHaveCount(0);
@@ -1201,8 +1212,13 @@ async function run(engine, origin) {
         await checkPair(revision, suffix, calls, left, top, false, false, redo, true);
       }
       await button("Stop").click();
-      assert.equal((await next("Q", "abort")).id, pending.id);
+      assert.equal((await next(key, "abort")).id, pending.id);
       await checkStopped(8, "stopped", neither, 96, 40);
+      return { ...retry, checkStopped };
+    }
+
+    async function redoAfterStop() {
+      const { pair, pending, checkStopped } = await stopRegeneration("Q", "pair-stop-");
       const stopped = await state(pair.tab.id);
       await reply("Q", { type: "credential", id: pending.id, credential: secret, witness: true });
       assert.deepEqual(await next("Q", "observed"), { type: "observed", id: pending.id, revision: 8 });
@@ -1215,8 +1231,30 @@ async function run(engine, origin) {
       assert.deepEqual(await page.evaluate(() => window.providers.Q.received.map(message => message.type)),
         ["credential", "credential", "open", "credential", "abort", "observed"]);
     }
-    await stopRegeneration();
+    await redoAfterStop();
     console.log("Stopped lookup ignored its late answer and kept both moves for document Redo");
+
+    async function regenerateAfterStop() {
+      const prefix = "pair-resend-";
+      const { pair, pending: stopped, prior, rolledBack } = await stopRegeneration("R", prefix);
+      const history = [...prior, { state: "stopped", calls: [] }];
+      const pending = await requestRegeneration("R", pair, history, rolledBack, prefix + "waiting");
+      assert.ok(pending.id > stopped.id);
+      const waiting = await state(pair.tab.id);
+      await reply("R", { type: "credential", id: stopped.id, credential: rotated, witness: true });
+      assert.deepEqual(await next("R", "observed"), { type: "observed", id: stopped.id, revision: 8 });
+      assert.deepEqual(await state(pair.tab.id), waiting);
+      assert.deepEqual(await projection(pair.tab.id), rolledBack);
+      await expect(button("Stop")).toBeEnabled();
+      await expect(byId("redo")).toBeEnabled();
+      await expect.poll(previewPixels).toBe(0);
+      await shot(prefix + "late");
+      await completeRegeneration("R", prefix, { pair, pending, prior: history, rolledBack });
+      assert.deepEqual(await page.evaluate(() => window.providers.R.received.map(message => message.type)),
+        ["credential", "credential", "open", "credential", "abort", "credential", "observed", "open"]);
+    }
+    await regenerateAfterStop();
+    console.log("Only the fresh lookup opened after Stop, committed X 340 once and undid to X 96");
 
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");

@@ -1180,6 +1180,7 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
     assert "PASS mixed room pin previews, Escape, both drops and stale release" in output, output
     assert "PASS native Share centered the moved pin at 150% and retained the local draft" in output, output
     assert "PASS native Share found the moved pin only by its new layer" in output, output
+    assert "PASS native Only my threads matched the filtered pin after replying" in output, output
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { figFormat } from "@open-pencil/core/io";
@@ -1309,6 +1310,26 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
         assert.deepEqual(await pinPair(stage, destination), layer, stage);
       }
       console.log("PASS four search FIGs kept the moved thread and matched only the destination layer");
+      assert.deepEqual(await pinPair("mine-before", destination), layer, "Filtering changed the saved thread");
+      const replied = await pinPair("mine-replied", destination);
+      const [reply] = replied.replies;
+      const replyId = await Bun.file(folder + "/pin-reply.txt").text();
+      assert.deepEqual([reply.id, reply.author, reply.text, !!reply.deleted],
+        [replyId, "Native Amber", "Native pin draft", false]);
+      assert.ok(reply.createdAt > layer.updatedAt);
+      assert.deepEqual(replied, { ...layer, updatedAt: reply.createdAt, replies: [reply] });
+      for (const thread of [layer, replied]) {
+        for (const author of ["Browser Indigo", "Native Amber", "native amber"]) {
+          const participates = author === layer.author || (thread === replied && author === reply.author);
+          for (const query of [origin.nodeName, destination.nodeName]) {
+            const results = listCommentThreads([...deleted, thread], { query, author, pageId: layer.pageId,
+              onlyPage: false, onlyMine: true, showResolved: false, sort: "newest" });
+            assert.deepEqual(results.map(t => t.id), participates && query === destination.nodeName ? [layer.id] : [],
+              author + " searching for " + query);
+          }
+        }
+      }
+      console.log("PASS four Only my threads FIGs preserved the moved pin and live participation");
     """, folder], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
@@ -1341,7 +1362,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
         for side in ("native", "browser"):
             stages = ["native-resolved", "native-reopened", "both-replies", "native-deleted", "browser-deleted",
                       "native-cancel", "native-removed", "browser-cancel", "browser-removed",
-                      "pin-start", "pin-canvas", "pin-layer", "share-moved", "search-old", "search-new"]
+                      "pin-start", "pin-canvas", "pin-layer", "share-moved", "search-old", "search-new",
+                      "mine-before", "mine-replied"]
             if side == "browser":
                 stages.append("confirm")
             for stage in stages:
@@ -1357,6 +1379,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                     capture = visual_out / f"0402-step59-{side}-{stage}.png"
                 elif stage.startswith("search-"):
                     capture = visual_out / f"0402-step60-{side}-{stage}.png"
+                elif stage.startswith("mine-"):
+                    capture = visual_out / f"0402-step61-{side}-{stage}.png"
                 else:
                     capture = visual_out / f"0402-step57-{side}-{stage}.png"
                 capture.write_bytes(png)
@@ -1494,7 +1518,12 @@ def verify_agents(product, folder, visual_out):
                  "agent-pair-stop-committed.png", "agent-pair-stop-partial.png",
                  "agent-pair-stop-edited.png", "agent-pair-stop-edit-undo.png",
                  "agent-pair-stop-lookup.png", "agent-pair-stop-stopped.png", "agent-pair-stop-late.png",
-                 "agent-pair-stop-first-redo.png", "agent-pair-stop-edit-redo.png"):
+                 "agent-pair-stop-first-redo.png", "agent-pair-stop-edit-redo.png",
+                 "agent-pair-resend-committed.png", "agent-pair-resend-partial.png",
+                 "agent-pair-resend-edited.png", "agent-pair-resend-edit-undo.png",
+                 "agent-pair-resend-lookup.png", "agent-pair-resend-stopped.png",
+                 "agent-pair-resend-waiting.png", "agent-pair-resend-late.png",
+                 "agent-pair-resend-preview.png", "agent-pair-resend-commit.png", "agent-pair-resend-undo.png"):
         assert (folder / name).stat().st_size > 0
         if visual_out:
             visual_out.mkdir(parents=True, exist_ok=True)
