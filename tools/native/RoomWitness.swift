@@ -3843,6 +3843,48 @@ extension Board {
     try await save("numbers-restored", capturePNG: true)
     try checkOrder([updated, folio], oldest: true, edits: 4, dirty: false)
     print("PASS native Share and Reply kept document numbers across pages, deletion and filters")
+
+    // Leave Page 1 away from its pin. A page switch alone must not satisfy centering.
+    guard let clean = state else { throw Failure("Missing saved native page") }
+    _ = try await positionCamera(clean, x: -900, y: 500)
+    selectLayers("selectAll")
+    try await untilRoom("Missing native source selection") { !busy && state?.selection.count == 2 }
+    func openAcrossPages(_ target: RoomComment, zoom: CGFloat, pageDraft: String, replyDraft: String) async throws {
+      guard let source = state, source.page != target.pageId else { throw Failure("Expected off-page native result") }
+      try await chooseRoomThread(target.text, picker: picker)
+      let pane = singlePane
+      let point = tip(on: self, at: CGPoint(x: target.x, y: target.y))
+      let marks = roomPins(in: pane, index: 0, page: target.pageId, pan: .zero)
+      guard let result = state, result.page == target.pageId, result.visit == source.visit + 1,
+            result.selection.isEmpty, result.paneCameras == [PaneCamera(x: target.x, y: target.y, zoom: zoom)],
+            pane.scale == zoom, abs(point.x - pane.bounds.midX) < 0.01, abs(point.y - pane.bounds.midY) < 0.01,
+            marks.pins.count == 1, let mark = marks.pins.first, mark.selected, mark.thread.id == target.id,
+            mark.frame.minX == point.x, mark.frame.maxY == point.y
+      else { throw Failure("Native Share did not visit and center " + target.text) }
+      guard picker.selectedItem?.title.contains(target.text) == true, search.stringValue == "Browser Indigo",
+            composer.stringValue == pageDraft, (reply.currentEditor() as? NSTextView)?.string == replyDraft
+      else { throw Failure("Wrong native focus or drafts on " + target.text) }
+      guard !busy, !result.dirty, result.revision == clean.revision, result.undo == clean.undo,
+            result.redo == clean.redo, room?.comments?.threads == [updated, folio]
+      else { throw Failure("Native Share navigation changed history or comments") }
+    }
+    _ = try await waitForMarker("browser-on-folio.txt")
+    guard state?.page == updated.pageId, state?.selection.count == 2,
+          state?.paneCameras == [PaneCamera(x: -900, y: 500, zoom: 1.5)]
+    else { throw Failure("Browser navigation changed the native view") }
+    try await openAcrossPages(folio, zoom: 1, pageDraft: "", replyDraft: "")
+    guard let folioReply = reply.currentEditor() as? NSTextView else { throw Failure("Missing folio Reply") }
+    folioReply.insertText("Native folio reply", replacementRange: folioReply.selectedRange())
+    guard window.makeFirstResponder(composer), let folioPage = composer.currentEditor() as? NSTextView
+    else { throw Failure("Missing folio composer") }
+    folioPage.insertText("Native folio draft", replacementRange: folioPage.selectedRange())
+    try writeMarker("native-on-folio.txt")
+    try await save("pages-open", capturePNG: false)
+    try await openAcrossPages(updated, zoom: 1.5, pageDraft: "Native page draft", replyDraft: "Keep native reply")
+    try await save("pages-return", capturePNG: true)
+    try await openAcrossPages(folio, zoom: 1, pageDraft: "Native folio draft", replyDraft: "Native folio reply")
+    try await save("pages-revisit", capturePNG: true)
+    print("PASS native Share visited off-page pins and restored Reply focus and both pages' drafts")
     _ = try await waitForMarker("interop-done.txt")
     print("PASS native-to-browser room interop, reconnect convergence, and reverse join")
   }

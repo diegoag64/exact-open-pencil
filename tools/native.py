@@ -1183,6 +1183,7 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
     assert "PASS native Only my threads matched the filtered pin after replying" in output, output
     assert "PASS native Share and Reply kept independent start order through a live reply and filters" in output, output
     assert "PASS native Share and Reply kept document numbers across pages, deletion and filters" in output, output
+    assert "PASS native Share visited off-page pins and restored Reply focus and both pages' drafts" in output, output
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { figFormat } from "@open-pencil/core/io";
@@ -1195,7 +1196,7 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
         const { graph } = await figFormat.readDocument({ name, data });
         const threads = readComments(graph);
         const [first, second] = graph.getPages();
-        if (stage.startsWith("numbers-")) {
+        if (stage.startsWith("numbers-") || stage.startsWith("pages-")) {
           assert.deepEqual(graph.getPages().map(page => page.name), ["Page 1", "Proofs"], name);
           assert.deepEqual(threads.map(t => t.pageId), [first.id, first.id, first.id, first.id, second.id], name);
           const numbers = commentThreadNumbers(threads);
@@ -1397,6 +1398,10 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
       assert.deepEqual(filtered, [...all.slice(0, 3), { ...newer, deleted: true, updatedAt: removed.updatedAt }, folio]);
       assert.deepEqual(await numberedPair("numbers-restored"), filtered);
       console.log("PASS six mixed FIGs kept #3 and #5 on separate pages and reserved #1, #2 and #4");
+      for (const stage of ["pages-open", "pages-return", "pages-revisit"]) {
+        assert.deepEqual(await numberedPair(stage), filtered, stage);
+      }
+      console.log("PASS six mixed FIGs kept all comments unchanged through off-page Share navigation");
     """, folder], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
@@ -1431,7 +1436,7 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                       "native-cancel", "native-removed", "browser-cancel", "browser-removed",
                       "pin-start", "pin-canvas", "pin-layer", "share-moved", "search-old", "search-new",
                       "mine-before", "mine-replied", "sort-before", "sort-replied", "sort-swapped",
-                      "numbers-all", "numbers-filtered", "numbers-restored"]
+                      "numbers-all", "numbers-filtered", "numbers-restored", "pages-return", "pages-revisit"]
             if side == "browser":
                 stages.append("confirm")
             for stage in stages:
@@ -1453,6 +1458,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                     capture = visual_out / f"0402-step62-{side}-{stage}.png"
                 elif stage.startswith("numbers-"):
                     capture = visual_out / f"0402-step63-{side}-{stage}.png"
+                elif stage.startswith("pages-"):
+                    capture = visual_out / f"0402-step64-{side}-{stage}.png"
                 else:
                     capture = visual_out / f"0402-step57-{side}-{stage}.png"
                 capture.write_bytes(png)
