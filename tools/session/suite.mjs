@@ -20,7 +20,7 @@ import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
 import {
   boundTextCase, componentArchiveCase, componentCases, libraryComponentArchiveCase, nestedComponentArchiveCase, variantArchiveCase,
-  linkedVisibilityArchiveCase, nestedExposureCase, propertyRenameDeleteArchiveCase, sharedSwapSwitchArchiveCase,
+  linkedVisibilityArchiveCase, moveVisibilityArchiveCase, nestedExposureCase, propertyRenameDeleteArchiveCase, sharedSwapSwitchArchiveCase,
   slotArchiveCase, textPropertyArchiveCase, visibilityArchiveCase,
 } from "./components.mjs";
 import { boardArchiveCase, boardCases } from "./boards.mjs";
@@ -5988,7 +5988,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 248 : 227;
+const expected = typeof WorkerGlobalScope === "undefined" ? 249 : 227;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");
@@ -6049,6 +6049,8 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("Boolean visibility definitions, bindings and overrides survive FIG reopen");
   await linkedVisibilityArchiveCase(equal, ids, send);
   passed.push("Linking and detaching shared visibility match Core through Undo, Redo and FIG reopen");
+  await moveVisibilityArchiveCase(equal, ids, send);
+  passed.push("Moving visibility between Booleans matches Core through Undo, Redo and FIG reopen");
   await textPropertyArchiveCase(equal, ids, send);
   passed.push("Text property definitions, bindings and overrides survive FIG reopen");
   await variantArchiveCase(equal, ids, send);

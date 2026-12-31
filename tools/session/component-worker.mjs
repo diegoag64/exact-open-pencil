@@ -73,9 +73,9 @@ try {
     const instance = async id => [layer(id).componentId, await painted(id)];
     try {
       const visibilityBounds = [];
-      for (const detach of [false, true]) for (const visited of [true, false]) {
+      for (const action of ["link", "detach", "move"]) for (const visited of [true, false]) {
         start();
-        const file = detach ? "visibility-unbind" : "visibility-bind";
+        const file = { link: "visibility-bind", detach: "visibility-unbind", move: "visibility-move" }[action];
         await send("open", { name: "Visibility.fig", data: await (await fetch("/" + file + ".fig")).arrayBuffer() });
         if (visited) {
           await send("nextPage");
@@ -83,28 +83,32 @@ try {
         }
         const id = state.rows[0].id;
         await select(id);
-        const edit = (name, unbind = detach) => {
-          const [property] = state.componentPropertyControls.properties;
-          const layers = unbind ? property.detachable : property.linkable;
+        const edit = (name, operation = action) => {
+          const [property, target] = state.componentPropertyControls.properties;
+          const layers = operation === "link" ? property.linkable : property.detachable;
           const layerId = layers.find(layer => layer.name === name).id;
-          return { kind: unbind ? "componentVisibilityUnbind" : "componentVisibilityBind", id, propertyId: property.id, layerId };
+          if (operation === "move")
+            return { kind: "componentVisibilityBind", id, propertyId: target.id, fromPropertyId: property.id, layerId };
+          const kind = operation === "detach" ? "componentVisibilityUnbind" : "componentVisibilityBind";
+          return { kind, id, propertyId: property.id, layerId };
         };
-        if (detach) {
-          await send("apply", { intent: edit("Far", false) });
-          await send("apply", { intent: edit("Near", false) });
+        if (action === "detach") {
+          await send("apply", { intent: edit("Far", "link") });
+          await send("apply", { intent: edit("Near", "link") });
           const [property] = state.componentPropertyControls.properties;
           await apply("componentPropertyDefault", { id, propertyId: property.id, value: "true" });
         }
         const overflow = await ask("apply", { intent: edit("Far") });
-        if (overflow.result) throw Error(file + " accepted an oversized visibility change");
+        if (overflow.result) throw Error(action + " accepted an oversized visibility change");
         await send("refreshImages");
+        edit("Far"); // The refused layer must still be in its original picker.
         const near = edit("Near");
         await send("nextPage");
         const refused = [overflow.error, state.revision, await painted(state.rows[0].id)];
         await send("previousPage");
         await send("apply", { intent: near });
         await send("nextPage");
-        visibilityBounds.push({ detach, refused, revision: state.revision, size: await painted(state.rows[0].id) });
+        visibilityBounds.push({ action, refused, revision: state.revision, size: await painted(state.rows[0].id) });
       }
       const swapBounds = [];
       for (const file of ["swap-bounds", "swap-width", "swap-bind"]) for (const visited of [true, false]) {
@@ -883,8 +887,8 @@ try {
   });
   const { short, wide } = trace;
   assert.deepEqual(external, []);
-  for (const { detach, refused, revision, size } of trace.visibilityBounds) {
-    const before = detach ? 3 : 0;
+  for (const { action, refused, revision, size } of trace.visibilityBounds) {
+    const before = action === "detach" ? 3 : 0;
     assert.deepEqual(refused, ["Unsupported page contents", before, [8032, 32]]);
     assert.deepEqual([revision, size], [before + 1, [8064, 32]]);
   }
