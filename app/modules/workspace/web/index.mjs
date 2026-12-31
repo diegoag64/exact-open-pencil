@@ -11195,6 +11195,8 @@ class Workspace {
     };
     const inside = node => layer.targets.includes(node) || node === content || layer.children.has(node);
     const outside = event => {
+      // The press that opens a parent must not dismiss its still-hidden child.
+      if (popover && !layer.shown) return;
       if (!event.composedPath().some(inside)) setOpen(false);
     };
     const layer = {
@@ -11331,7 +11333,7 @@ class Workspace {
       }
       layer.targets = targets;
       this.placeBehaviourLayer(viewport, content, control.contentBounds);
-      layer.shown = !button.hidden || !content.hidden;
+      layer.shown = popover ? control.shown : !button.hidden || !content.hidden;
       content.setAttribute("aria-label", control.description || "");
       for (const target of targets) {
         target.setAttribute("aria-expanded", String(control.open));
