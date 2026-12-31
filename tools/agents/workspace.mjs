@@ -1071,13 +1071,22 @@ async function run(engine, origin) {
       const pair = await openPreview(key, "two", 240, true);
       await pair.stream.commit("two", pair.intent);
       await pair.stream.done();
+      let creationUndone = false;
       async function checkPair(revision, suffix, calls, left, top, canUndo, canRestore, redo = "Move", stops = []) {
         await checkRevision(revision);
-        await expect(x).toHaveValue(String(left));
-        assert.deepEqual(await projection(pair.tab.id), {
-          revision, undo: left === 40 ? other.undo : "Move", redo,
-          rows: [{ id: pair.tab.layer, x: left, y: top }],
-        });
+        if (left === null) {
+          creationUndone = true;
+          await expect(byId("undo")).toBeDisabled();
+          assert.deepEqual(await projection(pair.tab.id), { revision, undo: null, redo, rows: [] });
+        } else {
+          assert.deepEqual(await projection(pair.tab.id), {
+            revision, undo: left === 40 ? other.undo : "Move", redo,
+            rows: [{ id: pair.tab.layer, x: left, y: top }],
+          });
+        }
+        // Redo recreates the card without selecting it.
+        if (creationUndone) await expect(x).toBeDisabled();
+        await expect(x).toHaveValue(creationUndone ? "" : String(left));
         for (const [name, enabled] of [["Undo reply", canUndo], ["Restore reply", canRestore]]) {
           if (enabled) await expect(button(name)).toBeEnabled();
           else await expect(button(name)).toHaveCount(0);
@@ -1302,20 +1311,30 @@ async function run(engine, origin) {
       if (deliveryRevision >= 12) {
         await byId("undo").click();
         await checkStopped(12, "first-undo", neither, 96, 40, "Move", stops);
+        let revision = deliveryRevision;
         if (deliveryRevision === 12) {
           await deliver(neither, 96, 40, "Move");
         } else {
           await byId("undo").click();
           await checkStopped(13, "initial-undo", neither, 40, 40, "Move", stops);
-          await deliver(neither, 40, 40, "Move");
+          if (deliveryRevision === 14) {
+            await byId("undo").click();
+            await checkStopped(14, "creation-undo", neither, null, null, other.undo, stops);
+            await deliver(neither, null, null, other.undo);
+            await byId("redo").click();
+            revision++;
+            await checkStopped(revision, "creation-redo", neither, 40, 40, "Move", stops);
+          } else {
+            await deliver(neither, 40, 40, "Move");
+          }
           await byId("redo").click();
-          await checkStopped(14, "initial-redo", neither, 96, 40, "Move", stops);
+          revision++;
+          await checkStopped(revision, "initial-redo", neither, 96, 40, "Move", stops);
         }
-        const replyRevision = deliveryRevision === 12 ? 13 : 15;
         await byId("redo").click();
-        await checkStopped(replyRevision, "reply-redo", firstOnly, 180, 80, "Move", stops);
+        await checkStopped(revision + 1, "reply-redo", firstOnly, 180, 80, "Move", stops);
         await byId("redo").click();
-        await checkStopped(replyRevision + 1, "manual-redo", firstOnly, 320, 80, null, stops);
+        await checkStopped(revision + 2, "manual-redo", firstOnly, 320, 80, null, stops);
       }
       assert.deepEqual(await page.evaluate(key => window.providers[key].received.map(message => message.type), key),
         [...resendMessages, "abort", "observed"]);
@@ -1332,6 +1351,8 @@ async function run(engine, origin) {
     console.log("Late commit after two Undos kept X 96 and Redo restored X 180 then X 320");
     await stopFreshPreview("X", "pair-three-undos-", 13);
     console.log("Late commit at X 40 preserved all three Redos to X 96, X 180 and X 320");
+    await stopFreshPreview("Y", "pair-four-undos-", 14);
+    console.log("Late commit left the card absent, then Redo restored it at X 40, 96, 180 and 320");
 
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");

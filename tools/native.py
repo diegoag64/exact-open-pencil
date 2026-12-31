@@ -1641,15 +1641,18 @@ def verify_agents(product, folder, visual_out):
                  "agent-pair-resend-waiting.png", "agent-pair-resend-late.png",
                  "agent-pair-resend-preview.png", "agent-pair-resend-commit.png", "agent-pair-resend-undo.png",
                  *(f"agent-pair-{timing}-{stage}.png"
-                   for timing in ("cancel", "between", "after", "post-undo", "two-undos", "three-undos")
+                   for timing in ("cancel", "between", "after", "post-undo", "two-undos", "three-undos", "four-undos")
                    for stage in ("committed", "partial", "edited", "edit-undo", "lookup", "stopped",
                                  "waiting", "late", "preview", "cancelled", "delivered", "first-redo", "edit-redo")),
                  "agent-pair-after-manual-undo.png", "agent-pair-post-undo-manual-undo.png",
                  "agent-pair-post-undo-manual-redo.png",
                  *(f"agent-pair-{timing}-{stage}.png"
-                   for timing in ("two-undos", "three-undos")
+                   for timing in ("two-undos", "three-undos", "four-undos")
                    for stage in ("manual-undo", "first-undo", "reply-redo", "manual-redo")),
-                 "agent-pair-three-undos-initial-undo.png", "agent-pair-three-undos-initial-redo.png"):
+                 *(f"agent-pair-{timing}-{stage}.png"
+                   for timing in ("three-undos", "four-undos")
+                   for stage in ("initial-undo", "initial-redo")),
+                 "agent-pair-four-undos-creation-undo.png", "agent-pair-four-undos-creation-redo.png"):
         assert (folder / name).stat().st_size > 0
         if visual_out:
             visual_out.mkdir(parents=True, exist_ok=True)

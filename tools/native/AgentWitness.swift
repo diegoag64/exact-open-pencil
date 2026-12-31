@@ -1477,6 +1477,7 @@ extension Board {
       case deliverAfterManualUndo = "pair-post-undo-"
       case deliverAfterBothUndos = "pair-two-undos-"
       case deliverAfterThreeUndos = "pair-three-undos-"
+      case deliverAfterCreationUndo = "pair-four-undos-"
     }
     func twoMoveReply(_ action: PartialReplyAction) async throws {
       mode = "pair"
@@ -1489,7 +1490,8 @@ extension Board {
       let both = ["committed", "committed"]
       let firstOnly = ["committed", "undone"]
       let neither = ["undone", "undone"]
-      func checkPair(_ revision: Int, _ suffix: String, _ calls: [String], _ x: CGFloat, _ y: CGFloat,
+      var creationUndone = false
+      func checkPair(_ revision: Int, _ suffix: String, _ calls: [String], _ x: CGFloat?, _ y: CGFloat?,
                      canUndo: Bool, canRestore: Bool, redo: String? = "Move", stopped: Bool = false,
                      discardedID: Int? = nil) async throws {
         var states = stopped ? ["failed", "completed", "stopped"] : ["failed", "completed"]
@@ -1506,11 +1508,25 @@ extension Board {
             panel.again.isEnabled &&
             pair.state?.canUndo == canUndo && pair.state?.canRestore == canRestore
         }
-        try await checkTabHistory(tab, document, card, revision, x, y,
-                                  undo: x == 40 ? undone.undo : "Move", redo: redo)
+        if let x, let y {
+          try await checkTabHistory(tab, document, card, revision, x, y,
+                                    undo: x == 40 ? undone.undo : "Move", redo: redo)
+        } else {
+          let snapshot: Snapshot = try await document.request(["op": "automationSnapshot"])
+          for view in [state, snapshot] {
+            try expect(view?.revision == revision && view?.rows.isEmpty == true && view?.selection.isEmpty == true &&
+                       view?.undo == nil && view?.redo == "Create rectangle", "Wrong empty document after " + suffix)
+          }
+        }
         // The snapshot request can yield to a refresh that disables chat controls.
         try await wait(prefix + suffix + " controls") { !pair.acting && panel.again.isEnabled }
-        try expect(chat === panel && xField.doubleValue == Double(x) && pairBridge.opens == opens &&
+        if creationUndone {
+          try expect(state?.selection.isEmpty == true && !xField.isEnabled && xField.stringValue.isEmpty,
+                     "Expected no selection after " + suffix)
+        } else if let x {
+          try expect(xField.doubleValue == Double(x), "Wrong inspector X after " + suffix)
+        }
+        try expect(chat === panel && pairBridge.opens == opens &&
                    panel.stop.isHidden && pair.state?.preview == nil,
                    "Wrong reply state after " + suffix)
         for (button, shown) in [(panel.undo, canUndo), (panel.restore, canRestore), (panel.again, true)] {
@@ -1550,7 +1566,7 @@ extension Board {
           panel.stop.performClick(nil)
           try await wait("abort regenerated lookup") { pairBridge.aborts == [fresh.id] && !pair.acting }
           var discardedID: Int?
-          func checkStopped(_ revision: Int, _ suffix: String, _ calls: [String], _ x: CGFloat, _ y: CGFloat,
+          func checkStopped(_ revision: Int, _ suffix: String, _ calls: [String], _ x: CGFloat?, _ y: CGFloat?,
                             redo: String? = "Move") async throws {
             try await checkPair(revision, suffix, calls, x, y, canUndo: false, canRestore: false,
                                 redo: redo, stopped: true, discardedID: discardedID)
@@ -1596,7 +1612,7 @@ extension Board {
             }
             discardedID = retry.id
             try await checkStopped(8, "cancelled", neither, 96, 40)
-            func deliver(_ revision: Int, _ calls: [String], _ x: CGFloat, _ y: CGFloat, redo: String? = "Move") async throws {
+            func deliver(_ revision: Int, _ calls: [String], _ x: CGFloat?, _ y: CGFloat?, redo: String? = "Move") async throws {
               let transcript = panel.transcript.string
               pairBridge.observed = nil
               try await held.deliver()
@@ -1614,7 +1630,7 @@ extension Board {
             if action == .deliverAfterRedos {
               try await deliver(10, firstOnly, 320, 80, redo: nil)
             }
-            let undoFirstReply = action == .deliverAfterBothUndos || action == .deliverAfterThreeUndos
+            let undoFirstReply = [.deliverAfterBothUndos, .deliverAfterThreeUndos, .deliverAfterCreationUndo].contains(action)
             if action == .deliverAfterRedos || action == .deliverAfterManualUndo || undoFirstReply {
               history("undo")
               try await checkStopped(11, "manual-undo", firstOnly, 180, 80)
@@ -1627,20 +1643,32 @@ extension Board {
             if undoFirstReply {
               history("undo")
               try await checkStopped(12, "first-undo", neither, 96, 40)
+              var revision = 12
               if action == .deliverAfterBothUndos {
                 try await deliver(12, neither, 96, 40)
               } else {
                 history("undo")
                 try await checkStopped(13, "initial-undo", neither, 40, 40)
-                try await deliver(13, neither, 40, 40)
+                revision = 13
+                if action == .deliverAfterCreationUndo {
+                  history("undo")
+                  creationUndone = true
+                  try await checkStopped(14, "creation-undo", neither, nil, nil, redo: "Create rectangle")
+                  try await deliver(14, neither, nil, nil, redo: "Create rectangle")
+                  history("redo")
+                  revision = 15
+                  try await checkStopped(revision, "creation-redo", neither, 40, 40)
+                } else {
+                  try await deliver(13, neither, 40, 40)
+                }
                 history("redo")
-                try await checkStopped(14, "initial-redo", neither, 96, 40)
+                revision += 1
+                try await checkStopped(revision, "initial-redo", neither, 96, 40)
               }
-              let replyRevision = action == .deliverAfterBothUndos ? 13 : 15
               history("redo")
-              try await checkStopped(replyRevision, "reply-redo", firstOnly, 180, 80)
+              try await checkStopped(revision + 1, "reply-redo", firstOnly, 180, 80)
               history("redo")
-              try await checkStopped(replyRevision + 1, "manual-redo", firstOnly, 320, 80, redo: nil)
+              try await checkStopped(revision + 2, "manual-redo", firstOnly, 320, 80, redo: nil)
             }
           }
           return
@@ -1675,5 +1703,6 @@ extension Board {
     try await twoMoveReply(.deliverAfterManualUndo)
     try await twoMoveReply(.deliverAfterBothUndos)
     try await twoMoveReply(.deliverAfterThreeUndos)
+    try await twoMoveReply(.deliverAfterCreationUndo)
   }
 }
