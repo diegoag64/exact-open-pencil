@@ -26,7 +26,7 @@ function values(control, state) {
 }
 
 export function isOverlay(kind) {
-  return kind === "tooltip" || kind === "popover" || kind === "dialog";
+  return kind === "tooltip" || kind === "popover" || kind === "dialog" || kind === "select";
 }
 
 function playableControl({ kind, parts, openParts = parts }) {
@@ -80,28 +80,38 @@ function variantControls(graph, rootId, resolvers, outer) {
     // A Dialog can introduce a closed Popover. Inspect the variants of
     // newly revealed controls once, with the parent still open.
     const other = outer ? behaviourControls(preview, rootId) : variantControls(preview, rootId, resolvers, designed);
+    // Closing an authored-open Dialog can remove its Select before the
+    // Select's other variant is inspected. Swap those pickers together
+    // with their ancestors left as designed.
+    const missing = new Map([...alternate].filter(([path]) =>
+      designed.get(path).kind === "select" && other.get(path)?.kind !== "select"));
+    const retained = missing.size && resolvePlayState(graph, rootId, missing);
+    const pickers = retained && behaviourControls(retained, rootId);
     controls = openedControls(designed, other);
     for (const path of alternate.keys()) {
       const control = controls.get(path);
       const initiallyOpen = control.booleans.open.designed;
-      const closed = initiallyOpen ? other.get(path) : designed.get(path);
-      const opened = initiallyOpen ? designed.get(path) : other.get(path);
+      const scene = missing.has(path) ? retained : preview;
+      const layout = missing.has(path) ? pickers : other;
+      const closed = initiallyOpen ? layout.get(path) : designed.get(path);
+      const opened = initiallyOpen ? designed.get(path) : layout.get(path);
       if (!opened?.parts.content) continue;
       // Use the merged trigger binding only where its frame still exists.
       // Keep content local: its path can name the trigger in the other layout.
       const trigger = control.parts.trigger;
-      function slots(layout, scene) {
-        const parts = layout?.parts ?? {};
+      function slots(model, source) {
+        const parts = model?.parts ?? {};
         if (parts.trigger || !trigger || parts.content === trigger) return parts;
         // A static instance can draw the trigger. An independent control
         // replacing it at this path owns the hit area in its own layout.
-        const layoutControls = scene === graph ? designed : other;
-        if (layoutControls.has(trigger) || !findLayerByPath(scene, rootId, trigger)) return parts;
+        const layoutControls = source === graph ? designed : layout;
+        if (layoutControls.has(trigger) || !findLayerByPath(source, rootId, trigger)) return parts;
         return { ...parts, trigger };
       }
       controls.set(path, {
-        ...control, parts: slots(closed, initiallyOpen ? preview : graph),
-        openParts: slots(opened, initiallyOpen ? graph : preview), reveal: opened.reveal,
+        ...control, parts: slots(closed, initiallyOpen ? scene : graph),
+        openParts: slots(opened, initiallyOpen ? graph : scene), reveal: opened.reveal,
+        ...(control.kind === "select" && { options: opened.options }),
       });
     }
     controls = playbackOrder(controls, designed, other);
@@ -114,6 +124,8 @@ function describe(control, state) {
   return { path: control.path, kind: control.kind, ...values(control, state),
     ...(isOverlay(control.kind) && { open: state.open, trigger: parts.trigger, content: parts.content }),
     ...(control.kind === "dialog" && { title: parts.title, description: parts.description }),
+    ...(control.kind === "select" && { options: state.open ? structuredClone(control.options) : [],
+      selected: state.choice?.path }),
     ...(control.kind === "switch" && { checked: state.checked }) };
 }
 
@@ -128,6 +140,9 @@ function instanceState(control, state) {
       if (value) variants[definition.name] = value;
     }
   }
+  // Apply the authored text binding after the variant swap on Core's private graph.
+  const property = control.behaviour?.texts?.value?.propertyId;
+  if (property && state.choice) properties[property] = state.choice.text;
   const { value } = values(control, state);
   if (value) prefer[control.states.name] = value;
   const reveal = isOverlay(control.kind) && !state.open ? [] : [...control.reveal];
@@ -222,11 +237,22 @@ export function createBehaviourSession(graph, rootId, resolvers) {
       const refusal = reason();
       if (refusal) return { reason: refusal };
       const overlay = type === "openTooltip" || type === "closeTooltip" ? "tooltip"
-        : type === "closePopover" ? "popover" : type === "closeDialog" ? "dialog" : null;
-      if (typeof path !== "string" || (!activation.has(type) && !interaction.has(type) && !overlay)) return { reason: "invalid" };
+        : type === "closePopover" ? "popover" : type === "closeDialog" ? "dialog"
+        : type === "closeSelect" ? "select" : null;
+      const choosing = typeof type?.option === "string";
+      if (typeof path !== "string" || (!activation.has(type) && !interaction.has(type) && !overlay && !choosing))
+        return { reason: "invalid" };
       const control = controls.get(path);
       if (!control) return { reason: "unknown-control" };
       const state = states.get(path);
+      if (choosing) {
+        if (control.kind !== "select" || !state.open || values(control, state).disabled) return { reason: "invalid" };
+        const choice = control.options.find(item => item.path === type.option);
+        if (!choice) return { reason: "invalid" };
+        state.choice = choice;
+        state.open = false;
+        return { ...describe(control, state), activated: true, restarted: false };
+      }
       if (overlay) {
         if (control.kind !== overlay) return { reason: "invalid" };
         if (type !== "openTooltip" || !values(control, state).disabled) state.open = type === "openTooltip";
@@ -237,10 +263,10 @@ export function createBehaviourSession(graph, rootId, resolvers) {
       let activated = activation.has(type);
       if (activated) {
         const { disabled, invalid } = values(control, state);
-        const blocked = disabled || (invalid && control.kind !== "popover" && control.kind !== "dialog");
+        const blocked = disabled || (invalid && !["popover", "dialog", "select"].includes(control.kind));
         if (blocked) activated = false;
         if (activated && control.kind === "switch") nextState.checked = !state.checked;
-        if (activated && control.kind === "popover") nextState.open = !state.open;
+        if (activated && (control.kind === "popover" || control.kind === "select")) nextState.open = !state.open;
         if (activated && control.kind === "dialog") nextState.open = true;
       } else {
         Object.assign(nextState, interaction.get(type));
