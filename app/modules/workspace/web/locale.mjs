@@ -2561,6 +2561,21 @@ export const textPropertyLabels = {
   "zh-CN": ["文本属性", "创建文本属性", "应用"],
 };
 
+export const variantLabels = {
+  "en": ["Variants", "Variant", "Property name", "Initial value", "Add variant property", "Add value", "Rename value", "Remove value", "Replacement"],
+  "ar": ["المتغيرات", "متغير", "اسم الخاصية", "القيمة الأولية", "إضافة خاصية متغير", "إضافة قيمة", "إعادة تسمية القيمة", "إزالة القيمة", "البديل"],
+  "de": ["Varianten", "Variante", "Eigenschaftsname", "Anfangswert", "Varianteneigenschaft hinzufügen", "Wert hinzufügen", "Wert umbenennen", "Wert entfernen", "Ersatz"],
+  "es": ["Variantes", "Variante", "Nombre de propiedad", "Valor inicial", "Añadir propiedad de variante", "Añadir valor", "Renombrar valor", "Eliminar valor", "Reemplazo"],
+  "fr": ["Variantes", "Variante", "Nom de la propriété", "Valeur initiale", "Ajouter une propriété de variante", "Ajouter une valeur", "Renommer la valeur", "Supprimer la valeur", "Remplacement"],
+  "it": ["Varianti", "Variante", "Nome proprietà", "Valore iniziale", "Aggiungi proprietà variante", "Aggiungi valore", "Rinomina valore", "Rimuovi valore", "Sostituzione"],
+  "ja": ["バリアント", "バリアント", "プロパティ名", "初期値", "バリアントプロパティを追加", "値を追加", "値の名前を変更", "値を削除", "置換先"],
+  "ko": ["변형", "변형", "속성 이름", "초기 값", "변형 속성 추가", "값 추가", "값 이름 바꾸기", "값 제거", "대체 값"],
+  "pl": ["Warianty", "Wariant", "Nazwa właściwości", "Wartość początkowa", "Dodaj właściwość wariantu", "Dodaj wartość", "Zmień nazwę wartości", "Usuń wartość", "Zamiennik"],
+  "pt-BR": ["Variantes", "Variante", "Nome da propriedade", "Valor inicial", "Adicionar propriedade de variante", "Adicionar valor", "Renomear valor", "Remover valor", "Substituição"],
+  "ru": ["Варианты", "Вариант", "Имя свойства", "Начальное значение", "Добавить свойство варианта", "Добавить значение", "Переименовать значение", "Удалить значение", "Замена"],
+  "zh-CN": ["变体", "变体", "属性名称", "初始值", "添加变体属性", "添加值", "重命名值", "移除值", "替换值"],
+};
+
 export const propertyManagementLabels = {
   "en": ["Instance swap properties", "Rename property", "Delete property"],
   "ar": ["خصائص تبديل النسخة", "إعادة تسمية الخاصية", "حذف الخاصية"],
