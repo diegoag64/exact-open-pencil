@@ -10,6 +10,8 @@ const mutations = {
     'button.disabled = false;\n      if (invalid) button.setAttribute("aria-invalid"',
   ],
   "--negative-control=hover": ['onpointerenter = () => trigger("pointerEnter")', 'onpointerenter = () => trigger("pointerUp")'],
+  "--negative-control=snap": ['viewport, triggers, time });', 'viewport, triggers });'],
+  "--negative-control=cancel": ['cancelAnimationFrame(run.frame)', 'void run.frame'],
 };
 assert(negative === undefined || Object.hasOwn(mutations, negative), "unknown negative control");
 const workspace = new URL("../../app/modules/workspace/web/index.mjs", import.meta.url);
@@ -57,6 +59,11 @@ function element() {
 }
 globalThis.document = { createElement(tag) { assert.equal(tag, "button"); return element(); } };
 let decode;
+let clock = 0, nextFrame = 0;
+const frames = new Map();
+Object.defineProperty(performance, "now", { value: () => clock });
+globalThis.requestAnimationFrame = callback => { frames.set(++nextFrame, callback); return nextFrame; };
+globalThis.cancelAnimationFrame = id => frames.delete(id);
 const bitmaps = [];
 globalThis.createImageBitmap = async blob => {
   assert.equal(blob.type, "image/png");
@@ -85,7 +92,7 @@ const state = { page: "page", revision: 5, visit: 1, activePane: 0, selection: [
   behaviourTarget: { rootId: "root" } };
 const before = structuredClone({ state, original });
 const messages = [], notices = [];
-let run, playback, requestError;
+let run, playback, requestError, animated, opacity, buttonVariant;
 const ws = Object.assign(Object.create(roster["drawing-view"].view.prototype), {
   state, worker: {}, active: "tab", behaviourButton: toggle,
   panes: [{ canvas, behaviourOverlay: overlay, left: 30, top: 10, scale: 2 }],
@@ -94,32 +101,58 @@ const ws = Object.assign(Object.create(roster["drawing-view"].view.prototype), {
   async ask(worker, message) {
     assert.equal(worker, this.worker);
     messages.push(message);
-    const { op, runId, rootId, revision, visit, activePane } = message;
+    const { op, runId, rootId, revision, visit, activePane, time } = message;
     assert.equal(activePane, 0);
     if (op === "closeBehaviour") {
       if (run === runId) playback.close();
       return true;
     }
     if (requestError) throw Error(requestError);
+    let restarted = false;
     if (op === "startBehaviour") {
       run = runId;
       playback = createBehaviourSession(original, rootId, {
-        behaviourControls: () => controls,
-        resolvePlayState: (document, root, overrides) => ({ document, root, overrides }),
+        behaviourControls: () => animated
+          ? new Map(controls).set("Group/Switch", { ...controls.get("Group/Switch"), states: undefined,
+            behaviour: { transition: { duration: 0.4 } } }) : controls,
+        resolvePlayState: (_document, _root, overrides) => {
+          const node = { id: rootId, opacity: overrides.get("Group/Switch").variants.Checked === "On" ? 1 : 0.25,
+            buttonVariant: overrides.get("Button").prefer.Interaction };
+          return { getNode: () => node, flattenTree: () => [],
+            updateNodePreview: (_id, changes) => Object.assign(node, changes) };
+        },
+        findLayerByPath: scene => scene === original ? { id: "switch" } : scene.getNode(),
+        layerPath: () => "",
+        resolveTransition: () => ({ duration: 0.4 }),
+        easingPosition: (_easing, time, duration) => time / duration,
       });
     } else {
-      assert.equal(op, "triggerBehaviour");
+      assert(["triggerBehaviour", "sampleBehaviour"].includes(op));
       assert.equal(runId, run);
-      for (const { path, type } of message.triggers) playback.trigger(path, type);
+      for (const { path, type } of message.triggers) {
+        const result = playback.trigger(path, type);
+        restarted ||= result.restarted ?? result.changed;
+      }
     }
+    const sample = playback.sampleGraph(undefined, restarted && time !== undefined ? 0 : time);
+    ({ opacity, buttonVariant } = sample.preview.getNode());
     return { runId, rootId, revision, visit, data: new Uint8Array([1]),
-      controls: playback.sampleGraph().controls.map((control, i) => ({
+      time: sample.time, duration: sample.duration, restarted,
+      controls: sample.controls.map((control, i) => ({
         ...control, bounds: i === 3 ? null : i === 0 && control.interaction === "rest" ? rotatedBounds
           : { x: 5 + 40 * i, y: 10, width: 30, height: 15 },
       })) };
   },
 });
 const tick = () => new Promise(resolve => setImmediate(resolve));
+async function frame(at) {
+  assert.equal(frames.size, 1, "one animated frame must be pending");
+  const [[id, callback]] = frames;
+  frames.delete(id);
+  clock = at;
+  callback(clock);
+  await tick();
+}
 const event = (key, button = 0) => ({ key, button, preventDefault() { this.defaultPrevented = true; },
   stopPropagation() { this.stopped = true; } });
 const buttonState = () => playback.state().controls[0].interaction;
@@ -195,6 +228,7 @@ disabled.onclick(event());
 await press(disabled, " ");
 assert.equal(messages.length, messageCount);
 assert.equal(checkSwitch(disabled), "false");
+assert.equal(frames.size, 0, "instant Button and Switch never schedule frames");
 console.log("PASS Switch pointer and simulated native Space/Enter clicks; disabled blocks activation");
 
 const input = { ...element(), matches(selector) {
@@ -248,6 +282,59 @@ assert.equal(messages.length, count);
 ws.state.behaviourTarget = before.state.behaviourTarget;
 assert.deepEqual({ state, original }, before);
 console.log("PASS Escape and stop reset, late decode is discarded, empty/error states, document unchanged");
+
+requestError = undefined;
+animated = true;
+await ws.startBehaviourPreview();
+const animatedSwitch = overlay.children[1];
+assert.equal(opacity, 0.25);
+assert.equal(frames.size, 0, "idle authored transition has no frame");
+await press(animatedSwitch, " ");
+assert.equal(opacity, 0.25, "animated trigger must keep start opacity");
+assert.equal(checkSwitch(animatedSwitch), "true", "checked state updates before animation settles");
+await frame(200);
+assert.equal(opacity, 0.625, "samples advance with elapsed seconds");
+assert.equal(messages.at(-1).time, 0.2);
+const pending = ws.behaviourPreview.frame;
+animatedSwitch.onpointerenter();
+assert(!frames.has(pending), "new input cancels the queued frame");
+await tick();
+assert.equal(opacity, 0.625, "no-op pointer input must not restart the fade");
+overlay.children[0].onpointerenter();
+await tick();
+assert.equal(opacity, 0.625, "unrelated Button hover must not settle or restart the Switch fade");
+assert.equal(buttonVariant, "Hover", "Button hover must appear in the sampled scene");
+await frame(250);
+assert.equal(opacity, 0.71875, "Switch fade must keep advancing on its original clock");
+assert.equal(buttonVariant, "Hover");
+console.log("PASS unrelated Button hover renders without interrupting the Switch fade");
+await frame(430);
+assert.equal(opacity, 1);
+assert.equal(frames.size, 0, "settled transition stops scheduling");
+animatedSwitch.onpointerleave();
+await tick();
+assert.equal(opacity, 1, "no-op pointer input must not replay a settled fade");
+assert.equal(frames.size, 0);
+await press(animatedSwitch, "Enter");
+await frame(630);
+assert.equal(opacity, 0.625, "reverse animation samples the other direction");
+assert.equal(frames.size, 1);
+ws.behaviourKey(event("Escape"));
+assert.equal(frames.size, 0, "Escape must cancel queued frames");
+assert.deepEqual({ state, original }, before);
+await ws.startBehaviourPreview();
+await press(overlay.children[1], " ");
+decode = new Promise(resolve => { releaseDecode = resolve; });
+await frame(830);
+ws.state.visit++;
+ws.endBehaviourPreview(false);
+decode = undefined;
+releaseDecode();
+await tick();
+assert.equal(frames.size, 0, "page reset must not restart in-flight sampling");
+assert(bitmaps.at(-1).closed, "stale animated bitmap is released");
+ws.state.visit--;
+console.log("PASS timed Switch start, midpoint, settle, reverse, input supersession, Escape and page reset");
 
 const parent = { id: "p", visible: true, width: 10, height: 10, matrix: [0, -1, 10, 1, 0, 0] };
 const child = { id: "c", parentId: "p", visible: true, width: 4, height: 6, matrix: [1, 0, 8, 0, 1, 7] };

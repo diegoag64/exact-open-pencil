@@ -31,19 +31,23 @@ if (mode === "compare") {
     const input = file(name);
     const { graph } = await figFormat.readDocument({ name: input.name, data: await input.arrayBuffer() });
     return graph.getPages().map(page => graph.flattenTree(page.id).map(({ node }) => {
-      const { id, parentId, childIds, name, type, x, y, width, height, fills, componentId,
+      const { id, parentId, childIds, name, type, x, y, width, height, opacity, fills, componentId,
         componentPropertyDefinitions, componentPropertyValues, pluginData, instanceOverrides } = node;
-      return { id, parentId, childIds, name, type, x, y, width, height, fills, componentId,
+      return { id, parentId, childIds, name, type, x, y, width, height, opacity, fills, componentId,
         componentPropertyDefinitions, componentPropertyValues, pluginData, instanceOverrides };
     }));
   }
   const original = await projection("behaviours");
+  const transition = await projection("transition");
   for (const browser of ["chromium", "webkit"]) {
     const before = await projection(browser + "-before");
     const after = await projection(browser + "-after");
     assert.deepEqual(before, original, browser + " pre-preview FIG");
     assert.deepEqual(after, before, browser + " post-preview FIG");
     console.log("PASS", browser, "saved FIG structure, fills, component identity, properties and behaviour metadata");
+    for (const when of ["before", "midpoint"])
+      assert.deepEqual(await projection(browser + "-timed-" + when), transition, browser + " " + when + " timed FIG");
+    console.log("PASS", browser, "before/midpoint FIG retains authored opacity, structure and behaviour metadata");
   }
 } else {
   let localId = 0;
@@ -64,4 +68,7 @@ if (mode === "compare") {
   graph.createInstance(off.id, nested.id, { x: 0, y: 0 });
   graph.createInstance(off.id, nested.id, { x: 122, y: 0 });
   await Bun.write(file("behaviours"), (await figFormat.writeDocument(graph)).data);
+  const { behaviourTransitionDocument } = await import(process.env.BEHAVIOUR_TRANSITION_FIXTURE);
+  const timed = behaviourTransitionDocument(() => `2:${++localId}`);
+  await Bun.write(file("transition"), (await figFormat.writeDocument(timed.graph)).data);
 }

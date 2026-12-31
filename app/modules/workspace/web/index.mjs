@@ -10630,7 +10630,7 @@ class Workspace {
     const run = this.behaviourPreview = {
       runId, tab: this.active, worker: this.worker, rootId: behaviourTarget.rootId,
       page, visit, revision, activePane, viewport, overlay, canvas, canvasTab: canvas.tabIndex,
-      buttons: new Map(), triggers: [], pending: false,
+      buttons: new Map(), triggers: [], pending: false, startedAt: null, time: 0, frame: null,
     };
     canvas.tabIndex = -1;
     overlay.hidden = false;
@@ -10638,7 +10638,7 @@ class Workspace {
     this.paint();
     if (!this.currentBehaviour(run)) return;
     overlay.focus({ preventScroll: true });
-    return this.requestBehaviour(run, true);
+    return this.requestBehaviour(run, "startBehaviour");
   }
   behaviourKey(event) {
     if (!this.behaviourPreview || event.defaultPrevented || event.isComposing || event.key !== "Escape") return;
@@ -10651,6 +10651,7 @@ class Workspace {
     const run = this.behaviourPreview;
     if (!run) return;
     this.behaviourPreview = null;
+    this.cancelBehaviourFrame(run);
     run.bitmap?.close();
     run.canvas.tabIndex = run.canvasTab;
     run.overlay.hidden = true;
@@ -10663,22 +10664,32 @@ class Workspace {
   }
   triggerBehaviour(run, path, type) {
     if (!this.currentBehaviour(run)) return;
+    this.cancelBehaviourFrame(run);
     run.triggers.push({ path, type });
     void this.requestBehaviour(run);
   }
-  async requestBehaviour(run, start = false) {
-    if (run.pending || !this.currentBehaviour(run) || (!start && !run.triggers.length)) return;
+  cancelBehaviourFrame(run) {
+    if (run.frame !== null) cancelAnimationFrame(run.frame);
+    run.frame = null;
+  }
+  async requestBehaviour(run, op = "triggerBehaviour", now = performance.now()) {
+    if (run.pending || !this.currentBehaviour(run) || (op === "triggerBehaviour" && !run.triggers.length)) return;
     run.pending = true;
     const { worker, runId, rootId, revision, visit, activePane, viewport } = run;
-    const op = start ? "startBehaviour" : "triggerBehaviour";
-    const triggers = run.triggers.splice(0, 64);
+    const time = run.startedAt === null ? run.time : Math.max(0, (now - run.startedAt) / 1000);
+    const triggers = op === "triggerBehaviour" ? run.triggers.splice(0, 64) : [];
+    const currentSample = () => this.currentBehaviour(run) && (op !== "sampleBehaviour" || !run.triggers.length);
     try {
-      const result = await this.ask(worker, { op, runId, rootId, revision, visit, activePane, viewport, triggers });
-      if (!this.currentBehaviour(run)) return;
+      const result = await this.ask(worker, { op, runId, rootId, revision, visit, activePane, viewport, triggers, time });
+      if (!currentSample()) return;
       if (result.runId !== runId || result.rootId !== rootId || result.revision !== revision || result.visit !== visit)
         throw Error("Stale interaction preview");
       const bitmap = await createImageBitmap(new Blob([result.data], { type: "image/png" }));
-      if (!this.currentBehaviour(run)) return bitmap.close();
+      if (!currentSample()) return bitmap.close();
+      run.time = result.time;
+      if (result.time < result.duration) {
+        if (result.restarted || run.startedAt === null) run.startedAt = performance.now();
+      } else run.startedAt = null;
       run.bitmap?.close();
       run.bitmap = bitmap;
       this.placeBehaviourControls(run, result.controls);
@@ -10690,7 +10701,15 @@ class Workspace {
       }
     } finally {
       run.pending = false;
-      if (run.triggers.length && this.currentBehaviour(run)) void this.requestBehaviour(run);
+      if (this.currentBehaviour(run)) {
+        if (run.triggers.length) void this.requestBehaviour(run);
+        else if (run.startedAt !== null) {
+          run.frame = requestAnimationFrame(now => {
+            run.frame = null;
+            void this.requestBehaviour(run, "sampleBehaviour", now);
+          });
+        }
+      }
     }
   }
   placeBehaviourControls(run, controls) {
