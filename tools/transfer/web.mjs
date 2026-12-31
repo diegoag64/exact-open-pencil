@@ -170,7 +170,7 @@ try {
   else if (mode === "--pages") await verifyPages();
   else if (mode === "--boolean") await verifyBoolean();
   else if (mode === "--strokes") await verifyStrokes();
-  else if (mode === "--drop-shadow" || mode === "--inner-shadow") await verifyShadow(mode === "--inner-shadow");
+  else if (["--drop-shadow", "--inner-shadow", "--foreground-blur"].includes(mode)) await verifyEffect(mode.slice(2));
   else if (mode === "--shapes") await verifyShapes();
   else if (mode === "--groups") await verifyGroups();
   else if (mode === "--vectors") {
@@ -624,32 +624,33 @@ try {
     console.log("PASS shipped Chromium gradient and image stroke Copy/Paste, Undo/Redo and sampled stroke pixels");
   }
 
-  async function verifyShadow(inner) {
-    const kind = inner ? "Inner" : "Drop";
-    const input = resolve(`.parity/${kind.toLowerCase()}-shadow.fig`);
+  async function verifyEffect(kind) {
+    const inner = kind === "inner-shadow", blur = kind === "foreground-blur";
+    const name = `${kind}.fig`;
+    const layerName = blur ? "Blurred rectangle" : "Shadowed rectangle";
+    const input = resolve(`.parity/${name}`);
     execFileSync(process.env.BUN || "bun", ["-e", `
       import { figFormat } from "@open-pencil/core/io";
       import { SceneGraph } from "@open-pencil/scene-graph";
       const graph = new SceneGraph();
       const [page] = graph.getPages();
       graph.createNode("RECTANGLE", page.id, {
-        name: "Shadowed rectangle", x: 40, y: 40, width: 140, height: 100,
+        name: "${layerName}", x: 40, y: 40, width: 140, height: 100,
         fills: [{ type: "SOLID", color: { r: 0, g: 0.5, b: 1, a: 1 }, visible: true, opacity: 1 }],
-        effects: [{ type: "${kind.toUpperCase()}_SHADOW", color: { r: 0.875, g: 0.125, b: 0.25, a: 1 },
-          offset: { x: ${inner ? 0 : 24}, y: 20 }, radius: 4, spread: 0, visible: true, blendMode: "NORMAL",
-          showShadowBehindNode: false }],
+        effects: [{ type: "${kind.toUpperCase().replace("-", "_")}",
+          color: { r: 0.875, g: 0.125, b: 0.25, a: 1 }, offset: { x: ${inner || blur ? 0 : 24}, y: ${blur ? 0 : 20} },
+          radius: ${blur ? 16 : 4}, spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: false }],
       });
       await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
     `, input], { cwd: source, stdio: "inherit" });
-    const name = `${kind}-shadow.fig`;
     await drop([{ name, bytes: await readFile(input, "base64") }]);
-    await page.locator("#workspace-tabs").getByRole("button", { name: new RegExp(`^${kind}-shadow\\.fig`) }).waitFor();
+    await page.locator("#workspace-tabs").getByRole("button", { name: new RegExp(`^${kind}\\.fig`, "i") }).waitFor();
     const initial = await snapshot(0);
     const layer = id => page.locator(`button[data-layer="${id}"]`);
     await layer(initial.children).click();
     await expect(board).toHaveAttribute("data-selection", initial.children);
     await canvas.press(mod + "+c");
-    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("Shadowed rectangle");
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(layerName);
     await canvas.press(mod + "+x");
     const cut = await snapshot(1);
     assert.deepEqual([cut.children, cut.undo], ["", "Cut"]);
@@ -664,20 +665,28 @@ try {
     const [x, y] = await Promise.all(["X", "Y"].map(name => page.getByLabel(name, { exact: true }).inputValue()));
     await canvas.press("Escape");
     await expect(board).toHaveAttribute("data-selection", "");
-    await expect.poll(() => canvas.evaluate((element, [x, y, inner]) => {
+    await expect.poll(() => canvas.evaluate((element, [x, y, inner, blur]) => {
       const ctx = element.getContext("2d");
-      const rgb = (dx, dy) => {
+      const pixel = (dx, dy) => {
         const point = new DOMPoint(x + dx, y + dy).matrixTransform(ctx.getTransform());
-        return [...ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data].slice(0, 3);
+        return ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data;
       };
-      const [r, g, b] = inner ? rgb(70, 8) : rgb(148, 70);
-      const [fr, fg, fb] = rgb(70, 50), [br, bg, bb] = inner ? rgb(70, -8) : rgb(-12, 70);
+      if (blur) {
+        const tint = dx => {
+          const [r, , b, a] = pixel(dx, 50);
+          return (b - r) * a / 255;
+        };
+        const outside = tint(-36), halo = tint(-4), edge = tint(4), center = tint(70);
+        return [Math.abs(outside) < 8, halo > 12 && edge > halo + 12, center > edge + 12 && center > 200];
+      }
+      const [r, g, b] = inner ? pixel(70, 8) : pixel(148, 70);
+      const [fr, fg, fb] = pixel(70, 50), [br, bg, bb] = inner ? pixel(70, -8) : pixel(-12, 70);
       return [r > 190 && g < 60 && b < 100, fr < 20 && fg > 100 && fb > 230,
         Math.max(br, bg, bb) - Math.min(br, bg, bb) < 8];
-    }, [Number(x), Number(y), inner])).toEqual([true, true, true]);
+    }, [Number(x), Number(y), inner, blur])).toEqual([true, true, true]);
     await page.screenshot({ path: proof, animations: "disabled" });
     assert.deepEqual(errors, []);
-    console.log(`PASS shipped Chromium ${kind.toLowerCase()} shadow Copy/Cut/Paste, Undo/Redo and sampled shadow pixels`);
+    console.log(`PASS shipped Chromium ${kind.replace("-", " ")} Copy/Cut/Paste, Undo/Redo and sampled effect pixels`);
   }
 
   async function verifyBoolean() {
