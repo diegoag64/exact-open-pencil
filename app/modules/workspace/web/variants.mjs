@@ -91,6 +91,7 @@ export function propertyPicker(property, language, kind, apply) {
   if (property.options) fields.append(instanceSwapPicker(property, language, kind, apply));
   const [, , , , linkLabel, detachLabel] = propertyManagementLabels[language];
   const binding = { BOOLEAN: "componentVisibilityBind", TEXT: "componentTextBind", INSTANCE_SWAP: "componentSwapBind" };
+  const unbinding = { BOOLEAN: "componentVisibilityUnbind", TEXT: "componentTextUnbind", INSTANCE_SWAP: "componentSwapUnbind" };
   for (const layer of property.detachable ?? []) {
     const row = document.createElement("div");
     row.className = "property-binding";
@@ -100,8 +101,7 @@ export function propertyPicker(property, language, kind, apply) {
     detach.type = "button";
     detach.textContent = detachLabel;
     detach.setAttribute("aria-label", detachLabel + ": " + layer.name);
-    const unbind = property.type === "TEXT" ? "componentTextUnbind" : "componentVisibilityUnbind";
-    detach.onclick = () => apply({ kind: unbind, propertyId: property.id, layerId: layer.id });
+    detach.onclick = () => apply({ kind: unbinding[property.type], propertyId: property.id, layerId: layer.id });
     row.append(path, detach);
     fields.append(row);
     if (property.bindingOptions) {

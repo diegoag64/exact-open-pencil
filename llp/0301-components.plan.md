@@ -147,4 +147,8 @@ The session rejects stale sources, locks and path lettering. The worker checks t
 
 Review checked an inherited destination when the source override comes after linking. In both Core and the session, moving an imported Caption shows Details immediately and Upgrade on reopen. Assigning before linking gives Details throughout the move and reopen. Fresh folders again let background AppKit finish all eight shape checks.
 
-Next, detach one of two layers sharing an Instance swap property on a component set. Compare the remaining link, default, earlier instance assignments and actual child components with Core before and after FIG import. Check the port’s earlier-assignment behaviour, locks, bounds, Undo and FIG reopen.
+[Step 47 evidence](../evidence/0301.md#step-47-detach-a-shared-instance-swap-layer) covers detaching one layer from a shared Instance swap on a set. The remaining link, default, assignment and child components match Core through Undo, Redo and FIG reopen. Assigning Custom before linking Second in Core gives Custom / Basic. Assigning after linking gives Custom / Custom. The Step 27 port records both swaps even for the earlier choice. Detach preserves the pair in each case.
+
+Locked targets stay protected. An oversized default refused while linked fits after detaching the remote layer. Negative controls caught an omitted edit and the wrong child component. The captures show Second retaining Premium when the linked badge changes to Basic. Packaged Exact checks passed with the existing hostless gaps. Native component editing and live Figma remain open. The full `0301/components` claim stays `unmeasured`.
+
+Next, move one of two linked layers between Instance swap properties on a set in one edit. Compare both defaults, assignments and child components with Core directly and after FIG import. Include an inherited destination, both assignment orders, locks, cycles, bounds, Undo and FIG reopen.

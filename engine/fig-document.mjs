@@ -2776,7 +2776,7 @@ async function applyComponent(request, current, intent) {
   // Instance overrides can reveal layers or produce wider text on another page.
   const checkInstances = intent.kind === "componentTextBind" || intent.kind === "componentTextUnbind" ||
     intent.kind === "componentVisibilityBind" || intent.kind === "componentVisibilityUnbind" ||
-    (swap && intent.kind !== "instancePropertySet");
+    intent.kind === "componentSwapUnbind" || (swap && intent.kind !== "instancePropertySet");
   const roots = checkInstances ? componentInstanceRoots(intent.id) : new Set();
   const ids = [page, ...targets, ...(owner ? [owner.id] : []), ...(componentId ? [componentId] : []), ...roots];
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: ids });

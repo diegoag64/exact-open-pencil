@@ -1741,6 +1741,126 @@ function sharedSwapState({ graph, set, rows }) {
   };
 }
 
+export async function detachSwapArchiveCase(equal, ids, send) {
+  const { openArchive } = await import("../../engine/archive.mjs");
+  for (const assignFirst of [true, false]) {
+    // Pinned Core only records swaps on the paths bound at assignment time.
+    const fixture = () => {
+      const nodes = sharedSwapFixture(ids(), true);
+      const { graph, rows: [light], custom } = nodes;
+      const editor = createEditor({ graph });
+      const id = editor.exposeComponentProperty(light.layer.id, "INSTANCE_SWAP", "Badge");
+      const assign = () => editor.setInstanceComponentProperty(light.explicit.id, id, custom.id);
+      if (assignFirst) assign();
+      equal(editor.bindComponentProperty(light.member.childIds[1], "INSTANCE_SWAP", id), true);
+      if (!assignFirst) assign();
+      editor.flushComponentSync();
+      editor.dispose();
+      return nodes;
+    };
+    const { graph, set, rows: [light], basic, custom } = fixture();
+    const core = fixture();
+    const { member, inherited, explicit } = light;
+    const [first, second] = member.childIds;
+    const badge = design => design.getNode(set.id).componentPropertyDefinitions.find(def => def.type === "INSTANCE_SWAP");
+    const read = design => {
+      const def = badge(design);
+      return {
+        property: [def.name, def.defaultValue],
+        links: [first, second].map(id => design.getNode(id).componentPropertyReferences
+          .map(ref => [ref.field, ref.propertyId === def.id])),
+        assignments: [inherited, explicit].map(node => Object.entries(design.getNode(node.id).componentPropertyAssignments)
+          .map(([key, value]) => [key === def.id, value])),
+        children: [member, inherited, explicit].map(node => design.getChildren(node.id).map(child => child.componentId)),
+      };
+    };
+    const exercise = async (reference, port) => {
+      const editor = createEditor({ graph: reference });
+      const session = bindDocument("detach swap", port);
+      const writer = session.attach("writer");
+      const detach = { kind: "componentSwapUnbind", id: set.id, propertyId: badge(port).id, layerId: second };
+      const childIds = design => [member, inherited, explicit].map(node => [...design.getNode(node.id).childIds]);
+      const originalIds = childIds(reference);
+      const compare = async linked => {
+        editor.flushComponentSync();
+        const { undo, redo } = writer.snapshot();
+        equal([undo, redo], [editor.undo.undoLabel, editor.undo.redoLabel]);
+        const expected = read(reference);
+        const link = [["INSTANCE_SWAP", true]];
+        equal(expected, {
+          property: ["Badge", basic.id],
+          links: [link, linked ? link : []],
+          assignments: [[], [[true, custom.id]]],
+          children: [[basic.id, basic.id], [basic.id, basic.id], [custom.id, assignFirst ? basic.id : custom.id]],
+        });
+        equal(read(port), expected);
+        equal(childIds(reference), originalIds);
+        equal(childIds(port), originalIds);
+        const reopened = await parseFigFile((await figFormat.writeDocument(reference)).data);
+        const copy = await openArchive((await figFormat.writeDocument(port)).data);
+        try {
+          equal(read(reopened), expected);
+          equal(read(copy.graph), expected);
+          equal(childIds(copy.graph), childIds(reopened));
+        } finally {
+          copy.close();
+        }
+      };
+      try {
+        await compare(true);
+        const pending = writer.request(detach);
+        const before = writer.snapshot();
+        const reader = session.attach("reader", "read");
+        equal(reader.apply(reader.request(detach)).reason, "forbidden");
+        const owner = port.getNode(set.id);
+        const targets = access => projectPropertyControls(port, owner.parentId, owner, {
+          access, componentPropertyDefinitions: owner.componentPropertyDefinitions,
+        }).properties[0].detachable?.map(layer => layer.id);
+        equal(targets("read"), undefined);
+        equal(targets("edit"), [first, second]);
+        for (const id of [set.id, member.id, second]) {
+          port.updateNode(id, { locked: true });
+          equal(targets("edit"), id === second ? [first] : []);
+          equal(writer.apply(writer.request(detach)).reason, "invalid");
+          port.updateNode(id, { locked: false });
+        }
+        const references = port.getNode(second).componentPropertyReferences;
+        port.updateNode(second, { componentPropertyReferences: [...references, ...references] });
+        equal(writer.apply(writer.request(detach)).reason, "invalid");
+        port.updateNode(second, { componentPropertyReferences: references });
+        for (const patch of [{ id: member.id }, { layerId: port.getNode(explicit.id).childIds[1] },
+          { propertyId: "missing" }, { propertyId: undefined }])
+          equal(writer.apply(writer.request({ ...detach, ...patch })).reason, "invalid");
+        equal(writer.snapshot(), before);
+        equal(editor.bindComponentProperty(second, "INSTANCE_SWAP", null), true);
+        equal(send(writer, detach).revision, 1);
+        equal(targets("edit"), [first]);
+        await compare(false);
+        equal(writer.apply(pending).reason, "stale");
+        equal(writer.apply(writer.request(detach)).reason, "invalid");
+        editor.undo.undo();
+        equal(send(writer, undo).revision, 2);
+        await compare(true);
+        editor.undo.redo();
+        equal(send(writer, redo).revision, 3);
+        await compare(false);
+      } finally {
+        session.close();
+        editor.dispose();
+        editor.releaseGraphResources();
+      }
+    };
+    const reference = await parseFigFile((await figFormat.writeDocument(core.graph)).data);
+    const archive = await openArchive((await figFormat.writeDocument(graph)).data);
+    try {
+      await exercise(reference, archive.graph);
+      await exercise(core.graph, graph);
+    } finally {
+      archive.close();
+    }
+  }
+}
+
 function sharedSwitchFixture(generate) {
   const fixture = sharedSwapFixture(generate, true);
   const { graph, set, rows: [, dark] } = fixture;
@@ -2320,6 +2440,21 @@ export function componentCases(test, equal, ids, send) {
       check(true, basic.id);
       send(writer, { kind: "componentPropertyDefault", id: set.id, propertyId, value: premium.id });
       check(true, premium.id);
+      // The port recorded the earlier choice on both paths during linking.
+      // Detaching Second must leave its own swap in place.
+      const layerId = first.member.childIds[1];
+      send(writer, { kind: "componentSwapUnbind", id: set.id, layerId, propertyId });
+      equal(graph.getNode(layerId).componentPropertyReferences, []);
+      send(writer, { kind: "instancePropertySet", id: first.explicit.id, propertyId, value: basic.id });
+      equal(graph.getChildren(first.explicit.id).map(child => child.componentId), [basic.id, custom.id]);
+      const copy = sharedSwapFixture(ids(), true);
+      const playback = replay("detached swap replay", session.log(), undefined, copy.graph);
+      try {
+        equal(copy.graph.getNode(layerId).componentPropertyReferences, []);
+        equal(copy.graph.getChildren(first.explicit.id).map(child => child.componentId), [basic.id, custom.id]);
+      } finally {
+        playback.session.close();
+      }
     } finally {
       session.close();
     }
