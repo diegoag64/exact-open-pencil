@@ -2541,6 +2541,46 @@ async function shadowRadiusBindings() {
   console.log("PASS direct shadow radius aliases: pinned Kiwi, modes, rollback, Undo/Redo, edits, Cut/Paste and FIG reopen");
 }
 
+async function deletedShadowCollection() {
+  const graph = new SceneGraph();
+  const [page] = graph.getPages();
+  const collection = graph.createCollection("Radii");
+  const high = graph.createMode(collection.id, "High");
+  const shadow = graph.createVariable("Shadow", "FLOAT", collection.id, 6);
+  shadow.valuesByMode[high] = 12;
+  const corner = graph.createVariable("Corner", "FLOAT", collection.id, 4);
+  const layer = graph.createNode("RECTANGLE", page.id, {
+    width: 80, height: 70, cornerRadius: 4,
+    effects: [{ type: "DROP_SHADOW", color: BLACK, offset: { x: 3, y: 4 }, radius: 6,
+      spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: true }],
+  });
+  graph.bindVariable(layer.id, "effects/0/radius", shadow.id);
+  graph.bindVariable(layer.id, "cornerRadius", corner.id);
+  await withClipboard(graph, graph, async ({ cut, paste, view }) => {
+    const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
+    send({ kind: "variableMode", id: page.id, collectionId: collection.id, modeId: high });
+    assert.equal(layer.effects[0].radius, 12);
+    const payload = await cut([layer]);
+    send({ kind: "variableCollectionRemove", collectionId: collection.id });
+    await paste(payload);
+    const [copy] = graph.getChildren(page.id);
+    const radius = graph.variables.get(copy.boundVariables["effects/0/radius"]);
+    const restored = graph.variableCollections.get(radius.collectionId);
+    const other = graph.variables.get(copy.boundVariables.cornerRadius);
+    assert.equal(other.collectionId, restored.id);
+    assert.equal(copy.effects[0].radius, 12);
+    assert.deepEqual(new Set(restored.variableIds), new Set([radius.id, other.id]));
+    send({ kind: "variableValue", id: other.id, modeId: graph.getNodeVariableModeId(copy.id, restored.id), value: 8 });
+    assert.equal(copy.cornerRadius, 8);
+    send({ kind: "undo" });
+    send({ kind: "undo" });
+    assert.equal(graph.variableCollections.has(restored.id), false);
+    send({ kind: "redo" });
+    assert.equal(graph.getNode(copy.id).effects[0].radius, 12);
+  });
+  console.log("PASS restored shadow collection retains shared membership, inherited mode and history");
+}
+
 async function effectDependencyIsolation() {
   const seed = new SceneGraph();
   const [page] = seed.getPages();
@@ -3165,6 +3205,7 @@ await pasteInPlaceAtFrameEdge();
 await pastePageContainers();
 await effectDependencyIsolation();
 await shadowRadiusBindings();
+await deletedShadowCollection();
 await paintedStrokeClipboard();
 await shadowClipboard("INNER_SHADOW");
 await shadowClipboard("DROP_SHADOW");

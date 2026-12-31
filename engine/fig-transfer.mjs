@@ -697,22 +697,30 @@ function reuseOriginals(incoming, existing, assetKey) {
   });
 }
 
-function planVariables(graph, { variables, collections, radiusResources }, sameDocument, issued) {
+function planVariables(graph, { variables, collections, radiusResources }, sameDocument, issued, destination) {
   // Core gives local radii temporary Kiwi keys. Matching a prior keyed import makes the radius read-only.
   const libraryItem = item => !radiusResources.has(item.id);
   const reuse = matchLibraryResources(graph, {
     variables: variables.filter(libraryItem), collections: collections.filter(libraryItem), styles: [],
   });
   for (const id of radiusResources) reuse.local.add(id);
+  const inheritedModes = {};
   if (sameDocument) {
     for (const [source, original] of reuseOriginals(collections, graph.variableCollections, collectionAssetKey)) {
-      if (radiusResources.has(source.id) && original.deleted) continue;
-      reuse.collections.set(source.id, original.id);
+      const restore = radiusResources.has(source.id) && !source.deleted && original.deleted;
+      if (restore) {
+        // Restore every copied member together, including variables used by other fields.
+        for (const id of source.variableIds) reuse.local.add(id);
+      } else reuse.collections.set(source.id, original.id);
+      const inherited = restore && graph.getNodeVariableModeId(destination, original.id);
       for (const mode of source.modes) {
         const originalMode = original.modes.find(candidate => candidate.modeId === mode.modeId) ??
           original.modes.find(candidate => libraryModeOf(candidate) === libraryModeOf(mode)) ??
           original.modes.find(candidate => candidate.name === mode.name);
-        if (originalMode) reuse.modes.set(mode.modeId, originalMode.modeId);
+        if (!originalMode) continue;
+        if (!restore) reuse.modes.set(mode.modeId, originalMode.modeId);
+        else if (originalMode.modeId === inherited && mode.modeId !== source.defaultModeId)
+          inheritedModes[source.id] = mode.modeId;
       }
     }
     const originals = reuseOriginals(variables, graph.variables, variableAssetKey);
@@ -720,6 +728,7 @@ function planVariables(graph, { variables, collections, radiusResources }, sameD
       .filter(([source, original]) => !source.deleted && original.deleted)
       .map(([, original]) => original.id));
     for (const [source, original] of originals) {
+      if (radiusResources.has(source.collectionId) && !reuse.collections.has(source.collectionId)) continue;
       // A reused alias would still point to a driver deleted since Copy instead of its new local copy.
       if (deletedSinceCopy.size && radiusResources.has(source.id)) {
         const chain = variableDependencies(graph, [original.id]).variables;
@@ -760,9 +769,12 @@ function planVariables(graph, { variables, collections, radiusResources }, sameD
       valuesByMode: Object.fromEntries(Object.entries(item.valuesByMode).map(([id, value]) =>
         [mode(id), mapVariableValueReferences(value, variable, mode)])),
     })),
-    remap(props) {
+    remap(props, root) {
       if (props.boundVariables) props.boundVariables = Object.fromEntries(
         Object.entries(props.boundVariables).map(([field, id]) => [field, variable(id)]));
+      // The parent still names the deleted collection. Carry its mode onto the restored root.
+      if (root && Object.keys(inheritedModes).length)
+        props.variableModes = { ...inheritedModes, ...props.variableModes };
       if (props.variableModes) props.variableModes = Object.fromEntries(
         Object.entries(props.variableModes).map(([id, modeId]) => [collection(id), mode(modeId)]));
     },
@@ -1387,10 +1399,10 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       for (const { type, props } of created.values()) {
         if (type === "INSTANCE" && created.get(props.componentId)?.type !== "COMPONENT") throw bad();
       }
-      const resources = payload?.variableResources && planVariables(
-        graph, payload.variableResources, payload.sourceDocId === id, issued);
-      if (resources) for (const { props } of created.values()) resources.remap(props);
       const frame = payload?.[destinationFrame];
+      const resources = payload?.variableResources && planVariables(
+        graph, payload.variableResources, payload.sourceDocId === id, issued, frame ?? page);
+      if (resources) for (const { props, parent } of created.values()) resources.remap(props, parent === page);
       await validateRaster?.(created, images, resources, frame);
       ensureActive();
       const addedImages = [];
