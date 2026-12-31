@@ -987,6 +987,14 @@ private final class Drawing: LocalWorkspace_DrawingView {
     func label(_ key: String) -> String { diagnosticMessages[key] ?? "" }
     switch summary {
     case .document(let name): return (label("documentFailed"), name)
+    case .preparation(let result):
+      let detail: String
+      switch result.outcome {
+      case .completed: detail = label("preparationCompleted")
+      case .failed: detail = label("preparationFailed").replacingOccurrences(of: "{code}", with: result.phase.failureCode)
+      case .cancelled: detail = label("preparationCancelled").replacingOccurrences(of: "{reason}", with: "tab-closed")
+      }
+      return (label("preparationDocumentOpen"), detail.replacingOccurrences(of: "{duration}", with: result.bucket.label))
     case .runtime(let name): return (label("runtimeError").replacingOccurrences(of: "{name}", with: name), "")
     case .chatCompleted(let reason): return (label("chatCompleted"), reason)
     case .toolFailure(let tool, let duration):

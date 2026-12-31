@@ -303,6 +303,10 @@ window.exchange = async message => {
             witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
                               (ROOT / "tools/native/ImageReplaceWitness.swift").read_text())
         board_source = board.read_text()
+        if "func testFIGPreparation(" in witness_source:
+            read = "    var data = bytes"
+            assert board_source.count(read) == 1
+            board_source = board_source.replace(read, "    try await testFIGPreparation(next)\n" + read)
         if icon_picker_negative_control or photo_picker_negative_control:
             anchor = 'message["point"] = ["x": center.x, "y": center.y]'
             assert board_source.count(anchor) == 1
@@ -4312,7 +4316,105 @@ def verify_runtime_diagnostics(product, folder, visual_out=None):
     print("Passed native runtime recording, repeat suppression, opt-out and re-enable")
 
 
+def check_fig_preparation(added, outcome, phase, code=None):
+    entry, = [event for event in added if event["name"] == "editor.preparation.finished"]
+    bucket = entry["attributes"]["durationBucket"]
+    assert bucket in ("under-100ms", "100ms-1s", "1s-5s", "5s-30s", "over-30s")
+    assert entry == {
+        "id": entry["id"], "timestamp": entry["timestamp"], "name": "editor.preparation.finished",
+        "category": "document", "level": "error" if code else "info",
+        "attributes": {"kind": "document-open", "outcome": outcome, "terminalPhase": phase,
+                       "failureCode": code, "cancellationReason": "tab-closed" if outcome == "cancelled" else None,
+                       "durationBucket": bucket},
+    }
+    return entry
+
+
+def verify_fig_preparations(product, folder, visual_out):
+    work = folder / "preparations"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("en")
+    preference = work / "open-pencil:diagnostics-enabled"
+    fixture = work / "PRIVATE_NAME.fig"
+    overflow = work / "overflow.fig"
+    unsupported = work / "unsupported.fig"
+    subprocess.run([runtime(), "-e", (ROOT / "tools/file/find-fixture.mjs").read_text(),
+                    fixture, "PRIVATE_FONT", overflow, unsupported], cwd=SOURCE, check=True)
+    for path in (fixture, overflow, unsupported):
+        print(path.name, hashlib.sha256(path.read_bytes()).hexdigest())
+    original = fixture.read_bytes()
+    events = []
+    prefix = "welcome-diagnostics-preparation-"
+
+    def replay(name, outcome, phase="preparing-render", code=None):
+        started = time.time_ns() // 1_000_000
+        before = fixture.read_bytes()
+        trial = prefix + name
+        output = launch(product, work, trial, "press:open;wait:4000")
+        assert "unexpected diagnostics request" not in output and before == fixture.read_bytes(), trial
+        if not code:
+            assert "held FIG reply" in output, trial
+            assert ("editor-status Find Source" in output) == (outcome != "cancelled"), trial
+        log, = work.glob("*/storage-v1/diagnostics.json")
+        stored = json.loads(log.read_bytes())
+        assert stored[:len(events)] == events, trial
+        added = stored[len(events):]
+        if outcome is None:
+            assert not added, trial
+            return
+        # UnsupportedPage has no operation error. The layout rejection
+        # also produces Step 20's document.operation.failed.
+        assert len(added) == (2 if code == "layout-failed" else 1), (trial, added)
+        if code == "layout-failed":
+            assert any(entry["name"] == "document.operation.failed" for entry in added)
+        for entry in added:
+            assert re.fullmatch(r"[a-f0-9-]{36}", entry["id"])
+            assert all(event["id"] != entry["id"] for event in events)
+            assert started <= entry["timestamp"] <= time.time_ns() // 1_000_000
+            events.append(entry)
+        assert "PRIVATE_" not in json.dumps(events)
+        return check_fig_preparation(added, outcome, phase, code)
+
+    timed = replay("timed", "completed")
+    assert timed["attributes"]["durationBucket"] == "1s-5s"
+    log, = work.glob("*/storage-v1/diagnostics.json")
+    previous = log.read_bytes()
+    replay("toggle", None)
+    replay("disable", None)
+    assert preference.read_text() == "false"
+    replay("disabled", None)
+    replay("enable", None)
+    assert log.read_bytes() == previous and preference.read_text() == "true"
+    replay("recent", "completed")
+    replay("launch", "completed")
+    replay("cancel", "cancelled")
+    fixture.write_bytes(unsupported.read_bytes())
+    replay("layout", "failed", "populating-page", "layout-failed")
+    fixture.write_bytes(overflow.read_bytes())
+    failure = replay("render", "failed", code="render-failed")
+    fixture.write_bytes(original)
+
+    row = "diagnostic-" + failure["id"]
+    trial = prefix + "expanded"
+    script = f"press:settings-open;wait:500;focus:{row};press:{row};wait:400"
+    output = launch(product, work, trial, script, "light")
+    assert "unexpected diagnostics request" not in output
+    texts = json.loads((work / (trial + ".json")).read_text())["texts"]
+    assert not any("PRIVATE_" in text or "Find Source" in text for text in texts)
+    assert texts.count("Open document") == 6 and "Completed · 1–5 s" in texts
+    for label in ("Cancelled: tab-closed", "Failed: layout-failed", "Failed: render-failed"):
+        assert any(text.startswith(label + " · ") for text in texts), label
+    assert ("kind: document-open · outcome: failed · failureCode: render-failed · terminalPhase: preparing-render"
+            " · durationBucket: " + failure["attributes"]["durationBucket"]) in texts
+    if visual_out:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        shutil.copy(work / (trial + "-host.png"), visual_out / "0404-native-preparation.png")
+    print("Passed native FIG preparation phases, timing, cancellation and opt-out")
+
+
 def verify_diagnostics(product, folder, visual_out=None):
+    verify_fig_preparations(product, folder, visual_out)
     verify_runtime_diagnostics(product, folder, visual_out)
     work = folder / "diagnostics"
     work.mkdir()
@@ -4325,6 +4427,11 @@ def verify_diagnostics(product, folder, visual_out=None):
     previous = None
 
     viewports = {}
+
+    def summary(expected):
+        compact = json.dumps(expected, ensure_ascii=False, separators=(",", ":"))
+        kb = (len(compact.encode("utf-16-le")) + 2047) // 2048
+        return f"{len(expected)} events · {kb} KB"
 
     def settings(trial, script, expected, *, dialogs=1, focus=None):
         output = launch(product, work, trial, script, "light", environment={"TZ": "UTC"})
@@ -4354,8 +4461,8 @@ def verify_diagnostics(product, folder, visual_out=None):
         script = "press:settings-open;wait:500"
         if change:
             script += ";press:settings-diagnostics;wait:400"
-        texts = settings(trial, script, f"{len(events)} events · 1 KB")
-        assert texts.count("Document operation failed") == len(events), trial
+        texts = settings(trial, script, summary(events))
+        assert texts.count("Document operation failed") == texts.count("Open document") == len(events) // 2, trial
         assert "Keep recent technical events on this device." in texts, trial
         assert [text for text in texts if "Local diagnostics" in text] == [
             "✓  Local diagnostics" if enabled else "Local diagnostics"
@@ -4377,16 +4484,21 @@ def verify_diagnostics(product, folder, visual_out=None):
         assert len(logs) == 1, f"{trial}: expected one local diagnostics log"
         stored = logs[0].read_bytes()
         if enabled:
-            entry = json.loads(stored)[-1]
-            assert re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", entry["id"])
-            assert all(event["id"] != entry["id"] for event in events)
-            assert started <= entry["timestamp"] <= time.time_ns() // 1_000_000
-            events.append({
+            added = json.loads(stored)[len(events):]
+            assert len(added) == 2
+            check_fig_preparation(added, "failed", "decoding", "decode-failed")
+            entry, = [event for event in added if event["name"] == "document.operation.failed"]
+            assert entry == {
                 "id": entry["id"], "timestamp": entry["timestamp"],
                 "category": "document", "level": "error", "name": "document.operation.failed",
                 "attributes": {"operation": "open", "format": "fig", "errorName": "Error",
                                "errorCode": None, "retryable": None},
-            })
+            }
+            for entry in added:
+                assert re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", entry["id"])
+                assert all(event["id"] != entry["id"] for event in events)
+                assert started <= entry["timestamp"] <= time.time_ns() // 1_000_000
+                events.append(entry)
         else:
             assert stored == previous, f"{trial}: log changed during opt-out"
         assert json.loads(stored) == events, f"{trial}: unexpected diagnostics fields or count"
@@ -4407,8 +4519,12 @@ def verify_diagnostics(product, folder, visual_out=None):
     """, fixture], cwd=SOURCE, check=True)
     output = launch(product, work, "welcome-diagnostics-success", "press:open;wait:3000")
     assert "unexpected diagnostics request" not in output
-    assert "editor-status Retry page" in output and logs[0].read_bytes() == previous
+    assert "editor-status Retry page" in output
+    stored = json.loads(logs[0].read_bytes())
+    assert stored[:-1] == events
+    check_fig_preparation(stored[-1:], "completed", "preparing-render")
 
+    events = [event for event in events if event["name"] == "document.operation.failed"]
     # The two events use 497 UTF-16 units, the sessionId field adds 15
     # and its value adds 512. Cross the 1024 boundary by one unit.
     events[0]["sessionId"] = "/𐐀" * 170 + "ab"
@@ -4524,16 +4640,12 @@ def verify_diagnostics(product, folder, visual_out=None):
     refused = "Could not save this setting on this device."
     overflow = "Older events could not be removed."
 
-    def summary(expected):
-        compact = json.dumps(expected, ensure_ascii=False, separators=(",", ":"))
-        kb = (len(compact.encode("utf-16-le")) + 2047) // 2048
-        return f"{len(expected)} events · {kb} KB"
-
     def retention(name, script, saved, expected, *, error=None, focus=None, enabled=False, draft=None,
                   shown=20, expanded=False):
         trial = "welcome-diagnostics-retention-" + name
         texts = settings(trial, show + script + ";wait:500", summary(expected), focus=focus)
-        assert texts.count("Document operation failed") == shown, trial
+        assert texts.count("Open document") == (1 if name == "appended" else 0), trial
+        assert texts.count("Document operation failed") + texts.count("Open document") == shown, trial
         assert ("Show more" in texts) == (shown < len(expected)), trial
         progress = [t for t in texts if re.fullmatch(r"\d+ of \d+", t)]
         assert progress == ([f"{shown} of {len(expected)}"] if shown < len(expected) else []), trial
@@ -4619,9 +4731,10 @@ def verify_diagnostics(product, folder, visual_out=None):
         assert fixture.read_bytes() == b"PRIVATE_BODY"
     finally:
         fixture.write_bytes(original)
-    appended = json.loads(log.read_bytes())[-1]
-    assert appended["timestamp"] > seeded[-1]["timestamp"] and appended["name"] == "document.operation.failed"
-    retention("appended", "", "50", seeded[-49:] + [appended], enabled=True)
+    appended = json.loads(log.read_bytes())[-2:]
+    check_fig_preparation(appended, "failed", "decoding", "decode-failed")
+    assert all(event["timestamp"] > seeded[-1]["timestamp"] for event in appended)
+    retention("appended", "", "50", seeded[-48:] + appended, enabled=True)
     texts = settings("welcome-diagnostics-refill", show + inspect_older + ask + confirm + ";wait:1500",
                      "21 events · 6 KB", focus="settings-clear-diagnostics")
     assert len(json.loads(log.read_bytes())) == 21

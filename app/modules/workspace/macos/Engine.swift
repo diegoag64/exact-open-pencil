@@ -1275,6 +1275,12 @@ struct CanvasTransferReply: Decodable {
 
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
     guard trusted(message), let engine else { return }
+    if message.name == "figPreparationPhase" {
+      if let value = message.body as? String, let phase = FIGPreparation.Phase(rawValue: value) {
+        engine.onFIGPhase?(phase)
+      }
+      return
+    }
     if message.name == "roomChanged" {
       guard let body = message.body as? [String: Any], let id = body["id"] as? String,
             engine.room?.id == id else { return }
@@ -1348,6 +1354,7 @@ struct RoomStatus: Decodable, Equatable {
   var onAutomationConsent: (@MainActor ([String: Any], @escaping ([String: Any]) -> Void) -> Void)?
   var onAutomationChanged: (@MainActor () -> Void)?
   var diagnosticsEnabled: (@MainActor () -> Bool)?
+  var onFIGPhase: (@MainActor (FIGPreparation.Phase) -> Void)?
   var onRoomDocumentChanged: (@MainActor () -> Void)?
   var onRoomChanged: (@MainActor () -> Void)?
   var room: RoomStatus? {
@@ -1364,6 +1371,7 @@ struct RoomStatus: Decodable, Equatable {
     config.userContentController.addScriptMessageHandler(automation, contentWorld: .page, name: "automationConsent")
     config.userContentController.add(automation, name: "automationChanged")
     config.userContentController.add(automation, name: "roomChanged")
+    config.userContentController.add(automation, name: "figPreparationPhase")
     config.userContentController.addScriptMessageHandler(automation, contentWorld: .page, name: "agentBegin")
     config.userContentController.addScriptMessageHandler(automation, contentWorld: .page, name: "runtimeDiagnostics")
     for name in ["agentRequest", "agentState", "agentEnd"] {
