@@ -32,6 +32,9 @@ function provider() {
     },
     async turn(credential = "planted secret") {
       const { id } = await this.next("credential");
+      return this.resolveLookup(id, credential);
+    },
+    async resolveLookup(id, credential) {
       port2.postMessage({ id, type: "credential", credential });
       const open = await this.next("open");
       assert.equal(open.id, id);
@@ -243,6 +246,51 @@ async function checkLateCommit(rotate) {
 
 await check(() => checkLateCommit(false));
 await check(() => checkLateCommit(true));
+
+await check(async () => {
+  const f = fixture(), agent = f.connect();
+  f.canvas.apply(f.canvas.request(f.move(20)));
+  const revision = f.canvas.sync(-1).revision;
+  const prompt = "Move the card";
+  await f.host.control("send", prompt);
+  const first = await agent.next("credential");
+  await f.host.control("stop");
+  assert.equal((await agent.next("abort")).id, first.id);
+  const stopped = { state: "stopped", calls: [] };
+  assert.deepEqual(f.turns(), [stopped]);
+
+  await f.host.control("rotateCredential");
+  await f.host.control("regenerate");
+  const replacement = await agent.next("credential");
+  assert.notEqual(replacement.id, first.id);
+  // Observe the old result at the host before answering the live lookup.
+  let delivered = false;
+  agent.host.addEventListener("message", ({ data }) => {
+    delivered = data.type === "credential" && data.id === first.id;
+  }, { once: true });
+  agent.port.postMessage({ type: "credential", id: first.id, credential: "late fixture" });
+  await until(() => delivered, "the stopped credential");
+  await f.host.control("snapshot");
+  const opened = () => agent.received.filter(message => message.type === "open").map(message => message.id);
+  assert.deepEqual(opened(), []);
+  assert.deepEqual(f.turns(), [stopped, { state: "streaming", calls: [] }]);
+  assert.equal(f.state.published.preview, null);
+  assert.deepEqual([f.x(), f.state.changes, f.canvas.sync(-1).revision], [20, 0, revision]);
+
+  const live = await agent.resolveLookup(replacement.id, "live fixture");
+  assert.deepEqual([live.open.prompt, live.open.credentialRevision], [prompt, 1]);
+  live.preview("one", f.move(50));
+  await until(() => f.state.published.preview?.revision === revision, "the replacement preview");
+  live.commit("one", f.move(50));
+  live.commit("one", f.move(50));
+  live.done();
+  await f.settled(2, "the replacement reply");
+  assert.deepEqual(opened(), [replacement.id]);
+  assert.deepEqual([f.x(), f.state.changes, f.canvas.sync(-1).revision], [50, 1, revision + 1]);
+  await f.host.control("undo");
+  assert.deepEqual(f.turns(), [stopped, { state: "completed", calls: ["undone"] }]);
+  assert.deepEqual([f.x(), f.state.changes, f.canvas.sync(-1).revision], [20, 2, revision + 2]);
+});
 
 await check(async () => {
   const { f, agent, stopped, live, revision, refused, discarded } = await retryAfterStop();
