@@ -139,9 +139,52 @@ def compare_tokens(traces):
 
 def read_exports(path):
     entries = read_entries(path, "0302 E ")
-    if [entry["format"] for entry in entries] != ["md", "spec"]:
-        raise ValueError(f"{path.name}: expected Markdown and spec bundle exports")
-    return {"markdown": entries[0]["data"], "bundle": json.loads(entries[1]["data"])}
+    if [entry["format"] for entry in entries] != ["md", "spec", "design-md"]:
+        raise ValueError(f"{path.name}: expected Markdown, bundle and DESIGN.md exports")
+    return {"markdown": entries[0]["data"], "bundle": json.loads(entries[1]["data"]),
+            "design": entries[2], "imports": read_entries(path, "0302 D ")}
+
+
+def compare_design(host, files):
+    pinned = host == "OpenPencil"
+    filename = "Spec.md" if pinned else "DESIGN.md"
+    name = "" if pinned else "name: Theme\n"
+    header = f"---\nversion: alpha\n{name}colors:\n  accent: '#9933FF'\n---"
+    markdown = header + "\n\n" + files["markdown"]
+    if files["design"]["fileName"] != filename or files["design"]["data"] != markdown:
+        raise ValueError(f"{host}: unexpected DESIGN.md filename, front matter or body")
+    headings = [["TEXT", header], ["TEXT", "Theme colors"]]
+    color = {"r": 0.6, "g": 0.2, "b": 1, "a": 1}
+    label = "Accent ●\u2009#9933FF"
+    imports = files["imports"]
+    if pinned:
+        # The app suggests Spec.md. Renaming selects Core's design reader,
+        # but the unnamed collection still leaves the Theme directive raw.
+        expected = []
+        for path, reader in [(filename, "md"), ("DESIGN.md", "design-md")]:
+            design = reader == "design-md"
+            blocks = [[kind, text, 0] for kind, text in headings]
+            blocks.append(["TEXT", label if design else "Accent colors/accent", 0])
+            blocks.append(["TEXT", '::tokens{collection="Theme"}\n::', 0])
+            expected.append({"name": path, "sourceFormat": reader, "markdown": markdown,
+                             "collections": ["Design"] if design else [],
+                             "variables": [["colors/accent", [color]]] if design else [], "blocks": blocks})
+        if imports != expected:
+            raise ValueError("OpenPencil: changed Markdown or DESIGN.md reimport")
+        return
+
+    if len(imports) != 1 or imports[0]["markdown"] != markdown:
+        raise ValueError(f"{host}: reimport changed DESIGN.md source")
+    data = imports[0]["data"]
+    variable = data["variableId"]
+    swatch = [153, 51, 255, 255]
+    if len(data["blockIds"]) != 4 or len(set(data["blockIds"])) != 4 or data["headings"] != headings:
+        raise ValueError(f"{host}: unexpected DESIGN.md generated blocks")
+    if not variable or data["value"] != swatch or data["text"] != label or data["runs"] != [
+            [7, 1, variable, swatch], [8, 8, variable, None]]:
+        raise ValueError(f"{host}: unexpected DESIGN.md token value or binding")
+    if data["rows"] != [[["Theme", None], ["Mode 1", None]], [["colors/accent", None], ["#9933FF", swatch]]]:
+        raise ValueError(f"{host}: unexpected DESIGN.md token table")
 
 
 def compare_exports(exports):
@@ -161,6 +204,7 @@ def compare_exports(exports):
             raise ValueError(f"{host}: unexpected Markdown export {files['markdown']!r}")
         if files["bundle"] != expected:
             raise ValueError(f"{host}: unexpected spec bundle {files['bundle']!r}")
+        compare_design(host, files)
 
 
 def compare_links(traces):
@@ -287,7 +331,8 @@ if __name__ == "__main__":
                                      "broken-reference", "missing-token", "unsafe-link", "safe-link",
                                      "token-binding", "token-undo", "token-table", "token-swatch",
                                      "token-history", "token-source", "export-source", "bundle-markdown",
-                                     "bundle-token", "bundle-table"))
+                                     "bundle-token", "bundle-table", "design-name", "design-reader",
+                                     "design-body", "design-value", "design-table"))
     args = parser.parse_args()
     if args.action == "reference":
         reference(args.visual_out)
@@ -370,6 +415,19 @@ if __name__ == "__main__":
             elif args.negative_control == "bundle-table":
                 for files in exports.values():
                     files["bundle"]["tables"]["Theme"]["rows"] = []
+            elif args.negative_control == "design-name":
+                file = exports["AppKit"]["design"]
+                file["data"] = file["data"].replace("name: Theme\n", "")
+            elif args.negative_control == "design-reader":
+                exports["OpenPencil"]["imports"][1]["sourceFormat"] = "md"
+            elif args.negative_control == "design-body":
+                imported = exports["AppKit"]["imports"][0]
+                imported["markdown"] = imported["markdown"].replace("{colors.accent}", "#9933FF")
+            elif args.negative_control == "design-value":
+                exports["Web" if args.web else "AppKit"]["imports"][0]["data"]["value"][0] = 0
+            elif args.negative_control == "design-table":
+                for host in exports.keys() - {"OpenPencil"}:
+                    exports[host]["imports"][0]["data"]["rows"] = []
             compare(source, native)
             compare_connector(source_connector, native_connector)
             compare_post_draw(source_post, native_post)
@@ -382,6 +440,7 @@ if __name__ == "__main__":
         print("Design and board R: AppKit matches OpenPencil tool, node kind and bounds")
         print("Token binding, color and table through undo, redo and FIG reopen:", ", ".join(tokens))
         print("Reopened Markdown preserves Exact source, spec bundles match the named token and table:", ", ".join(exports))
+        print("DESIGN.md export and reimport checked for source, token value and Theme table:", ", ".join(exports))
         print("Connected shape move, delete and undo: AppKit matches OpenPencil bounds, bindings and route")
         print("JAM reopen, move back and second reopen: both hosts preserve bounds, bindings and route")
         print("Post-draw typing, sticky drag sizing, and connector tool retention: AppKit matches OpenPencil")
