@@ -1565,10 +1565,10 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
         file.close();
       }
     };
-    const editMark = async (file, reference, afterSecondSave) => {
+    const editMark = async (file, reference, scenario) => {
       const editing = bindDocument("edit Violet", file.graph);
       const view = editing.attach("writer");
-      const savePending = Boolean(afterSecondSave);
+      const savePending = Boolean(scenario);
       const shown = { name: "Show mark", visible: true };
       const off = { ...shown, visible: false };
       const renamed = { ...shown, name: "Show star" };
@@ -1652,6 +1652,25 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
         send(view, { kind: "page", id: parts.id });
         equal(file.pending(parts.id), false);
         equal(file.pending(choices.id), true);
+        if (scenario === "reopened") {
+          checkHistory(0, false);
+          compare(file.graph, renamed, { pending: true });
+          // Resolve each imported definition independently. FIG can remap property IDs.
+          const [property] = file.graph.getNode(violet.id).componentPropertyDefinitions;
+          const [original] = reference.graph.getNode(violet.id).componentPropertyDefinitions;
+          const hidden = { ...renamed, visible: false };
+          send(view, { kind: "componentPropertyDefault", id: violet.id, propertyId: property.id, value: "false" });
+          equal(reference.setComponentPropertyDefault(violet.id, original.id, "false"), true);
+          checkHistory(1, true);
+          equal(file.pending(choices.id), true);
+          compare(file.graph, hidden, { pending: true });
+          const first = await save(1, hidden);
+          changeHistory(undo, 2, true, renamed);
+          const second = await save(2, renamed);
+          await checkCopy(first);
+          await checkCopy(second);
+          return;
+        }
         compare(file.graph, shown, { pending: true, exposed: false });
         const { propertyId } = send(view, { kind: "componentPropertyExpose", id: mark.id, name: shown.name });
         const key = reference.exposeComponentProperty(mark.id, "VISIBLE", shown.name);
@@ -1669,10 +1688,11 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
         // Core's FIG writer loads pages that use an edited component during export.
         equal(file.pending(choices.id), savePending);
         const hidden = await save(savePending ? 2 : 4, off);
+        let redone;
         if (savePending) {
           changeHistory(undo, 3, true, shown);
           const restored = await save(3, shown);
-          const branch = afterSecondSave === "rename";
+          const branch = scenario === "rename";
           if (branch) {
             send(view, { kind: "componentPropertyRename", id: violet.id, propertyId, name: renamed.name });
             equal(reference.renameComponentProperty(violet.id, key, renamed.name), true);
@@ -1690,11 +1710,12 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
           changeHistory(undo, 5, false, shown);
           const final = branch ? renamed : off;
           changeHistory(redo, 6, true, final);
-          const redone = await save(6, final);
+          redone = await save(6, final);
           await checkCopy(redone);
           await checkCopy(restored);
         }
         await checkCopy(hidden);
+        return redone;
       } finally {
         editing.close();
       }
@@ -1709,7 +1730,7 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
           await file.load(pairs.id);
           checkPending(file, choice);
           equal(read(file.graph), read(reference.graph));
-          if (choice === nested) await editMark(file, reference, afterSecondSave);
+          if (choice === nested) return await editMark(file, reference, afterSecondSave);
         } finally {
           file.close();
         }
@@ -1720,7 +1741,21 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
     };
     for (const choice of safe) await checkChoice(choice);
     await checkChoice(nested, "redo");
-    await checkChoice(nested, "rename");
+    const { saved, expected } = await checkChoice(nested, "rename");
+    const reopened = createEditor({ graph: await parseFigFile(expected) });
+    try {
+      const file = await openArchive(saved);
+      try {
+        await file.load(pairs.id);
+        checkPending(file, nested);
+        await editMark(file, reopened, "reopened");
+      } finally {
+        file.close();
+      }
+    } finally {
+      reopened.dispose();
+      reopened.releaseGraphResources();
+    }
   } finally {
     source.dispose();
     source.releaseGraphResources();
