@@ -4481,7 +4481,7 @@ def verify_page_preparations(product, work, original, visual_out):
 
     row = "diagnostic-" + failure["id"]
     trial = "welcome-diagnostics-pages-expanded"
-    script = f"press:settings-open;wait:500;focus:{row};press:{row};wait:400;scroll:settings-scroll:450;wait:250"
+    script = f"press:settings-open;wait:500;focus:{row};press:{row};wait:400;scroll:settings-scroll:350;wait:250"
     output = launch(product, work, trial, script, "light")
     assert "unexpected diagnostics request" not in output
     texts = json.loads((work / (trial + ".json")).read_text())["texts"]
