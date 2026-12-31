@@ -17,6 +17,7 @@ import { Statuses } from "./statuses.mjs";
 import { createPresenterLink, mountSpeakerWindow } from "./speaker-window.mjs";
 import { speakerWindowLabels } from "./locale.mjs";
 import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, maxWidthLabels, minHeightLabels, maxHeightLabels, currentSizeLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAddLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableCollectionLabels, variableDuplicateLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
+import { variableScopeLabels } from "./locale.mjs";
 import { styleBindingLabels, variableGroupFilterLabels, variableGroupLabels, variableOrderLabels, variableTypeFilterLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
@@ -1846,6 +1847,7 @@ class Workspace {
             <label><span></span><input type="search" dir="auto" autocomplete="off" spellcheck="false"></label>
             <label><span></span><select dir="auto"></select></label>
             <label class="variable-name" hidden><span></span><input dir="auto" autocomplete="off" disabled></label>
+            <fieldset class="variable-scopes" hidden disabled><legend></legend><div></div></fieldset>
             <label class="variable-description" hidden><span></span><textarea dir="auto" rows="2" disabled></textarea></label>
             <div class="variable-publishing-visibility" hidden>
               <label><input type="checkbox" aria-describedby="variable-publishing-hint" disabled> <span></span></label>
@@ -3470,6 +3472,21 @@ class Workspace {
       if (this.editing) this.pendingEdits.push({ variableRename: intent });
       else if (!this.busy) this.apply(intent);
     };
+    this.variableScopes = this.find(".variable-scopes");
+    this.variableScopes.onchange = ({ target }) => {
+      const variable = this.state?.browsedVariable;
+      const scope = target.dataset.scope;
+      if (!variable?.scopeOptions.includes(scope) || target.dataset.variableId !== variable.id ||
+          target.dataset.tab !== this.active) return;
+      const checked = target.checked;
+      target.checked = variable.scopes.includes(scope);
+      const browse = this.pendingEdits.findLast(edit => edit.browseVariable)?.browseVariable;
+      if (this.variableScopes.disabled || variable.readOnly || this.state.access !== "edit" ||
+          (browse && browse.id !== variable.id) || checked === target.checked) return;
+      const intent = { kind: "variableScope", variableId: variable.id, scope, checked };
+      if (this.editing) this.pendingEdits.push({ variableScope: intent, tab: this.active });
+      else if (!this.busy) this.apply(intent);
+    };
     this.variableDescription = this.find(".variable-description textarea");
     this.variableDescription.onchange = ({ target }) => {
       const { tab, variableId } = target.dataset;
@@ -5048,6 +5065,7 @@ class Workspace {
       this.variableDuplicate.disabled = true;
       this.variableRemove.disabled = true;
       this.variablePublishingVisibility.disabled = true;
+      this.variableScopes.disabled = true;
       if (!navigating || !this.variableDescription.matches(":focus")) this.variableDescription.disabled = true;
       for (const button of this.variableOrder.querySelectorAll("button")) button.disabled = true;
       for (const field of this.variableCollectionGroup.querySelectorAll("input, button, select")) field.disabled = true;
@@ -5069,9 +5087,9 @@ class Workspace {
       for (let i; !this.closed && (i = this.pendingEdits.findIndex(edit => edit.nudge)) >= 0;)
         await this.applyNudge(this.pendingEdits.splice(i, 1)[0]);
       for (let i; !this.closed &&
-        (i = this.pendingEdits.findIndex(edit => edit.variableDescription || edit.variablePublishingVisibility)) >= 0;) {
-        const { tab, variableDescription, variablePublishingVisibility } = this.pendingEdits.splice(i, 1)[0];
-        await this.applyBrowsedVariableMetadata(tab, variableDescription ?? variablePublishingVisibility);
+        (i = this.pendingEdits.findIndex(edit => edit.variableDescription || edit.variablePublishingVisibility || edit.variableScope)) >= 0;) {
+        const { tab, variableDescription, variablePublishingVisibility, variableScope } = this.pendingEdits.splice(i, 1)[0];
+        await this.applyBrowsedVariableMetadata(tab, variableDescription ?? variablePublishingVisibility ?? variableScope);
       }
       followUp = this.afterEdit;
     } catch (error) {
@@ -8062,6 +8080,7 @@ class Workspace {
     const variable = this.state?.browsedVariable;
     if (tab === this.active && variable?.id === intent.variableId && !variable.readOnly &&
         (intent.kind !== "variablePublishingVisibility" || variable.hiddenFromPublishing != null) &&
+        (intent.kind !== "variableScope" || variable.scopeOptions.includes(intent.scope)) &&
         this.state.access === "edit") await this.applyOnce(intent);
   }
   apply(intent, request, clearingGuide, draft) {
@@ -8092,8 +8111,8 @@ class Workspace {
           await this.applyOnce(edit.collectionEdit);
           continue;
         }
-        if (edit.variableDescription || edit.variablePublishingVisibility) {
-          await this.applyBrowsedVariableMetadata(edit.tab, edit.variableDescription ?? edit.variablePublishingVisibility);
+        if (edit.variableDescription || edit.variablePublishingVisibility || edit.variableScope) {
+          await this.applyBrowsedVariableMetadata(edit.tab, edit.variableDescription ?? edit.variablePublishingVisibility ?? edit.variableScope);
           continue;
         }
         if (edit.variableRename || edit.variableRemove) {
@@ -8294,12 +8313,13 @@ class Workspace {
       tab.collapsedLayers?.delete(intent.parentId);
     if (intent?.kind === "variableCollectionRemove" || intent?.kind === "variableRemove") {
       const live = new Set(state.variableCatalog.map(variable => variable.id));
-      this.pendingEdits = this.pendingEdits.filter(({ collectionEdit, variableValue, variableRename, variableDescription, variablePublishingVisibility, variableDuplicate, variableRemove, variableReorder, browseVariable }) =>
+      this.pendingEdits = this.pendingEdits.filter(({ collectionEdit, variableValue, variableRename, variableDescription, variablePublishingVisibility, variableScope, variableDuplicate, variableRemove, variableReorder, browseVariable }) =>
         (intent.kind !== "variableCollectionRemove" || collectionEdit?.collectionId !== intent.collectionId) &&
         (!variableValue || live.has(variableValue.id)) &&
         (!variableRename || live.has(variableRename.variableId)) &&
         (!variableDescription || live.has(variableDescription.variableId)) &&
         (!variablePublishingVisibility || live.has(variablePublishingVisibility.variableId)) &&
+        (!variableScope || live.has(variableScope.variableId)) &&
         (!variableDuplicate || live.has(variableDuplicate.variableId)) &&
         (!variableRemove || live.has(variableRemove.variableId)) &&
         (!variableReorder || this.variableReorderIntent(variableReorder, state)) &&
@@ -9873,6 +9893,29 @@ class Workspace {
       }
     });
   }
+  inspectVariableScopes(variable, disabled) {
+    const field = this.variableScopes;
+    const options = variable?.scopeOptions ?? [];
+    field.hidden = !options.length;
+    field.disabled = disabled || field.hidden;
+    const key = JSON.stringify([this.active, variable?.id, this.language, options]);
+    const controls = field.lastElementChild;
+    if (field.dataset.options !== key) {
+      field.dataset.options = key;
+      const labels = variableScopeLabels(this.language);
+      field.firstElementChild.textContent = labels.title;
+      controls.replaceChildren(...options.map(scope => {
+        const label = document.createElement("label");
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        Object.assign(input.dataset, { scope, variableId: variable.id, tab: this.active });
+        label.append(input, labels[scope]);
+        return label;
+      }));
+    }
+    for (const input of controls.querySelectorAll("input"))
+      input.checked = variable.scopes.includes(input.dataset.scope);
+  }
   inspectVariableBrowser() {
     const [search, picker, layer, empty, name, remove, description, publishingVisibility, publishingHint] =
       variableBrowserLabels[this.language] ?? variableBrowserLabels.en;
@@ -9882,6 +9925,7 @@ class Workspace {
     const variableId = browsed?.id ?? "";
     const readOnly = !browsed || browsed.readOnly || this.state.access !== "edit" || !!this.textSelection;
     const disabled = readOnly || (this.busy && !this.editing);
+    this.inspectVariableScopes(browsed, disabled);
     for (const [input, value, label] of [[this.variableName, browsed?.name ?? "", name],
       [this.variableDescription, browsed?.description?.replace(/\r\n?/g, "\n") ?? "", description]]) {
       if (input.dataset.tab !== this.active || input.dataset.variableId !== variableId ||

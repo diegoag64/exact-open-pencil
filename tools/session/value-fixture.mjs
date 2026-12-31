@@ -7,6 +7,8 @@ import { SceneGraph } from "@open-pencil/scene-graph";
 import { createShaderEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { defaultVariableValue } from "@open-pencil/scene-graph/variables";
 import { reorderedVariableIds } from "./src/app/editor/tokens/model.ts";
+import { SCOPES_BY_TYPE, scopeLabel } from "./src/app/editor/tokens/scopes.ts";
+import { variablesMessageDefaults } from "./packages/vue/src/i18n/messages/variables/panel.ts";
 
 const [, work] = process.argv;
 const graph = new SceneGraph();
@@ -104,6 +106,25 @@ for (const hiddenFromPublishing of [true, false]) {
 }
 await Bun.write(join(work, "variable-publishing-visibility.json"), JSON.stringify({
   id: renamedId, step: publishingEditor.undo.undoLabel, states: publishingStates,
+}));
+
+const { graph: scopeGraph } = await figFormat.readDocument({ name: "Scopes.fig", data });
+const scopeEditor = createEditor({ graph: scopeGraph });
+const scoped = scopeGraph.variables.get(renamedId);
+const initialScopes = [...scoped.scopes];
+const scopeStates = [];
+for (const [scope, checked] of [["WIDTH_HEIGHT", true], ["GAP", true], ["WIDTH_HEIGHT", false], ["GAP", false]]) {
+  const current = scoped.scopes?.filter(item => item !== "ALL_SCOPES") ?? [];
+  const next = checked ? [...current, scope] : current.filter(item => item !== scope);
+  scopeEditor.updateVariableToken(renamedId, { scopes: next.length ? next : undefined });
+  const { data } = await figFormat.writeDocument(scopeGraph);
+  const { graph } = await figFormat.readDocument({ name: "Scopes.fig", data });
+  scopeStates.push({ scope, checked, scopes: scoped.scopes ?? [], reopened: graph.variables.get(renamedId).scopes });
+}
+await Bun.write(join(work, "variable-scopes.json"), JSON.stringify({
+  id: renamedId, step: scopeEditor.undo.undoLabel, initialScopes, states: scopeStates,
+  options: Object.fromEntries(Object.entries(SCOPES_BY_TYPE).map(([type, scopes]) =>
+    [type, scopes.map(scope => [scope, scopeLabel(scope, variablesMessageDefaults)])])),
 }));
 
 const { graph: duplicateGraph } = await figFormat.readDocument({ name: "Duplicate.fig", data });

@@ -29,6 +29,7 @@ const { values } = parseArgs({ args, options: {
   "write-variable-type-filter-visual": { type: "string" },
   "write-variable-description-visual": { type: "string" },
   "write-variable-publishing-visibility-visual": { type: "string" },
+  "write-variable-scopes-visual": { type: "string" },
 } });
 const { chromium, webkit } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const useWebKit = process.env.PORT_VALUES_BROWSER === "webkit";
@@ -68,6 +69,7 @@ try {
     window.variableRenameRequests = [];
     window.variableDescriptionRequests = [];
     window.variablePublishingVisibilityRequests = [];
+    window.variableScopeRequests = [];
     window.variableRemoveRequests = [];
     window.variableDuplicateRequests = [];
     window.variableReorderRequests = [];
@@ -93,6 +95,7 @@ try {
       if (message?.intent?.kind === "variableRename") window.variableRenameRequests.push(message.intent);
       if (message?.intent?.kind === "variableDescription") window.variableDescriptionRequests.push(message.intent);
       if (message?.intent?.kind === "variablePublishingVisibility") window.variablePublishingVisibilityRequests.push(message.intent);
+      if (message?.intent?.kind === "variableScope") window.variableScopeRequests.push(message.intent);
       if (message?.intent?.kind === "variableRemove")
         window.variableRemoveRequests.push({ intent: message.intent, effectInput: message.effectInput });
       if (message?.intent?.kind === "variableDuplicate") window.variableDuplicateRequests.push(message.intent);
@@ -1184,6 +1187,92 @@ try {
     await checkVisibility(hiddenFromPublishing, 0, null, null);
   }
   console.log("Variable publishing visibility matched pinned Core through history and two FIG reopens; unchanged values, bindings, selection and pixels checked");
+
+  await openAddFixture("rename-variables.fig");
+  const coreScopes = JSON.parse(await readFile(join(work, "variable-scopes.json"), "utf8"));
+  const scopeGroup = tab.getByRole("group", { name: "Scopes", exact: true });
+  const scopeRequests = () => tab.evaluate(() => window.variableScopeRequests);
+  assert.equal(await scopeGroup.count(), 0, "no scopes before opening a variable");
+  await browseForRename(coreScopes.id);
+  assert.equal(await scopeGroup.count(), 1, "opened variable scopes are available");
+  for (const [id, type] of [
+    [coreScopes.id, "FLOAT"], ["910:4", "COLOR"], ["910:8", "STRING"],
+    ["910:7", "BOOLEAN"], ["910:15", "TIMING"], ["910:16", "EASING"],
+  ]) {
+    await browseForRename(id);
+    if (coreScopes.options[type].length) {
+      const options = await scopeGroup.locator("label").evaluateAll(labels =>
+        labels.map(label => [label.firstElementChild.dataset.scope, label.textContent]));
+      assert.deepEqual(options, coreScopes.options[type]);
+    } else {
+      assert.equal(await scopeGroup.count(), 0, type + " has no scopes in pinned OpenPencil");
+    }
+  }
+  const scopeCheckbox = code => scopeGroup.locator(`input[data-scope="${code}"]`);
+  const assertBlockedScope = async input => {
+    assert.ok(await input.isDisabled());
+    await input.evaluate(input => {
+      input.checked = true;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    assert.equal(await input.isChecked(), false);
+    assert.deepEqual(await scopeRequests(), []);
+  };
+  await browseForRename("920:3");
+  await assertBlockedScope(scopeCheckbox("STROKE"));
+  await browseForRename("920:7");
+  assert.ok(await scopeCheckbox("GAP").isEnabled(), "file-owned variable in a library collection is editable");
+  await tab.evaluate(async () => {
+    await workspace.ask(workspace.worker, { op: "widgetMode", mode: "read" });
+    await workspace.apply({ kind: "select", ids: [] });
+  });
+  await assertBlockedScope(scopeCheckbox("GAP"));
+
+  await openAddFixture("rename-variables.fig");
+  await select("Child");
+  await browseForRename(coreScopes.id);
+  const initialScopeState = await tokenState(), initialScopePicture = await snapshot();
+  const initialScopeBindings = await variableBindings();
+  const checkScopes = async (scopes, revision, undo, redo) => {
+    const checked = await scopeGroup.locator("input:checked").evaluateAll(inputs => inputs.map(input => input.dataset.scope));
+    assert.deepEqual(checked, coreScopes.options.FLOAT.map(([code]) => code).filter(code => scopes.includes(code)));
+    assert.deepEqual(await tokenState(), { ...initialScopeState, revision, undo, redo,
+      browsedVariable: { ...initialScopeState.browsedVariable, scopes } });
+    assert.deepEqual(await variableBindings(), initialScopeBindings);
+    assert.deepEqual(await snapshot(), { ...initialScopePicture, revision });
+  };
+  const { step: scopeStep, states: scopeStates } = coreScopes;
+  await checkScopes(coreScopes.initialScopes, 0, null, null);
+  for (const [index, { scope, scopes }] of scopeStates.entries()) {
+    const input = scopeCheckbox(scope);
+    if (index === 0) await input.press("Space");
+    else await input.click();
+    await settled();
+    await checkScopes(scopes, index + 1, scopeStep, null);
+    await input.dispatchEvent("change");
+    if (index === 1 && values["write-variable-scopes-visual"]) {
+      await input.evaluate(input => input.scrollIntoView({ block: "center" }));
+      await tab.screenshot({ path: values["write-variable-scopes-visual"] });
+    }
+  }
+  assert.deepEqual(await scopeRequests(), scopeStates.map(({ scope, checked }) =>
+    ({ kind: "variableScope", variableId: coreScopes.id, scope, checked })));
+  await history("undo");
+  await checkScopes(scopeStates[2].scopes, 5, scopeStep, scopeStep);
+  await history("redo");
+  await checkScopes(scopeStates[3].scopes, 6, scopeStep, null);
+  await history("undo");
+  for (const { scope, reopened } of scopeStates.slice(2)) {
+    if (reopened.includes("ALL_SCOPES")) {
+      await scopeCheckbox(scope).click();
+      await settled();
+    }
+    await reopenFig("variable scopes " + reopened.join(", "));
+    await select("Child");
+    await browseForRename(coreScopes.id);
+    await checkScopes(reopened, 0, null, null);
+  }
+  console.log("Variable scopes matched pinned Core through history and two FIG reopens; unchanged values, bindings, selection and pixels checked");
 
   await openAddFixture("rename-variables.fig");
   assert.equal(await renameField.count(), 0, "no name field before opening a document variable");

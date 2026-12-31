@@ -440,6 +440,10 @@ input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums
 .variable-browser label + label,.variable-browser select {margin-top:4px}
 .variable-browser select {text-overflow:ellipsis}
 .variable-description textarea {box-sizing:border-box;display:block;width:100%;margin-top:4px;resize:vertical;font:inherit;color:var(--surface);background:var(--field);border:0;border-radius:6px;padding:8px}
+.variable-scopes {border:0;padding:0;margin:8px 0;min-inline-size:0;overflow-wrap:anywhere}
+.variable-scopes legend {padding:0;margin-block-end:4px}
+.variable-scopes label {display:flex;align-items:center;gap:6px;min-height:22px}
+.variable-scopes input {width:auto;margin:0;flex:none;accent-color:var(--primary)}
 .variable-publishing-visibility {margin-block:8px;overflow-wrap:anywhere}
 .variable-publishing-visibility label {display:flex;align-items:center;gap:6px}
 .variable-publishing-visibility input {width:auto;margin:0;flex:none;accent-color:var(--primary)}

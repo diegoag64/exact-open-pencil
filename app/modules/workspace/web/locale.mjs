@@ -645,6 +645,30 @@ export const variableBrowserLabels = {
   "zh-CN": ["查找文档变量", "文档变量", "所选图层的变量", "没有匹配的变量", "变量名称", "移除变量", "描述", "发布时隐藏", "将此文件用作库的文件将看不到它。"],
 };
 
+
+const variableScopeKeys = ["title", "ALL_FILLS", "FRAME_FILL", "SHAPE_FILL", "TEXT_FILL", "STROKE", "EFFECT_COLOR",
+  "CORNER_RADIUS", "WIDTH_HEIGHT", "GAP", "STROKE_FLOAT", "OPACITY", "EFFECT_FLOAT", "FONT_STYLE",
+  "FONT_SIZE", "LINE_HEIGHT", "LETTER_SPACING", "PARAGRAPH_SPACING", "PARAGRAPH_INDENT", "TEXT_CONTENT", "FONT_FAMILY"];
+const variableScopeMessages = {
+  "en": ["Scopes", "All fills", "Frame fill", "Shape fill", "Text fill", "Stroke", "Effect color", "Corner radius", "Width and height", "Gap", "Stroke width", "Opacity", "Effect size", "Font weight", "Font size", "Line height", "Letter spacing", "Paragraph spacing", "Paragraph indent", "Text content", "Font family"],
+  "ar": ["النطاقات", "جميع التعبئات", "تعبئة الإطار", "تعبئة الشكل", "تعبئة النص", "الحد", "لون التأثير", "نصف قطر الزاوية", "العرض والارتفاع", "المسافة", "عرض الحد", "الشفافية", "حجم التأثير", "سماكة الخط", "حجم الخط", "ارتفاع السطر", "تباعد الأحرف", "تباعد الفقرات", "مسافة بادئة للفقرة", "محتوى النص", "عائلة الخط"],
+  "de": ["Geltungsbereiche", "Alle Füllungen", "Frame-Füllung", "Formfüllung", "Textfüllung", "Kontur", "Effektfarbe", "Eckenradius", "Breite und Höhe", "Abstand", "Konturbreite", "Deckkraft", "Effektgröße", "Schriftstärke", "Schriftgröße", "Zeilenhöhe", "Zeichenabstand", "Absatzabstand", "Absatzeinzug", "Textinhalt", "Schriftfamilie"],
+  "es": ["Ámbitos", "Todos los rellenos", "Relleno del marco", "Relleno de la forma", "Relleno del texto", "Trazo", "Color del efecto", "Redondeado", "Anchura y altura", "Espaciado", "Grosor del trazo", "Opacidad", "Tamaño del efecto", "Peso de fuente", "Tamaño de fuente", "Altura de línea", "Espaciado entre letras", "Espaciado entre párrafos", "Sangría de párrafo", "Contenido del texto", "Familia tipográfica"],
+  "fr": ["Portées", "Tous les remplissages", "Remplissage du cadre", "Remplissage de la forme", "Remplissage du texte", "Contour", "Couleur de l’effet", "Rayon d’angle", "Largeur et hauteur", "Espacement", "Épaisseur du contour", "Opacité", "Taille de l’effet", "Graisse", "Taille de police", "Hauteur de ligne", "Espacement des lettres", "Espacement des paragraphes", "Retrait de paragraphe", "Contenu du texte", "Famille de police"],
+  "it": ["Ambiti", "Tutti i riempimenti", "Riempimento del frame", "Riempimento della forma", "Riempimento del testo", "Contorno", "Colore dell’effetto", "Raggio degli angoli", "Larghezza e altezza", "Spaziatura", "Spessore del contorno", "Opacità", "Dimensione dell’effetto", "Peso del carattere", "Dimensione del carattere", "Altezza riga", "Spaziatura lettere", "Spaziatura paragrafi", "Rientro del paragrafo", "Contenuto del testo", "Famiglia di caratteri"],
+  "ja": ["スコープ", "すべての塗り", "フレームの塗り", "シェイプの塗り", "テキストの塗り", "線", "エフェクトの色", "角丸", "幅と高さ", "間隔", "線の太さ", "不透明度", "エフェクトのサイズ", "フォントの太さ", "フォントサイズ", "行の高さ", "文字間隔", "段落の間隔", "段落のインデント", "テキストの内容", "フォントファミリー"],
+  "ko": ["범위", "모든 채우기", "프레임 채우기", "도형 채우기", "텍스트 채우기", "획", "효과 색상", "모서리 반경", "너비 및 높이", "간격", "획 두께", "불투명도", "효과 크기", "글꼴 굵기", "글꼴 크기", "줄 높이", "자간", "단락 간격", "단락 들여쓰기", "텍스트 내용", "글꼴 패밀리"],
+  "pl": ["Zakresy", "Wszystkie wypełnienia", "Wypełnienie ramki", "Wypełnienie kształtu", "Wypełnienie tekstu", "Obrys", "Kolor efektu", "Promień narożnika", "Szerokość i wysokość", "Odstęp", "Grubość obrysu", "Krycie", "Rozmiar efektu", "Grubość czcionki", "Rozmiar czcionki", "Wysokość wiersza", "Odstępy między literami", "Odstęp między akapitami", "Wcięcie akapitu", "Treść tekstu", "Rodzina czcionek"],
+  "pt-BR": ["Escopos", "Todos os preenchimentos", "Preenchimento de frame", "Preenchimento de forma", "Preenchimento de texto", "Traço", "Cor do efeito", "Raio dos cantos", "Largura e altura", "Espaçamento", "Espessura do traço", "Opacidade", "Tamanho do efeito", "Peso da fonte", "Tamanho da fonte", "Altura da linha", "Espaçamento entre letras", "Espaçamento entre parágrafos", "Recuo do parágrafo", "Conteúdo do texto", "Família da fonte"],
+  "ru": ["Области применения", "Все заливки", "Заливка фрейма", "Заливка фигуры", "Заливка текста", "Обводка", "Цвет эффекта", "Радиус скругления", "Ширина и высота", "Отступ", "Толщина обводки", "Непрозрачность", "Размер эффекта", "Насыщенность шрифта", "Размер шрифта", "Высота строки", "Межбуквенный интервал", "Интервал между абзацами", "Отступ абзаца", "Содержимое текста", "Гарнитура шрифта"],
+  "zh-CN": ["范围", "所有填充", "画框填充", "形状填充", "文本填充", "描边", "效果颜色", "圆角", "宽度和高度", "间距", "描边宽度", "不透明度", "效果大小", "字重", "字号", "行高", "字间距", "段落间距", "段落缩进", "文本内容", "字体"],
+};
+
+export function variableScopeLabels(language) {
+  const messages = variableScopeMessages[language] ?? variableScopeMessages.en;
+  return Object.fromEntries(variableScopeKeys.map((key, index) => [key, messages[index]]));
+}
+
 export const variableDuplicateLabels = {
   "en": ["Duplicate", "{name} copy"],
   "ar": ["تكرار", "نسخة من {name}"],
