@@ -70,6 +70,7 @@
 | `0402/native-browser-my-threads` | With Only my threads and layer search enabled, Share shows the moved thread to its starter and to the native guest after replying. Each guest keeps its own filter, view and unsent drafts. Both FIGs retain the moved thread before and after the reply. (Step 61) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-thread-sort` | Native and browser Share keep opposite orders by thread start time through a live reply to the older thread. Both guests can reverse their order while filtering and recover both threads with drafts and views intact. The FIGs agree across both orders. (Step 62) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-thread-numbers` | On different pages, native and browser Share keep the same document numbers through page filters, search and deletion of an earlier thread. Each guest retains its local drafts and view. Both FIGs preserve the deleted slots and surviving conversations. (Step 63) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
+| `0402/native-browser-thread-visits` | Opening an off-page Share result on either guest clears selection, centers the pin at the destination zoom and focuses Reply. Round trips restore each guest's page and reply drafts and preserve history and the comments in both FIGs. (Step 64) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 
 ## Implementation
 
@@ -632,6 +633,14 @@ views. The six FIGs agreed in pairs and kept the deleted slots.
 Step 62 missed a wrong browser number. Step 63 caught it, a wrong
 native Reply number and stale saves. Prepared Exact checks and test
 passed. Hostless verify and governs repeated the earlier findings.
-Foreground input and shipping Safari remain open. Next, open
-off-page Share results on each guest and check navigation, focus
-and draft recovery as in Steps 21 and 47.
+Foreground input and shipping Safari remain open.
+
+[Step 64 evidence](../evidence/0402.md#step-64-mixed-native-and-browser-off-page-share-results)
+shows both guests visiting #3 and #5 from Share at different zooms.
+Each recovered its own page and reply drafts with Reply focused.
+All six FIGs retained the same five records. Step 63 missed disabled
+browser navigation. Step 64 caught it and a lost native reply draft.
+Prepared Exact checks and test passed. Hostless verify and governs
+repeated the earlier findings. Foreground input and shipping Safari
+remain open. Next, toggle Hide comments independently and open
+an off-page result while pins are hidden, as in Steps 22 and 48.
