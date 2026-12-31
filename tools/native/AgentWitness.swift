@@ -71,6 +71,8 @@ extension Board {
         throw Failure("Missing native view")
       }
       content.layoutSubtreeIfNeeded()
+      // Show the current call even after the transcript outgrows the panel.
+      chat?.transcript.scrollToEndOfDocument(nil)
       content.cacheDisplay(in: content.bounds, to: bitmap)
       // Count the dashed purple top edge in board coordinates. A transcript
       // with correct coordinates cannot satisfy the canvas check by itself.
@@ -316,27 +318,32 @@ extension Board {
     }
     try checkCard(3, 40, 40)
 
-    mode = "partial"
-    try await client.control("send", prompt: "Move card")
-    try await wait("second process preview") {
-      state?.revision == 4 && processCalls() == ["committed", "preview"] &&
-        client.state?.preview?.revision == 4 && !client.acting
+    func interruptReply(at revision: Int, captureName: String) async throws -> Process {
+      let index = children.count
+      mode = "partial"
+      try await client.control("send", prompt: "Move card")
+      try await wait("second process preview") {
+        state?.revision == revision && processCalls() == ["committed", "preview"] &&
+          client.state?.preview?.revision == revision && !client.acting
+      }
+      try checkCard(revision, 180, 80)
+      try capture(captureName, preview: true)
+      try expect(children.count == index + 1 && children[index].isRunning, "Missing partial reply process")
+      let interrupted = children[index]
+      try expect(kill(interrupted.processIdentifier, SIGKILL) == 0, "Could not interrupt second call")
+      try await wait("failed partial reply") {
+        !interrupted.isRunning && !client.acting && controls.status.stringValue == "Failed" &&
+          !controls.undo.isHidden && controls.undo.isEnabled && !controls.again.isHidden && controls.again.isEnabled
+      }
+      try expect(interrupted.terminationStatus == SIGKILL && children.count == index + 1 &&
+                 processCalls() == ["committed", "discarded"] && client.state?.preview == nil,
+                 "Partial failure lost the commit or retained the preview")
+      try checkCard(revision, 180, 80)
+      try capture(captureName + "-exit")
+      return interrupted
     }
-    try checkCard(4, 180, 80)
-    try capture("partial", preview: true)
-    try expect(children.count == 4 && children[3].isRunning, "Missing partial reply process")
-    let interrupted = children[3]
-    try expect(kill(interrupted.processIdentifier, SIGKILL) == 0, "Could not interrupt second call")
-    try await wait("failed partial reply") {
-      !interrupted.isRunning && !client.acting && controls.status.stringValue == "Failed" &&
-        !controls.undo.isHidden && controls.undo.isEnabled && !controls.again.isHidden && controls.again.isEnabled
-    }
-    try expect(interrupted.terminationStatus == SIGKILL && children.count == 4 &&
-               processCalls() == ["committed", "discarded"] && client.state?.preview == nil,
-               "Partial failure lost the commit or retained the preview")
-    try checkCard(4, 180, 80)
-    try capture("partial-exit")
 
+    let interrupted = try await interruptReply(at: 4, captureName: "partial")
     controls.undo.performClick(nil)
     try await wait("failed reply undo") {
       state?.revision == 5 && processCalls() == ["undone", "discarded"] && controls.undo.isHidden
@@ -351,7 +358,8 @@ extension Board {
     // A parked panel has no buttons on screen. Address its owning host directly.
     activate(a)
     try await wait("other tab active") { active == a && chat === panel && controls.superview == nil }
-    mode = "parked"
+    let release = URL(fileURLWithPath: "retry.ready")
+    mode = "gated"
     try await client.control("regenerate")
     try await wait("parked regeneration undo") {
       tabs[owner]?.state.revision == 7 && client.state?.preview?.revision == 7 &&
@@ -361,7 +369,7 @@ extension Board {
     try expect(active == a && children.count == 5 && children[4].isRunning &&
                children[4].processIdentifier != interrupted.processIdentifier &&
                client.state?.canUndo == false, "Retry did not start a fresh parked turn")
-    try Data().write(to: URL(fileURLWithPath: "retry.ready"))
+    try Data().write(to: release)
     try await wait("parked replacement commit") {
       tabs[owner]?.state.revision == 8 && !children[4].isRunning &&
         client.state?.conversation.last?.state == "completed" && !client.acting
@@ -389,5 +397,67 @@ extension Board {
     }
     try checkCard(9, 40, 40)
     try capture("parked-undo")
+
+    // Cover the failed move with a user edit on the same card before retrying.
+    try FileManager.default.removeItem(at: release)
+    let failedChild = try await interruptReply(at: 10, captureName: "manual-partial")
+    guard state?.selection == [target.id], xField.isEnabled,
+          window.makeFirstResponder(xField), let editor = xField.currentEditor() else {
+      throw Failure("Cannot edit the failed reply's card")
+    }
+    editor.selectAll(nil)
+    editor.insertText("72")
+    window.makeFirstResponder(self)
+    try await wait("manual edit above failed reply") {
+      state?.revision == 11 && controls.undo.isHidden && client.state?.canUndo == false
+    }
+    try checkCard(11, 72, 80)
+    try expect(controls.status.stringValue == "Failed" && !controls.again.isHidden && controls.again.isEnabled &&
+               processCalls() == ["committed", "discarded"], "Manual edit lost the failed turn or retry")
+    try capture("manual")
+
+    mode = "gated"
+    controls.again.performClick(nil)
+    try await wait("retry preview after manual edit") { processCalls() == ["preview"] && !client.acting }
+    try checkCard(11, 72, 80)
+    try expect(children.count == 7 && children[6].isRunning &&
+               children[6].processIdentifier != failedChild.processIdentifier && client.state?.preview?.revision == 11,
+               "Expected a fresh child preview on the manual edit")
+    try capture("manual-preview", preview: true)
+    try Data().write(to: release)
+    try await wait("retry over manual edit") {
+      !children[6].isRunning && controls.status.stringValue == "Completed" && !client.acting &&
+        !controls.undo.isHidden && controls.undo.isEnabled && state?.revision == 12
+    }
+    // History changes refresh the chat asynchronously after the document.
+    func checkHistory(_ revision: Int, _ x: CGFloat, _ y: CGFloat,
+                      failedMove: String, retry: String) async throws {
+      try await wait("manual edit history at revision \(revision)") {
+        let recent = client.state?.conversation.suffix(2)
+        return state?.revision == revision && recent?.map(\.state) == ["failed", "completed"] &&
+          recent?.first?.calls.map(\.state) == [failedMove, "discarded"] &&
+          processCalls() == [retry] && controls.undo.isHidden == (retry == "undone")
+      }
+      try checkCard(revision, x, y)
+      try expect(active == owner && chat === controls && client.state?.preview == nil && children.count == 7,
+                 "Unexpected tab, preview or retry during manual edit history")
+    }
+    try await checkHistory(12, 340, 160, failedMove: "committed", retry: "committed")
+    try capture("manual-retry")
+    controls.undo.performClick(nil)
+    try await checkHistory(13, 72, 80, failedMove: "committed", retry: "undone")
+    try capture("manual-undo")
+
+    history("undo")
+    try await checkHistory(14, 180, 80, failedMove: "committed", retry: "undone")
+    history("undo")
+    try await checkHistory(15, 40, 40, failedMove: "undone", retry: "undone")
+    history("redo")
+    try await checkHistory(16, 180, 80, failedMove: "committed", retry: "undone")
+    history("redo")
+    try await checkHistory(17, 72, 80, failedMove: "committed", retry: "undone")
+    history("redo")
+    try await checkHistory(18, 340, 160, failedMove: "committed", retry: "committed")
+    try expect(state?.redo == nil, "Extra history after retry")
   }
 }

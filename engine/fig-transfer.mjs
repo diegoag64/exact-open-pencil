@@ -76,7 +76,9 @@ const colorKeys = ["r", "g", "b", "a"];
 const offsetKeys = ["x", "y"];
 const blurTypes = new Set(["FOREGROUND_BLUR", "BACKGROUND_BLUR"]);
 const shadowTypes = new Set(["DROP_SHADOW", "INNER_SHADOW"]);
-const shadowBindings = new Map([["radiusVar", "radius"], ["xVar", "offsetX"], ["yVar", "offsetY"]]);
+const shadowBindings = new Map([
+  ["radiusVar", "radius"], ["spreadVar", "spread"], ["xVar", "offsetX"], ["yVar", "offsetY"],
+]);
 const shadowProperties = new Set(shadowBindings.values());
 const effectKeys = new Set(["type", "color", "offset", "radius", "spread", "visible", "blendMode", "showShadowBehindNode"]);
 const rampKeys = new Set(["startRadius", "startOffset", "endOffset"]);
@@ -377,7 +379,7 @@ function effectReference(style) {
 }
 
 // Core can omit unsupported expressions or read just their static value.
-// Offsets can reverse direction with a signed multiplier. Radius scales stay nonnegative.
+// Spread and offsets accept signed multipliers. Radius scales stay nonnegative.
 function shadowAlias(binding, property) {
   let alias;
   function visit(entry, depth) {
