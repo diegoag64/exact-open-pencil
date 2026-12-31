@@ -93,4 +93,6 @@ The worker checks instance rasters across pages before committing a new default.
 
 Review exposed a lock bypass when Light’s second badge was locked. The dormant picker and session now respect local locks on the layers that will return.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next, choose a badge from a third page while Plain is active. Reopen the FIG and return to Light before visiting that page. Compare the assignment, both badges and undo with Core. Native workspace parity remains open.
+[Step 32 evidence](../evidence/0301.md#step-32-choose-a-badge-from-an-unopened-page) covers a choice missing from the instance picker. The picker lists standalone page components without nested instances from pending FIG pages. Choosing Violet loads its definition after the lock checks. Core and the session agree on the assignment through undo, redo and FIG reopen on Plain and the two restored badges on Light. The checks caught eager page loading, a circular option and an unresolved choice.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next, compare an unopened badge containing another instance with one containing Pair. Offer the safe choice, reject the cycle and check undo and FIG reopen against Core. Native workspace parity remains open.
