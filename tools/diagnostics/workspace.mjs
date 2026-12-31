@@ -5,15 +5,18 @@ const retentionKey = "open-pencil:diagnostics-retention";
 const toggle = page => page.getByRole("button", { name: "Local diagnostics", exact: true });
 const rows = page => page.getByTestId("diagnostics-event");
 const details = page => page.getByTestId("diagnostics-fields");
+const more = page => page.getByRole("button", { name: "Show more", exact: true });
 
-async function checkStats(page, expect, count, size) {
+async function checkStats(page, expect, count, size, shown = Math.min(count, 20)) {
   const summary = `${count} events · ${size} KB`;
   const stats = page.getByTestId("diagnostics-stats");
   await expect(stats).toHaveText(summary);
   await expect(stats).toBeVisible();
   await expect(page.getByRole("button", { name: "Clear diagnostics", exact: true }))
     .toHaveAccessibleDescription(summary);
-  await expect(rows(page)).toHaveCount(Math.min(count, 20));
+  await expect(rows(page)).toHaveCount(shown);
+  if (shown < count) await expect(more(page)).toHaveAccessibleDescription(`${shown} of ${count}`);
+  else await expect(more(page)).toHaveCount(0);
   if (!count) await expect(details(page)).toHaveCount(0);
 }
 
@@ -105,7 +108,22 @@ function checkFailure(event, operation, errorName, errorCode) {
   });
 }
 
-async function retention(settings, writer, failure, expect, capture) {
+async function seedEvents(page, entries) {
+  await page.evaluate(events => new Promise((resolve, reject) => {
+    const request = indexedDB.open("open-pencil-diagnostics");
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const transaction = db.transaction("events", "readwrite");
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error);
+      for (const event of events.reverse()) transaction.objectStore("events").add(event);
+      db.close();
+    };
+  }), entries);
+}
+
+async function retention(settings, writer, failure, expect, capture, pagingCapture) {
   const select = page => page.getByRole("combobox", { name: "Diagnostics retention", exact: true });
   const field = settings.getByRole("textbox", { name: "Diagnostics retention: Custom…" });
   const stored = () => settings.evaluate(key => localStorage.getItem(key), retentionKey);
@@ -120,26 +138,20 @@ async function retention(settings, writer, failure, expect, capture) {
   // Use non-ASCII text to distinguish JSON length from encoded bytes. Evicting
   // event 53 changes the displayed size even when the count stays at 50.
   const initial = Array.from({ length: 102 }, (_, index) => ({
-    ...failure, timestamp: index + 1, id: failure.id.slice(0, -3) + String(102 - index).padStart(3, "0"),
-    sessionId: "検".repeat(index === 52 ? 1024 : 20),
+    ...failure, timestamp: (index + 1) * 1000, id: failure.id.slice(0, -3) + String(102 - index).padStart(3, "0"),
+    sessionId: "検".repeat(index === 52 ? 1021 : 17),
   }));
   initial.at(-1).attributes = { ...failure.attributes, operation: "save" };
-  await settings.evaluate(events => new Promise((resolve, reject) => {
-    const request = indexedDB.open("open-pencil-diagnostics");
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => {
-      const db = request.result;
-      const transaction = db.transaction("events", "readwrite");
-      transaction.oncomplete = () => resolve();
-      transaction.onabort = () => reject(transaction.error);
-      for (const event of events.reverse()) transaction.objectStore("events").add(event);
-      db.close();
-    };
-  }), initial);
+  await seedEvents(settings, initial);
   await select(settings).selectOption("100");
   await expect.poll(() => events(settings)).toEqual(initial.slice(-100));
   await checkStats(settings, expect, 100, 28);
   await checkStats(writer, expect, 100, 28);
+  for (const count of [40, 60, 80, 100]) {
+    await more(writer).click();
+    await checkStats(writer, expect, 100, 28, count);
+  }
+  await checkStats(settings, expect, 100, 28);
   await select(settings).selectOption("custom");
   await expect(field).toBeFocused();
   await field.fill("50");
@@ -201,24 +213,85 @@ async function retention(settings, writer, failure, expect, capture) {
   await expect(details(settings)).toContainText("operation: save");
   await settings.getByTestId("settings-clear-diagnostics").scrollIntoViewIfNeeded();
   if (capture) await settings.screenshot({ path: capture });
+  await more(settings).press("Enter");
+  await expect(rows(settings).nth(20)).toBeFocused();
+  await checkStats(settings, expect, 50, 15, 40);
+  await expect(details(settings)).toContainText("operation: save");
+  await settings.getByTestId("settings-language").selectOption("fr");
+  await expect(settings.getByRole("button", { name: "Afficher plus" })).toHaveAccessibleDescription("40 sur 50");
+  await settings.getByTestId("settings-language").selectOption("en");
+  await rows(settings).nth(38).click();
+  await expect(details(settings)).toContainText("operation: open");
+  if (pagingCapture) {
+    await settings.getByTestId("settings-clear-diagnostics").scrollIntoViewIfNeeded();
+    await details(settings).evaluate(element => element.scrollIntoView({ block: "nearest" }));
+    await settings.screenshot({ path: pagingCapture });
+  }
+  await more(settings).click();
+  await expect(rows(settings).nth(40)).toBeFocused();
+  await checkStats(settings, expect, 50, 15, 50);
+  const times = await settings.evaluate(events => {
+    const clock = new Intl.DateTimeFormat("en", { timeStyle: "medium" });
+    return events.reverse().map(event => clock.format(event.timestamp));
+  }, initial.slice(-50));
+  await expect(rows(settings)).toContainText(times);
+  await expect(rows(settings).nth(38)).toHaveAttribute("aria-expanded", "true");
+  await settings.keyboard.press("Escape");
+  await settings.getByTestId("settings-open").click();
+  await checkStats(settings, expect, 50, 15);
+  await expect(details(settings)).toHaveCount(0);
+  await rows(settings).first().click();
+  await more(settings).press("Space");
+  await checkStats(settings, expect, 50, 15, 40);
   await toggle(settings).click();
   await writer.keyboard.press("Escape");
   await failedOpen(writer);
-  await expect.poll(async () => (await events(settings)).at(-1)?.timestamp).toBeGreaterThan(102);
+  await expect.poll(async () => (await events(settings)).at(-1)?.timestamp).toBeGreaterThan(102000);
   await expect.poll(() => events(settings)).toHaveLength(50);
   const after = await events(settings);
   assert.deepEqual(after.slice(0, -1), initial.slice(-49));
   checkFailure(after.at(-1), "open", "Error", null);
-  await checkStats(settings, expect, 50, 14);
+  await checkStats(settings, expect, 50, 14, 40);
   await expect(rows(settings).nth(1)).toHaveAttribute("aria-expanded", "true");
   await expect(details(settings)).toContainText("operation: save");
 
   await writer.getByTestId("settings-open").click();
+  await checkStats(writer, expect, 50, 14);
+  await more(writer).click();
+  await rows(writer).nth(25).click();
+  await writer.getByTestId("settings-clear-diagnostics").click();
+  await writer.keyboard.press("Escape");
+  await checkStats(writer, expect, 50, 14, 40);
+  await rejectClear(writer);
+  await writer.getByTestId("settings-clear-diagnostics").click();
+  await writer.getByRole("button", { name: "Clear", exact: true }).click();
+  await writer.getByTestId("diagnostics-clear-error").waitFor();
+  await checkStats(writer, expect, 50, 14, 40);
+  await expect(rows(writer).nth(25)).toHaveAttribute("aria-expanded", "true");
   await writer.getByTestId("settings-clear-diagnostics").click();
   await writer.getByRole("button", { name: "Clear", exact: true }).click();
   await checkStats(writer, expect, 0, 1);
   await checkStats(settings, expect, 0, 1);
   assert.deepEqual(await events(settings), []);
+
+  // Repopulate without remounting either panel. A retention commit refreshes both.
+  await seedEvents(settings, initial.slice(-50));
+  await select(settings).selectOption("100");
+  await checkStats(settings, expect, 50, 15);
+  await checkStats(writer, expect, 50, 15);
+  await expect(details(settings)).toHaveCount(0);
+  await expect(details(writer)).toHaveCount(0);
+}
+
+async function rejectClear(page) {
+  await page.evaluate(() => {
+    const clear = IDBObjectStore.prototype.clear;
+    IDBObjectStore.prototype.clear = function () {
+      if (this.name !== "events") return clear.call(this);
+      IDBObjectStore.prototype.clear = clear;
+      throw new DOMException("Denied", "SecurityError");
+    };
+  });
 }
 
 async function rejectPreference(page, preference) {
@@ -232,7 +305,7 @@ async function rejectPreference(page, preference) {
   }, preference);
 }
 
-export async function exerciseWorkspace(context, origin, expect, capture, retentionCapture, eventsCapture) {
+export async function exerciseWorkspace(context, origin, expect, capture, retentionCapture, eventsCapture, pagingCapture) {
   const page = await context.newPage();
   await page.goto(origin);
   await page.getByTestId("welcome-skip").click();
@@ -340,14 +413,7 @@ export async function exerciseWorkspace(context, origin, expect, capture, retent
   await expect(details(settings)).toHaveText(saveFields);
   assert.deepEqual(await events(settings), resumed);
 
-  await settings.evaluate(() => {
-    const clear = IDBObjectStore.prototype.clear;
-    IDBObjectStore.prototype.clear = function () {
-      if (this.name !== "events") return clear.call(this);
-      IDBObjectStore.prototype.clear = clear;
-      throw new DOMException("Denied", "SecurityError");
-    };
-  });
+  await rejectClear(settings);
   await clear.click();
   await confirm.click();
   await settings.getByTestId("diagnostics-clear-error").waitFor();
@@ -410,6 +476,6 @@ export async function exerciseWorkspace(context, origin, expect, capture, retent
   await settings.getByText("Diagnostics cleared.", { exact: true }).waitFor();
   assert.deepEqual(await events(settings), []);
   assert.equal(await writer.evaluate(key => localStorage.getItem(key), preference), "false");
-  await retention(settings, writer, first[0], expect, retentionCapture);
+  await retention(settings, writer, first[0], expect, retentionCapture, pagingCapture);
   assert.deepEqual(await savedCopy(settings), copy);
 }

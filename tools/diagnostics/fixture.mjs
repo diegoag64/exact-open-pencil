@@ -1,10 +1,11 @@
 // Bundled against the pinned app. The browser runner owns the only HTTP sink.
-import { nextTick } from "vue";
+import { effectScope, nextTick } from "vue";
 import { until } from "@vueuse/core";
 import { appPreferences, updateSharingPreferences } from "@/app/settings/preferences/store";
 import { diagnostics, recordDocumentFailure, recordModelStepCompleted, useDiagnosticsSettings } from "@/app/diagnostics";
 import { diagnosticsEnvironment } from "@/app/diagnostics/environment";
 import { recordDiagnostic } from "@/app/diagnostics/recorder";
+import { useRecentDiagnostics } from "@/app/diagnostics/settings/recent";
 import { scrubDiagnosticText } from "@/app/diagnostics/scrub";
 import { openReportDialog, REPORTS_ENABLED } from "@/app/reports/state";
 import { useReportDialog } from "@/app/reports/dialog";
@@ -61,6 +62,22 @@ export async function pruneLog() {
   diagnosticsRetention.value = 50;
   await diagnostics.prune(diagnosticsRetention.value);
   return [diagnostics.recent(), await diagnostics.list()].map(events => events.map(event => event.timestamp));
+}
+
+export async function recentPages() {
+  const scope = effectScope();
+  try {
+    const list = scope.run(() => useRecentDiagnostics(event => event.timestamp, async () => {}));
+    await until(list.total).toBe(50, { timeout: 2000, throwOnTimeout: true });
+    const page = () => [list.visible.value, list.hasMore.value];
+    const first = page();
+    list.showMore();
+    const second = page();
+    list.showMore();
+    return [first, second, page()];
+  } finally {
+    scope.stop();
+  }
 }
 
 export async function share({ consent, dailyPing, revoke, regrant }) {

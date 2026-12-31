@@ -249,6 +249,9 @@ async function exercise(browser, script, scenario) {
   if (scenario.name === "development") {
     const newest = Array.from({ length: 50 }, (_, index) => 52 - index);
     assert.deepEqual(await page.evaluate(() => fixture.pruneLog()), [newest, newest]);
+    assert.deepEqual(await page.evaluate(() => fixture.recentPages()), [
+      [newest.slice(0, 20), true], [newest.slice(0, 40), true], [newest, false],
+    ]);
   }
   assert.deepEqual(requests, expected);
   assert.deepEqual(errors, []);
@@ -319,10 +322,11 @@ for (const engine of [chromium, webkit]) {
         const sink = await installSink(context, publication);
         await exerciseWorkspace(context, origin, expect, engine === chromium && process.env.PENCIL_LOCAL_DIAGNOSTICS_PNG,
           engine === chromium && process.env.PENCIL_RETENTION_PNG,
-          engine === chromium && process.env.PENCIL_EVENTS_PNG);
+          engine === chromium && process.env.PENCIL_EVENTS_PNG,
+          engine === chromium && process.env.PENCIL_PAGING_PNG);
         checkPrivacy(sink.requests);
         assert.deepEqual(sink, { requests: [], errors: [] });
-        console.log("PASS local diagnostics preference, count, size, recent events, clear, cancel, retry, retention, saved copy, reload and silent sink");
+        console.log("PASS local diagnostics preference, count, size, recent events, paging, clear, cancel, retry, retention, saved copy, reload and silent sink");
       } finally {
         await context.close();
       }
