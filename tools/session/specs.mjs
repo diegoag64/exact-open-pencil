@@ -319,6 +319,20 @@ export async function specArchiveCase(equal, ids, send) {
       else equal(readSpecBundle(file.data).ok, true);
       send(view, { kind: "exportSetting", target: settingsTarget, op: "remove", index: 0 });
     }
+
+    const source = "See [Guide][docs] and [Missing][lost].\n\n[docs]: https://example.test/guide\n";
+    await sendSpec(view, replacement(spec.id, source));
+    const { data } = await writeDocument("fig", imported);
+    const { graph: links } = await readDocument({ name: "links.fig", data });
+    const [block] = links.getChildren(spec.id);
+    const runs = structuredClone(block.styleRuns);
+    equal(await readSpec(links, spec.id), source);
+    equal(block.styleRuns, runs);
+    runs[0].style.hyperlink.value = "https://example.test/new";
+    links.updateNode(block.id, { styleRuns: runs });
+    equal((await readSpec(links, spec.id)).startsWith("See [Guide](https://example.test/new)"), true);
+    links.updateNode(block.id, { text: block.text.replace("See", "Use") });
+    equal((await readSpec(links, spec.id)).startsWith("Use [Guide](https://example.test/new)"), true);
   } finally {
     session.close();
   }
