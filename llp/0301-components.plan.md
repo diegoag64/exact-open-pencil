@@ -69,4 +69,6 @@ Before accepting components in the FIG worker, test propagation across panes. Du
 
 [Step 21 evidence](../evidence/0301.md#step-21-author-slots-in-the-workspace) covers Step 14 in the web inspector. Convert a frame or wrap sibling layers, edit the slot and its limits and preferred components, and remove a slot. The browser probe checks bindings, assignments and content through history and FIG reopen.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next, verify editing slot content on an instance, including reset to inherited content. Exposed instances still omit variant and instance swap properties. Native workspace parity remains unverified.
+[Step 22 evidence](../evidence/0301.md#step-22-edit-instance-slot-content) covers adding a component to a top-level instance’s slot, clearing it to an explicit empty override and resetting to inherited content. Undo, redo and FIG reopen preserve ownership and leave the definition and sibling intact. The web picker uses loaded components and respects preferred-only slots.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next, expose variant choices for nested instances and verify isolated changes through history and FIG reopen. Exposed instance swaps and native workspace parity remain open.
