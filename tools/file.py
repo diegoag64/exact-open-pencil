@@ -803,6 +803,8 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, aurora_photo=
                         str(capture / "component-visibility.fig")], cwd=SOURCE, check=True)
         subprocess.run([bun, "-e", (ROOT / "tools/file/component-nested.mjs").read_text(),
                         str(capture / "component-nested.fig")], cwd=SOURCE, check=True)
+        subprocess.run([bun, "-e", (ROOT / "tools/file/component-swap.mjs").read_text(),
+                        str(capture / "component-swap.fig")], cwd=SOURCE, check=True)
         subprocess.run([bun, "-e", (ROOT / "tools/file/component-property-management.mjs").read_text(),
                         str(capture / "component-property-management.fig")], cwd=SOURCE, check=True)
         subprocess.run([bun, "-e", (ROOT / "tools/session/component-slot.mjs").read_text(),
