@@ -21,7 +21,7 @@ import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs
 import {
   boundTextCase, componentArchiveCase, componentCases, libraryComponentArchiveCase, nestedComponentArchiveCase, variantArchiveCase,
   linkedVisibilityArchiveCase, moveVisibilityArchiveCase, nestedExposureCase, propertyRenameDeleteArchiveCase, sharedSwapSwitchArchiveCase,
-  linkTextArchiveCase, slotArchiveCase, textPropertyArchiveCase, visibilityArchiveCase,
+  linkTextArchiveCase, moveTextArchiveCase, slotArchiveCase, textPropertyArchiveCase, visibilityArchiveCase,
 } from "./components.mjs";
 import { boardArchiveCase, boardCases } from "./boards.mjs";
 import { specArchiveCase, specExchangeCase, specParityCase, specRefusalCase } from "./specs.mjs";
@@ -5988,7 +5988,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 250 : 227;
+const expected = typeof WorkerGlobalScope === "undefined" ? 251 : 227;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");
@@ -6055,6 +6055,8 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("Text property definitions, bindings and overrides survive FIG reopen");
   await linkTextArchiveCase(equal, ids, send);
   passed.push("Linking and detaching a second text layer match Core through Undo, Redo and FIG reopen");
+  await moveTextArchiveCase(equal, ids, send);
+  passed.push("Moving a linked text layer matches Core before and after FIG import through Undo and Redo");
   await variantArchiveCase(equal, ids, send);
   passed.push("variant axes, values and compatible overrides survive FIG reopen");
   await sharedSwapSwitchArchiveCase(equal, ids, send);

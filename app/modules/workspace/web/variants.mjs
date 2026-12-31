@@ -90,6 +90,7 @@ export function propertyPicker(property, language, kind, apply) {
   // Instance swap controls have options even when the instance omits the definition type.
   if (property.options) fields.append(instanceSwapPicker(property, language, kind, apply));
   const [, , , , linkLabel, detachLabel] = propertyManagementLabels[language];
+  const binding = { BOOLEAN: "componentVisibilityBind", TEXT: "componentTextBind", INSTANCE_SWAP: "componentSwapBind" };
   for (const layer of property.detachable ?? []) {
     const row = document.createElement("div");
     row.className = "property-binding";
@@ -103,16 +104,17 @@ export function propertyPicker(property, language, kind, apply) {
     detach.onclick = () => apply({ kind: unbind, propertyId: property.id, layerId: layer.id });
     row.append(path, detach);
     fields.append(row);
-    if (property.visibilityOptions) {
+    if (property.bindingOptions) {
       const select = document.createElement("select");
-      select.setAttribute("aria-label", linkLabel + ": " + layer.name);
-      select.append(...property.visibilityOptions.map(option => new Option(option.name, option.id)));
+      const source = property.type === "TEXT" ? `${layer.name} (${property.name})` : layer.name;
+      select.setAttribute("aria-label", linkLabel + ": " + source);
+      select.append(...property.bindingOptions.map(option => new Option(option.name, option.id)));
       select.value = property.id;
       select.onchange = () => {
         const propertyId = select.value;
         select.value = property.id;
-        if (propertyId !== property.id && property.visibilityOptions.some(option => option.id === propertyId))
-          apply({ kind: "componentVisibilityBind", propertyId, fromPropertyId: property.id, layerId: layer.id });
+        if (propertyId !== property.id && property.bindingOptions.some(option => option.id === propertyId))
+          apply({ kind: binding[property.type], propertyId, fromPropertyId: property.id, layerId: layer.id });
       };
       fields.append(select);
     }
@@ -126,7 +128,6 @@ export function propertyPicker(property, language, kind, apply) {
   link.onchange = () => {
     const layerId = link.value;
     link.value = "";
-    const binding = { BOOLEAN: "componentVisibilityBind", TEXT: "componentTextBind", INSTANCE_SWAP: "componentSwapBind" };
     if (property.linkable.some(layer => layer.id === layerId))
       apply({ kind: binding[property.type], propertyId: property.id, layerId });
   };

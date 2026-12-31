@@ -159,5 +159,10 @@ for (const layer of text.getChildren(cardText.id).slice(1))
   textEditor.bindComponentProperty(layer.id, "TEXT", labelId);
 textEditor.flushComponentSync();
 await Bun.write(process.argv[9], (await figFormat.writeDocument(text)).data);
+// Only the destination assignment expands a moved layer on Instances.
+const details = textEditor.createComponentProperty(cardText.id, "Details", "TEXT", "I");
+textEditor.setInstanceComponentProperty(occurrence.id, details, "Upgrade");
+textEditor.flushComponentSync();
+await Bun.write(process.argv[10], (await figFormat.writeDocument(text)).data);
 textEditor.dispose();
 textEditor.releaseGraphResources();
