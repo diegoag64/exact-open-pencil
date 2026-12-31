@@ -55,6 +55,8 @@
 
 **Step 26.** Keep the owner open and stop the replacement while its second move previews. Deliver the held commit after the abort. Check that Undo reply reverses the first move once and document Undo reverses the preceding manual move.
 
+**Step 27.** Choose Regenerate before Undo reply on the stopped replacement. Check the first move rolls back once before the fresh lookup resolves. Reuse the second call ID at a different destination, deliver the stopped commit during that preview and commit the fresh move twice. Undo the fresh reply and the manual move separately.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -109,4 +111,6 @@
 
 [Step 26 evidence](../evidence/0401.md#step-26-stop-during-the-second-preview) covers the stopped reply that survives in the open tab. Chromium, WebKit and background AppKit keep X 180 after late delivery, then restore X 96 and X 40 in order. The new probes catch lost undo history, a false Completed status and a late write. Exact host checks passed with the same hostless and ownership findings as the base.
 
-Next, use Regenerate on that stopped reply before Undo reply. Check that it rolls the first move back to X 96 once, then deliver the stopped request's second commit during the fresh preview and check both undo boundaries after the fresh commit. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 27 evidence](../evidence/0401.md#step-27-regenerate-before-undo-reply) shows Regenerate rolling back X 180 to X 96 before the lookup resolves. Chromium, WebKit and background AppKit retain the X 340 preview after the old X 240 commit arrives. Duplicate commits produce one move, then the two undo controls restore X 96 and X 40. Skipping rollback, misrouting the late event and undoing too far all fail the new host check. Exact host checks passed with the same hostless and ownership findings as the base.
+
+Next, make a manual move after Stop and before Regenerate. Check the newer edit blocks rollback, deliver the late second commit during the fresh preview and walk back through the fresh reply, newer manual move, stopped move and original manual move. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
