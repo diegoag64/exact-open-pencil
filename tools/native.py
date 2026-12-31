@@ -1241,7 +1241,8 @@ def verify_agents(product, folder, visual_out):
                  "agent-retry-preview.png", "agent-retry-stopped.png", "agent-lookup-late.png",
                  "agent-lookup-failed-late.png", "agent-lookup-retry-late.png", "agent-retry-late.png",
                  "agent-retry-committed.png", "agent-retry-undone.png",
-                 "agent-revoke-preview.png", "agent-revoke-late.png"):
+                 "agent-revoke-preview.png", "agent-revoke-late.png",
+                 "agent-lookup-pending.png", "agent-lookup-revoked.png", "agent-lookup-undo.png"):
         assert (folder / name).stat().st_size > 0
         if visual_out:
             visual_out.mkdir(parents=True, exist_ok=True)
