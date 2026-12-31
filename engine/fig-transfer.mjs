@@ -655,9 +655,10 @@ function validateRadiusBindings(node, graph, radiusVariables) {
     if (!field.startsWith("effects/")) continue;
     const variable = graph.variables.get(id);
     const collection = graph.variableCollections.get(variable?.collectionId);
+    // Core preserves signed variable edits and draws a negative blur as none.
     const value = graph.resolveNumberVariableForNode(node.id, id);
     if (!localRadiusVariable(variable, collection) || variable.type !== "FLOAT" || variable.deleted ||
-        collection.deleted || !finiteFloat(value) || value < 0 ||
+        collection.deleted || !finiteFloat(value) ||
         !finiteFloat(boundNumberAtScale(graph, node, field, value, node.variableBindingScales[field])))
       throw unsupportedEffect();
     radiusVariables?.add(id);

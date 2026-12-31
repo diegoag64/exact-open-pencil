@@ -308,7 +308,8 @@ survive Undo, Redo and FIG reopen.
 [Step 43 scaled shadow radii](../evidence/0209.md#step-43) preserves
 products of one local FLOAT alias and nonnegative constants. Editing
 the variable or switching modes updates both drop and inner shadows
-at their own scales. Unsupported expressions, unresolved aliases and
+at their own scales. Paste keeps signed edits made after Cut.
+Unsupported expressions, unresolved aliases and
 overflow in the destination mode refuse the batch.
 
 Step 44 will measure local shadow offset bindings, including signed

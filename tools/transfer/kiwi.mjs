@@ -2534,6 +2534,10 @@ async function shadowRadiusBindings() {
       const drop = layers(doc).find(node => node.name === "Drop");
       const payload = await cut([drop, layers(doc).find(node => node.name === "Scaled")]);
       assert.equal(doc.getNode(drop.id), undefined);
+      assert.equal(view.apply(view.request({ kind: "variableValue", ...binding, value: -8 })).reason, undefined);
+      await paste(payload);
+      assert.deepEqual(check(doc, -8), binding);
+      assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
       assert.equal(view.apply(view.request({ kind: "variableValue", ...binding, value: 2e38 })).reason, undefined);
       const before = view.snapshot();
       await assert.rejects(paste(payload), { code: "UNSUPPORTED_CONTENT" });
