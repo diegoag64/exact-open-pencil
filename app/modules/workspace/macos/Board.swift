@@ -737,6 +737,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   var openTabIds: Set<String> { Set(order) }
   var roomCommentTab: String { active }
   var roomCommentPage: String? { state?.page }
+  private let onlyMineKey = "pencil.onlyMyThreads"
+  lazy var onlyMyThreads = recentStore.bool(forKey: onlyMineKey) {
+    didSet { recentStore.set(onlyMyThreads, forKey: onlyMineKey) }
+  }
+  private var defaultGuestName = ""
   var showResolvedRoomComments = false {
     didSet { if oldValue != showResolvedRoomComments { needsDisplay = true } }
   }
@@ -888,8 +893,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   func shareRoom() {
     guard canShareRoom, let engine, engine.room == nil else { return }
     run(keepingLabel: true) { [self] in
-      let room: RoomStatus = try await engine.request(["op": "roomAttach", "seed": true])
+      let room: RoomStatus = try await engine.request(["op": "roomAttach", "seed": true, "defaultGuestName": defaultGuestName])
       guard !closed, self.engine === engine else { return }
+      defaultGuestName = room.guestName
       engine.room = room
       if let state { showRevision(state) }
     }
@@ -920,8 +926,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
       let name = (roomLabels["sharedFile"] ?? "Shared file") + ".fig"
       let snapshot: Snapshot = try await next.request(["op": "new", "name": name])
-      let room: RoomStatus = try await next.request(["op": "roomAttach", "roomId": id, "seed": false])
+      let room: RoomStatus = try await next.request(["op": "roomAttach", "roomId": id, "seed": false,
+                                                    "defaultGuestName": defaultGuestName])
       guard !closed else { return }
+      defaultGuestName = room.guestName
       park()
       let previous = filename
       filename = name

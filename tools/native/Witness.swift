@@ -5,8 +5,14 @@ private final class TestRecents {
   private var marker: URL {
     URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS"]!).appendingPathComponent("welcome.done")
   }
-  func bool(forKey key: String) -> Bool { FileManager.default.fileExists(atPath: marker.path) }
-  func set(_ value: Bool, forKey key: String) { try? Data(key.utf8).write(to: marker) }
+  private func flag(_ key: String) -> URL {
+    key == "pencil.welcome.v1" ? marker : marker.deletingLastPathComponent().appendingPathComponent(key)
+  }
+  func bool(forKey key: String) -> Bool { FileManager.default.fileExists(atPath: flag(key).path) }
+  func set(_ value: Bool, forKey key: String) {
+    if value { try? Data(key.utf8).write(to: flag(key)) }
+    else { try? FileManager.default.removeItem(at: flag(key)) }
+  }
   private var language: URL { marker.deletingLastPathComponent().appendingPathComponent("language.txt") }
   private var theme: URL { marker.deletingLastPathComponent().appendingPathComponent("theme.txt") }
   private var homeView: URL { marker.deletingLastPathComponent().appendingPathComponent("home-view.txt") }

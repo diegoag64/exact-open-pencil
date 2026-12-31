@@ -19,7 +19,8 @@ import { acquireIcon, fetchStockPhotoBytes, ICONIFY_ORIGIN, iconPreviewUrl, MAX_
   reportStockPhotoUse, searchIcons, searchStockPhotos } from "./transfer-media.mjs";
 import { decodeBase64, DEFAULT_MAX_PAYLOAD_BYTES } from "./transfer-format.mjs";
 import { attachWindowRoomTransport, createPortRoomTransport, createTrysteroRoomTransport } from "./room-browser-transport.mjs";
-import { createRoomId, parseRoomLink } from "./room-info.mjs";
+import { createRoomId, nameForGuest, parseRoomLink } from "./room-info.mjs";
+import { generateGuestName } from "guest-name";
 import { openYjsRoom } from "./yjs-room.mjs";
 
 // The private WebKit engine has no worker URL. Run Core’s compressor in this context.
@@ -104,6 +105,7 @@ function enqueue(run) {
 }
 let room;
 let roomGuestName;
+let defaultGuestName;
 let roomDocumentChanged;
 let closingRoom = false;
 window.closeRoom = () => {
@@ -136,7 +138,7 @@ function pinFill(color = { r: 0.96, g: 0.26, b: 0.21 }) {
   return darkenForContrast({ ...color, a: 1 });
 }
 
-function attachRoom({ roomId, seed }) {
+function attachRoom({ roomId, seed, defaultGuestName: workspaceName }) {
   const session = automationSession();
   if (!session || room || closingRoom) throw Error("Cannot attach room to this document");
   const id = seed ? createRoomId() : parseRoomLink(roomId);
@@ -195,7 +197,8 @@ function attachRoom({ roomId, seed }) {
     });
     room = attached;
     roomDocumentChanged = documentChanged;
-    roomGuestName = attached.setGuestName("");
+    defaultGuestName = workspaceName || generateGuestName();
+    roomGuestName = attached.setGuestName(defaultGuestName);
     return statusWithComments();
   } catch (error) {
     dispose();
@@ -399,7 +402,7 @@ async function exchange(message, signal) {
   if (["roomSetGuestName", "roomPresence", "roomFollow"].includes(message.op)) {
     if (!room || room.roomId !== message.roomId) return "null";
     if (message.op === "roomSetGuestName") {
-      roomGuestName = room.setGuestName(message.name);
+      roomGuestName = room.setGuestName(nameForGuest(message.name, defaultGuestName));
     } else if (message.op === "roomPresence") {
       if (message.viewport !== undefined)
         room.setViewport(message.viewport, message.pageId, { localInteraction: false });
