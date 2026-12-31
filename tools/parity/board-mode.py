@@ -347,7 +347,8 @@ if __name__ == "__main__":
                                      "token-history", "token-source", "export-source", "bundle-markdown",
                                      "bundle-token", "bundle-table", "design-name", "design-reader",
                                      "design-body", "design-value", "design-table", "instance-binding",
-                                     "instance-key", "instance-missing", "instance-pixel"))
+                                     "instance-key", "instance-missing", "instance-pixel",
+                                     "swap-undo", "swap-binding", "swap-markdown", "swap-key", "swap-image"))
     args = parser.parse_args()
     if args.action == "reference":
         reference(args.visual_out)

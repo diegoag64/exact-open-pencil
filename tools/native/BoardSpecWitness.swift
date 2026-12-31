@@ -34,6 +34,7 @@ extension Board {
     let start, end: Endpoint?
   }
   private struct SpecSource: Decodable { let markdown: String }
+  private struct InstanceSnapshot: Decodable { let iconId, minusId, trace: String }
   private struct SpecExport: Decodable {
     let fileName: String
     let data: Data
@@ -361,8 +362,7 @@ extension Board {
     try await recordTokens("reopen")
     try capture("0302-macos-tokens.png")
 
-    func exportSpec(_ target: [String: Any], _ format: String) async throws -> SpecExport {
-      try await submit(["kind": "exportSetting", "target": target, "op": "format", "index": 0, "format": format])
+    func exportSpec(_ target: [String: Any]) async throws -> SpecExport {
       guard let engine, let state else { throw Failure("Missing export document") }
       return try await engine.request(["op": "export", "target": target,
         "revision": state.revision, "visit": state.visit])
@@ -371,7 +371,8 @@ extension Board {
     try await submit(["kind": "exportSetting", "target": target, "op": "add"])
     var design: SpecExport?
     for format in ["md", "spec", "design-md"] {
-      let file = try await exportSpec(target, format)
+      try await submit(["kind": "exportSetting", "target": target, "op": "format", "index": 0, "format": format])
+      let file = try await exportSpec(target)
       let entry = ["format": format, "data": String(decoding: file.data, as: UTF8.self), "fileName": file.fileName]
       print("0302 E " + String(decoding: try JSONEncoder().encode(entry), as: UTF8.self))
       if format == "design-md" { design = file }
@@ -395,21 +396,32 @@ extension Board {
     let badgeSource: String = try await badgeEngine.request(["op": "testSeedBadge"])
     try await submit(["kind": "specPlaceMarkdown", "markdown": badgeSource, "x": 180, "y": 0])
     let badgeSpec = try await selected("SPEC")
-    for phase in ["placed", "reopen"] {
-      if phase == "reopen" {
-        try await reopen("fig")
-        try await submit(["kind": "select", "ids": [badgeSpec.id]])
-      }
-      guard let engine else { throw Failure("Missing instance spec") }
-      let trace: String = try await engine.request(["op": "testSpecInstance", "id": badgeSpec.id,
-        "phase": phase, "markdown": try await markdown()])
-      print("0302 I " + trace)
-    }
     let badgeTarget: [String: Any] = ["scope": "selection", "nodeIds": [badgeSpec.id]]
     try await submit(["kind": "exportSetting", "target": badgeTarget, "op": "add"])
-    let bundle = try await exportSpec(badgeTarget, "spec")
-    let entry = ["data": String(decoding: bundle.data, as: UTF8.self), "fileName": bundle.fileName]
-    print("0302 B " + String(decoding: try JSONEncoder().encode(entry), as: UTF8.self))
+    try await submit(["kind": "exportSetting", "target": badgeTarget, "op": "format", "index": 0, "format": "spec"])
+    @discardableResult
+    func recordInstance(_ phase: String) async throws -> InstanceSnapshot {
+      guard let engine else { throw Failure("Missing instance spec") }
+      let result: InstanceSnapshot = try await engine.request(["op": "testSpecInstance", "id": badgeSpec.id,
+        "phase": phase, "markdown": try await markdown()])
+      print("0302 I " + result.trace)
+      let bundle = try await exportSpec(badgeTarget)
+      let entry = ["phase": phase, "data": String(decoding: bundle.data, as: UTF8.self), "fileName": bundle.fileName]
+      print("0302 B " + String(decoding: try JSONEncoder().encode(entry), as: UTF8.self))
+      return result
+    }
+    let initial = try await recordInstance("placed")
+    try await submit(["kind": "instanceSwap", "id": initial.iconId, "componentId": initial.minusId])
+    try await recordInstance("swapped")
+    key(6, "z", .command)
+    try await settle()
+    try await recordInstance("undo")
+    key(6, "z", [.command, .shift])
+    try await settle()
+    try await recordInstance("redo")
+    try await reopen("fig")
+    try await submit(["kind": "select", "ids": [badgeSpec.id]])
+    try await recordInstance("reopen")
     try capture("0302-macos-instance.png")
 
     newBoard()
