@@ -6,6 +6,8 @@ const negative = process.argv[2];
 const mutations = {
   "--negative-control=disabled": ["if (blocked) activated = false;", "if (false) activated = false;"],
   "--negative-control=variant": ["prefer[control.states.name] = value;", "prefer[control.states.name] = control.states.rest;"],
+  "--negative-control=snap": ["if (at < duration) {", "if (false) {"],
+  "--negative-control=linear": ["easingPosition(transition.easing, at, duration)", "at / duration"],
 };
 let module = path;
 if (negative !== undefined) {
@@ -136,3 +138,68 @@ assert.equal(fresh.close().active, false);
 assert.equal(fresh.reset().reason, "inactive");
 assert.equal(fresh.trigger("Button", "click").reason, "inactive");
 console.log("PASS page-visit, spec-busy, detach and close lifecycle");
+
+const animatedPath = "Group/Switch";
+const animated = controls.find(control => control.path === animatedPath);
+const animatedPlay = createBehaviourSession(graph, "root", {
+  behaviourControls: () => new Map([[animatedPath, { ...animated, behaviour: { transition: true } }]]),
+  findLayerByPath: (scene, root, path) => {
+    assert.equal(root, "root");
+    return scene.byPath.get(path);
+  },
+  layerPath: (scene, root, id) => {
+    assert.equal(root, "root");
+    return scene.getNode(id).path;
+  },
+  resolveTransition: (scene, behaviour, id) => {
+    assert.equal(scene, graph);
+    assert.equal(id, "switch");
+    assert.equal(behaviour.transition, true);
+    return { duration: 0.4, easing: "ease-out" };
+  },
+  easingPosition: (easing, time, duration) => {
+    assert.equal(easing, "ease-out");
+    assert.equal(duration, 0.4);
+    return 1 - (1 - time / duration) ** 3;
+  },
+  resolvePlayState: (scene, root, overrides) => {
+    assert.equal(scene, graph);
+    assert.equal(root, "root");
+    const on = overrides.get(animatedPath).variants.Checked === "On";
+    const nodes = [{ id: root, path: "", opacity: 1 },
+      { id: on ? "on-child" : "off-child", path: animatedPath + "/Thumb", opacity: on ? 1 : 0.2 },
+      { id: on ? "added" : "removed", path: on ? "Added" : "Removed", opacity: 0.6 }];
+    return {
+      getNode: id => nodes.find(node => node.id === id),
+      byPath: new Map(nodes.map(node => [node.path, node])),
+      flattenTree: () => nodes.slice(1).map(node => ({ node })),
+      updateNodePreview: (id, changes) => Object.assign(nodes.find(node => node.id === id), changes),
+    };
+  },
+});
+graph.byPath = new Map([[animatedPath, { id: "switch" }]]);
+const thumb = sample => sample.layers[1];
+assert.equal(animatedPlay.sample(0.2).time, 0, "idle samples clamp to zero");
+assert.equal(animatedPlay.trigger(animatedPath, "click").checked, true);
+assert.equal(thumb(animatedPlay.sample()).opacity, 1, "omitted clock samples the target");
+for (const [time, held, progress, opacity] of [
+  [0.2, 0.2, 0.875, 0.9], [0, 0, 0, 0.2], [0.4, 0.4, 1, 1],
+  [-1, 0, 0, 0.2], [2, 0.4, 1, 1], [0.2, 0.2, 0.875, 0.9],
+]) {
+  const sample = animatedPlay.sample(time);
+  assert.ok(Math.abs(thumb(sample).opacity - opacity) < 1e-12, `held opacity at ${time}s`);
+  assert.deepEqual([sample.time, sample.duration, sample.progress], [held, 0.4, progress]);
+  assert.deepEqual(sample.layers.slice(1).map(node => node.id), ["on-child", "added"]);
+}
+for (const bad of [NaN, Infinity, -Infinity, null, "0.2", {}]) {
+  assert.deepEqual(animatedPlay.sample(bad), { reason: "invalid" });
+}
+animatedPlay.reset();
+assert.equal(animatedPlay.sample(0.2).duration, 0);
+assert.equal(thumb(animatedPlay.sample(0.2)).opacity, 0.2);
+const instant = start();
+instant.trigger(animatedPath, "click");
+const held = instant.sample(0.2);
+assert.deepEqual([held.time, held.duration, held.progress], [0, 0, 1]);
+assert.deepEqual(held.layers, instant.sample().layers);
+console.log("PASS held opacity, eased midpoint, clamping, repeat/rewind, refusals, reset and instant fallback");

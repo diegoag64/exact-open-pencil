@@ -2948,7 +2948,7 @@ function releaseStaleBehaviour(state) {
       run.activePane !== (tree ? leaves(tree).indexOf(view) : 0))) closeBehaviourRun();
 }
 
-async function renderBehaviour(run, viewport) {
+async function renderBehaviour(run, viewport, time) {
   const { page, rootId } = run;
   const { width, height } = viewport;
   return withHeadlessExport(async (renderer, ck) => {
@@ -2960,7 +2960,7 @@ async function renderBehaviour(run, viewport) {
           const prefix = layerPath(source, page, root);
           return resolvePlayState(source, page, new Map([...overrides].map(([path, value]) =>
             [path ? `${prefix}/${path}` : prefix, value])));
-        })));
+        }, time)));
     if (sample.reason) throw Error(sample.reason);
     const { preview } = sample;
     await prepareGraphFonts(preview, [page], { treatUnknownCoverageAsMissing: true });
@@ -2982,7 +2982,7 @@ async function renderBehaviour(run, viewport) {
   });
 }
 
-async function playBehaviour(state, { op, activePane, runId, rootId, triggers, viewport }) {
+async function playBehaviour(state, { op, activePane, runId, rootId, triggers, viewport, time }) {
   if (activePane !== (tree ? leaves(tree).indexOf(view) : 0) ||
       !Number.isSafeInteger(runId) || runId < 1) throw Error("Invalid behaviour run");
   if (op === "closeBehaviour") {
@@ -3009,7 +3009,7 @@ async function playBehaviour(state, { op, activePane, runId, rootId, triggers, v
         if (result.reason) throw Error(result.reason);
       }
     }
-    return await renderBehaviour(run, viewport);
+    return await renderBehaviour(run, viewport, time);
   } catch (error) {
     if (behaviourRun === run) closeBehaviourRun();
     throw error;

@@ -3,12 +3,14 @@ import { extractExportGraph, figFormat } from "@open-pencil/core/io";
 import { computeAllLayouts } from "@open-pencil/core/layout";
 import { createSlidePlayer } from "@open-pencil/core/present";
 import { SceneGraph } from "@open-pencil/scene-graph";
-import { layerPath, withBehaviour } from "@open-pencil/scene-graph/behaviours";
+import { findLayerByPath, layerPath, readBehaviour, withBehaviour } from "@open-pencil/scene-graph/behaviours";
+import { easingPosition } from "@open-pencil/scene-graph/variables";
 import { createSlide, createSlideGrid, createSlideRow, defaultLayerAnimation, defaultSlideSettings,
   defaultSlideTransition, presentedSlides } from "@open-pencil/scene-graph/slides";
 import { bindDocument, replay } from "../../engine/session.mjs";
 import { preserveRenderVariableModes } from "../../engine/variables.mjs";
 import { addMotionVariants, checkEasings, checkPresets, checkTrims, clocks, motionLayerReader } from "./motion-variants-fixture.mjs";
+import { behaviourTransitionDocument } from "./behaviour-transition-fixture.mjs";
 
 const linear = (from, to) => ({
   operation: "SET",
@@ -141,6 +143,39 @@ function rowDocument(ids) {
 }
 
 export function motionCases(test, equal, ids, send) {
+  test("held Switch activation interpolates a same-path child on the private graph", () => {
+    const { graph, root, control, transition } = behaviourTransitionDocument(ids());
+    const session = bindDocument("held behaviour", graph);
+    try {
+      const view = session.attach("writer");
+      send(view, { kind: "select", ids: [root.id] });
+      const before = view.snapshot();
+      const history = view.undoStep();
+      const stored = JSON.stringify([...graph.getAllNodes()]);
+      const play = view.startBehaviourPlayback(root.id);
+      const path = layerPath(graph, root.id, control.id);
+      const original = findLayerByPath(graph, root.id, path + "/Thumb");
+      equal(play.trigger(path, "Enter").checked, true);
+      const target = play.sample().layers.find(node => node.name === "Thumb");
+      equal([target.id === original.id, target.opacity], [false, 1]);
+      for (const [time, at] of [[0.2, 0.2], [0, 0], [0.4, 0.4], [1, 0.4], [-1, 0], [0.2, 0.2]]) {
+        const sample = play.sample(time);
+        const progress = easingPosition(transition.easing, at, transition.duration);
+        equal([sample.time, sample.duration, sample.progress], [at, 0.4, progress]);
+        equal(sample.layers.find(node => node.id === target.id).opacity, 0.25 + 0.75 * progress);
+      }
+      equal(play.sample(null).reason, "invalid");
+      play.reset();
+      equal(play.sample(0.2).layers.find(node => node.id === original.id).opacity, 0.25);
+      equal(play.sample(0.2).duration, 0);
+      equal(view.snapshot(), before);
+      equal(view.undoStep(), history);
+      equal(JSON.stringify([...graph.getAllNodes()]), stored);
+    } finally {
+      session.close();
+    }
+  });
+
   test("interactive behaviour playback projects pinned Core variants without editing either view", () => {
     const { graph, page, otherPage, root, nested, button, first, second, hover, on, off } = behaviourDocument(ids);
     const session = bindDocument("behaviours", graph);
@@ -1513,6 +1548,40 @@ export async function behaviourArchiveCase(equal, ids) {
     }
   } finally {
     sourceSession.close();
+    source.close();
+  }
+}
+
+export async function behaviourTransitionArchiveCase(equal, ids) {
+  const { openArchive } = await import("../../engine/archive.mjs");
+  const { graph, root, set, transition } = behaviourTransitionDocument(ids());
+  const source = await openArchive((await figFormat.writeDocument(graph)).data);
+  const session = bindDocument("held behaviour FIG", source.graph);
+  const named = (scene, name) => [...scene.getAllNodes()].find(node => node.name === name);
+  const stored = scene => {
+    const stage = named(scene, root.name);
+    const owner = named(scene, set.name);
+    return [readBehaviour(owner).transition, scene.getChildren(owner.id).map(variant => scene.getChildren(variant.id)[0].opacity),
+      findLayerByPath(scene, stage.id, "Switch/Thumb").opacity];
+  };
+  try {
+    const authored = stored(source.graph);
+    equal(authored, [transition, [0.25, 1], 0.25]);
+    const view = session.attach("reader", "read");
+    const play = view.startBehaviourPlayback(named(source.graph, root.name).id);
+    const path = play.state().controls[0].path;
+    equal(play.trigger(path, "Space").checked, true);
+    equal(play.sample(0.2).layers.find(node => node.name === "Thumb").opacity,
+      0.25 + 0.75 * easingPosition(transition.easing, 0.2, 0.4));
+    equal(view.snapshot().dirty, false);
+    const saved = await openArchive((await source.save()).data);
+    try {
+      equal(stored(saved.graph), authored);
+    } finally {
+      saved.close();
+    }
+  } finally {
+    session.close();
     source.close();
   }
 }
