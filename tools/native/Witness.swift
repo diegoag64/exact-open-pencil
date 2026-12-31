@@ -99,6 +99,12 @@ private final class DiagnosticsSink: URLProtocol, @unchecked Sendable {
 }
 
 extension Board {
+  // Force overflow with already classified fields in just the layout trials.
+  func testDiagnosticFields(_ fields: String) -> String {
+    guard trial.hasPrefix("welcome-diagnostics-wrap-") else { return fields }
+    return Array(repeating: fields, count: 12).joined(separator: " · ")
+  }
+
   func testFieldTraversal() {
     if trial.hasPrefix("welcome-diagnostics-") {
       precondition(DiagnosticsSink.registered)
@@ -133,6 +139,18 @@ extension Board {
   }
 
   func reportEditorStatus() {
+    if trial.hasPrefix("welcome-diagnostics-wrap-") || trial == "welcome-diagnostics-fields" {
+      for owner in NSApp.windows {
+        guard let view = owner.firstResponder as? NSView,
+              view.accessibilityIdentifier() == "diagnostics-fields",
+              let scroll = view.subviews.compactMap({ $0 as? NSScrollView }).first,
+              let doc = scroll.documentView, let text = doc.subviews.first else { continue }
+        let clip = doc.visibleRect
+        let frame = scroll.convert(scroll.bounds, to: nil)
+        print("fields viewport", frame.minY, clip.minY, clip.height, text.frame.height,
+              clip.width, text.frame.width, owner.contentView?.bounds.width ?? 0)
+      }
+    }
     print("editor-status", notice.stringValue)
     guard trial.hasPrefix("pane-labels") else { return }
     print("drawing", accessibilityLabel() ?? "")

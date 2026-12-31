@@ -60,6 +60,7 @@ fn recentDetail(entry: string, location: string) -> string = part(entry, 2) == "
 fn tabTitle(name: string, status: string, labels: string) -> string = status == "opening" ? part(labels, 2) : status == "dirty" ? `${name}  •  ${part(labels, 1)}` : status == "saved" ? `${name}  ·  ${part(labels, 0)}` : name
 fn folded(value: string) -> string = value.toLowerCase().split("i̇").join("i").split("ı").join("i")
 
+type Page = { platform: string }
 type Shortcut = { label: string, keys: string }
 // Spell a command's hint the way aria-keyshortcuts does. Browsers and the Mac
 // menu bar press the buttons that carry it.
@@ -82,6 +83,7 @@ routes nav:
   demo "/demo"
 
 component App:
+  resource device = exactPage() as shape Page
   state launchCount = 0
   state launchURL = ""
   action navigate(url: string):
@@ -218,12 +220,24 @@ component App:
   state expandedDiagnostic = ""
   state diagnosticFields = ""
   state diagnosticStack = ""
+  state diagnosticFieldsFocused = false
+  action markDiagnosticFields(focused: bool):
+    diagnosticFieldsFocused = focused
   action receiveDiagnosticFields(value: string):
     diagnosticFields = value
+  action scrollDiagnosticFields(key: string, event: KeyboardEvent):
+    let up = key == "ArrowUp" || key == "PageUp" || key == "Home"
+    let down = key == "ArrowDown" || key == "PageDown" || key == "End"
+    if (up || down) && !event.isComposing && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey:
+      preventDefault()
+      let extent = match scrollMetrics("diagnostic-scroll") { case some(m) => m.scrollHeight, case none => 0 }
+      let distance = key == "End" || key == "Home" ? extent : (key == "PageUp" || key == "PageDown" ? 96 : 16)
+      scrollBy("diagnostic-scroll", 0, up ? -distance : distance)
   action receiveDiagnosticStack(value: string):
     diagnosticStack = value
   action collapseDiagnostic():
     expandedDiagnostic = ""
+    diagnosticFieldsFocused = false
     diagnosticFields = ""
     diagnosticStack = ""
   action inspectDiagnostic(id: string):
@@ -1482,8 +1496,15 @@ component App:
                             text(expandedDiagnostic == entry.id ? "−" : "+", aria-hidden=true, color="muted", font-size=16)
                           if expandedDiagnostic == entry.id:
                             if diagnosticFields != "":
-                              column(tabindex=0, role="group", aria-label=entry.label, testId="diagnostics-fields", max-height=120, overflow="auto", padding-left=12, padding-right=12):
-                                text(diagnosticFields, flex-shrink=0, white-space="pre-wrap", overflow-wrap="anywhere", color="surface", font-size=13, direction="ltr")
+                              if device.platform == "macos":
+                                // The AppKit scroll document doesn't accept focus. Give its parent the keys.
+                                column(tabindex=0, role="group", aria-label=entry.label, testId="diagnostics-fields", keydown=scrollDiagnosticFields, focus=markDiagnosticFields(true), blur=markDiagnosticFields(false), border-width=2, border-style="solid", border-color=(diagnosticFieldsFocused ? "primary" : "border"), border-radius=8, padding=6):
+                                  // Seven 16-point lines, with one line of overlap per page.
+                                  column(id="diagnostic-scroll", max-height=112, overflow="auto"):
+                                    text(diagnosticFields, flex-shrink=0, white-space="pre-wrap", overflow-wrap="anywhere", color="surface", font-size=13, direction="ltr")
+                              else:
+                                column(tabindex=0, role="group", aria-label=entry.label, testId="diagnostics-fields", max-height=120, overflow="auto", padding-left=12, padding-right=12):
+                                  text(diagnosticFields, flex-shrink=0, white-space="pre-wrap", overflow-wrap="anywhere", color="surface", font-size=13, direction="ltr")
                             if diagnosticStack != "":
                               column(tabindex=0, role="group", aria-label=`${entry.label} · stack`, testId="diagnostics-stack", max-height=160, overflow="auto", padding=10, background-color="input", border-radius=8, border-width=1, border-color="border", border-style="solid"):
                                 text(diagnosticStack, flex-shrink=0, white-space="pre-wrap", overflow-wrap="anywhere", color="surface", font-size=13, direction="ltr")
