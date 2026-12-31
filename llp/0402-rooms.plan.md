@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/room-info.mjs`, `engine/room-transport.mjs`, `engine/room-browser-transport.mjs`, `engine/room-port.mjs`, `engine/room-voice.mjs`, `engine/yjs-room.mjs`, `app/modules/workspace/web/comment-pins.mjs`, `tools/rooms.py`, `tools/rooms/`
+**Governs:** `engine/room-info.mjs`, `engine/room-transport.mjs`, `engine/room-browser-transport.mjs`, `engine/room-port.mjs`, `engine/room-voice.mjs`, `engine/yjs-room.mjs`, `app/modules/workspace/web/comment-pins.mjs`, `app/modules/workspace/macos/RoomPinCluster.swift`, `tools/native/RoomWitness.swift`, `tools/rooms.py`, `tools/rooms/`
 **Source:** `packages/collab/src/graph-sync.ts`, `packages/collab/src/shared-tree`, `src/app/collab/transport/trystero.ts`, `packages/docs/user-guide/collaboration.md`, `src/app/comments`, `src/components/comments`, `src/theme/comments.ts`, `packages/scene-graph/src/comments/threads.ts`, `packages/scene-graph/src/comments/list.ts`, `packages/collab/tests`, `tests/integration/collab`, `tests/e2e/collab`, `tests/e2e/comments`
 **Related:** LLP 0202, LLP 0301
 
@@ -45,6 +45,7 @@
 | `0402/native-room-resolution` | Native Share can resolve and reopen a thread. The local Show resolved filter defaults off, deselects hidden threads and preserves reply drafts. Both room peers retain matching resolved and reopened threads in their scoped FIGs. (Step 36) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-resolution` | holds |
 | `0402/native-room-pins` | Native room pins follow their layer on both peers, stay 32 points at the displayed pan and zoom, and respect each pane's page and the local resolved filter. Leaving removes the pins from the detached canvas. (Step 37) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pins` | holds |
 | `0402/native-room-pin-threads` | Clicking a visible native pin selects the topmost pin in its pane, opens Share on its thread and focuses Reply. Toggling or hiding the thread preserves its draft. Both peers save the posted reply under that thread. (Step 38) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
+| `0402/native-room-pin-clusters` | Native comment pins less than 28 points apart on both axes form a count centered on their bubbles. Each pane uses its own zoom, excludes its selected pin and honors local resolved visibility. Resolving a bridging pin splits the count on both peers. (Step 39) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-clusters` | holds |
 
 ## Implementation
 
@@ -349,4 +350,9 @@ in Share, preserving drafts, and saving the synchronized reply. Rulers
 occlude pin hits, and an inactive pane click switches to the pin's page.
 The Step 37 overlay did not open Share; dropping the reply's outbound
 update left it absent on the peer.
-Next, qualify native pin clustering separately. Cloud and S3 stay deferred.
+
+[Step 39 evidence](../evidence/0402.md#step-39-native-room-pin-clustering)
+shows three native comments as a single count at 100% and separate pins at
+200% in the same workspace. The Step 38 overlay lacked the count. Dropping
+the bridge resolution left only the peer clustered. Next, qualify native
+count activation and camera fitting, including coincident pins.

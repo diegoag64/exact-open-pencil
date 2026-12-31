@@ -4763,6 +4763,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private struct RoomPin {
     let thread: RoomComment
     let frame: CGRect
+    let selected: Bool
 
     var path: CGPath {
       let path = CGMutablePath()
@@ -4777,27 +4778,47 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
 
-  private func roomPins(in pane: Pane, page: String, pan: CGPoint) -> [RoomPin] {
-    roomComments(on: page).compactMap { thread in
-      let x = pane.origin.x + thread.x * pane.scale + pan.x
-      let y = pane.origin.y + thread.y * pane.scale + pan.y
-      let frame = CGRect(x: x, y: y - 32, width: 32, height: 32)
-      return pane.bounds.intersects(frame) ? RoomPin(thread: thread, frame: frame) : nil
+  private struct RoomCount {
+    let count: Int
+    let frame: CGRect
+  }
+
+  private func roomPins(in pane: Pane, index: Int, page: String, pan: CGPoint) -> (pins: [RoomPin], counts: [RoomCount]) {
+    let threads = roomComments(on: page)
+    guard !threads.isEmpty else { return ([], []) }
+    let selected = selectedRoomPin.flatMap { pin -> Int? in
+      guard pin.tab == active, pin.room == room?.id, pin.pane == index, pin.page == page else { return nil }
+      return threads.firstIndex { $0.id == pin.thread }
     }
+    // Group before clipping or translating. Pan can reveal part of a count
+    // even when all its original pins are outside the pane.
+    let centers = threads.map { CGPoint(x: $0.x * pane.scale + 16, y: $0.y * pane.scale - 16) }
+    func frame(_ center: CGPoint, size: CGFloat) -> CGRect {
+      CGRect(x: pane.origin.x + pan.x + center.x - size / 2, y: pane.origin.y + pan.y + center.y - size / 2,
+             width: size, height: size)
+    }
+    let clusters = RoomPinCluster.clusters(centers, excluding: selected)
+    let grouped = Set(clusters.flatMap(\.members))
+    let counts = clusters.compactMap { cluster -> RoomCount? in
+      let box = frame(cluster.center, size: 64)
+      return pane.bounds.intersects(box) ? RoomCount(count: cluster.members.count, frame: box) : nil
+    }
+    let pins = threads.indices.compactMap { i -> RoomPin? in
+      guard !grouped.contains(i) else { return nil }
+      let box = frame(centers[i], size: 32)
+      guard pane.bounds.intersects(box) else { return nil }
+      return RoomPin(thread: threads[i], frame: box, selected: i == selected)
+    }
+    return (pins, counts)
   }
 
   private func drawRoomPins(in pane: Pane, index: Int, page: String, pan: CGPoint) {
-    let pins = roomPins(in: pane, page: page, pan: pan)
-    guard !pins.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return }
+    let (pins, counts) = roomPins(in: pane, index: index, page: page, pan: pan)
+    guard !pins.isEmpty || !counts.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return }
     context.saveGState()
     context.translateBy(x: -pan.x, y: -pan.y)
     context.clip(to: pane.bounds)
-    for pin in pins {
-      let box = pin.frame
-      let path = pin.path
-      let selected = selectedRoomPin.map {
-        $0.tab == active && $0.room == room?.id && $0.pane == index && $0.page == page && $0.thread == pin.thread.id
-      } ?? false
+    func drawBubble(_ path: CGPath, selected: Bool) {
       context.saveGState()
       context.setShadow(offset: CGSize(width: 0, height: -1), blur: 3,
                         color: NSColor.black.withAlphaComponent(0.28).cgColor)
@@ -4809,7 +4830,23 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       context.setLineWidth(selected ? 3 : 1)
       context.addPath(path)
       context.strokePath()
+    }
 
+    // Nearby count backgrounds can overlap. Keep all numerals above them.
+    for count in counts {
+      drawBubble(CGPath(ellipseIn: count.frame, transform: nil), selected: false)
+    }
+    for count in counts {
+      let label = NSAttributedString(string: String(count.count), attributes: [
+        .font: NSFont.systemFont(ofSize: 14, weight: .medium), .foregroundColor: NSColor.labelColor
+      ])
+      let size = label.size()
+      label.draw(at: CGPoint(x: count.frame.midX - size.width / 2, y: count.frame.midY - size.height / 2))
+    }
+
+    for pin in pins {
+      let box = pin.frame
+      drawBubble(pin.path, selected: pin.selected)
       let thread = pin.thread
       let rgb = thread.fill
       let gray = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b
@@ -8225,8 +8262,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard !rulersVisible || (point.x >= pane.bounds.minX + 20 && point.y >= pane.bounds.minY + 20),
           overview(pane, index, state)?.map.bounds.contains(point) != true else { return false }
     let page = state.panePages?[index].page ?? state.page
-    guard let pin = roomPins(in: pane, page: page, pan: displayedPan(in: index)).reversed()
-      .first(where: { $0.frame.contains(point) && $0.path.contains(point) }) else { return false }
+    let (pins, counts) = roomPins(in: pane, index: index, page: page, pan: displayedPan(in: index))
+    guard let pin = pins.reversed().first(where: { $0.frame.contains(point) && $0.path.contains(point) }) else {
+      return counts.contains { CGPath(ellipseIn: $0.frame, transform: nil).contains(point) }
+    }
     let selection = RoomPinSelection(tab: active, room: room.id, page: page, thread: pin.thread.id, pane: index)
     afterInspector { [weak self, weak engine] in
       guard let self, let engine, self.engine === engine, active == selection.tab, self.room?.id == selection.room,

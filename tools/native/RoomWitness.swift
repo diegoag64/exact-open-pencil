@@ -32,6 +32,7 @@ extension Board {
         else if trial.hasPrefix("native-rooms-resolution") { try await testRoomsComments(resolution: true) }
         else if trial.hasPrefix("native-rooms-pins") { try await testRoomsPins() }
         else if trial.hasPrefix("native-rooms-pin-threads") { try await testRoomsPins(threads: true) }
+        else if trial.hasPrefix("native-rooms-pin-clusters") { try await testRoomsPins(clusters: true) }
         else { try await testRooms() }
       } catch {
         print("FAIL native rooms:", error.localizedDescription)
@@ -48,7 +49,164 @@ extension Board {
     }
   }
 
-  private func testRoomsPins(threads: Bool = false) async throws {
+  private func checkRoomPinGeometry() throws {
+    func clusters(_ offsets: [(Int, Int)], zoom: CGFloat = 1) -> [RoomPinCluster] {
+      RoomPinCluster.clusters(offsets.map { x, y in
+        CGPoint(x: CGFloat(x) * zoom + 16, y: CGFloat(y) * zoom - 16)
+      })
+    }
+    let sample = [(0, 0), (30, 40), (70, 10)]
+    let crowded = clusters(sample, zoom: 0.25)
+    guard clusters([(0, 0), (27, 27)]).first?.center == CGPoint(x: 29.5, y: -2.5),
+          clusters([(0, 0), (28, 0)]).isEmpty, clusters([(0, 0), (0, 28)]).isEmpty,
+          clusters([(0, 0), (0, 0)], zoom: 2).first?.members.count == 2,
+          clusters(sample).isEmpty, crowded.count == 1, crowded[0].members.count == 3,
+          crowded[0].center == CGPoint(x: 73.0 / 3, y: -35.5 / 3)
+    else { throw Failure("Pin gap or zoom sample differs from usePinClusters") }
+
+    // The ring's mean reaches the first inner pin, then the second on another pass.
+    var ring = [(-16, 0), (16, 0)]
+    for x in [-48, -24, 0, 24, 48] { ring += [(x, -30), (x, 30)] }
+    ring += [(-48, -10), (-48, 10), (48, -10), (48, 10)]
+    let merged = clusters(ring)
+    guard merged.count == 1, merged[0].members.count == 16, merged[0].center == CGPoint(x: 16, y: -16)
+    else { throw Failure("Pin centers did not merge to a stable weighted mean") }
+    print("PASS strict pin gap, coincident pins, pinned zoom sample and repeated center merges")
+  }
+
+  private func capture(_ view: NSView, _ rect: CGRect) throws -> NSBitmapImageRep {
+    guard let bitmap = view.bitmapImageRepForCachingDisplay(in: rect) else { throw Failure("Missing canvas bitmap") }
+    view.cacheDisplay(in: rect, to: bitmap)
+    return bitmap
+  }
+  private func tip(on board: Board, at point: CGPoint, pane index: Int = 0, pan: CGPoint = .zero) -> CGPoint {
+    board.window?.contentView?.layoutSubtreeIfNeeded()
+    let pane = board.panes.isEmpty ? board.singlePane : board.panes[index]
+    return CGPoint(x: pane.origin.x + point.x * pane.scale + pan.x,
+                   y: pane.origin.y + point.y * pane.scale + pan.y)
+  }
+  private func hasPin(_ board: Board, tip: CGPoint, resolved: Bool = false) throws -> Bool {
+    let area = CGRect(x: floor(tip.x) - 4, y: floor(tip.y) - 36, width: 42, height: 42)
+    let bitmap = try capture(board, area)
+    func color(_ x: CGFloat, _ y: CGFloat) throws -> NSColor {
+      let px = Int((tip.x + x - area.minX) * CGFloat(bitmap.pixelsWide) / area.width)
+      let py = Int((tip.y + y - area.minY) * CGFloat(bitmap.pixelsHigh) / area.height)
+      guard let value = bitmap.colorAt(x: px, y: py)?.usingColorSpace(.sRGB) else { throw Failure("Missing pin pixel") }
+      return value
+    }
+    func light(_ color: NSColor) -> Bool { color.redComponent > 0.74 && color.greenComponent > 0.74 }
+    let avatar = try color(16, -23)
+    let correctAvatar = resolved
+      ? abs(avatar.redComponent - avatar.blueComponent) < 0.04 && (0.24...0.65).contains(avatar.redComponent)
+      : max(avatar.redComponent, avatar.greenComponent, avatar.blueComponent) -
+        min(avatar.redComponent, avatar.greenComponent, avatar.blueComponent) > 0.16
+    return try correctAvatar &&
+      light(color(1, -1)) && light(color(16, -31)) && light(color(31, -16)) &&
+      !light(color(1, 2)) && !light(color(16, -34)) && !light(color(34, -16))
+  }
+
+  private func testRoomsPinClusters(peer: Board, thread: RoomComment, content: NSView,
+                                    click: (String) throws -> Void) async throws {
+    guard let engine, let roomId = room?.id else { throw Failure("Missing room for pin clusters") }
+    let page = thread.pageId
+    let initial = CGPoint(x: thread.x, y: thread.y)
+    let negative = trial.hasSuffix("negative")
+    try checkRoomPinGeometry()
+    func zoom(_ board: Board, _ scale: CGFloat, pane: Int = 0) async throws {
+      guard let current = board.state, let source = board.engine else { throw Failure("Missing pin camera") }
+      let result: Snapshot = try await source.request(["op": "zoomPane", "revision": current.revision,
+        "visit": current.visit, "index": pane, "camera": ["x": initial.x + 24, "y": initial.y, "zoom": scale]])
+      board.anchors.removeValue(forKey: pane)
+      try board.show(result)
+      board.window?.contentView?.layoutSubtreeIfNeeded()
+    }
+    // At 100% only the third pin can connect the two endpoints.
+    let middle = CGPoint(x: initial.x + 24, y: initial.y)
+    let end = CGPoint(x: initial.x + 48, y: initial.y)
+    func bubble(_ board: Board) throws -> Bool {
+      let anchor = tip(on: board, at: middle)
+      let area = CGRect(x: floor(anchor.x) - 20, y: floor(anchor.y) - 52, width: 72, height: 72)
+      let bitmap = try capture(board, area)
+      func light(_ x: Int, _ y: Int) throws -> Bool {
+        guard let color = bitmap.colorAt(x: (36 + x) * bitmap.pixelsWide / 72,
+                                         y: (36 + y) * bitmap.pixelsHigh / 72)?.usingColorSpace(.sRGB)
+        else { throw Failure("Missing cluster pixel") }
+        return color.redComponent > 0.74 && color.greenComponent > 0.74
+      }
+      for (x, y) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+        guard try light(x * 29, y * 29), try !light(x * 35, y * 35) else { return false }
+      }
+      for y in -5...5 {
+        if try !light(0, y) { return true }
+      }
+      return false
+    }
+    try await zoom(self, 1)
+    try await zoom(peer, 1)
+    for (text, position) in [("Far end", end), ("Bridge", middle)] {
+      guard let current = state, let remote = peer.state,
+            try await engine.addRoomComment(text: text, roomId: roomId, pageId: page,
+                                            visit: current.visit, at: position)
+      else { throw Failure("Could not post cluster member") }
+      try await untilRoom("Cluster member did not reach both canvases") {
+        !busy && !peer.busy && (state?.revision ?? 0) > current.revision &&
+          (peer.state?.revision ?? 0) > remote.revision && peer.roomComments.contains { $0.text == text }
+      }
+      if position == end {
+        guard try hasPin(self, tip: tip(on: self, at: initial)), try hasPin(self, tip: tip(on: self, at: end))
+        else { throw Failure("Distant pins clustered without a bridge") }
+      }
+    }
+    guard try bubble(self), try bubble(peer), let bridge = roomComments.first(where: { $0.text == "Bridge" })
+    else { throw Failure("Bridge did not form a centered 64 pt count on both peers") }
+    print("PASS native bridge formed a count on both peers")
+    let hiddenTip = tip(on: self, at: initial)
+    guard pressRoomPin(at: CGPoint(x: hiddenTip.x + 16, y: hiddenTip.y - 16)), selectedRoomPin == nil
+    else { throw Failure("Cluster hit fell through or opened a hidden member") }
+    try await zoom(self, 2)
+    for member in [initial, middle, end] {
+      guard try hasPin(self, tip: tip(on: self, at: member)) else { throw Failure("Zoom failed to separate pins") }
+    }
+    let firstTip = tip(on: self, at: initial)
+    guard pressRoomPin(at: CGPoint(x: firstTip.x + 16, y: firstTip.y - 16)),
+          selectedRoomPin?.thread == thread.id else { throw Failure("Separated pin did not open") }
+    try await zoom(self, 1)
+    let activeTip = tip(on: self, at: initial)
+    guard selectedRoomPin?.thread == thread.id,
+          pressRoomPin(at: CGPoint(x: activeTip.x + 16, y: activeTip.y - 16)),
+          selectedRoomPin == nil, try bubble(self), try bubble(peer)
+    else { throw Failure("Open pin joined the count or did not regroup on close") }
+    split(down: false)
+    try await untilRoom("Missing split for clusters") { !busy && state?.activePane == 1 }
+    try await zoom(self, 2, pane: 1)
+    guard try bubble(self), try bubble(peer),
+          try hasPin(self, tip: tip(on: self, at: middle, pane: 1)),
+          let png = try capture(content, content.bounds).representation(using: .png, properties: [:])
+    else { throw Failure("Split zoom changed the other count") }
+    try png.write(to: folder.appendingPathComponent("native-rooms-pin-clusters.png"))
+    if negative { let _: Bool = try await engine.request(["op": "testDropRoomUpdates"]) }
+    guard let current = state, try await setRoomCommentResolved(true, tab: roomCommentTab, roomId: roomId,
+        pageId: page, visit: current.visit, threadId: bridge.id) else { throw Failure("Could not resolve bridge") }
+    try await untilRoom("Resolved bridge did not split the local count") {
+      try !busy && roomComments.count == 2 && hasPin(self, tip: tip(on: self, at: initial))
+    }
+    if negative {
+      let drops: Int = try await engine.request(["op": "testDroppedRoomUpdates"])
+      guard drops > 0, peer.roomComments.count == 3, try bubble(peer) else {
+        throw Failure("Missing dropped resolution control")
+      }
+      throw Failure("dropped resolution left the peer clustered")
+    }
+    try await untilRoom("Resolved bridge did not split the peer count") {
+      try peer.roomComments.count == 2 && hasPin(peer, tip: tip(on: peer, at: end))
+    }
+    try click("room-show-resolved")
+    guard try bubble(self), try !bubble(peer), try hasPin(peer, tip: tip(on: peer, at: initial))
+    else { throw Failure("Show resolved did not restore only the local count") }
+    print("PASS native counts split per pane and respected local resolution visibility")
+  }
+
+  private func testRoomsPins(threads: Bool = false, clusters: Bool = false) async throws {
     try await untilRoom("Missing background workspace") { window != nil && superview is WorkspaceView }
     guard let window, let content = window.contentView, let host = superview as? WorkspaceView else {
       throw Failure("Missing background canvas")
@@ -73,36 +231,6 @@ extension Board {
       }
       button.performClick(nil)
     }
-    func capture(_ view: NSView, _ rect: CGRect) throws -> NSBitmapImageRep {
-      guard let bitmap = view.bitmapImageRepForCachingDisplay(in: rect) else { throw Failure("Missing canvas bitmap") }
-      view.cacheDisplay(in: rect, to: bitmap)
-      return bitmap
-    }
-    func tip(on board: Board, at point: CGPoint, pane index: Int = 0, pan: CGPoint = .zero) -> CGPoint {
-      board.window?.contentView?.layoutSubtreeIfNeeded()
-      let pane = board.panes.isEmpty ? board.singlePane : board.panes[index]
-      return CGPoint(x: pane.origin.x + point.x * pane.scale + pan.x,
-                     y: pane.origin.y + point.y * pane.scale + pan.y)
-    }
-    func hasPin(_ board: Board, tip: CGPoint, resolved: Bool = false) throws -> Bool {
-      let area = CGRect(x: floor(tip.x) - 4, y: floor(tip.y) - 36, width: 42, height: 42)
-      let bitmap = try capture(board, area)
-      func color(_ x: CGFloat, _ y: CGFloat) throws -> NSColor {
-        let px = Int((tip.x + x - area.minX) * CGFloat(bitmap.pixelsWide) / area.width)
-        let py = Int((tip.y + y - area.minY) * CGFloat(bitmap.pixelsHigh) / area.height)
-        guard let value = bitmap.colorAt(x: px, y: py)?.usingColorSpace(.sRGB) else { throw Failure("Missing pin pixel") }
-        return value
-      }
-      func light(_ color: NSColor) -> Bool { color.redComponent > 0.74 && color.greenComponent > 0.74 }
-      let avatar = try color(16, -23)
-      let correctAvatar = resolved
-        ? abs(avatar.redComponent - avatar.blueComponent) < 0.04 && (0.24...0.65).contains(avatar.redComponent)
-        : max(avatar.redComponent, avatar.greenComponent, avatar.blueComponent) -
-          min(avatar.redComponent, avatar.greenComponent, avatar.blueComponent) > 0.16
-      return try correctAvatar &&
-        light(color(1, -1)) && light(color(16, -31)) && light(color(31, -16)) &&
-        !light(color(1, 2)) && !light(color(16, -34)) && !light(color(34, -16))
-    }
 
     open(folder.appendingPathComponent("Room pins.fig"))
     try await untilRoom("Room pin fixture did not open") { !busy && state?.rows.contains { $0.name == "Anchor layer" } == true }
@@ -124,11 +252,12 @@ extension Board {
     guard try !hasPin(self, tip: tip(on: self, at: initial)),
           try !hasPin(peer, tip: tip(on: peer, at: initial)) else { throw Failure("An empty room rendered a pin") }
     let _: Bool = try await engine.request(["op": "roomSetGuestName", "roomId": roomId, "name": "Native Amber"])
-    guard let baseline = state,
+    guard let baseline = state, let remoteBaseline = peer.state,
           try await engine.addRoomComment(text: "Check the anchor", roomId: roomId, pageId: page, visit: baseline.visit, at: initial)
     else { throw Failure("Could not post anchored comment") }
     try await untilRoom("Comment did not reach both canvases") {
-      !busy && (state?.revision ?? 0) > baseline.revision && roomComments.count == 1 && peer.roomComments.count == 1
+      !busy && !peer.busy && (state?.revision ?? 0) > baseline.revision &&
+        (peer.state?.revision ?? 0) > remoteBaseline.revision && roomComments.count == 1 && peer.roomComments.count == 1
     }
     guard let thread = roomComments.first,
           try hasPin(self, tip: tip(on: self, at: initial)),
@@ -138,6 +267,11 @@ extension Board {
     print("PASS both native canvases drew a 32 pt pin at the anchor")
     if threads {
       try await testRoomsPinThreads(peer: peer, first: thread, window: window, content: content, controls: host.rooms)
+      return
+    }
+
+    if clusters {
+      try await testRoomsPinClusters(peer: peer, thread: thread, content: content, click: click)
       return
     }
 
@@ -335,8 +469,9 @@ extension Board {
       else { throw Failure("Missing pin outline pixel") }
       return color
     }
+    // At the strict gap the two 32 pt pins still overlap by 4 pt.
     guard try await native.addRoomComment(text: "Check spacing", roomId: roomId, pageId: page,
-                                          visit: snapshot.visit, at: CGPoint(x: first.x + 20, y: first.y)) else {
+                                          visit: snapshot.visit, at: CGPoint(x: first.x + 28, y: first.y)) else {
       throw Failure("Could not create the second pin")
     }
     try await untilRoom("Both threads did not reach the room peers") {
@@ -405,7 +540,7 @@ extension Board {
     try png.write(to: folder.appendingPathComponent("native-rooms-pin-threads.png"))
     guard let firstEditor = editor(first) else { throw Failure("Posting lost Reply focus") }
     type("Keep anchor draft", in: firstEditor)
-    try press(point(first, dx: 26))
+    try press(point(first, dx: 30))
     if top.id == first.id {
       guard picker.indexOfSelectedItem == 0 else { throw Failure("Click through the top pin selected the lower pin") }
     } else {
@@ -932,8 +1067,13 @@ extension Board {
         "pageId": host.page, "visit": host.visit, "x": 10, "y": 20, "text": text])
       guard accepted else { throw Failure("Peer refused thread") }
     }
-    try await untilRoom("Two reply targets did not reach Share") { !picker.isHiddenOrHasHiddenAncestor && picker.numberOfItems == 3 }
     let original = try await threads(peer)
+    // Share can update before the canvas finishes the remote edit. Post
+    // stays disabled while that refresh is in flight.
+    try await untilRoom("Two reply targets did not reach Share") {
+      !busy && (state?.revision ?? 0) > baseline.revision &&
+        !picker.isHiddenOrHasHiddenAncestor && picker.numberOfItems == 3
+    }
     guard let layout = original.first(where: { $0.text == "Check layout" }) else { throw Failure("Missing layout thread") }
     func select(_ text: String) throws {
       guard let index = picker.itemArray.firstIndex(where: { $0.title.contains(text) }),
@@ -996,7 +1136,8 @@ extension Board {
     let peerReply = "Peer reply"
     try await reply(peer, text: peerReply, page: host.page, visit: host.visit, threadId: layout.id, roomId: roomId)
     try await untilRoom("Peer reply not displayed under its thread") {
-      list.string.contains("Check layout\n    \u{2068}Peer Indigo\u{2069}: " + peerReply)
+      !busy && (state?.revision ?? 0) > current.revision &&
+        list.string.contains("Check layout\n    \u{2068}Peer Indigo\u{2069}: " + peerReply)
     }
     guard window.firstResponder === editor, draft() == "  Native reply <24 px>  ", send.isEnabled else {
       throw Failure("Incoming peer reply changed native focus or draft")
