@@ -4681,6 +4681,10 @@ def verify_document_failures(product, folder, visual_out=None):
         assert original.read_bytes() == b"<svg>PRIVATE_CONTENT" and existing.read_bytes() == b"PRIVATE_EXISTING"
         assert not (work / "PRIVATE_ENGINE.svg").exists() and not (work / "PRIVATE_LATE.svg").exists()
         log, = work.glob("*/storage-v1/diagnostics.json")
+        # Keep the synthetic rectangle from triggering draft recovery on relaunch.
+        drafts = log.parent / "drafts"
+        if drafts.exists():
+            drafts.rename(work / (name + "-drafts"))
         return json.loads(log.read_bytes())
 
     failures = [("import", "svg"), ("import", "unknown"), ("export", "svg")]
