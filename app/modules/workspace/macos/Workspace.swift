@@ -955,21 +955,38 @@ private final class Drawing: LocalWorkspace_DrawingView {
   private var diagnosticsUpdate: Task<Void, Never>?
   private var displayedRetention: Int?
   private var displayedDiagnostics: ScopedFileRecords.DiagnosticsStats?
+  private static let diagnosticsPageSize = 20
+  private var diagnosticsLimit = Drawing.diagnosticsPageSize
   private var documentFailureLabel = ""
 
-  private func publishDiagnostics(_ stats: ScopedFileRecords.DiagnosticsStats, status: String) {
+  private func publishDiagnostics(_ stats: ScopedFileRecords.DiagnosticsStats, status: String, offset: Int = 0) {
     let clock = DateFormatter()
     clock.locale = Locale(identifier: settingsLanguage)
     clock.timeStyle = .medium
-    let summary = "\(status)|\(stats.count)|\(stats.sizeKB)"
-    let rows = stats.recent.map { row in
-      [row.id, clock.string(from: row.date), "error", documentFailureLabel, row.errorName].joined(separator: "|")
-    }
-    try? emitDiagnosticsLog(([summary] + rows).joined(separator: "\n"))
+    let more = stats.recent.count > diagnosticsLimit ? String(stats.recent.count) : ""
+    let summary = "\(status)|\(stats.count)|\(stats.sizeKB)|\(more)"
+    // Contract accepts at most 20 rows per message. Stage a refreshed prefix
+    // in batches, but append only the new page on Show more.
+    let end = min(diagnosticsLimit, stats.recent.count)
+    var start = offset
+    repeat {
+      let next = min(start + Self.diagnosticsPageSize, end)
+      let rows = stats.recent[start..<next].map { row in
+        [row.id, clock.string(from: row.date), "error", documentFailureLabel, row.errorName].joined(separator: "|")
+      }
+      try? emitDiagnosticsLog(([next < end ? "partial" : summary] + rows).joined(separator: "\n"))
+      start = next
+    } while start < end
   }
 
   @objc private func refreshDiagnostics(_ change: Notification? = nil) {
     let cleared = change?.object as? Drawing === self
+    // Reset every watching panel before the read, even if an immediate
+    // refill supersedes the empty snapshot.
+    if change?.userInfo?["cleared"] as? Bool == true {
+      diagnosticsLimit = Self.diagnosticsPageSize
+      displayedDiagnostics = nil
+    }
     diagnosticsUpdate?.cancel()
     diagnosticsUpdate = Task { [weak self] in
       let (limit, stats, retryUnreadable) = await ScopedFileRecords.shared.diagnosticsSnapshot()
@@ -1379,6 +1396,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
       NotificationCenter.default.removeObserver(self, name: changed, object: nil)
       diagnosticsUpdate?.cancel()
       displayedDiagnostics = nil
+      diagnosticsLimit = Self.diagnosticsPageSize
       if shown {
         displayedRetention = nil
         try emitDiagnosticsState(board.diagnosticsEnabled ? "on" : "off")
@@ -1387,8 +1405,15 @@ private final class Drawing: LocalWorkspace_DrawingView {
       }
       return
     }
+    if case .showMoreDiagnostics = command {
+      guard let stats = displayedDiagnostics, diagnosticsLimit < stats.recent.count else { return }
+      let offset = diagnosticsLimit
+      diagnosticsLimit += Self.diagnosticsPageSize
+      publishDiagnostics(stats, status: "added", offset: offset)
+      return
+    }
     if case .inspectDiagnostic(let id) = command {
-      if let row = displayedDiagnostics?.recent.first(where: { $0.id == id }) {
+      if let row = displayedDiagnostics?.recent.prefix(diagnosticsLimit).first(where: { $0.id == id }) {
         try emitDiagnosticFields(row.fields)
       }
       return
@@ -1418,7 +1443,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
           try await ScopedFileRecords.shared.clearDiagnostics()
           // Refresh every open panel even if the initiating panel has closed.
           NotificationCenter.default.post(name: ScopedFileRecords.diagnosticsChanged,
-                                          object: Task.isCancelled ? nil : self)
+                                          object: Task.isCancelled ? nil : self, userInfo: ["cleared": true])
         } catch {
           if !Task.isCancelled { try? self?.emitDiagnosticsLog("failed") }
         }
