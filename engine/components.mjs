@@ -599,7 +599,13 @@ function propertyError(graph, page, intent) {
       const def = node.componentPropertyDefinitions.find(item => item.id === propertyId);
       return current === propertyId && def?.type === "INSTANCE_SWAP" ? null : "invalid";
     }
-    if (!canExposeField(graph, layer, binding)) return "invalid";
+    const { fromPropertyId } = intent;
+    if (fromPropertyId === undefined) {
+      if (!canExposeField(graph, layer, binding)) return "invalid";
+    } else if (typeof fromPropertyId !== "string" || current !== fromPropertyId || propertyId === fromPropertyId ||
+        !node.componentPropertyDefinitions.some(def => def.id === fromPropertyId && def.type === "INSTANCE_SWAP")) {
+      return "invalid";
+    }
     const target = propertySwapId(graph, intent);
     return target && allowedSwap(graph, [layer.parentId], graph.getNode(target)) ? null : "invalid";
   }
@@ -887,6 +893,14 @@ export function projectPropertyControls(graph, page, node, projected) {
       }
       if (type !== "COMPONENT_SET" || property.type !== "INSTANCE_SWAP") continue;
       property.detachable = distinctLayerNames(detachable.INSTANCE_SWAP.get(property.id));
+      for (const layer of property.detachable) {
+        // A default can be safe in one variant and circular in another.
+        const options = properties.filter(option => option.type === "INSTANCE_SWAP" &&
+          (option.id === property.id || !propertyError(graph, page, {
+            kind: "componentSwapBind", id, layerId: layer.id, fromPropertyId: property.id, propertyId: option.id,
+          })));
+        if (options.length > 1) layer.bindingOptions = options.map(({ id, name }) => ({ id, name }));
+      }
       property.linkable = sources.filter(source => source.fields.includes("INSTANCE_SWAP") &&
         !propertyError(graph, page, { kind: "componentSwapBind", id, propertyId: property.id, layerId: source.id }));
     }
@@ -956,7 +970,13 @@ export function unchangedComponent(graph, intent, selection) {
   return intent.kind === "instanceSwap" && graph.getNode(intent.id).componentId === intent.componentId;
 }
 
-function bindSwapLayer(editor, { layerId, propertyId }) {
+function bindSwapLayer(editor, { layerId, propertyId, fromPropertyId }) {
+  // Moving an existing binding preserves Core's per-path swaps, including
+  // when the destination already has a dormant assignment.
+  if (fromPropertyId !== undefined) {
+    editor.bindComponentProperty(layerId, "INSTANCE_SWAP", propertyId);
+    return;
+  }
   const { graph } = editor;
   const { component } = componentAuthoringContext(graph, layerId);
   editor.recordEdit({ label: "Link component property", selection: "keep" }, () => {
