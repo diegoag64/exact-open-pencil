@@ -1189,12 +1189,14 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
     assert "PASS native Share visited off-page pins and restored Reply focus and both pages' drafts" in output, output
     assert "PASS hidden native Share kept picker focus and restored Reply independently" in output, output
     assert "PASS native pin menu followed browser changes and rejected stale Resolve" in output, output
+    assert "PASS native pin Copy text kept exact bodies, focus and drafts through peer changes" in output, output
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { figFormat } from "@open-pencil/core/io";
       import { commentAnchor, commentThreadNumbers, listCommentThreads, readComments } from "@open-pencil/scene-graph/comments";
       const folder = process.argv[1];
       const ids = await Bun.file(folder + "/conversation.json").json();
+      const storedComments = new Map();
       async function readThreads(side, stage, drop) {
         const name = `${side}-${stage}.fig`;
         const data = await Bun.file(folder + "/" + name).arrayBuffer();
@@ -1210,6 +1212,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
           const entry = graph.getNode(graph.rootId).pluginData.find(
             item => item.pluginId === "open-pencil" && item.key === "comments");
           const stored = JSON.parse(entry.value);
+          if (stage.startsWith("menu-copy-")) storedComments.set(side, stored);
+          if (stage.startsWith("menu-copied-")) assert.deepEqual(stored, storedComments.get(side), name);
           assert.deepEqual(stored.map(t => t.id), threads.map(t => t.id), name);
           assert.ok(stored.every(t => !("number" in t) && !("displayPageName" in t)), name);
         } else {
@@ -1314,7 +1318,7 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
       assert.ok(start.id && !deleted.some(t => t.id === start.id) && !start.deleted && !start.resolved);
       assert.deepEqual([start.id, start.createdAt], [target.id, target.createdAt]);
       assert.deepEqual([start.author, start.text, start.offsetX, start.offsetY, start.replies],
-        ["Browser Indigo", "Move this pin", 40, 30, []]);
+        ["Browser Indigo", "Move  this pin → café", 40, 30, []]);
       assert.deepEqual(await pinPair("pin-cancel", origin), start);
       const canvas = await pinPair("pin-canvas", { x: 140, y: 160, nodeName: null });
       assert.ok(canvas.updatedAt > start.updatedAt);
@@ -1412,7 +1416,7 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
       }
       console.log("PASS four mixed FIGs kept all comments through hidden visits and showing pins");
       let lastUpdate = removed.updatedAt;
-      for (const actor of ["native", "browser"]) {
+      for (const actor of ["native", "browser", "copy"]) {
         for (const resolved of [true, false]) {
           const stage = "menu-" + actor + (resolved ? "-resolved" : "-reopened");
           const threads = await numberedPair(stage);
@@ -1420,10 +1424,15 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
           assert.ok(updatedAt > lastUpdate, stage);
           const target = { ...filtered[2], resolved, resolvedAt: resolved ? updatedAt : null, updatedAt };
           assert.deepEqual(threads, filtered.with(2, target), stage);
+          if (actor === "copy") {
+            const after = resolved ? "menu-copied-resolved" : "menu-copied-reopened";
+            assert.deepEqual(await numberedPair(after), threads, after);
+          }
           lastUpdate = updatedAt;
         }
       }
       console.log("PASS eight mixed pin menu FIGs changed only #3 resolution and timestamps");
+      console.log("PASS eight mixed Copy text FIGs preserved all comments before and after copying");
     """, folder], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
@@ -1460,7 +1469,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                       "mine-before", "mine-replied", "sort-before", "sort-replied", "sort-swapped",
                       "numbers-all", "numbers-filtered", "numbers-restored", "pages-return", "pages-revisit",
                       "pages-hidden", "pages-shown", "menu-native-resolved", "menu-native-reopened",
-                      "menu-browser-resolved", "menu-browser-reopened"]
+                      "menu-browser-resolved", "menu-browser-reopened",
+                      "menu-copy-resolved", "menu-copy-reopened", "menu-copied-resolved", "menu-copied-reopened"]
             if side == "browser":
                 stages.append("confirm")
             for stage in stages:
@@ -1486,6 +1496,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                     capture = visual_out / f"0402-step65-{side}-{stage}.png"
                 elif stage.startswith("pages-"):
                     capture = visual_out / f"0402-step64-{side}-{stage}.png"
+                elif stage.startswith("menu-cop"):
+                    capture = visual_out / f"0402-step67-{side}-{stage}.png"
                 elif stage.startswith("menu-"):
                     capture = visual_out / f"0402-step66-{side}-{stage}.png"
                 else:
