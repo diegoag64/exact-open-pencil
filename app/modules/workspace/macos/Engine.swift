@@ -1501,9 +1501,11 @@ struct RoomStatus: Decodable, Equatable {
   }
 
   func setRoomCommentResolved(_ resolved: Bool, roomId: String, pageId: String, visit: Int,
-                              threadId: String) async throws -> Bool {
-    try await request(["op": resolved ? "roomResolveComment" : "roomReopenComment",
-                       "roomId": roomId, "pageId": pageId, "visit": visit, "threadId": threadId])
+                              threadId: String, pane: Int? = nil) async throws -> Bool {
+    var message: [String: Any] = ["op": resolved ? "roomResolveComment" : "roomReopenComment",
+                                  "roomId": roomId, "pageId": pageId, "visit": visit, "threadId": threadId]
+    if let pane { message["pane"] = pane }
+    return try await request(message)
   }
 
   func request<T: Decodable>(_ request: [String: Any]) async throws -> T {

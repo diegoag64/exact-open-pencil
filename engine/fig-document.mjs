@@ -2852,7 +2852,8 @@ async function inspectLocalLibrary(data) {
 
 export const automationSession = () => chapters ? null : session;
 
-export function editRoomComment(room, { op, pageId, visit, x, y, text, threadId, replyId, replyToResolved, pane, revision }) {
+export function editRoomComment(room, { op, pageId, visit, x, y, text, threadId, replyId, replyToResolved,
+                                       pane, revision, activatePane }) {
   if (ticket) throw Error("Save in progress");
   // The pressed pane can be inactive. Hit testing a drop requires the same
   // page visit and graph the user saw when they grabbed the pin.
@@ -2886,6 +2887,9 @@ export function editRoomComment(room, { op, pageId, visit, x, y, text, threadId,
   if (op === "roomResolveComment") room.resolveComment(threadId);
   else if (op === "roomReopenComment") room.reopenComment(threadId);
   else room.replyToComment(threadId, text);
+  // Native panes share one canvas responder. Switch with the validated edit
+  // so a peer revision cannot race a separate focusPane request.
+  if (activatePane) view = target;
 }
 export const canRunAutomation = () => !ticket;
 export function agentViews() {

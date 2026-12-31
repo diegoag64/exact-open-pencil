@@ -1153,6 +1153,122 @@ extension Board {
     restored.deleteBackward(nil)
     print("PASS inactive-pane pin activated its own page and focused Reply with its draft")
 
+    var menu: NSMenu?
+    let present = presentRoomPinMenu
+    presentRoomPinMenu = { captured, _, _ in menu = captured }
+    defer { presentRoomPinMenu = present }
+    func pinItem(_ title: String) throws -> NSMenuItem {
+      menu = nil
+      try roomMouse(.rightMouseDown, at: point(second))
+      guard let menu, menu.items.map(\.title) == [title, "Hide comments"], let item = menu.items.first,
+            item.isEnabled, roomPinPress == nil else {
+        throw Failure("Missing native pin menu \(title) before Hide comments")
+      }
+      return item
+    }
+    func sendPinAction(_ item: NSMenuItem) throws {
+      guard let action = item.action, NSApp.sendAction(action, to: item.target, from: item) else {
+        throw Failure("Missing pin action \(item.title)")
+      }
+    }
+    func waitForResolution(_ resolved: Bool, after revision: Int) async throws {
+      try await untilRoom("Pin resolution did not converge") {
+        !busy && !peer.busy && (state?.revision ?? 0) > revision &&
+          [self, peer].allSatisfy { board in
+            board.room?.comments?.threads.first(where: { $0.id == second.id })?.resolved == resolved
+          }
+      }
+    }
+    func peerResolves(_ value: Bool) async throws {
+      guard let revision = state?.revision, let visit = peer.state?.visit,
+            try await remote.setRoomCommentResolved(value, roomId: roomId, pageId: page,
+                                                     visit: visit, threadId: second.id) else {
+        throw Failure("Peer could not change pin resolution")
+      }
+      try await waitForResolution(value, after: revision)
+    }
+    try click("room-show-resolved")
+    let held = try pinItem("Resolve")
+    try await peerResolves(true)
+    guard let replacement = menu?.items.first, replacement.title == "Reopen", held.menu == nil,
+          input.stringValue == "Keep spacing draft", peer.roomComments.isEmpty else {
+      throw Failure("Peer Resolve did not replace the held pin action")
+    }
+    try await peerResolves(false)
+    guard menu?.items.first?.title == "Resolve", replacement.menu == nil else {
+      throw Failure("Peer Reopen did not replace the held pin action")
+    }
+    // Even after a round trip, the original Resolve must be inert.
+    try sendPinAction(held)
+    guard !busy else { throw Failure("A held Resolve survived the peer round trip") }
+    try click("room-show-resolved")
+    _ = try pinItem("Resolve")
+    try await peerResolves(true)
+    guard menu?.items.isEmpty == true, selectedRoomPin == nil, input.isHiddenOrHasHiddenAncestor,
+          window.firstResponder === self else { throw Failure("Remote Resolve left a hidden pin menu or draft open") }
+    try await peerResolves(false)
+    try press(point(second))
+    guard editor(second)?.string == "Keep spacing draft" else { throw Failure("Remote Resolve lost the draft") }
+    print("PASS peer resolution replaced stale pin actions and dismissed the hidden menu")
+
+    paneCommand("focusPane", index: 1)
+    try await untilRoom("Missing inactive pin page") { !busy && state?.page == margins.pageId }
+    let resolve = try pinItem("Resolve")
+    guard let visit = state?.paneVisits?[0] else { throw Failure("Missing pin pane visit") }
+    do {
+      _ = try await native.setRoomCommentResolved(true, roomId: roomId, pageId: page,
+                                                visit: visit + 1, threadId: second.id, pane: 0)
+      throw Failure("Inactive pin accepted a stale visit")
+    } catch {
+      guard error.localizedDescription.contains("Page changed") else { throw error }
+    }
+    // Hold the peer refresh while AppKit dispatches the still-valid item.
+    var refreshing = false
+    var releaseRefresh = false
+    native.witnessNativeReply = { request in
+      guard request["op"] as? String == "automationSnapshot" else { return }
+      native.witnessNativeReply = nil
+      refreshing = true
+      while !releaseRefresh { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+    defer { releaseRefresh = true; native.witnessNativeReply = nil }
+    guard let splitBefore = state, let peerVisit = peer.state?.visit,
+          try await remote.addRoomReply(text: "Spacing reviewed", roomId: roomId, pageId: page,
+                                       visit: peerVisit, threadId: second.id, replyToResolved: false) else {
+      throw Failure("Could not reply while Resolve was open")
+    }
+    try await untilRoom("Peer reply missed the menu target") {
+      refreshing && busy &&
+        room?.comments?.threads.first(where: { $0.id == second.id })?.replies.last?.text == "Spacing reviewed"
+    }
+    guard resolve.menu === menu else { throw Failure("Reply replaced a valid Resolve") }
+    try sendPinAction(resolve)
+    releaseRefresh = true
+    try await waitForResolution(true, after: splitBefore.revision + 1)
+    guard state?.activePane == 0, state?.page == page, window.firstResponder === self,
+          state?.paneCameras == splitBefore.paneCameras, state?.paneSelections == splitBefore.paneSelections,
+          roomComments.isEmpty, peer.roomComments.isEmpty, input.isHiddenOrHasHiddenAncestor else {
+      throw Failure("Inactive pin Resolve missed its pane or changed the split")
+    }
+    try click("room-show-resolved")
+    try press(point(second))
+    guard editor(second)?.string == "Keep spacing draft", let resolvedState = state else {
+      throw Failure("Menu Resolve lost the reply draft")
+    }
+    let reopen = try pinItem("Reopen")
+    guard let resolvedPNG = try capture(content, content.bounds).representation(using: .png, properties: [:])
+    else { throw Failure("Missing resolved pin PNG") }
+    try resolvedPNG.write(to: folder.appendingPathComponent("native-rooms-pin-resolution.png"))
+    try sendPinAction(reopen)
+    try await waitForResolution(false, after: resolvedState.revision)
+    try click("room-show-resolved")
+    guard roomComments.map(\.id) == [second.id], peer.roomComments.map(\.id) == [second.id],
+          selectedRoomPin?.thread == second.id, input.stringValue == "Keep spacing draft",
+          pageInput.stringValue == "Page draft", window.firstResponder === self else {
+      throw Failure("Menu Reopen lost a pin, draft or canvas focus")
+    }
+    print("PASS inactive pin Resolve and Reopen preserved a concurrent reply, drafts and pane focus")
+
     for (board, name) in [(self, "native-pin-threads-copy.fig"), (peer, "peer-pin-threads-copy.fig")] {
       Self.roomSaveName = name
       let copy = folder.appendingPathComponent(name)
@@ -1312,10 +1428,6 @@ extension Board {
               isARepeat: false, keyCode: 8) else { throw Failure("Missing Shift+C event") }
       keyDown(with: event)
     }
-    var menu: NSMenu?
-    let present = presentRoomPinMenu
-    presentRoomPinMenu = { captured, _, _ in menu = captured }
-    defer { presentRoomPinMenu = present }
     try roomMouse(.leftMouseDown, at: point(second), modifiers: .control)
     guard menu?.item(withTitle: "Hide comments") != nil, roomPinPress == nil, hide.state == .off else {
       throw Failure("Control-click did not offer Hide comments without dragging")
