@@ -1184,6 +1184,7 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
     assert "PASS native Share and Reply kept independent start order through a live reply and filters" in output, output
     assert "PASS native Share and Reply kept document numbers across pages, deletion and filters" in output, output
     assert "PASS native Share visited off-page pins and restored Reply focus and both pages' drafts" in output, output
+    assert "PASS hidden native Share kept picker focus and restored Reply independently" in output, output
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { figFormat } from "@open-pencil/core/io";
@@ -1402,6 +1403,10 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
         assert.deepEqual(await numberedPair(stage), filtered, stage);
       }
       console.log("PASS six mixed FIGs kept all comments unchanged through off-page Share navigation");
+      for (const stage of ["pages-hidden", "pages-shown"]) {
+        assert.deepEqual(await numberedPair(stage), filtered, stage);
+      }
+      console.log("PASS four mixed FIGs kept all comments through hidden visits and showing pins");
     """, folder], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
@@ -1436,7 +1441,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                       "native-cancel", "native-removed", "browser-cancel", "browser-removed",
                       "pin-start", "pin-canvas", "pin-layer", "share-moved", "search-old", "search-new",
                       "mine-before", "mine-replied", "sort-before", "sort-replied", "sort-swapped",
-                      "numbers-all", "numbers-filtered", "numbers-restored", "pages-return", "pages-revisit"]
+                      "numbers-all", "numbers-filtered", "numbers-restored", "pages-return", "pages-revisit",
+                      "pages-hidden", "pages-shown"]
             if side == "browser":
                 stages.append("confirm")
             for stage in stages:
@@ -1458,6 +1464,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                     capture = visual_out / f"0402-step62-{side}-{stage}.png"
                 elif stage.startswith("numbers-"):
                     capture = visual_out / f"0402-step63-{side}-{stage}.png"
+                elif stage in ("pages-hidden", "pages-shown"):
+                    capture = visual_out / f"0402-step65-{side}-{stage}.png"
                 elif stage.startswith("pages-"):
                     capture = visual_out / f"0402-step64-{side}-{stage}.png"
                 else:
