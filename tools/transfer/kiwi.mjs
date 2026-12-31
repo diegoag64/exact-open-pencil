@@ -1462,16 +1462,19 @@ async function paintedStrokeClipboard() {
   console.log("PASS painted strokes: four gradients, scaled TILE fills and strokes, shared assets, two color profiles, Cut/Paste, Undo/Redo, FIG reopen and atomic refusals");
 }
 
-async function dropShadowClipboard() {
+async function shadowClipboard(type) {
   const source = new SceneGraph();
   source.documentColorSpace = "display-p3";
   const [sourcePage] = source.getPages();
   const plain = source.createNode("RECTANGLE", sourcePage.id, { name: "Plain", width: 80, height: 70 });
-  const shadow = { type: "DROP_SHADOW", color: { r: 0.75, g: 0.25, b: 0.5, a: 0.625 },
+  const shadow = { type, color: { r: 0.75, g: 0.25, b: 0.5, a: 0.625 },
     offset: { x: -4, y: 8 }, radius: 6, spread: -2, visible: true, blendMode: "MULTIPLY",
     showShadowBehindNode: false };
+  const effects = type === "INNER_SHADOW"
+    ? [{ ...shadow, type: "DROP_SHADOW", visible: false }, shadow]
+    : [shadow];
   const shadowed = source.createNode("RECTANGLE", sourcePage.id, {
-    name: "Shadowed", x: 100, width: 80, height: 70, effects: [shadow],
+    name: "Shadowed", x: 100, width: 80, height: 70, effects,
   });
   const roots = [plain, shadowed];
   const archive = await archiveOf();
@@ -1481,10 +1484,11 @@ async function dropShadowClipboard() {
   const verify = (nodes, expectedColor) => {
     assert.deepEqual(nodes.map(node => [node.name, node.type]), [["Plain", "RECTANGLE"], ["Shadowed", "RECTANGLE"]]);
     assert.deepEqual(nodes[0].effects, []);
-    assert.equal(nodes[1].effects.length, 1, "editable shadow survives transfer");
-    const { color, ...fields } = nodes[1].effects[0];
-    assert.deepEqual({ ...fields, color: shadow.color }, shadow);
-    for (const channel of ["r", "g", "b", "a"]) assert.ok(Math.abs(color[channel] - expectedColor[channel]) < 1e-6);
+    assert.equal(nodes[1].effects.length, effects.length, "editable shadows survive transfer");
+    for (const [index, { color, ...fields }] of nodes[1].effects.entries()) {
+      assert.deepEqual({ ...fields, color: shadow.color }, effects[index], "shadow fields and order survive transfer");
+      for (const channel of ["r", "g", "b", "a"]) assert.ok(Math.abs(color[channel] - expectedColor[channel]) < 1e-6);
+    }
   };
   try {
     await withClipboard(source, target, async ({ copy, cut, paste, view }) => {
@@ -1509,15 +1513,18 @@ async function dropShadowClipboard() {
       const message = codec.decode(definition, new ByteBuffer(decompressFigKiwiData(data)));
       const encode = mutate => {
         const invalid = structuredClone(message);
-        mutate(invalid.nodeChanges.find(node => node.name === shadowed.name).effects[0]);
+        const node = invalid.nodeChanges.find(node => node.name === shadowed.name);
+        mutate(node.effects.at(-1), node);
         const buffer = new ByteBuffer();
         codec.encode(definition, invalid, buffer);
         return wrapFigmaClipboardHtml({ meta, binary: buildFigKiwi(schema, buffer.toUint8Array()) });
       };
       const before = view.snapshot(), beforeNodes = structuredClone([...target.nodes]);
       for (const [mutate, code] of [
-        [effect => { effect.type = "INNER_SHADOW"; }, "UNSUPPORTED_CONTENT"],
+        [effect => { effect.type = "FOREGROUND_BLUR"; }, "UNSUPPORTED_CONTENT"],
         [effect => { effect.radiusVar = {}; }, "UNSUPPORTED_CONTENT"],
+        [(_effect, node) => { node.styleIdForEffect = { guid: { sessionID: 9, localID: 1 } }; }, "UNSUPPORTED_CONTENT"],
+        [(_effect, node) => { node.styleIdForEffect = { assetRef: { key: "effect-style" } }; }, "UNSUPPORTED_CONTENT"],
         [effect => { effect.radius = -1; }, "MALFORMED_PAYLOAD"],
         [effect => { effect.offset.y = Infinity; }, "MALFORMED_PAYLOAD"],
         [effect => { effect.color.a = NaN; }, "MALFORMED_PAYLOAD"],
@@ -1527,29 +1534,31 @@ async function dropShadowClipboard() {
         assert.deepEqual(view.snapshot(), before);
         assert.deepEqual([...target.nodes], beforeNodes);
       }
-      await paste(encode(effect => {
+      await paste(encode((effect, node) => {
         for (const key of Object.keys(effect)) if (key !== "type") delete effect[key];
+        node.styleIdForEffect = { guid: { sessionID: 0xffffffff, localID: 0xffffffff } };
       }));
-      assert.deepEqual(layers(target)[1].effects, [{
-        type: "DROP_SHADOW", color: BLACK, offset: { x: 0, y: 0 }, radius: 0, spread: 0,
+      assert.deepEqual(layers(target)[1].effects.at(-1), {
+        type, color: BLACK, offset: { x: 0, y: 0 }, radius: 0, spread: 0,
         visible: true, blendMode: "NORMAL", showShadowBehindNode: true,
-      }]);
+      });
       assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
 
       const clipboard = written;
-      for (const [effects, bindings, code] of [
-        [[{ ...shadow, type: "INNER_SHADOW" }], {}, "UNSUPPORTED_CONTENT"],
-        [[shadow], { "effects/0/radius": "variable" }, "UNSUPPORTED_CONTENT"],
-        [[{ ...shadow, radius: -1 }], {}, "MALFORMED_PAYLOAD"],
+      for (const [patch, code] of [
+        [{ effects: [{ ...shadow, type: "LAYER_BLUR" }] }, "UNSUPPORTED_CONTENT"],
+        [{ boundVariables: { [`effects/${effects.length - 1}/radius`]: "variable" } }, "UNSUPPORTED_CONTENT"],
+        [{ effectStyleId: "9:1" }, "UNSUPPORTED_CONTENT"],
+        [{ effects: [{ ...shadow, radius: -1 }] }, "MALFORMED_PAYLOAD"],
       ]) {
-        source.updateNode(shadowed.id, { effects, boundVariables: bindings });
+        source.updateNode(shadowed.id, { effects, boundVariables: {}, effectStyleId: null, ...patch });
         const sourceNodes = structuredClone([...source.nodes]);
         await assert.rejects(copy(roots), { code });
         await assert.rejects(cut(roots), { code });
         assert.deepEqual([...source.nodes], sourceNodes);
         assert.equal(written, clipboard);
       }
-      source.updateNode(shadowed.id, { effects: [shadow], boundVariables: {} });
+      source.updateNode(shadowed.id, { effects, boundVariables: {}, effectStyleId: null });
       await paste(await cut(roots));
       assert.deepEqual(layers(source), []);
       assert.equal(view.snapshot().undo, "Paste");
@@ -1570,27 +1579,46 @@ async function dropShadowClipboard() {
   } finally {
     archive.close();
   }
-  console.log("PASS drop shadow Kiwi exchange, both color profiles, Cut/Paste, Undo/Redo, FIG reopen and atomic refusals");
+  const label = type === "INNER_SHADOW" ? "inner and drop shadow" : "drop shadow";
+  console.log(`PASS ${label} Kiwi exchange, both color profiles, Cut/Paste, Undo/Redo, FIG reopen and atomic refusals`);
 }
 
-async function importedRepeatRefusal() {
+async function importedEffectRefusal() {
   const seed = new SceneGraph();
   const [page] = seed.getPages();
-  const seedLayer = (name, x, effects = []) => seed.createNode("RECTANGLE", page.id, {
+  const seedLayer = (name, x, effects = [], fields = {}) => seed.createNode("RECTANGLE", page.id, {
     name, x, width: 80, height: 70, source: { ...seed.getNode(page.id).source,
-      id: `1:${x + 1}`, fig: { ...seed.getNode(page.id).source.fig, rawNodeFields: { effects } } },
+      id: `1:${x + 1}`, fig: { ...seed.getNode(page.id).source.fig, rawNodeFields: { effects, ...fields } } },
   });
   const repeat = { type: "REPEAT", count: 3, visible: true };
   seedLayer("Plain", 0);
   seedLayer("Repeat and shadow", 100, [repeat, { type: "DROP_SHADOW", radius: 4 }]);
   seedLayer("Repeat only", 200, [repeat]);
+  seedLayer("Inner shadow and blur", 300, [{ type: "INNER_SHADOW", radius: 4 }, { type: "FOREGROUND_BLUR", radius: 5 }]);
+  const style = { assetRef: { key: "effect-style" } };
+  seedLayer("Inner shadow with unresolved style", 400, [{ type: "INNER_SHADOW", radius: 4 }], {
+    styleIdForEffect: style,
+  });
+  const radiusVar = { dataType: "ALIAS", resolvedDataType: "FLOAT",
+    value: { alias: { assetRef: { key: "effect-radius" } } } };
+  seedLayer("Inner shadow with unresolved binding", 500, [{ type: "INNER_SHADOW", radius: 4, radiusVar }]);
   const archive = await archiveOf(seed);
   try {
     const graph = archive.graph;
     const [plain, ...layers] = graph.getChildren(graph.getPages()[0].id);
-    assert.deepEqual(layers.map(node => node.effects.map(effect => effect.type)), [["DROP_SHADOW"], []]);
     const rawTypes = node => node.source.fig.rawNodeFields.effects.map(effect => effect.type);
-    assert.deepEqual(layers.map(rawTypes), [["REPEAT", "DROP_SHADOW"], ["REPEAT"]]);
+    const expectedRawTypes = [["REPEAT", "DROP_SHADOW"], ["REPEAT"], ["INNER_SHADOW", "FOREGROUND_BLUR"],
+      ["INNER_SHADOW"], ["INNER_SHADOW"]];
+    assert.deepEqual(layers.map(node => node.effects.map(effect => effect.type)),
+      expectedRawTypes.map(types => types.filter(type => type !== "REPEAT")));
+    const verifyRawEffects = nodes => {
+      assert.deepEqual(nodes.map(rawTypes), expectedRawTypes);
+      assert.deepEqual(nodes.at(-2).source.fig.rawNodeFields.styleIdForEffect, style);
+      assert.deepEqual(nodes.at(-1).source.fig.rawNodeFields.effects[0].radiusVar, radiusVar);
+    };
+    assert.equal(layers.at(-2).effectStyleId, null);
+    assert.deepEqual(layers.at(-1).boundVariables, {});
+    verifyRawEffects(layers);
     await withClipboard(graph, graph, async ({ copy, cut, view }) => {
       await copy([plain]);
       const clipboard = written;
@@ -1607,12 +1635,12 @@ async function importedRepeatRefusal() {
     });
     await reopen(archive, graph => {
       const [, ...layers] = graph.getChildren(graph.getPages()[0].id);
-      assert.deepEqual(layers.map(rawTypes), [["REPEAT", "DROP_SHADOW"], ["REPEAT"]]);
+      verifyRawEffects(layers);
     });
   } finally {
     archive.close();
   }
-  console.log("PASS imported FIG repeats refuse Copy/Cut atomically and survive FIG reopen");
+  console.log("PASS imported FIG repeats, blur, effect style and binding refuse Copy/Cut atomically and survive FIG reopen");
 }
 
 async function booleanClipboard() {
@@ -2109,8 +2137,9 @@ await pasteInPlaceOutsideFrame();
 await pasteInPlaceAtFrameEdge();
 await pastePageContainers();
 await paintedStrokeClipboard();
-await dropShadowClipboard();
-await importedRepeatRefusal();
+await shadowClipboard("INNER_SHADOW");
+await shadowClipboard("DROP_SHADOW");
+await importedEffectRefusal();
 await vectorAndIconClipboard();
 await booleanClipboard();
 await shapeClipboard();
