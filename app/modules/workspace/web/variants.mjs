@@ -102,24 +102,28 @@ export class VariantInspector {
         picker.add(new Option(ambiguous ? (index + 1) + " · " + label : label, members[index].id));
       });
       if (members.some(member => member.id === this.member)) picker.value = this.member;
-      const values = document.createElement("div");
+      const values = document.createElement("fieldset");
       values.className = "property-create";
       picker.onchange = () => {
         const member = members[picker.selectedIndex];
         this.member = member.id;
+        values.disabled = variants.lockedMembers.includes(member.id);
         values.replaceChildren(...axes.map(axis => valuePicker(axis, member.componentPropertyValues[axis.name], value =>
           apply({ kind: "variantValueSet", id: member.id, propertyId: axis.id, value }))));
       };
       picker.onchange();
       this.fields.append(field(variant, picker), values);
     }
+    const definitions = document.createElement("fieldset");
+    definitions.disabled = variants.lockedMembers.length > 0;
     for (const axis of axes) {
       const row = this.axisEditor(axis, members, intent => apply({ propertyId: axis.id, ...intent }));
       row.open = open.has(axis.id);
-      this.fields.append(row);
+      definitions.append(row);
     }
-    this.fields.append(addForm([name, initial], add, (name, value) =>
+    definitions.append(addForm([name, initial], add, (name, value) =>
       apply({ kind: "variantPropertyAdd", name, value })));
+    this.fields.append(definitions);
   }
 
   axisEditor(axis, members, apply) {

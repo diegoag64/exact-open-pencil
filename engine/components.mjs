@@ -364,13 +364,8 @@ function slotError(graph, page, intent, selection) {
   return null;
 }
 
-function variantMemberError(graph, setId) {
-  for (const variant of getComponentSetVariants(graph, setId)) {
-    const capability = getNodeEditCapability(graph, variant.id);
-    if (!capability.editable) return capability.reason;
-    if (variant.locked || variant.internalOnly) return "invalid";
-  }
-  return null;
+function lockedVariant(variant) {
+  return variant.locked || variant.internalOnly;
 }
 
 function variantError(graph, node, { kind, propertyId, name, value, previousValue, replacement }) {
@@ -382,8 +377,12 @@ function variantError(graph, node, { kind, propertyId, name, value, previousValu
   if (!owned.editable) return owned.reason;
   // Set edits reach every saved variant, including ones this file has not built yet.
   if (!editsVariant && !buildSavedVariants(graph, set.id)) return "invalid";
-  const memberError = variantMemberError(graph, set.id);
-  if (memberError) return memberError;
+  for (const variant of getComponentSetVariants(graph, set.id)) {
+    const capability = getNodeEditCapability(graph, variant.id);
+    if (!capability.editable) return capability.reason;
+    // propertyTargetError already checks the target of a single-member edit.
+    if (!editsVariant && lockedVariant(variant)) return "invalid";
+  }
   if (kind === "variantPropertyAdd")
     return trimmed(name) && trimmed(value) && !componentPropertyNameExists(graph, set, trimmed(name)) ? null : "invalid";
   const def = getVariantDefinitions(graph, set.id).find(item => item.id === propertyId);
@@ -528,7 +527,11 @@ function variantControls(graph, page, node, projected) {
   if (!set && node.type !== "INSTANCE") return;
   const axes = projected.componentPropertyDefinitions.filter(def => def.type === "VARIANT");
   const disabled = projected.access !== "edit" || !!propertyTargetError(graph, page, node);
-  if (set) return { axes, disabled: disabled || !!variantMemberError(graph, node.id) };
+  if (set) {
+    const members = getComponentSetVariants(graph, node.id);
+    const protectedSet = members.some(member => !getNodeEditCapability(graph, member.id).editable);
+    return { axes, disabled: disabled || protectedSet, lockedMembers: members.filter(lockedVariant).map(member => member.id) };
+  }
   if (!axes.length) return;
   const main = instanceMainComponent(graph, node);
   if (!main?.parentId) return;

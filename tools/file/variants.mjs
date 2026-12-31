@@ -59,6 +59,16 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       await panel.locator("summary").filter({ hasText: "State" }).click();
       await expect(button("Delete property: State")).toBeDisabled();
     }
+    await menu("Variant").selectOption({ label: "State=Hover" });
+    await menu("State").selectOption("Pressed");
+    await ready(1);
+    await expect(menu("Variant").locator("option")).toHaveText(["State=Default", "State=Pressed"]);
+    await expect(button("Delete property: State")).toBeDisabled();
+    await tab.getByTestId("undo").click();
+    await ready(2);
+    await expect(menu("Variant").locator("option")).toHaveText(["State=Default", "State=Hover"]);
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="2"][aria-busy="false"]').waitFor();
     await tab.getByTestId("close").click();
     await open("variants-inferred.fig");
     await expect(panel).toBeHidden();

@@ -51,10 +51,16 @@ files["canvas.fig"] = buildFigKiwi(schema, codec.encodeMessage(message));
 await Bun.write(process.argv[2], zipSync(files, { level: 0 }));
 if (process.argv[3]) {
   const partial = graph.createNode("COMPONENT_SET", components.id, {
-    name: "Locked member", y: 100, componentPropertyDefinitions: set.componentPropertyDefinitions,
+    name: "Locked member", y: 100, componentPropertyDefinitions: [
+      { id: "prop:mixed", name: "State", type: "VARIANT", defaultValue: "Default",
+        variantOptions: ["Default", "Hover", "Pressed"] },
+    ],
   });
   graph.createNode("COMPONENT", partial.id, {
     name: "State=Default", componentPropertyValues: { State: "Default" }, locked: true,
+  });
+  graph.createNode("COMPONENT", partial.id, {
+    name: "State=Hover", componentPropertyValues: { State: "Hover" }, x: 140,
   });
   graph.updateNode(set.id, { locked: true });
   await Bun.write(process.argv[3], (await figFormat.writeDocument(graph)).data);
