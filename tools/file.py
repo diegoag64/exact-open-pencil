@@ -265,8 +265,8 @@ roster["drawing-view"].view = class extends Workspace {
     window.testAgentControl = (id, action, prompt) => this.agentControl(id, action, prompt);
     window.testAgentState = id => this.tabs.get(id)?.agent;
     window.testAutomationProjection = id => {
-      const { revision, rows } = this.tabs.get(id).state;
-      return { revision, rows: rows.map(({ id, x, y }) => ({ id, x, y })) };
+      const { revision, undo, redo, rows } = this.tabs.get(id).state;
+      return { revision, undo, redo, rows: rows.map(({ id, x, y }) => ({ id, x, y })) };
     };
   }
 };

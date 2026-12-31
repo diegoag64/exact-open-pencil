@@ -339,6 +339,8 @@ async function run(engine, origin) {
     assert.equal((await card(a.id)).x, 300);
     await shot("retry-undone");
 
+    const manual = await projection(b.id);
+    assert.ok(manual.redo);
     const prior = await stopRetry(8, 6, "before-revoke");
     await button("Regenerate").click();
     const revoked = await turn("B");
@@ -360,7 +362,7 @@ async function run(engine, origin) {
       await reply("B", { id, type: "event", witness: true, event: { type: "commit", callId, intent } });
       assert.deepEqual(await next("B", "observed"), { type: "observed", id, callId, x: intent.x, revision: 8 });
       await checkRevision(8);
-      assert.deepEqual([(await card(b.id)).x, (await card(b.id)).y], [96, 40]);
+      assert.deepEqual(await projection(b.id), manual);
       assert.equal((await card(a.id)).x, 300);
     }
     assert.deepEqual((await settled(b.id, 7)).slice(-2), [discarded, { state: "revoked", calls: ["refused"] }]);

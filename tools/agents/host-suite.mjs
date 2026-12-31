@@ -243,6 +243,7 @@ await check(async () => {
     await f.host.control("snapshot");
     checkRevoked();
   }
+  await f.host.control("send", "Refused");
   await f.host.control("regenerate");
   await f.host.control("undo");
   checkRevoked();
