@@ -501,6 +501,14 @@ async function check(browser, name) {
     await color(padding, [130, 60, 180], "Popover press through nested Button");
     await page.mouse.up();
     await expect(wifi).toBeVisible();
+    const sibling = overlay.getByRole("switch", { name: "Sibling" });
+    const topSwitch = await wifi.boundingBox();
+    assert.deepEqual(topSwitch, await sibling.boundingBox());
+    const overlap = { x: topSwitch.x + topSwitch.width / 8, y: topSwitch.y + topSwitch.height / 2 };
+    await color(overlap, [90, 100, 114], "first-on-top paints Wi-Fi above Sibling");
+    await page.mouse.click(overlap.x, overlap.y);
+    await expect(wifi, "the painted Switch receives the press").toHaveAttribute("aria-checked", "true");
+    await expect(sibling).toHaveAttribute("aria-checked", "true");
     await page.mouse.click(padding.x, padding.y);
     await expect(settings, "padding belongs to the trigger frame").toHaveAttribute("aria-expanded", "false");
     assert.deepEqual(errors, [], name + " uncaught Popover errors");

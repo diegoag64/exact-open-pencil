@@ -90,8 +90,14 @@ function popoverDocument(generateId, fixture) {
   const root = graph.createNode("FRAME", page.id, {
     name: "Popover stage", width: 440, height: 280, fills: solid(245, 247, 255),
   });
-  graph.createInstance(initiallyOpen ? opened.id : closed.id, root.id, { x: 100, y: 60 });
-  if (nested) graph.createInstance(toggle[0].id, root.id, { name: "Sibling", x: 100, y: 220 });
+  const instance = graph.createInstance(initiallyOpen ? opened.id : closed.id, root.id, { x: 100, y: 60 });
+  if (nested) {
+    // The next tab stop sits directly beneath the open panel's Switch.
+    graph.updateNode(root.id, { layoutMode: "HORIZONTAL", itemReverseZIndex: true });
+    graph.updateNode(instance.id, { layoutPositioning: "ABSOLUTE" });
+    const sibling = graph.createInstance(toggle[1].id, root.id, { name: "Sibling", x: 228, y: 148 });
+    graph.updateNode(sibling.id, { layoutPositioning: "ABSOLUTE" });
+  }
   return graph;
 }
 

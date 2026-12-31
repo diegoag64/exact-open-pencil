@@ -11040,6 +11040,7 @@ class Workspace {
     layer.hidden = left >= viewport.width || top >= viewport.height || left + width <= 0 || top + height <= 0;
     Object.assign(layer.style, { left: left + "px", top: top + "px", width: width + "px", height: height + "px" });
     layer.style.clipPath = bounds.clip ?? "";
+    layer.style.zIndex = bounds.zIndex ?? "";
   }
   bindBehaviourOverlay(run, control) {
     const { path, kind } = control;
