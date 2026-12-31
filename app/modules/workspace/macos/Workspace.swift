@@ -806,6 +806,22 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitFallbackStatus("")
   }
 
+  private var diagnosticsUpdate: Task<Void, Never>?
+
+  @objc private func refreshDiagnostics() {
+    diagnosticsUpdate?.cancel()
+    diagnosticsUpdate = Task { [weak self] in
+      let stats = try? await ScopedFileRecords.shared.diagnosticsStats()
+      guard !Task.isCancelled, let self else { return }
+      guard let stats else {
+        try? emitDiagnosticsLog("")
+        return
+      }
+      let status = stats.count == 0 ? "empty" : "ready"
+      try? emitDiagnosticsLog("\(status)|\(stats.count)|\(stats.sizeKB)")
+    }
+  }
+
   private var cacheLanguage = "en"
   private var watchingCache = false
   private var cacheNote = ""
@@ -1059,8 +1075,10 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitCloseLabels(closing.toString())
     try? emitThemeLabels(theme.toString())
     try? emitMotionLabels(motion.toString())
-    // Supply just the preference and hint until the native log is available.
-    try? emitDiagnosticsLabels(diagnostics.toString().components(separatedBy: "|").prefix(2).joined(separator: "|"))
+    // Keep the translated summary but omit Clear, which gates the web log controls.
+    var diagnosticLabels = diagnostics.toString().components(separatedBy: "|")
+    if diagnosticLabels.count > 2 { diagnosticLabels[2] = "" }
+    try? emitDiagnosticsLabels(diagnosticLabels.joined(separator: "|"))
     try? emitFallbackLabels(module.forProperty("fallbackLabels")?.forProperty(code)?.toString() ?? "")
     cacheLanguage = code
     try? emitFontCacheLabels(module.forProperty("fontCacheLabels")?.forProperty(code)?.toString() ?? "")
@@ -1172,7 +1190,14 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if case .setZoomSpeed(let value) = command { board.setZoomSpeed(value); return }
     if case .setMotion(let value) = command { board.setMotion(value); return }
     if case .watchDiagnostics(let shown) = command {
-      if shown { try emitDiagnosticsState(board.diagnosticsEnabled ? "on" : "off") }
+      let changed = ScopedFileRecords.diagnosticsChanged
+      NotificationCenter.default.removeObserver(self, name: changed, object: nil)
+      diagnosticsUpdate?.cancel()
+      if shown {
+        try emitDiagnosticsState(board.diagnosticsEnabled ? "on" : "off")
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshDiagnostics), name: changed, object: nil)
+        refreshDiagnostics()
+      }
       return
     }
     if case .setDiagnostics(let enabled) = command {
@@ -1297,6 +1322,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
   override func destroy() {
     stopFallbacks()
     NotificationCenter.default.removeObserver(self)
+    diagnosticsUpdate?.cancel()
     watchingCache = false
     cacheUpdate?.cancel()
     board.dispose()

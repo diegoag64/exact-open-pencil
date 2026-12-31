@@ -1426,6 +1426,8 @@ component App:
                   button(tabindex=0, style=[Tool], justify-content="center", aria-label=part(diagnosticsLabels, 0), aria-describedby="diagnostics-hint", aria-pressed=(diagnosticsState == "on"), press=toggleDiagnostics, keydown=guardActivationRepeat, id="settings-diagnostics", testId="settings-diagnostics", background-color=(diagnosticsState == "on" ? "primary" : "panel.field"), color=(diagnosticsState == "on" ? "on.primary" : "surface"), height=38):
                     text(diagnosticsState == "on" ? `✓  ${part(diagnosticsLabels, 0)}` : part(diagnosticsLabels, 0))
                   text(part(diagnosticsLabels, 1), id="diagnostics-hint", color="muted", font-size=14, white-space="normal", overflow-wrap="anywhere", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
+                  if part(diagnosticsLabels, 2) == "" && diagnosticsSummary != "":
+                    text(diagnosticsSummary, role="status", testId="diagnostics-stats", color="muted", font-size=14, white-space="normal", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
                   if diagnosticsState == "unavailable":
                     text(part(settingsLabels, 10), role="alert", testId="diagnostics-error", color="error", font-size=14, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
               if part(diagnosticsLabels, 2) != "":
