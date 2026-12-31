@@ -30,7 +30,7 @@ import {
 import { generatedFrameOwner } from "@open-pencil/scene-graph/generated";
 import { layerDependencies } from "@open-pencil/scene-graph/transfer";
 import * as v from "valibot";
-import { resolveFigComponent } from "./archive.mjs";
+import { pendingSwapChoices, resolveFigComponent } from "./archive.mjs";
 
 const variantEdits = new Set([
   "variantPropertyAdd", "variantPropertyRename", "variantPropertyRemove",
@@ -607,8 +607,10 @@ function propertyError(graph, page, intent) {
   if (variantProperty(graph, node, propertyId))
     return switchedVariant(graph, intent) ? null : "invalid";
   const def = componentPropertyDefinitions(graph, node).find(item => item.id === propertyId);
-  if (def?.type === "INSTANCE_SWAP")
-    return allowedSwap(graph, swapParents(graph, page, node, propertyId), graph.getNode(value)) ? null : "invalid";
+  if (def?.type === "INSTANCE_SWAP") {
+    const parents = swapParents(graph, page, node, propertyId);
+    return parents.length && allowedSwap(graph, parents, resolveFigComponent(graph, value)) ? null : "invalid";
+  }
   return def && propertyTypes.has(def.type) && (def.type !== "BOOLEAN" || value === "true" || value === "false") ? null : "invalid";
 }
 
@@ -714,6 +716,10 @@ function swapControl(graph, page, owner, def, editable, components) {
     const label = parent?.type === "COMPONENT_SET" ? parent.name + " / " + component.name : component.name;
     return { id: component.id, label, preferred: isPreferredComponent(component, def.preferredValues) };
   });
+  if (owner.type === "INSTANCE" && parents.length) {
+    for (const choice of pendingSwapChoices(graph))
+      options.push({ id: choice.id, label: choice.name || choice.id, preferred: isPreferredComponent(choice, def.preferredValues) });
+  }
   if (!options.some(option => option.id === value))
     options.push({ id: value, label: current?.name ?? value, disabled: true });
   return { id: def.id, name: def.name, value, options, overridden: assigned !== undefined,

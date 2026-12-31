@@ -70,17 +70,19 @@ editor.releaseGraphResources();
 if (process.argv[2]) {
   const design = createDocumentGraph("design", "light");
   const [sheet] = design.getPages();
-  const colors = [fill(0.15, 0.32, 0.82), fill(0.08, 0.52, 0.42), fill(0.69, 0.26, 0.1)];
-  const [basic, , custom] = ["Basic", "Premium", "Custom"].map((name, i) => {
-    const badge = design.createNode("COMPONENT", sheet.id, {
-      name, x: i * 206 + 16, y: 0, width: 154, height: 44, cornerRadius: 10, fills: colors[i],
+  const createBadge = (page, name, x, fills) => {
+    const badge = design.createNode("COMPONENT", page.id, {
+      name, x, y: 0, width: 154, height: 44, cornerRadius: 10, fills,
     });
     design.createNode("TEXT", badge.id, {
       name: "Label", x: 12, y: 10, width: 130, height: 24, text: name, textAlignHorizontal: "CENTER",
       fontFamily: "Inter", fontSize: 18, textAutoResize: "NONE", fills: white,
     });
     return badge;
-  });
+  };
+  const basic = createBadge(sheet, "Basic", 16, fill(0.15, 0.32, 0.82));
+  createBadge(sheet, "Premium", 222, fill(0.08, 0.52, 0.42));
+  const custom = createBadge(sheet, "Custom", 428, fill(0.69, 0.26, 0.1));
   const variants = [
     { state: "Light", y: 0, height: 172 },
     { state: "Dark", y: 198, height: 116 },
@@ -125,6 +127,9 @@ if (process.argv[2]) {
     design.createInstance(dark.id, pair.id, { name, x: 16, y: 16 + index * 192, isExposedInstance: true });
   design.createInstance(pair.id, pairs.id, { name: "Peer", x: 240 });
   design.createInstance(pair.id, pairs.id, { name: "Editable pair", x: 480 });
+  const choices = design.addPage("Choices");
+  createBadge(choices, "Violet", 16, fill(0.43, 0.19, 0.78));
+  design.createNode("RECTANGLE", choices.id, { name: "Unrelated", x: 222 });
   author.flushComponentSync();
   await Bun.write(process.argv[2], (await figFormat.writeDocument(design)).data);
   author.dispose();

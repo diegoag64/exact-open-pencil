@@ -1341,8 +1341,94 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
     equal(writer.snapshot(), before);
     setWithHistory(action, basic.id, propertyId, coreId);
     await checkArchive({ member: port.plain.id, assignments: [[true, basic.id]], badges: [] });
+    const plainCopy = await parseFigFile((await figFormat.writeDocument(graph)).data);
     setWithHistory(action, "Light");
     await checkArchive({ member: light.member.id, assignments: [[true, basic.id]], badges: [basic.id, basic.id] });
+
+    const pairs = plainCopy.addPage("Pairs");
+    for (const node of [pair, peer, editable]) plainCopy.reparentNode(node.id, pairs.id);
+    const choices = plainCopy.addPage("Choices");
+    const violet = plainCopy.createNode("COMPONENT", choices.id, { name: "Violet" });
+    plainCopy.createNode("RECTANGLE", violet.id, { name: "Mark" });
+    const cyclic = plainCopy.createNode("COMPONENT", choices.id, { name: "Contains Pair" });
+    plainCopy.createInstance(pair.id, cyclic.id);
+    const unrelated = plainCopy.createNode("RECTANGLE", choices.id, { name: "Unrelated" });
+    const initial = (await figFormat.writeDocument(plainCopy)).data;
+    const reference = createEditor({ graph: await parseFigFile(initial) });
+    const expected = (member, badges) => ({
+      member, assignments: [[true, violet.id]], badges: Array(badges).fill(violet.id),
+    });
+    const step = async (data, property, value, after) => {
+      const file = await openArchive(data);
+      const live = file.graph;
+      const editing = bindDocument("unopened swap", live);
+      try {
+        const view = editing.attach("writer");
+        send(view, { kind: "page", id: pairs.id });
+        const outer = live.getNode(editable.id);
+        const [child] = exposedInstances(live, outer);
+        const definitions = componentPropertyDefinitions(live, child);
+        const picker = () => projectPropertyControls(live, pairs.id, outer, {
+          access: "edit", componentPropertyDefinitions: [],
+          exposedInstances: [{ id: child.id, componentPropertyDefinitions: definitions }],
+        }).exposedGroups[0].swaps[0];
+        const intent = { kind: "instancePropertySet", id: child.id,
+          propertyId: definitions.find(def => def.name === property).id, value };
+        const before = read(live);
+        equal(before, read(reference.graph));
+        const [original] = exposedInstances(reference.graph, reference.graph.getNode(editable.id));
+        const key = componentPropertyDefinitions(reference.graph, original).find(def => def.name === property).id;
+        reference.setInstanceComponentProperty(original.id, key, value);
+        reference.flushComponentSync();
+        equal(read(reference.graph).pairs[2].children[0][1], after);
+        if (property === "Badge") {
+          equal(live.getNode(violet.id), undefined);
+          const unchanged = view.snapshot();
+          for (const id of [editable.id, live.getNode(light.member.id).childIds[1]]) {
+            live.updateNode(id, { locked: true });
+            equal(picker().disabled, true);
+            equal(view.apply(view.request(intent)).reason, "invalid");
+            live.updateNode(id, { locked: false });
+          }
+          equal(view.snapshot(), unchanged);
+          const { options, disabled } = picker();
+          equal(disabled, false);
+          equal(options.filter(option => option.id === violet.id),
+            [{ id: violet.id, label: "Violet", preferred: false }]);
+          equal(options.some(option => option.id === cyclic.id), false);
+          equal(live.getNode(violet.id), undefined);
+        }
+        send(view, intent);
+        equal(live.getNode(violet.id)?.name, "Violet");
+        equal(live.getNode(cyclic.id), undefined);
+        equal(read(live), read(reference.graph));
+        send(view, undo);
+        reference.undo.undo();
+        equal(read(live), before);
+        equal(read(live), read(reference.graph));
+        send(view, redo);
+        reference.undo.redo();
+        equal(read(live), read(reference.graph));
+        equal(read(live).pairs[2].children[0][1], after);
+        const saved = (await file.save()).data;
+        equal(file.pending(choices.id), true);
+        equal(live.getNode(unrelated.id), undefined);
+        const reopened = await parseFigFile(saved);
+        equal(read(reopened), read(reference.graph));
+        equal(reopened.getChildren(choices.id).map(node => node.id), [violet.id, cyclic.id, unrelated.id]);
+        return saved;
+      } finally {
+        editing.close();
+        file.close();
+      }
+    };
+    try {
+      const edited = await step(initial, "Badge", violet.id, expected(port.plain.id, 0));
+      await step(edited, "State", "Light", expected(light.member.id, 2));
+    } finally {
+      reference.dispose();
+      reference.releaseGraphResources();
+    }
   } finally {
     source.dispose();
     source.releaseGraphResources();
