@@ -338,8 +338,9 @@ Step 29, [Native FIG preparation diagnostics](../evidence/0404.md#step-29-native
 connects the previously discarded phase updates to a local timer.
 Background Settings now shows classified outcomes, including the
 expanded render failure in the capture. Synthetic opens covered
-Recents, three failure phases, teardown before a late reply and
-opt-out. Controls caught a shifted time boundary and private fields.
+Recents, the launch queue, three failure phases, teardown before a
+late reply and opt-out. Controls caught a shifted time boundary
+and private fields.
 Exact Contract, web, macOS and test passed. Hostless verify and
 governs retained Step 28's findings. Coverage is one background
 window with synthetic files and preferences.
