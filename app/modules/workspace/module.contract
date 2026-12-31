@@ -115,6 +115,7 @@ module:
     command setDiagnosticsRetention(value: string) once
     event diagnosticsLog(value: string)
     command watchDiagnostics(shown: bool) once
+    command showMoreDiagnostics() once
     command clearDiagnostics() once
     command setMirror(value: string) once
     event mirror(value: string)
