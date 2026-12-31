@@ -1350,11 +1350,13 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
     const pairs = plainCopy.addPage("Pairs");
     for (const node of [pair, peer, editable]) plainCopy.reparentNode(node.id, pairs.id);
     const choices = plainCopy.addPage("Choices");
-    const violet = plainCopy.createNode("COMPONENT", choices.id, { name: "Violet" });
+    const parts = plainCopy.addPage("Parts");
+    // Both Nested → Violet and Indirect → Contains Pair cross the same page boundary.
+    const violet = plainCopy.createNode("COMPONENT", parts.id, { name: "Violet" });
     plainCopy.createNode("RECTANGLE", violet.id, { name: "Mark" });
     const nested = plainCopy.createNode("COMPONENT", choices.id, { name: "Nested" });
     plainCopy.createInstance(violet.id, nested.id);
-    const cyclic = plainCopy.createNode("COMPONENT", choices.id, { name: "Contains Pair" });
+    const cyclic = plainCopy.createNode("COMPONENT", parts.id, { name: "Contains Pair" });
     const frame = plainCopy.createNode("FRAME", cyclic.id);
     plainCopy.createInstance(pair.id, frame.id);
     const indirect = plainCopy.createNode("COMPONENT", choices.id, { name: "Indirect" });
@@ -1383,11 +1385,23 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
     };
     const safeSlot = slotted(violet);
     const slotCycle = slotted(pair);
-    const dormant = slotted(pair, makeHolder("Dormant"));
+    const dormantHolder = makeHolder("Dormant");
+    const dormant = slotted(pair, dormantHolder);
     const safe = [violet, nested, safeSlot, dormant];
     const blocked = [cyclic, indirect, swapped, slotCycle];
-    const unrelated = plainCopy.createNode("RECTANGLE", choices.id, { name: "Unrelated" });
-    const roots = plainCopy.getChildren(choices.id).map(node => node.id);
+    const pages = [choices, parts];
+    for (const page of pages) plainCopy.createNode("RECTANGLE", page.id, { name: "Unrelated" });
+    const roots = design => pages.map(page => design.getChildren(page.id).map(node => node.id));
+    const loadedRoots = new Map([
+      [violet, [[], [violet.id]]],
+      [nested, [[nested.id], [violet.id]]],
+      [safeSlot, [[holder.id, safeSlot.id], [violet.id]]],
+      [dormant, [[dormantHolder.id, dormant.id], []]],
+    ]);
+    const checkPending = (file, choice) => {
+      for (const page of pages) equal(file.pending(page.id), true);
+      equal(roots(file.graph), choice ? loadedRoots.get(choice) : [[], []]);
+    };
     // As in Core's slot-content patch test, keep the assignment but remove its frame binding.
     const buffer = (await figFormat.writeDocument(plainCopy)).data.slice().buffer;
     const { nodeChanges, thumbnailPNG, metaJSON } = parseFigBuffer(buffer);
@@ -1431,7 +1445,7 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
           propertyId: definitions.find(def => def.name === "Badge").id, value: swapped.id });
         equal(canCreateInstance(live, swapped.id, child.id), true);
         equal(live.getChildren(swapped.id)[0].childIds, []);
-        equal(file.pending(choices.id), true);
+        for (const page of pages) equal(file.pending(page.id), true);
       } finally {
         editing.close();
         file.close();
@@ -1457,6 +1471,7 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
         const intent = { kind: "instancePropertySet", id: child.id,
           propertyId: definitions.find(def => def.name === property).id, value };
         const before = read(live);
+        checkPending(file, property === "Badge" ? undefined : choice);
         equal(before, read(reference.graph));
         const [original] = exposedInstances(reference.graph, reference.graph.getNode(editable.id));
         for (const candidate of [...safe, ...blocked])
@@ -1475,12 +1490,13 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
             equal(canCreateInstance(reference.graph, id, standalone.id), true);
             equal(standalonePicker.options.some(option => option.id === id), true);
           }
-          equal(live.getNode(violet.id), undefined);
+          checkPending(file);
           const unchanged = view.snapshot();
           for (const id of [editable.id, live.getNode(light.member.id).childIds[1]]) {
             live.updateNode(id, { locked: true });
             equal(picker().disabled, true);
             equal(view.apply(view.request(intent)).reason, "invalid");
+            checkPending(file);
             live.updateNode(id, { locked: false });
           }
           equal(view.snapshot(), unchanged);
@@ -1494,28 +1510,32 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
             equal(live.getNode(id), undefined);
           }
           equal(view.snapshot(), unchanged);
-          equal(file.pending(choices.id), true);
+          checkPending(file);
           for (const { id } of safe) equal(live.getNode(id), undefined);
         }
         send(view, intent);
-        if (choice !== dormant) equal(live.getNode(violet.id)?.name, "Violet");
-        if (choice === violet) equal(live.getNode(nested.id), undefined);
+        checkPending(file, choice);
         for (const { id } of blocked) equal(live.getNode(id), undefined);
         equal(read(live), read(reference.graph));
         send(view, undo);
         reference.undo.undo();
+        checkPending(file, choice);
         equal(read(live), before);
         equal(read(live), read(reference.graph));
         send(view, redo);
         reference.undo.redo();
+        checkPending(file, choice);
         equal(read(live), read(reference.graph));
         equal(read(live).pairs[2].children[0][1], after);
         const saved = (await file.save()).data;
-        equal(file.pending(choices.id), true);
-        equal(live.getNode(unrelated.id), undefined);
+        checkPending(file, choice);
         const reopened = await parseFigFile(saved);
         equal(read(reopened), read(reference.graph));
-        equal(reopened.getChildren(choices.id).map(node => node.id), roots);
+        equal(roots(reopened), roots(plainCopy));
+        for (const [container, target] of [[nested, violet], [indirect, cyclic], [frame, pair]]) {
+          const [instance] = reopened.getChildren(container.id);
+          equal(instanceMainComponent(reopened, instance)?.id, target.id);
+        }
         if (choice === dormant) {
           // Binding the frame again must reveal the original Pair after either save.
           const rebound = await parseFigFile(await bindSlot(saved.slice().buffer, true));
@@ -1549,7 +1569,15 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
       const reference = createEditor({ graph: await parseFigFile(initial) });
       try {
         const edited = await step(reference, initial, choice, "Badge", choice.id, port.plain.id, 0);
-        await step(reference, edited, choice, "State", "Light", light.member.id, 2);
+        const restored = await step(reference, edited, choice, "State", "Light", light.member.id, 2);
+        const file = await openArchive(restored);
+        try {
+          await file.load(pairs.id);
+          checkPending(file, choice);
+          equal(read(file.graph), read(reference.graph));
+        } finally {
+          file.close();
+        }
       } finally {
         reference.dispose();
         reference.releaseGraphResources();
