@@ -170,6 +170,7 @@ try {
   else if (mode === "--pages") await verifyPages();
   else if (mode === "--boolean") await verifyBoolean();
   else if (mode === "--strokes") await verifyStrokes();
+  else if (mode === "--drop-shadow") await verifyDropShadow();
   else if (mode === "--shapes") await verifyShapes();
   else if (mode === "--groups") await verifyGroups();
   else if (mode === "--vectors") {
@@ -621,6 +622,59 @@ try {
     await page.screenshot({ path: proof, animations: "disabled" });
     assert.deepEqual(errors, []);
     console.log("PASS shipped Chromium gradient and image stroke Copy/Paste, Undo/Redo and sampled stroke pixels");
+  }
+
+  async function verifyDropShadow() {
+    const input = resolve(".parity/drop-shadow.fig");
+    execFileSync(process.env.BUN || "bun", ["-e", `
+      import { figFormat } from "@open-pencil/core/io";
+      import { SceneGraph } from "@open-pencil/scene-graph";
+      const graph = new SceneGraph();
+      const [page] = graph.getPages();
+      graph.createNode("RECTANGLE", page.id, {
+        name: "Shadowed rectangle", x: 40, y: 40, width: 140, height: 100,
+        fills: [{ type: "SOLID", color: { r: 0, g: 0.5, b: 1, a: 1 }, visible: true, opacity: 1 }],
+        effects: [{ type: "DROP_SHADOW", color: { r: 0.875, g: 0.125, b: 0.25, a: 1 },
+          offset: { x: 24, y: 20 }, radius: 4, spread: 0, visible: true, blendMode: "NORMAL",
+          showShadowBehindNode: false }],
+      });
+      await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
+    `, input], { cwd: source, stdio: "inherit" });
+    await drop([{ name: "Drop-shadow.fig", bytes: await readFile(input, "base64") }]);
+    await page.locator("#workspace-tabs").getByRole("button", { name: /^Drop-shadow\.fig/ }).waitFor();
+    const initial = await snapshot(0);
+    const layer = id => page.locator(`button[data-layer="${id}"]`);
+    await layer(initial.children).click();
+    await expect(board).toHaveAttribute("data-selection", initial.children);
+    await canvas.press(mod + "+c");
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("Shadowed rectangle");
+    await canvas.press(mod + "+x");
+    const cut = await snapshot(1);
+    assert.deepEqual([cut.children, cut.undo], ["", "Cut"]);
+    await canvas.press(mod + "+v");
+    const pasted = await snapshot(2);
+    assert.ok(pasted.children && pasted.children !== initial.children);
+    assert.deepEqual([pasted.selection, pasted.undo], [pasted.children, "Paste"]);
+    await canvas.press(mod + "+z");
+    assert.equal((await snapshot(3)).children, "");
+    await canvas.press(mod + "+Shift+z");
+    assert.equal((await snapshot(4)).selection, pasted.children);
+    const [x, y] = await Promise.all(["X", "Y"].map(name => page.getByLabel(name, { exact: true }).inputValue()));
+    await canvas.press("Escape");
+    await expect(board).toHaveAttribute("data-selection", "");
+    await expect.poll(() => canvas.evaluate((element, [x, y]) => {
+      const ctx = element.getContext("2d");
+      const rgb = (dx, dy) => {
+        const point = new DOMPoint(x + dx, y + dy).matrixTransform(ctx.getTransform());
+        return [...ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data].slice(0, 3);
+      };
+      const [r, g, b] = rgb(148, 70), [fr, fg, fb] = rgb(70, 50), [br, bg, bb] = rgb(-12, 70);
+      return [r > 190 && g < 60 && b < 100, fr < 20 && fg > 100 && fb > 230,
+        Math.max(br, bg, bb) - Math.min(br, bg, bb) < 8];
+    }, [Number(x), Number(y)])).toEqual([true, true, true]);
+    await page.screenshot({ path: proof, animations: "disabled" });
+    assert.deepEqual(errors, []);
+    console.log("PASS shipped Chromium drop shadow Copy/Cut/Paste, Undo/Redo and sampled shadow pixels");
   }
 
   async function verifyBoolean() {

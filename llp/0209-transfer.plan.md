@@ -233,7 +233,14 @@ and nested frames. Cut checks the vector's ancestors before writing
 the clipboard. Vector point editing and broader frame targets are not
 part of this step.
 
+[Step 32 drop shadow clipboard](../evidence/0209.md#step-32)
+preserves ordinary unbound drop shadows through Kiwi Copy, Cut and
+Paste. Shadow colors follow the destination document profile. An
+unsupported effect or malformed shadow rejects the whole batch before
+writing the clipboard or changing the destination.
+
 Next, verify the remaining transfer boundaries below.
+Verify inner shadow transfer separately before enabling it.
 Verify live search, placement and reporting on both hosts when service
 keys are available.
 Vector point editing inside mixed frames and verification against live
