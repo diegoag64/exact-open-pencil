@@ -3445,6 +3445,10 @@ extension Board {
           throw Failure("Last deletion did not focus Reply")
         }
       }
+      try await save(stage, capturePNG: stage == "native-resolved" || stage == "native-reopened" || live != nil)
+    }
+
+    func save(_ stage: String, capturePNG: Bool) async throws {
       revision = state?.revision
       Self.roomSaveName = "native-\(stage).fig"
       let copy = folder.appendingPathComponent(Self.roomSaveName)
@@ -3452,7 +3456,7 @@ extension Board {
       try await untilRoom("Missing native FIG: " + stage) {
         !busy && state?.dirty == false && state?.revision == revision && FileManager.default.fileExists(atPath: copy.path)
       }
-      if stage == "native-resolved" || stage == "native-reopened" || live != nil {
+      if capturePNG {
         content.layoutSubtreeIfNeeded()
         guard let png = try capture(content, content.bounds).representation(using: .png, properties: [:])
         else { throw Failure("Missing mixed room PNG") }
@@ -3486,6 +3490,60 @@ extension Board {
     try await checkpoint("native-deleted", resolved: false, live: original.replies)
     try await checkpoint("browser-deleted", resolved: false, live: [])
     print("PASS mixed room Delete reply in both directions with native draft intact")
+
+    for actor in ["native", "browser"] {
+      let first = actor == "native"
+      if !first {
+        guard let composer = find(controls, "room-comment-input") as? NSTextField,
+              window?.makeFirstResponder(composer) == true, let editor = composer.currentEditor() as? NSTextView
+        else { throw Failure("Missing native comment composer") }
+        editor.insertText("Check alignment", replacementRange: editor.selectedRange())
+        try button("room-comment-send").performClick(nil)
+      }
+      try await untilRoom("Missing thread before " + actor + " Delete") {
+        !busy && state?.dirty == true && roomComments.count == 1 && roomComments.first?.replies.count == (first ? 1 : 0)
+      }
+      guard let target = roomComments.first, let prior = revision, state?.revision == prior + 1,
+            target.text == (first ? original.text : "Check alignment"),
+            target.author == (first ? original.author : "Native Amber"),
+            first ? target.id == original.id && target.replies.first?.text == "Spacing approved" : target.id != original.id
+      else { throw Failure("Wrong thread before " + actor + " Delete") }
+      if !first {
+        try await chooseRoomThread(target.text, picker: picker)
+        guard let editor = reply.currentEditor() as? NSTextView else { throw Failure("Missing new Reply editor") }
+        editor.insertText("Native draft", replacementRange: editor.selectedRange())
+      }
+      try await save(actor + "-before", capturePNG: false)
+      guard let before = state, !before.dirty, reply.stringValue == "Native draft" else {
+        throw Failure("Missing clean native draft")
+      }
+      let cancel = try askPinDelete(target)
+      cancel(.alertFirstButtonReturn)
+      guard !busy, pinDeletion == nil, state?.dirty == false, state?.revision == before.revision,
+            state?.undo == before.undo, state?.redo == before.redo, roomComments == [target],
+            selectedRoomPin?.thread == target.id, reply.stringValue == "Native draft",
+            list.string.contains(target.text), window?.firstResponder === self else {
+        throw Failure("Native Cancel changed the thread, draft or focus")
+      }
+      try await save(actor + "-cancel", capturePNG: true)
+
+      // Both prompts must be open before the non-author confirms.
+      let answer = try askPinDelete(target)
+      _ = try await waitForMarker("browser-\(actor)-pending.txt")
+      try writeMarker("native-\(actor)-pending.txt")
+      if first { answer(.alertSecondButtonReturn) }
+      try await untilRoom("Missing " + actor + " thread deletion") {
+        !busy && state?.dirty == true && pinDeletion == nil && room?.comments?.threads.isEmpty == true
+      }
+      answer(.alertSecondButtonReturn)
+      let marks = roomPins(in: singlePane, index: 0, page: before.page, pan: .zero)
+      guard !busy, state?.revision == before.revision + 1, state?.undo == before.undo, state?.redo == before.redo,
+            marks.pins.isEmpty, marks.counts.isEmpty, selectedRoomPin == nil, window?.firstResponder === self,
+            !list.string.contains(target.text), picker.indexOfSelectedItem == 0, reply.isHiddenOrHasHiddenAncestor
+      else { throw Failure("Whole-thread Delete left stale UI or changed history: " + actor) }
+      try await save(actor + "-removed", capturePNG: true)
+    }
+    print("PASS mixed room Cancel and whole-thread Delete in both directions")
     _ = try await waitForMarker("interop-done.txt")
     print("PASS native-to-browser room interop, reconnect convergence, and reverse join")
   }
