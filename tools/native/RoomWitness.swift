@@ -1953,6 +1953,17 @@ extension Board {
     try await chooseRoomThread(thread.text, picker: picker)
     for item in stale where !item.isSeparatorItem { try send(item) }
     guard !busy, pinDeletion == nil, clipboard.changeCount == change else { throw Failure("Stale thread action fired") }
+    let previous = try open(self, more, "Reopen")
+    let previousCopy = previous.items[1]
+    changePage(next: true)
+    try await untilRoom("More actions survived a page change") {
+      !busy && state?.page != thread.pageId && previous.items.isEmpty
+    }
+    try await chooseRoomThread(thread.text, picker: picker)
+    try send(previousCopy)
+    guard state?.visit != before.visit, clipboard.changeCount == change, drafts() else {
+      throw Failure("Returning to the thread revived Copy or lost a draft")
+    }
     let pane = state?.activePane ?? 0
     let abandoned = try askPinDelete(thread, pane: pane, from: open(self, more, "Reopen"))
     close.performClick(nil)
