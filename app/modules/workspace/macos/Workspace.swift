@@ -43,12 +43,15 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
   private let resolveThread = RoomButton(title: "", target: nil, action: nil)
   private let resolutionError = NSTextField(wrappingLabelWithString: "")
   private lazy var threadRow = NSStackView(views: [replyThread, resolveThread])
+  private let replyScroll = NSScrollView()
+  private let replyList = NSStackView()
+  private var replyListHeight: NSLayoutConstraint!
   private let replyInput = NSTextField()
   private let replySend = RoomButton(title: "", target: nil, action: nil)
   private let replyError = NSTextField(wrappingLabelWithString: "")
   private lazy var replyRow = NSStackView(views: [replyInput, replySend])
   private lazy var comments = NSStackView(views: [commentHeader, filters, commentScroll, commentRow, commentError,
-                                                  threadRow, resolutionError, replyRow, replyError])
+                                                  threadRow, resolutionError, replyScroll, replyRow, replyError])
   private struct ReplyPage: Hashable {
     let tab, room, page: String
   }
@@ -56,6 +59,13 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     let page: ReplyPage
     let thread: String
   }
+  private struct ReplyAction: Hashable {
+    let target: ReplyTarget
+    let view: String
+    let visit: Int
+    let id: String
+  }
+  private var replyButtons: [ReplyAction: RoomButton] = [:]
   private var replyTarget: ReplyTarget?
   private var selectedThreads: [ReplyPage: String] = [:]
   private var replyDrafts: [ReplyTarget: String] = [:]
@@ -172,6 +182,12 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     commentScroll.drawsBackground = false
     commentScroll.heightAnchor.constraint(equalToConstant: 78).isActive = true
     commentScroll.widthAnchor.constraint(equalTo: comments.widthAnchor).isActive = true
+    replyScroll.hasVerticalScroller = true
+    replyScroll.drawsBackground = false
+    replyScroll.documentView = replyList
+    replyListHeight = replyScroll.heightAnchor.constraint(equalToConstant: 0)
+    replyListHeight.isActive = true
+    replyScroll.widthAnchor.constraint(equalTo: comments.widthAnchor).isActive = true
     comments.widthAnchor.constraint(equalTo: details.widthAnchor).isActive = true
     commentError.textColor = .systemRed
     commentError.isHidden = true
@@ -184,7 +200,7 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     peerHeight.isActive = true
     peerScroll.widthAnchor.constraint(equalTo: presence.widthAnchor).isActive = true
     presence.widthAnchor.constraint(equalTo: details.widthAnchor).isActive = true
-    for stack in [presence, peerList, comments] {
+    for stack in [presence, peerList, comments, replyList] {
       stack.orientation = .vertical
       stack.alignment = .leading
       stack.spacing = 3
@@ -205,12 +221,16 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
   required init?(coder: NSCoder) { nil }
   override var isFlipped: Bool { true }
 
+  private var replyDeleteStops: [NSControl] {
+    replyList.arrangedSubviews.compactMap { ($0 as? NSStackView)?.arrangedSubviews.first as? NSControl }
+  }
+
   var stops: [NSView] {
     guard !isHidden else { return [] }
     let fields: [NSControl] = [share, copy, leave, input, join, guestName]
     let peers = peerList.arrangedSubviews.compactMap { $0 as? NSControl }
     return [toggle] + (open ? (fields + peers + [commentSort, commentSearch, showResolved, onlyMine, onlyPage, hideComments,
-                                                commentInput, commentSend, replyThread, resolveThread, replyInput, replySend])
+                                                commentInput, commentSend, replyThread, resolveThread] + replyDeleteStops + [replyInput, replySend])
       .filter { !$0.isHiddenOrHasHiddenAncestor && $0.isEnabled } : [])
   }
 
@@ -354,7 +374,7 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     for (item, choice) in zip(replyThread.itemArray.dropFirst(), choices) {
       item.isHidden = !visible.contains(choice.id)
     }
-    let lostFocus = window?.firstResponder === resolveThread ||
+    let lostFocus = window?.firstResponder === resolveThread || replyButtons.values.contains { window?.firstResponder === $0 } ||
       (replyInput.currentEditor().map { window?.firstResponder === $0 } ?? false)
     let previousTarget = replyTarget
     if let thread = board.hiddenRoomThread, let index = threads.firstIndex(where: { $0.id == thread }) {
@@ -389,6 +409,7 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
       }
     }
     replyRow.isHidden = replyTarget == nil
+    refreshReplyActions(selected)
     board.retainRoomPin(for: open ? replyTarget?.thread : nil)
     threadRow.isHidden = replyThread.isHidden
     resolutionError.stringValue = resolutionFailure.map {
@@ -514,6 +535,78 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     }
   }
 
+  private func refreshReplyActions(_ thread: RoomComment?) {
+    var actions: [ReplyAction] = []
+    if open, let target = replyTarget, let state = board.state, let thread {
+      actions = thread.replies.map { ReplyAction(target: target, view: state.view, visit: state.visit, id: $0.id) }
+    }
+    // A held button belongs to its original visit and reply, never to the next row at that position.
+    let live = Set(actions)
+    for (action, button) in replyButtons where !live.contains(action) {
+      if window?.firstResponder === button, replyTarget != nil {
+        let next: NSControl? = actions.compactMap { replyButtons[$0] }.first(where: { $0.isEnabled })
+        window?.makeFirstResponder(next ?? replyInput)
+      }
+      button.superview?.removeFromSuperview()
+      replyButtons.removeValue(forKey: action)
+    }
+    replyScroll.isHidden = actions.isEmpty
+    replyListHeight.constant = CGFloat(min(actions.count, 2) * 28)
+    guard let thread else { return }
+    for (index, action) in actions.enumerated() {
+      let reply = thread.replies[index]
+      let title = labels["deleteReply"] ?? "Delete reply"
+      let message = "\u{2068}\(reply.author)\u{2069}: \(reply.text)"
+      let button: RoomButton
+      if let existing = replyButtons[action] {
+        button = existing
+      } else {
+        button = DeleteReplyButton(title: title, target: self, action: #selector(deleteReply(_:)))
+        let identifier = "room-delete-reply-" + reply.id
+        button.identifier = .init(identifier)
+        button.setAccessibilityIdentifier(identifier)
+        button.traverse = { [weak self, weak button] event in
+          guard let self, let button else { return false }
+          return traverse?(event, button) ?? false
+        }
+        button.scrollToFocus = true
+        let label = NSTextField(labelWithString: message)
+        label.usesSingleLineMode = true
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let row = NSStackView(views: [button, label])
+        replyList.insertArrangedSubview(row, at: index)
+        row.widthAnchor.constraint(lessThanOrEqualTo: replyList.widthAnchor).isActive = true
+        replyButtons[action] = button
+      }
+      button.title = title
+      button.toolTip = message
+      button.setAccessibilityLabel(title + " — " + message)
+    }
+  }
+
+  @objc private func deleteReply(_ sender: RoomButton) {
+    guard sender.isEnabled, !sender.isHiddenOrHasHiddenAncestor, board.canPostRoomComment,
+          let action = replyButtons.first(where: { $0.value === sender })?.key else { return }
+    if window?.firstResponder === sender {
+      let next = replyDeleteStops.first { $0 !== sender && $0.isEnabled }
+      window?.makeFirstResponder(next ?? replyInput)
+    }
+    sender.isEnabled = false
+    replyError.isHidden = true
+    Task { @MainActor [weak self] in
+      guard let self, replyButtons[action] === sender else { return }
+      let page = action.target.page
+      let deleted = (try? await board.deleteRoomReply(tab: page.tab, roomId: page.room, pageId: page.page,
+        view: action.view, visit: action.visit, threadId: action.target.thread, replyId: action.id)) == true
+      guard !deleted, replyButtons[action] === sender else { return }
+      sender.isEnabled = true
+      replyError.stringValue = labels["deleteReplyError"] ?? "Could not delete the reply. Try again."
+      replyError.isHidden = false
+      layoutChanged?()
+    }
+  }
+
   private func refreshReplySend() {
     replySend.isEnabled = replyTarget.map { board.canPostRoomComment && replyRequests[$0] == nil &&
       !replyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false
@@ -542,6 +635,7 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
         }
         if replyDrafts[target] == draft { replyDrafts[target] = nil }
       } else if replyTarget == target {
+        replyError.stringValue = commentError.stringValue
         replyError.isHidden = false
       }
       refresh()
@@ -685,6 +779,7 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     let presenceHeight = presence.isHidden ? 0 : 48 + peerHeight.constant
     let replyHeight = (threadRow.isHidden ? 0 : 29) + (replyRow.isHidden ? 0 : 29) + (replyError.isHidden ? 0 : 36)
     let commentRows = 49 + (commentScroll.isHidden ? 0 : 81) + (commentError.isHidden ? 0 : 36) +
+      (replyScroll.isHidden ? 0 : Int(replyListHeight.constant) + 3) +
       (resolutionError.isHidden ? 0 : 36) + replyHeight
     let commentHeight = comments.isHidden ? 0 : CGFloat(commentRows) + filters.fittingSize.height + comments.spacing +
       commentHeader.fittingSize.height - commentTitle.fittingSize.height
@@ -699,6 +794,7 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
                           y: 4, width: size.width, height: size.height)
     details.frame = CGRect(x: 12, y: 30, width: width, height: max(0, bounds.height - 34))
     peerList.frame.size = CGSize(width: peerScroll.contentSize.width, height: peerList.fittingSize.height)
+    replyList.frame.size = CGSize(width: replyScroll.contentSize.width, height: replyList.fittingSize.height)
   }
 
   override func draw(_ dirtyRect: NSRect) {
@@ -725,7 +821,7 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
   }
 }
 
-private final class RoomButton: NSButton {
+private class RoomButton: NSButton {
   var traverse: ((NSEvent) -> Bool)?
   var scrollToFocus = false
   override var acceptsFirstResponder: Bool { true }
@@ -736,6 +832,32 @@ private final class RoomButton: NSButton {
   }
   override func keyDown(with event: NSEvent) {
     if traverse?(event) != true { super.keyDown(with: event) }
+  }
+}
+
+// Activate on release so a held Space or Return cannot repeat into the
+// next Delete reply button or the draft field when focus moves.
+private final class DeleteReplyButton: RoomButton {
+  private var pressed: UInt16?
+
+  override func keyDown(with event: NSEvent) {
+    guard [36, 49, 76].contains(event.keyCode),
+          event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]) else {
+      super.keyDown(with: event)
+      return
+    }
+    if !event.isARepeat { pressed = event.keyCode }
+  }
+
+  override func keyUp(with event: NSEvent) {
+    guard event.keyCode == pressed else { super.keyUp(with: event); return }
+    pressed = nil
+    if window?.firstResponder === self { performClick(nil) }
+  }
+
+  override func resignFirstResponder() -> Bool {
+    pressed = nil
+    return super.resignFirstResponder()
   }
 }
 
@@ -955,6 +1077,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
       for (key, label) in zip(["searchComments", "noMatches", "onlyMine", "onlyPage"], search) { rooms[key] = label }
     }
     rooms["copyText"] = module.forProperty("roomCopyTextLabels")?.forProperty(code)?.toString()
+    if let deleteReply = module.forProperty("roomDeleteReplyLabels")?.forProperty(code)?.toArray() as? [String] {
+      for (key, label) in zip(["deleteReply", "deleteReplyError"], deleteReply) { rooms[key] = label }
+    }
     if let delete = module.forProperty("roomDeleteLabels")?.forProperty(code)?.toArray() as? [String] {
       let keys = ["delete", "deleteComment", "deleteDescription", "commentDeleted", "deleteError"]
       for (key, label) in zip(keys, delete) { rooms[key] = label }

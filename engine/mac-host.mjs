@@ -387,13 +387,14 @@ async function exchange(message, signal) {
   if (message.op === "roomParse") return JSON.stringify(parseRoomLink(message.value));
   if (message.op === "roomAttach") return JSON.stringify(attachRoom(message));
   if (message.op === "roomStatus") return JSON.stringify(roomStatus(roomComments()));
-  if (["addRoomComment", "roomMoveComment", "roomResolveComment", "roomReopenComment", "roomDeleteComment"].includes(message.op)) {
+  if (["addRoomComment", "roomMoveComment", "roomResolveComment", "roomReopenComment",
+    "roomDeleteComment", "roomDeleteReply"].includes(message.op)) {
     if (!room?.hasDocument() || room.roomId !== message.roomId) throw Error("Room changed");
     const op = message.op === "addRoomComment" ? "roomAddComment" : message.op;
     editRoomComment(room, { op, pageId: message.pageId, visit: message.visit,
       pane: message.pane, revision: message.revision, activatePane: message.pane !== undefined,
       x: message.x, y: message.y, text: message.text, threadId: message.threadId,
-      replyToResolved: message.replyToResolved });
+      replyId: message.replyId, replyToResolved: message.replyToResolved });
     roomDocumentChanged();
     return "true";
   }

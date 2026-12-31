@@ -1009,6 +1009,7 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
     assert "PASS inactive pin Resolve and Reopen preserved a concurrent reply, drafts and pane focus" in lines, "\n".join(lines)
     assert "PASS native Copy text kept open and resolved pin bodies exact, drafts and focus through refusal" in lines, "\n".join(lines)
     assert "PASS guest Delete invalidated both prompts, preserved other drafts and saved both copies" in lines, "\n".join(lines)
+    assert "PASS both peers deleted individual replies and preserved drafts, focus and the resolved pin" in lines, "\n".join(lines)
     assert "PASS leaving the room cleared the selected pin thread" in lines, "\n".join(lines)
     assert not any(line.startswith("FAIL native rooms:") for line in lines), "\n".join(lines)
     subprocess.run([bun, "-e", """
@@ -1031,9 +1032,10 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
             [author, text, !!deleted])]), [
           [1, "Deleted note", first.id, true, false, []],
           [2, "Check margins", second.id, false, false, []],
-          [3, "Check the anchor", first.id, false, true, [["Native Amber", "Native reply from canvas", false],
-                                                        ["Peer Indigo", "Adjusted the layout", false]]],
-          [4, "Check spacing", first.id, stage === "delete", false, [["Peer Indigo", "Spacing reviewed", false],
+          [3, "Check the anchor", first.id, false, true, [
+            ["Native Amber", "Native reply from canvas", stage === "one" || stage === "none"],
+            ["Peer Indigo", "Adjusted the layout", stage === "none"]]],
+          [4, "Check spacing", first.id, ["delete", "one", "none"].includes(stage), false, [["Peer Indigo", "Spacing reviewed", false],
             ...(stage === "threads-copy" ? [] : [["Peer Indigo", "While confirming", false]])]],
         ]);
         return threads;
@@ -1050,10 +1052,18 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
       assert.deepEqual(after, before.map((thread, index) => index === 3
         ? { ...thread, deleted: true, updatedAt: after[index].updatedAt } : thread));
       console.log("PASS both FIGs kept the tombstone, both replies and all other threads");
+      for (const stage of ["one", "none"]) {
+        const saved = await pair(stage);
+        assert.deepEqual(saved, after.map((thread, index) => index !== 2 ? thread : {
+          ...thread, updatedAt: saved[index].updatedAt,
+          replies: thread.replies.map((reply, i) => i === 0 || stage === "none" ? { ...reply, deleted: true } : reply)
+        }));
+      }
+      console.log("PASS both FIGs retained the resolved thread and only the requested reply tombstones");
     """, folder], cwd=SOURCE, check=True)
     for step, name in [(38, "pin-threads"), (42, "share-thread"), (43, "search"), (44, "my-threads"),
                        (45, "thread-sort"), (46, "thread-numbers"), (47, "thread-pages"), (48, "hidden"),
-                       (49, "pin-resolution"), (50, "pin-copy"), (51, "pin-delete")]:
+                       (49, "pin-resolution"), (50, "pin-copy"), (51, "pin-delete"), (52, "pin-replies")]:
         png = (folder / f"native-rooms-{name}.png").read_bytes()
         assert png.startswith(b"\x89PNG\r\n\x1a\n")
         if visual_out:
