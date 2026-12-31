@@ -74,6 +74,7 @@ const cards = swaps.createNode("COMPONENT_SET", page.id, {
   name: "Cards", x: 600, width: 400, height: 80, componentPropertyDefinitions: [
     { id: createComponentPropertyId(), name: "State", type: "VARIANT", defaultValue: "One", variantOptions: ["One", "Two"] },
     { id: createComponentPropertyId(), name: "Badge", type: "INSTANCE_SWAP", defaultValue: large.id },
+    { id: createComponentPropertyId(), name: "Other", type: "INSTANCE_SWAP", defaultValue: large.id },
   ],
 });
 for (const State of ["One", "Two"]) {

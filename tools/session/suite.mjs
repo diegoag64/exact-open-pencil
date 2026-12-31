@@ -21,7 +21,7 @@ import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs
 import {
   boundTextCase, componentArchiveCase, componentCases, libraryComponentArchiveCase, nestedComponentArchiveCase, variantArchiveCase,
   linkedVisibilityArchiveCase, moveVisibilityArchiveCase, nestedExposureCase, propertyRenameDeleteArchiveCase, sharedSwapSwitchArchiveCase,
-  detachSwapArchiveCase, linkTextArchiveCase, moveTextArchiveCase, slotArchiveCase, textPropertyArchiveCase, visibilityArchiveCase,
+  sharedSwapBindingArchiveCase, linkTextArchiveCase, moveTextArchiveCase, slotArchiveCase, textPropertyArchiveCase, visibilityArchiveCase,
 } from "./components.mjs";
 import { boardArchiveCase, boardCases } from "./boards.mjs";
 import { specArchiveCase, specExchangeCase, specParityCase, specRefusalCase } from "./specs.mjs";
@@ -5988,7 +5988,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 252 : 227;
+const expected = typeof WorkerGlobalScope === "undefined" ? 254 : 227;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");
@@ -6059,8 +6059,12 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("Moving a linked text layer matches Core before and after FIG import through Undo and Redo");
   await variantArchiveCase(equal, ids, send);
   passed.push("variant axes, values and compatible overrides survive FIG reopen");
-  await detachSwapArchiveCase(equal, ids, send);
+  await sharedSwapBindingArchiveCase(equal, ids, send, "detach");
   passed.push("Detaching a shared swap matches Core for both assignment orders through history and FIG reopen");
+  for (const destination of ["inherited", "explicit"]) {
+    await sharedSwapBindingArchiveCase(equal, ids, send, destination);
+    passed.push("Moving a shared swap to an " + destination + " property matches Core through history and FIG reopen");
+  }
   await sharedSwapSwitchArchiveCase(equal, ids, send);
   passed.push("page and exposed nested swaps stay local through variant switches, history and FIG reopen against Core");
   await slotArchiveCase(equal, ids, send);

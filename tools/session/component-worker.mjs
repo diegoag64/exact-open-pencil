@@ -150,15 +150,30 @@ try {
           const oversized = await ask("apply", { intent: { kind: "componentPropertyDefault", id, propertyId, value: large.id } });
           if (oversized.error !== "Unsupported page contents") throw Error("Linked swap exceeded raster limit");
           const linked = await send("save");
-          start();
-          await send("open", { name: "Linked.fig", data: linked.data });
-          if (visited) {
-            await send("nextPage");
-            await send("previousPage");
-          }
-          await select(id);
-          const badge = swap().id;
-          await apply("componentSwapUnbind", { id, propertyId: badge, layerId: bind.layerId });
+          const reopenLinked = async () => {
+            start();
+            await send("open", { name: "Linked.fig", data: linked.data });
+            if (visited) {
+              await send("nextPage");
+              await send("previousPage");
+            }
+            await select(id);
+            return swap().id;
+          };
+          const badge = await reopenLinked();
+          const other = state.componentPropertyControls.properties.find(property => property.name === "Other");
+          const move = { kind: "componentSwapBind", id, propertyId: other.id, fromPropertyId: badge, layerId: bind.layerId };
+          const rejected = await ask("apply", { intent: move });
+          if (rejected.error !== "Unsupported page contents") throw Error("Expected oversized swap move refusal");
+          await send("refreshImages");
+          const linkedToBadge = () => swap().detachable.some(layer => layer.id === move.layerId);
+          if (state.revision !== 0 || !linkedToBadge()) throw Error("Refused move changed the binding");
+          await apply("componentPropertyDefault", { id, propertyId: other.id, value: small.id });
+          await send("apply", { intent: move });
+          if (linkedToBadge()) throw Error("Swap move left the old binding");
+          await send("nextPage");
+          swapBounds.push({ file: "moved", revision: state.revision, size: await painted(state.rows[0].id) });
+          await apply("componentSwapUnbind", { id, propertyId: await reopenLinked(), layerId: bind.layerId });
           await apply("componentPropertyDefault", { id, propertyId: badge, value: large.id });
           await send("nextPage");
           swapBounds.push({ file: "detached", revision: state.revision, size: await painted(state.rows[0].id) });
@@ -923,8 +938,8 @@ try {
     assert.deepEqual([revision, size], [before + 1, [8064, 32]]);
   }
   for (const { file, refused, revision, size } of trace.swapBounds) {
-    if (file === "detached") {
-      assert.deepEqual([revision, size], [2, [8064, 32]]);
+    if (file === "moved" || file === "detached") {
+      assert.deepEqual([revision, size], [2, [file === "moved" ? 8032 : 8064, 32]]);
       continue;
     }
     const initialWidth = file === "swap-width" ? 8064 : 8032;

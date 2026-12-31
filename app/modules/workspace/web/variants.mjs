@@ -104,16 +104,17 @@ export function propertyPicker(property, language, kind, apply) {
     detach.onclick = () => apply({ kind: unbinding[property.type], propertyId: property.id, layerId: layer.id });
     row.append(path, detach);
     fields.append(row);
-    if (property.bindingOptions) {
+    const options = layer.bindingOptions ?? property.bindingOptions;
+    if (options) {
       const select = document.createElement("select");
-      const source = property.type === "TEXT" ? `${layer.name} (${property.name})` : layer.name;
+      const source = property.type === "BOOLEAN" ? layer.name : `${layer.name} (${property.name})`;
       select.setAttribute("aria-label", linkLabel + ": " + source);
-      select.append(...property.bindingOptions.map(option => new Option(option.name, option.id)));
+      select.append(...options.map(option => new Option(option.name, option.id)));
       select.value = property.id;
       select.onchange = () => {
         const propertyId = select.value;
         select.value = property.id;
-        if (propertyId !== property.id && property.bindingOptions.some(option => option.id === propertyId))
+        if (propertyId !== property.id && options.some(option => option.id === propertyId))
           apply({ kind: binding[property.type], propertyId, fromPropertyId: property.id, layerId: layer.id });
       };
       fields.append(select);
