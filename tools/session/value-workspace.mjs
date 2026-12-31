@@ -1247,6 +1247,13 @@ try {
       assert.equal(await dayCss.inputValue(), `calc(32px ${sign} var(--computed-width))`);
       assert.equal(await cssPreview(dayCss).textContent(), sign === "+" ? "48px" : "16px");
     }
+    const prefix = `calc(32px ${sign} `;
+    await dayCss.fill(prefix + "--radius)");
+    await dayCss.evaluate((input, caret) => input.setSelectionRange(caret, caret), prefix.length);
+    await dayCss.press("Control+Space");
+    await completions.getByRole("option", { name: /^--computed-width / }).click();
+    assert.equal(await dayCss.inputValue(), prefix + "var(--computed-width))");
+    assert.equal(await cssPreview(dayCss).textContent(), sign === "+" ? "48px" : "16px");
   }
   for (const key of ["Shift+ArrowUp", "Shift+ArrowDown"]) {
     await dayCss.fill("calc(\nmi\n)");

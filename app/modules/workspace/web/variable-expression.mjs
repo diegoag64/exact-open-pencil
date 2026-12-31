@@ -43,6 +43,18 @@ const mathFunctions = [
   ["calc", "expression"], ["clamp", "min, preferred, max"], ["min", "a, b, …"], ["max", "a, b, …"]
 ].map(([label, text]) => ({ id: label, label, text, insert: label + "(" }));
 
+// The tokenizer includes a trailing sign in both "32px+" and "1e+".
+// Only the binary sign needs spaces when we insert the next operand.
+function binaryPrefix(value, caret, last, left) {
+  const sign = last?.text.at(-1);
+  if (sign !== "+" && sign !== "-") return;
+  const after = value.slice(last.to, caret) || " ";
+  if (after.trim()) return;
+  if (last.kind === "number" && !/\de[+-]$/i.test(last.text)) return " " + sign + after;
+  if (last.kind === "operator" && (left?.kind === "number" || left?.kind === "reference" || left?.text === ")"))
+    return (left.to === last.from ? " " : "") + sign + after;
+}
+
 // Read only through the caret so a closing ')' in the suffix doesn't turn
 // the name being typed into an already complete reference.
 function completionRange(input, explicit) {
@@ -50,19 +62,8 @@ function completionRange(input, explicit) {
   if (caret !== selectionEnd) return;
   const tokens = cssValueTokens(value.slice(0, caret));
   const last = tokens.at(-1);
-  // The tokenizer includes a trailing sign in both "32px+" and "1e+".
-  // Only the binary sign needs spaces when we insert the next operand.
-  const sign = last?.text.at(-1);
-  if ((sign === "+" || sign === "-") && !value.slice(last.to, caret).trim()) {
-    const joined = last.kind === "number" && !/\de[+-]$/i.test(last.text);
-    const left = last.kind === "operator" ? tokens.at(-2) : undefined;
-    if (joined || left?.kind === "number" || left?.kind === "reference" || left?.text === ")") {
-      const before = joined || left.to === last.from ? " " : "";
-      const after = value.slice(last.to, caret) || " ";
-      return { caret, term: "", from: last.to - 1, to: caret, variablesOnly: false, prefix: before + sign + after };
-    }
-  }
-  const typed = last?.to === caret &&
+  const prefix = binaryPrefix(value, caret, last, tokens.at(-2));
+  const typed = !prefix && last?.to === caret &&
     (last.kind === "property" || last.kind === "keyword" || last.text === "-");
   const paren = tokens.at(typed ? -2 : -1);
   const name = tokens.at(typed ? -3 : -2);
@@ -76,8 +77,8 @@ function completionRange(input, explicit) {
     if (value[to] === ")") to++;
     return { caret, term, from: name.from, to, variablesOnly };
   }
-  if (typed || explicit || !last || last.kind === "separator" || last.kind === "operator" || last.text === "(")
-    return { caret, term, from: caret - term.length, to, variablesOnly: false };
+  if (prefix || typed || explicit || !last || last.kind === "separator" || last.kind === "operator" || last.text === "(")
+    return { caret, term, from: prefix ? last.to - 1 : caret - term.length, to, variablesOnly: false, prefix };
 }
 
 function createControls(row, variable, mode) {
