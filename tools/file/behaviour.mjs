@@ -637,6 +637,7 @@ async function check(browser, name) {
       await page.keyboard.press("ArrowDown");
       await expect(studio).toBeFocused();
       await expect(list.getByRole("option")).toHaveCount(2);
+      await expect(dialog.getByRole("button", { name: "Studio" })).toHaveCount(0);
       await expect(picker).toHaveAttribute("aria-expanded", "true");
       await page.keyboard.press("ArrowUp");
       await expect(guest).toBeFocused();

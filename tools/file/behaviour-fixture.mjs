@@ -202,7 +202,15 @@ function networkSelect(graph, page, slot) {
       const viewport = graph.createNode("FRAME", list.id, {
         name: "Viewport", y: 32, width: 240, height: 72, componentPropertyReferences: slot("items"),
       });
-      text(viewport, "Studio", 0, 36);
+      // An option can itself be a control instance. Its listing role wins.
+      const studio = graph.createNode("COMPONENT", page.id, {
+        name: "Studio", y: 1020, width: 240, height: 36, fills: solid(255, 255, 255),
+      });
+      graph.updateNode(studio.id, { pluginData: withBehaviour(studio, {
+        kind: "button", booleans: {}, parts: {}, texts: {}, numbers: {},
+      }) });
+      text(studio, "Studio", 0, 36);
+      graph.createInstance(studio.id, viewport.id, { name: "Studio" });
       text(viewport, "Guest", 36, 36);
     }
     return component;
