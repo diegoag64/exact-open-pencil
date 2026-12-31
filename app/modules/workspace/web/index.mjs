@@ -1421,11 +1421,10 @@ function recordFigFailure(operation, error) {
 
 const diagnosticsPageSize = 20;
 
-// Summarize only the requested prefix of the newest-first log.
-function recentDiagnostics(events, language, limit) {
+function recentDiagnostics(events, language) {
   const clock = new Intl.DateTimeFormat(language, { timeStyle: "medium" });
   const rows = [];
-  for (const { id, timestamp, attributes } of events.slice(0, limit)) {
+  for (const { id, timestamp, attributes } of events) {
     const fields = ["operation", "format", "errorName", "errorCode", "retryable"]
       .filter(key => attributes[key] != null && attributes[key] !== "")
       .map(key => `${key}: ${attributes[key]}`);
@@ -6448,15 +6447,24 @@ class Workspace {
   showMoreDiagnostics() {
     const page = this.diagnosticsPage;
     if (this.clearingDiagnostics || !page || page.limit >= page.events.length) return;
+    const offset = page.limit;
     page.limit += diagnosticsPageSize;
-    this.publishDiagnostics(true);
+    this.publishDiagnostics(offset);
   }
-  publishDiagnostics(added = false) {
+  publishDiagnostics(offset = 0) {
     const { events, limit, status, count, size } = this.diagnosticsPage;
-    const rows = recentDiagnostics(events, this.language, limit);
-    const more = rows.length < events.length ? events.length : "";
-    const summary = [status, count, size, more, added ? "added" : ""].join("|");
-    this.events.emit("diagnosticsLog", [summary, ...rows].join("\n"));
+    const rows = recentDiagnostics(events.slice(offset, limit), this.language);
+    const more = limit < events.length ? events.length : "";
+    // A refresh replaces all visible rows. Stage it in page-sized batches so
+    // Contract never parses more than 20 records in a single event.
+    let start = 0;
+    while (rows.length - start > diagnosticsPageSize) {
+      const batch = rows.slice(start, start + diagnosticsPageSize);
+      this.events.emit("diagnosticsLog", ["partial", ...batch].join("\n"));
+      start += diagnosticsPageSize;
+    }
+    const summary = [status, count, size, more, offset ? "added" : ""].join("|");
+    this.events.emit("diagnosticsLog", [summary, ...rows.slice(start)].join("\n"));
   }
   async refreshDiagnostics(empty = "empty") {
     if (this.clearingDiagnostics || !this.stopDiagnostics) return;

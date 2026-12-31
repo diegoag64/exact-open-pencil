@@ -199,8 +199,11 @@ component App:
     chooseRetention("500")
     focus("settings-diagnostics-retention")
   state diagnosticsLog = "empty"
-  state diagnosticsStats = ""
-  state diagnosticRows: DiagnosticRow[] = []
+  state diagnosticsHeader = ""
+  derive diagnosticsStats = diagnosticsHeader.slice(0, 64)
+  state diagnosticRows: DiagnosticRow[20000] = []
+  state pendingDiagnostics: DiagnosticRow[20000] = []
+  state pendingExpansion = false
   state expandedDiagnostic = ""
   action inspectDiagnostic(id: string):
     expandedDiagnostic = expandedDiagnostic == id ? "" : id
@@ -208,20 +211,29 @@ component App:
     if diagnosticsLog != "busy":
       drawing-view.showMoreDiagnostics(target="board")
   action receiveDiagnosticsLog(value: string):
-    // At most 20,000 rows of 256 characters plus newlines and a 64-character header.
-    let lines = value.slice(0, 5140064).split("\n")
-    let summary = match lines.at(0) { case some(line) => line, case none => "" }
-    diagnosticsLog = part(summary, 0)
-    if value != "failed" && value != "overflow":
-      diagnosticsStats = summary.slice(0, 64)
-      let previous = diagnosticRows.length
-      let page = lines.slice(1, 20001).map(line => line.slice(0, 256))
+    let lines = value.slice(0, 8192).split("\n")
+    let summary = match lines.at(0) { case some(line) => line.slice(0, 64), case none => "" }
+    if value == "failed" || value == "overflow":
+      diagnosticsLog = value
+    else:
+      let page = lines.slice(1, 21).map(line => line.slice(0, 256))
       let rows = page.map(line => DiagnosticRow(id=part(line, 0), error=part(line, 1), clock=part(line, 2), fields=part(line, 3)))
-      diagnosticRows = rows
-      if !rows.map(entry => entry.id).includes(expandedDiagnostic):
-        expandedDiagnostic = ""
-      if part(summary, 4) == "added":
-        focus(match rows.at(previous) { case some(entry) => `diagnostic-${entry.id}`, case none => "settings-clear-diagnostics" })
+      let preserved = pendingExpansion || rows.map(entry => entry.id).includes(expandedDiagnostic)
+      if summary == "partial":
+        pendingDiagnostics = pendingDiagnostics.concat(rows)
+        pendingExpansion = preserved
+      else:
+        diagnosticsLog = part(summary, 0)
+        diagnosticsHeader = summary
+        if part(summary, 4) == "added":
+          diagnosticRows = diagnosticRows.concat(rows)
+          focus(match rows.at(0) { case some(entry) => `diagnostic-${entry.id}`, case none => "settings-clear-diagnostics" })
+        else:
+          diagnosticRows = pendingDiagnostics.concat(rows)
+          pendingDiagnostics = []
+          pendingExpansion = false
+          if !preserved:
+            expandedDiagnostic = ""
   derive diagnosticsProgress = part(diagnosticsLabels, 15).split("{shown}").join(`${diagnosticRows.length}`).split("{total}").join(part(diagnosticsStats, 3))
   derive diagnosticsSummary = part(diagnosticsStats, 1) == "" ? "" : part(diagnosticsLabels, 13).split("{count}").join(part(diagnosticsStats, 1)).split("{size}").join(part(diagnosticsStats, 2))
   derive canClearDiagnostics = diagnosticsLog == "ready" || diagnosticsLog == "failed" || diagnosticsLog == "overflow"
@@ -397,7 +409,7 @@ component App:
     showModal("settings")
     drawing-view.watchFontCache(target="board", shown=true)
     diagnosticsLog = "empty"
-    diagnosticsStats = ""
+    diagnosticsHeader = ""
     drawing-view.watchDiagnostics(target="board", shown=true)
     if editorAvailable:
       focus("settings-done")
