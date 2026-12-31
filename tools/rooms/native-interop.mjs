@@ -66,7 +66,7 @@ async function savedBytes(page) {
   return Buffer.from(encoded, "base64");
 }
 
-async function checkResolution(page, panel) {
+async function checkConversation(page, panel) {
   await page.setViewportSize({ width: 1100, height: 960 });
   const name = panel.getByRole("textbox", { name: "Guest name" });
   await name.fill("Browser Indigo");
@@ -78,33 +78,48 @@ async function checkResolution(page, panel) {
   const show = panel.getByRole("checkbox", { name: "Show resolved comments" });
   await expect(thread).toContainText("Updated spacing", { timeout });
   const [original] = await page.evaluate(() => workspace.tabs.get(workspace.active).room.comments);
-  await writeMarker("conversation.json", JSON.stringify({ thread: original.id, reply: original.replies[0].id }));
+  const card = page.locator('[data-slot="comment-thread"]:visible');
+  const rows = card.getByRole("article");
+  const draft = card.getByRole("textbox", { name: "Reply" });
+  const remove = rows.getByRole("button", { name: "Delete reply", exact: true });
 
   // Each edit starts only after both writers acknowledged the previous revision.
   let revision;
-  async function checkpoint(stage, resolved) {
+  async function checkpoint(stage, resolved, live) {
     await expect.poll(() => page.evaluate(() => {
       const { busy, state, tabs, active } = workspace;
       return { busy, dirty: state.dirty, revision: state.revision, comments: tabs.get(active).room.comments };
     }), { message: stage, timeout }).toMatchObject({
       busy: false, dirty: true, revision: revision === undefined ? expect.any(Number) : revision + 1,
-      comments: [{ id: original.id, resolved, replies: original.replies }],
+      comments: [{ id: original.id, resolved, replies: live ?? original.replies }],
     });
-    if (resolved) {
-      await expect(show).not.toBeChecked();
-      await expect(thread).toHaveCount(0);
-      await show.check();
+    if (live) {
+      await expect(card).toHaveAccessibleName("Browser Indigo: Check spacing");
+      await expect(draft).toHaveValue("Browser draft");
+      await expect(draft).toBeFocused();
+      await expect(rows).toHaveCount(live.length);
+      await expect(remove).toHaveCount(live.length);
+      for (const [index, reply] of live.entries()) {
+        await expect(rows.nth(index)).toHaveAttribute("data-reply", reply.id);
+        await expect(rows.nth(index)).toContainText(reply.text);
+      }
     } else {
-      await show.uncheck();
-    }
-    await expect(action(resolved ? "Reopen" : "Resolve")).toBeEnabled();
-    for (const text of ["Browser Indigo", "Check spacing", "Native Amber", "Updated spacing"]) {
-      await expect(thread).toContainText(text);
+      if (resolved) {
+        await expect(show).not.toBeChecked();
+        await expect(thread).toHaveCount(0);
+        await show.check();
+      } else {
+        await show.uncheck();
+      }
+      await expect(action(resolved ? "Reopen" : "Resolve")).toBeEnabled();
+      for (const text of ["Browser Indigo", "Check spacing", "Native Amber", "Updated spacing"]) {
+        await expect(thread).toContainText(text);
+      }
     }
     revision = await page.evaluate(() => workspace.state.revision);
     await writeFile(join(witness, `browser-${stage}.fig`), await savedBytes(page));
     assert.equal(await page.evaluate(() => workspace.state.revision), revision, stage);
-    if (stage === "native-resolved" || stage === "native-reopened") {
+    if (stage === "native-resolved" || stage === "native-reopened" || live) {
       await page.screenshot({ path: join(witness, `browser-${stage}.png`) });
     }
     await waitForMarker(`native-${stage}.txt`);
@@ -119,6 +134,26 @@ async function checkResolution(page, panel) {
   await action("Reopen").click();
   await checkpoint("browser-reopened", false);
   console.error("PASS browser Share synchronized Resolve and Reopen in both directions");
+
+  await action("Browser Indigo: Check spacing").click();
+  await draft.fill("Looks good");
+  await card.getByRole("button", { name: "Post reply" }).click();
+  await expect(rows).toHaveCount(2);
+  const added = await page.evaluate(() => workspace.tabs.get(workspace.active).room.comments[0].replies[1]);
+  assert.equal(added.author, "Browser Indigo");
+  assert.equal(added.text, "Looks good");
+  await writeMarker("conversation.json", JSON.stringify({
+    thread: original.id, reply: original.replies[0].id, browserReply: added.id,
+  }));
+  await draft.fill("Browser draft");
+  await checkpoint("both-replies", false, [...original.replies, added]);
+  await checkpoint("native-deleted", false, original.replies);
+  await remove.press("Enter");
+  await checkpoint("browser-deleted", false, []);
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(action("Resolve")).toBeEnabled();
+  await expect(thread.getByRole("article")).toHaveCount(0);
+  console.error("PASS mixed room Delete reply in both directions with browser draft intact");
 }
 
 const server = createServer(serveWorkspace);
@@ -278,7 +313,7 @@ try {
     await waitForMarker("native-guest.txt");
     await page.waitForFunction(() => workspace.state.rows.some(row => row.name === "Native guest edit" && row.x === 160 && row.y === 80),
       null, { timeout });
-    await checkResolution(page, panel);
+    await checkConversation(page, panel);
     await button(panel, "Leave").click();
     await expect(button(page, "Share")).toBeVisible();
 

@@ -1875,25 +1875,26 @@ extension Board {
     print("PASS inactive Resolve kept canvas focus through a peer move and Zoom In changed only the lower pane")
   }
 
+  private func replyButtons(_ panel: RoomControls) -> [NSButton] {
+    panel.stops.compactMap { $0 as? NSButton }.filter { $0.identifier?.rawValue.hasPrefix("room-delete-reply-") == true }
+  }
+
   private func testReplyDeletion(peer: Board, threadId: String, controls: RoomControls, other: RoomControls,
                                  lists: [NSTextView], content: NSView, save: (String) async throws -> Void) async throws {
-    func buttons(_ panel: RoomControls) -> [NSButton] {
-      panel.stops.compactMap { $0 as? NSButton }.filter { $0.identifier?.rawValue.hasPrefix("room-delete-reply-") == true }
-    }
-    guard buttons(controls).count == 2 else { throw Failure("Expected two Delete reply buttons on the open pin") }
+    guard replyButtons(controls).count == 2 else { throw Failure("Expected two Delete reply buttons on the open pin") }
     guard let thread = roomComments.first(where: { $0.id == threadId }), thread.resolved, thread.replies.count == 2,
           let guest = peer.engine, let roomId = room?.id, let window, let peerWindow = peer.window else {
       throw Failure("Missing resolved thread for Delete reply")
     }
     let removed = thread.replies[0], retained = thread.replies[1]
-    guard removed.author != peer.room?.guestName, buttons(other).isEmpty,
+    guard removed.author != peer.room?.guestName, replyButtons(other).isEmpty,
           let panel = other.stops.first as? NSButton else { throw Failure("Delete reply leaked into a closed thread") }
     panel.performClick(nil)
     guard let resolved = other.stops.first(where: { $0.identifier?.rawValue == "room-show-resolved" }) as? NSButton
     else { throw Failure("Missing peer resolved filter") }
     resolved.performClick(nil)
     guard let picker = other.stops.first(where: { $0.identifier?.rawValue == "room-reply-thread" }) as? NSPopUpButton,
-          buttons(other).isEmpty else { throw Failure("Delete reply leaked into the general list") }
+          replyButtons(other).isEmpty else { throw Failure("Delete reply leaked into the general list") }
     try await peer.chooseRoomThread(thread.text, picker: picker)
     func field(_ panel: RoomControls, _ id: String) throws -> NSTextField {
       guard let input = panel.stops.first(where: { $0.identifier?.rawValue == id }) as? NSTextField
@@ -1904,7 +1905,7 @@ extension Board {
     let pageInput = try field(controls, "room-comment-input")
     guard let draft = peerInput.currentEditor() as? NSTextView else { throw Failure("Peer Reply lost focus") }
     draft.insertText("Keep peer draft", replacementRange: draft.selectedRange())
-    let local = buttons(controls), remote = buttons(other)
+    let local = replyButtons(controls), remote = replyButtons(other)
     for rows in [local, remote] {
       guard rows.count == 2, zip(rows, thread.replies).allSatisfy({ button, reply in
         button.title == "Delete reply" && button.accessibilityLabel()?.contains(reply.text) == true &&
@@ -1955,8 +1956,8 @@ extension Board {
           list.string.contains(retained.text) == replies.contains(retained)
       }) else { throw Failure("Share list retained a deleted reply or lost the thread") }
       guard localInput.stringValue == "Keep anchor draft", peerInput.stringValue == "Keep peer draft",
-            pageInput.stringValue == "Page draft", buttons(controls).count == replies.count,
-            buttons(other).count == replies.count else { throw Failure("Delete reply lost a draft or left stale buttons") }
+            pageInput.stringValue == "Page draft", replyButtons(controls).count == replies.count,
+            replyButtons(other).count == replies.count else { throw Failure("Delete reply lost a draft or left stale buttons") }
     }
     remote[0].performClick(nil)
     try await check([retained], localStart: before, peerStart: guestBefore)
@@ -3410,12 +3411,13 @@ extension Board {
     guard let original = roomComments.first else { throw Failure("Missing conversation") }
 
     var revision: Int?
-    func checkpoint(_ stage: String, resolved: Bool) async throws {
-      try await untilRoom("Native resolution did not converge: " + stage) {
+    func checkpoint(_ stage: String, resolved: Bool, live: [RoomComment.Reply]? = nil) async throws {
+      let expected = live ?? original.replies
+      try await untilRoom("Native conversation did not converge: " + stage) {
         guard !busy, let state, state.dirty, let threads = room?.comments?.threads,
               threads.count == 1, let thread = threads.first else { return false }
         return (revision.map { state.revision == $0 + 1 } ?? true) &&
-          thread.id == original.id && thread.resolved == resolved && thread.replies == original.replies
+          thread.id == original.id && thread.resolved == resolved && thread.replies == expected
       }
       if resolved {
         guard !showResolvedRoomComments, !list.string.contains(original.text),
@@ -3426,8 +3428,22 @@ extension Board {
         try button("room-show-resolved").performClick(nil)
       }
       guard !action.isHiddenOrHasHiddenAncestor, action.isEnabled, action.title == (resolved ? "Reopen" : "Resolve"),
-            list.string.contains(original.text), list.string.contains("Updated spacing") else {
+            list.string.contains(original.text),
+            list.string.contains("Updated spacing") == expected.contains(where: { $0.text == "Updated spacing" }),
+            list.string.contains("Looks good") == expected.contains(where: { $0.text == "Looks good" }) else {
         throw Failure("Native Share lost the conversation or action: " + stage)
+      }
+      if let live {
+        let buttons = replyButtons(controls)
+        guard selectedRoomPin?.thread == original.id, reply.stringValue == "Native draft",
+              buttons.compactMap({ $0.identifier?.rawValue }) == live.map({ "room-delete-reply-" + $0.id })
+        else { throw Failure("Native Delete reply lost selection, draft or row identity: " + stage) }
+        if buttons.count == 1 && window?.firstResponder !== buttons.first {
+          throw Failure("Lost focus on the remaining reply")
+        }
+        if buttons.isEmpty && reply.currentEditor() == nil {
+          throw Failure("Last deletion did not focus Reply")
+        }
       }
       revision = state?.revision
       Self.roomSaveName = "native-\(stage).fig"
@@ -3436,7 +3452,7 @@ extension Board {
       try await untilRoom("Missing native FIG: " + stage) {
         !busy && state?.dirty == false && state?.revision == revision && FileManager.default.fileExists(atPath: copy.path)
       }
-      if stage == "native-resolved" || stage == "native-reopened" {
+      if stage == "native-resolved" || stage == "native-reopened" || live != nil {
         content.layoutSubtreeIfNeeded()
         guard let png = try capture(content, content.bounds).representation(using: .png, properties: [:])
         else { throw Failure("Missing mixed room PNG") }
@@ -3454,6 +3470,22 @@ extension Board {
     try await checkpoint("browser-resolved", resolved: true)
     try await checkpoint("browser-reopened", resolved: false)
     print("PASS native Share synchronized Resolve and Reopen in both directions")
+
+    try await untilRoom("Missing browser reply") {
+      !busy && roomComments.first?.replies.count == 2
+    }
+    guard let added = roomComments.first?.replies.last, added.author == "Browser Indigo", added.text == "Looks good"
+    else { throw Failure("Wrong browser reply") }
+    try await chooseRoomThread(original.text, picker: picker)
+    guard let draft = reply.currentEditor() as? NSTextView else { throw Failure("Missing native draft editor") }
+    draft.insertText("Native draft", replacementRange: draft.selectedRange())
+    try await checkpoint("both-replies", resolved: false, live: original.replies + [added])
+    let remove = try button("room-delete-reply-" + added.id)
+    guard window?.makeFirstResponder(remove) == true else { throw Failure("Cannot focus Delete reply") }
+    remove.performClick(nil)
+    try await checkpoint("native-deleted", resolved: false, live: original.replies)
+    try await checkpoint("browser-deleted", resolved: false, live: [])
+    print("PASS mixed room Delete reply in both directions with native draft intact")
     _ = try await waitForMarker("interop-done.txt")
     print("PASS native-to-browser room interop, reconnect convergence, and reverse join")
   }
