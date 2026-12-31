@@ -57,6 +57,8 @@
 
 **Step 27.** Choose Regenerate before Undo reply on the stopped replacement. Check the first move rolls back once before the fresh lookup resolves. Reuse the second call ID at a different destination, deliver the stopped commit during that preview and commit the fresh move twice. Undo the fresh reply and the manual move separately.
 
+**Step 28.** Edit X after Stop. Check that Undo reply disappears and Regenerate preserves both the edit and the stopped reply's first move. Deliver the old second commit during the new preview. Send the fresh commit twice, undo that reply once and use document Undo for each of the three older moves.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -113,4 +115,6 @@
 
 [Step 27 evidence](../evidence/0401.md#step-27-regenerate-before-undo-reply) shows Regenerate rolling back X 180 to X 96 before the lookup resolves. Chromium, WebKit and background AppKit retain the X 340 preview after the old X 240 commit arrives. Duplicate commits produce one move, then the two undo controls restore X 96 and X 40. Skipping rollback, misrouting the late event and undoing too far all fail the new host check. Exact host checks passed with the same hostless and ownership findings as the base.
 
-Next, make a manual move after Stop and before Regenerate. Check the newer edit blocks rollback, deliver the late second commit during the fresh preview and walk back through the fresh reply, newer manual move, stopped move and original manual move. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 28 evidence](../evidence/0401.md#step-28-manual-move-between-stop-and-regenerate) shows the newer manual edit blocking Step 27's rollback. Chromium, WebKit and background AppKit retain X 216 and the X 340 preview after late delivery. Undo reply restores X 216 and document Undo reaches X 180, 96 and 40. The new host case catches forced rollback, misrouted delivery and an extra Undo. Exact host checks passed with the same hostless and ownership findings as the base.
+
+Next, use document Redo through all four moves. Check when Undo reply becomes available again and that it restores X 216. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.

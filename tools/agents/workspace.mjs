@@ -860,23 +860,38 @@ async function run(engine, origin) {
     await shot("stop-second-document");
     console.log("Stopped retry ignored the second commit, Undo reply restored X 96 and document Undo restored X 40");
 
-    async function regenerateStoppedReply() {
-      const stoppedRetry = await stopSecondPreview("L", "regenerate-second");
+    async function regenerateStoppedReply(key, manualMove) {
+      const prefix = manualMove ? "regenerate-manual" : "regenerate-second";
+      const stoppedRetry = await stopSecondPreview(key, prefix);
       const { tab: ownerTab } = stoppedRetry;
-      const rolledBack = { ...stoppedRetry.edited, revision: 4, redo: "Move" };
+      const baseline = manualMove
+        ? { ...stoppedRetry.committed, revision: 4, rows: [{ id: ownerTab.layer, x: 216, y: 80 }] }
+        : { ...stoppedRetry.edited, revision: 4, redo: "Move" };
+      const prior = manualMove ? [failedLookup, { state: "stopped", calls: ["committed", "discarded"] }] : undoneReply;
+      if (manualMove) {
+        await x.fill("216");
+        await x.press("Enter");
+        await checkRevision(4);
+        await expect(button("Undo reply")).toHaveCount(0);
+        await expect(button("Regenerate")).toBeEnabled();
+        await expect(chat.getByRole("status")).toHaveText("Stopped");
+        assert.deepEqual(await settled(ownerTab.id, 2), prior);
+        assert.deepEqual(await projection(ownerTab.id), baseline);
+        await shot(prefix + "-edit");
+      }
       await button("Regenerate").click();
-      const lookup = await next("L", "credential");
+      const lookup = await next(key, "credential");
       assert.ok(lookup.id > stoppedRetry.stream.open.id);
       await checkRevision(4);
       await expect(chat.getByRole("status")).toHaveText("Streaming");
-      await expect(chat).toContainText("Move · Undone");
+      await expect(chat).toContainText(manualMove ? "Move · Committed" : "Move · Undone");
       await expect(chat).toContainText("Move · Discarded");
       await expect(button("Undo reply")).toHaveCount(0);
       await expect.poll(previewPixels).toBe(0);
-      assert.deepEqual(await projection(ownerTab.id), rolledBack);
-      await shot("regenerate-second-rollback");
+      assert.deepEqual(await projection(ownerTab.id), baseline);
+      await shot(prefix + (manualMove ? "-blocked" : "-rollback"));
 
-      const fresh = await resolveLookup("L", lookup.id);
+      const fresh = await resolveLookup(key, lookup.id);
       assert.equal(fresh.open.prompt, stoppedRetry.stream.open.prompt);
       const freshMove = move(ownerTab, 340, 160);
       await fresh.preview("two", freshMove);
@@ -884,41 +899,53 @@ async function run(engine, origin) {
       await expect.poll(previewPixels).toBeGreaterThan(100);
       const livePreview = await state(ownerTab.id);
       assert.deepEqual([livePreview.preview.intent, livePreview.preview.revision, livePreview.canUndo], [freshMove, 4, false]);
-      await observeCommit("L", stoppedRetry.stream, "two", stoppedRetry.intent, 4);
+      await observeCommit(key, stoppedRetry.stream, "two", stoppedRetry.intent, 4);
       assert.equal(await activeId(), ownerTab.id);
       assert.deepEqual(await state(ownerTab.id), livePreview);
-      assert.deepEqual(await projection(ownerTab.id), rolledBack);
+      assert.deepEqual(await projection(ownerTab.id), baseline);
       await expect(button("Stop")).toBeEnabled();
       await expect.poll(previewPixels).toBeGreaterThan(100);
-      await shot("regenerate-second-late");
+      await shot(prefix + "-late");
 
       await fresh.commit("two", freshMove);
       await fresh.commit("two", freshMove);
       await fresh.done();
-      assert.deepEqual(await settled(ownerTab.id, 3), [...undoneReply, { state: "completed", calls: ["committed"] }]);
+      assert.deepEqual(await settled(ownerTab.id, 3), [...prior, { state: "completed", calls: ["committed"] }]);
       await checkRevision(5);
       await expect.poll(previewPixels).toBe(0);
       assert.deepEqual(await projection(ownerTab.id), {
         revision: 5, undo: "Move", redo: null, rows: [{ id: ownerTab.layer, x: 340, y: 160 }],
       });
-      await shot("regenerate-second-commit");
+      await expect(button("Undo reply")).toBeEnabled();
+      await shot(prefix + "-commit");
       await button("Undo reply").click();
       await checkRevision(6);
       await expect(button("Undo reply")).toHaveCount(0);
-      const bothUndone = [...undoneReply, { state: "completed", calls: ["undone"] }];
-      assert.deepEqual(await settled(ownerTab.id, 3), bothUndone);
-      assert.deepEqual(await projection(ownerTab.id), { ...rolledBack, revision: 6 });
-      await shot("regenerate-second-undo");
-      await byId("undo").click();
-      await checkRevision(7);
-      assert.deepEqual(await projection(ownerTab.id), { ...undone, revision: 7, rows: [{ id: ownerTab.layer, x: 40, y: 40 }] });
-      assert.deepEqual(await settled(ownerTab.id, 3), bothUndone);
-      assert.deepEqual(await page.evaluate(() => window.providers.L.received.map(message => message.type)),
+      const freshUndone = { state: "completed", calls: ["undone"] };
+      assert.deepEqual(await settled(ownerTab.id, 3), [...prior, freshUndone]);
+      assert.deepEqual(await projection(ownerTab.id), { ...baseline, revision: 6, redo: "Move" });
+      await shot(prefix + "-undo");
+      async function documentUndo(revision, expected, turns, suffix) {
+        await byId("undo").click();
+        await checkRevision(revision);
+        assert.deepEqual(await projection(ownerTab.id), { ...expected, revision, redo: "Move" });
+        await expect.poll(() => settled(ownerTab.id, 3)).toEqual([...turns, freshUndone]);
+        await expect(button("Undo reply")).toHaveCount(0);
+        await shot(prefix + suffix);
+      }
+      if (manualMove) {
+        await documentUndo(7, stoppedRetry.committed, prior, "-stopped");
+        await documentUndo(8, stoppedRetry.edited, undoneReply, "-original");
+      }
+      const initial = { ...undone, rows: [{ id: ownerTab.layer, x: 40, y: 40 }] };
+      await documentUndo(manualMove ? 9 : 7, initial, undoneReply, "-document");
+      assert.deepEqual(await page.evaluate(key => window.providers[key].received.map(message => message.type), key),
         ["credential", "credential", "open", "abort", "credential", "open", "observed"]);
-      await shot("regenerate-second-document");
     }
-    await regenerateStoppedReply();
+    await regenerateStoppedReply("L", false);
     console.log("Regenerate rolled back to X 96, ignored the old second commit and preserved both undo boundaries");
+    await regenerateStoppedReply("M", true);
+    console.log("Manual X 216 blocked rollback, Undo reply restored it and document Undo reached X 180, 96 and 40");
 
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");

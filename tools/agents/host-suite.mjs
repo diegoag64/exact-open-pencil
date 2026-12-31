@@ -656,17 +656,26 @@ await check(async () => {
   assert.deepEqual(agent.received.map(message => message.type), ["credential", "credential", "observed", "open", "abort"]);
 });
 
-await check(async () => {
+async function regenerateStoppedReply(manualMove) {
   const retry = await stopSecondPreview();
   const { f, agent, original, replacement, manual, committed, revision } = retry;
+  const baseX = manualMove ? 35 : 20;
+  const firstCall = manualMove ? "committed" : "undone";
+  const changes = manualMove ? 1 : 2;
+  if (manualMove) {
+    f.canvas.apply(f.canvas.request(f.move(baseX)));
+    await f.host.control("snapshot");
+    assert.equal(f.state.published.canUndo, false);
+    assert.deepEqual([f.x(), f.canvas.sync(-1).revision], [baseX, revision + 2]);
+  }
   await f.host.control("regenerate");
   const lookup = await agent.next("credential");
   assert.ok(lookup.id > replacement.id);
-  const prior = [original, { state: "stopped", calls: ["undone", "discarded"] }];
+  const prior = [original, { state: "stopped", calls: [firstCall, "discarded"] }];
   assert.deepEqual(f.turns(), [...prior, { state: "streaming", calls: [] }]);
-  const rolledBack = f.canvas.sync(-1);
-  assert.deepEqual([f.x(), rolledBack.revision, rolledBack.undo, rolledBack.redo, f.state.changes],
-    [20, revision + 2, manual.undo, committed.undo, 2]);
+  const baseline = f.canvas.sync(-1);
+  assert.deepEqual([f.x(), baseline.revision, baseline.undo, baseline.redo, f.state.changes],
+    [baseX, revision + 2, manual.undo, manualMove ? null : committed.undo, changes]);
 
   const fresh = await agent.resolveLookup(lookup.id, "fresh fixture");
   assert.equal(fresh.open.prompt, retry.prompt);
@@ -677,7 +686,7 @@ await check(async () => {
   assert.deepEqual([preview.preview.intent, preview.preview.revision, preview.canUndo], [f.move(50), revision + 2, false]);
   await deliverSecond(retry);
   assert.deepEqual(f.state.published, preview);
-  assert.deepEqual(f.canvas.sync(-1), rolledBack);
+  assert.deepEqual(f.canvas.sync(-1), baseline);
 
   fresh.commit("two", f.move(50));
   fresh.commit("two", f.move(50));
@@ -686,19 +695,34 @@ await check(async () => {
   assert.deepEqual(f.turns(), [...prior, { state: "completed", calls: ["committed"] }]);
   const moved = f.canvas.sync(-1);
   assert.deepEqual([f.x(), moved.revision, moved.redo, f.state.changes, f.state.published.canUndo],
-    [50, revision + 3, null, 3, true]);
+    [50, revision + 3, null, changes + 1, true]);
   await f.host.control("undo");
   assert.deepEqual(f.turns(), [...prior, { state: "completed", calls: ["undone"] }]);
   assert.equal(f.state.published.canUndo, false);
   const restored = f.canvas.sync(-1);
-  assert.deepEqual([f.x(), restored.revision, restored.undo, restored.redo], [20, revision + 4, manual.undo, moved.undo]);
+  assert.deepEqual([f.x(), restored.revision, restored.undo, restored.redo], [baseX, revision + 4, manual.undo, moved.undo]);
   await f.host.control("undo");
   assert.deepEqual(f.canvas.sync(-1), restored);
-  f.canvas.apply(f.canvas.request({ kind: "undo" }));
-  const undone = f.canvas.sync(-1);
-  assert.deepEqual([f.x(), undone.revision, undone.redo, f.state.changes], [0, revision + 5, manual.undo, 4]);
+  async function documentUndo(x, offset, stoppedCall) {
+    f.canvas.apply(f.canvas.request({ kind: "undo" }));
+    await f.host.control("snapshot");
+    const undone = f.canvas.sync(-1);
+    assert.deepEqual([f.x(), undone.revision, undone.undo, undone.redo, f.state.changes],
+      [x, revision + offset, x === 0 ? "Create rectangle" : manual.undo, manual.undo, changes + 2]);
+    assert.deepEqual(f.turns(), [original, { state: "stopped", calls: [stoppedCall, "discarded"] },
+      { state: "completed", calls: ["undone"] }]);
+    assert.equal(f.state.published.canUndo, false);
+  }
+  if (manualMove) {
+    await documentUndo(30, 5, "committed");
+    await documentUndo(20, 6, "undone");
+  }
+  await documentUndo(0, manualMove ? 7 : 5, "undone");
   assert.deepEqual(retry.opened(), [replacement.id, lookup.id]);
-});
+}
+
+await check(() => regenerateStoppedReply(false));
+await check(() => regenerateStoppedReply(true));
 
 for (const port of open) port.close();
 console.log("Agent host wiring checks passed:", checks);
