@@ -1229,7 +1229,7 @@ function sharedSwitchFixture(generate) {
 }
 
 export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
-  const { openArchive } = await import("../../engine/archive.mjs");
+  const { openArchive, resolveFigComponent } = await import("../../engine/archive.mjs");
   const port = sharedSwitchFixture(ids()), core = sharedSwitchFixture(ids());
   const { graph, set, rows: [light, dark], basic, premium, custom, pair, peer, editable } = port;
   const session = bindDocument("switch shared swap", graph);
@@ -1416,6 +1416,15 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
           access: "edit", componentPropertyDefinitions: [],
           exposedInstances: [{ id: child.id, componentPropertyDefinitions: definitions }],
         }).exposedGroups[0].swaps[0].options.some(option => option.id === swapped.id);
+        if (data === initial) {
+          equal(offered(), false);
+          const [target] = resolveFigComponent(live, nested.id).childIds;
+          live.reparentNode(target, pairs.id);
+          equal(offered(), true);
+          live.reparentNode(target, nested.id);
+          equal(offered(), false);
+          live.deleteNode(target);
+        }
         equal(offered(), true);
         equal(live.getNode(swapped.id), undefined);
         send(view, { kind: "instancePropertySet", id: child.id,
@@ -1429,6 +1438,7 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
       }
     };
     await checkRemovedTarget(stale);
+    await checkRemovedTarget(initial);
     const step = async (reference, data, choice, property, value, member, count) => {
       const after = { member, assignments: [[true, choice.id]], badges: Array(count).fill(choice.id) };
       const file = await openArchive(data);

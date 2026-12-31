@@ -63,7 +63,7 @@ function componentIndex(bytes) {
     const parentId = record.parentIndex?.guid && guidToString(record.parentIndex.guid);
     if (parentId) parents.set(id, parentId);
     if (record.type !== "SYMBOL") continue;
-    definitions.set(id, new Set());
+    definitions.set(id, []);
     if (!record.internalOnly && parentId) {
       const { name, componentKey, sourceLibraryKey } = record;
       choices.push({ id, parentId, name, componentKey, sourceLibraryKey });
@@ -80,12 +80,12 @@ function componentIndex(bytes) {
     const dependencies = definitions.get(parent);
     if (!dependencies) continue;
     if (record.type === "SYMBOL") {
-      dependencies.add(guidToString(record.guid));
+      dependencies.push({ mainComponentId: guidToString(record.guid) });
     } else if (!record.symbolData?.symbolID) {
       // A missing main component leaves the cycle check unresolved.
       definitions.set(parent, null);
     } else if (!hasSwapOrSlot(record)) {
-      dependencies.add(guidToString(record.symbolData.symbolID));
+      dependencies.push({ mainComponentId: guidToString(record.symbolData.symbolID) });
     } else {
       // A saved assignment may be dormant on this variant. Follow only the
       // instances FIG actually expands, including content on its internal canvas.
@@ -96,7 +96,7 @@ function componentIndex(bytes) {
       try {
         // Match Core's handling of overrides whose target layer has been deleted.
         const occurrence = interpreter.instance(guidToString(record.guid), readerSessionOptions([]));
-        collectInstanceComponents(occurrence, dependencies);
+        dependencies.push(instanceLinks(occurrence));
       } catch {
         // Ambiguous paths are still fatal in the reader.
         definitions.set(parent, null);
@@ -118,9 +118,22 @@ function hasSwapOrSlot(record) {
   return assigned;
 }
 
-function collectInstanceComponents(occurrence, dependencies) {
-  if (occurrence.mainComponentId) dependencies.add(occurrence.mainComponentId);
-  for (const child of occurrence.children) collectInstanceComponents(child, dependencies);
+// Retain paths to nested instances, without retaining the decoded FIG records.
+function instanceLinks({ sourceId, mainComponentId, slotContentId, children }) {
+  const links = children.map(instanceLinks).filter(child => child.mainComponentId || child.children.length);
+  return { sourceId, mainComponentId, slotContentId, children: links };
+}
+
+// Match FIG's reconcileOccurrenceStructure. A loaded main may have lost the
+// layer that held an override. Assigned slot children belong to the instance.
+function addInstanceLinks(graph, pending, link, liveParent) {
+  if (liveParent && graph.getNode(link.sourceId)?.parentId !== liveParent) return;
+  if (link.mainComponentId) pending.add(link.mainComponentId);
+  if (!link.children?.length) return;
+  let parent = liveParent && link.sourceId;
+  if (link.mainComponentId) parent = graph.getNode(link.mainComponentId)?.id;
+  if (link.slotContentId) parent = undefined;
+  for (const child of link.children) addInstanceLinks(graph, pending, child, parent);
 }
 
 // Follow saved links only as far as the loaded graph. Core checks the live
@@ -134,7 +147,7 @@ function canPlacePending(graph, { definitions }, id, parents) {
     }
     const dependencies = definitions.get(target);
     if (!dependencies) return false;
-    for (const dependency of dependencies) pending.add(dependency);
+    for (const dependency of dependencies) addInstanceLinks(graph, pending, dependency);
   }
   return true;
 }
