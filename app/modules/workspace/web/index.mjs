@@ -2150,7 +2150,7 @@ class Workspace {
         pins: section.querySelector(".comment-layer > div"), behaviourOverlay: section.querySelector(".behaviour-overlay") };
       const overlay = pane.behaviourOverlay;
       overlay.onpointerdown = event => {
-        if (event.target === overlay) {
+        if (event.target === overlay && !event.defaultPrevented) {
           event.preventDefault();
           overlay.focus({ preventScroll: true });
         }
@@ -11092,11 +11092,23 @@ class Workspace {
     return this.requestBehaviour(run, "startBehaviour");
   }
   behaviourKey(event) {
-    if (!this.behaviourPreview || event.defaultPrevented || event.isComposing || event.key !== "Escape") return;
+    const run = this.behaviourPreview;
+    if (!run || event.defaultPrevented || event.isComposing) return;
+    if (event.key === "Tab" && run.dialog) {
+      event.preventDefault();
+      event.stopPropagation();
+      const targets = this.dialogTargets(run.dialog);
+      const index = targets.indexOf(run.overlay.getRootNode().activeElement);
+      const next = event.shiftKey ? (index <= 0 ? targets.length - 1 : index - 1) : (index + 1) % targets.length;
+      (targets[next] ?? run.overlay).focus({ preventScroll: true });
+      return;
+    }
+    if (event.key !== "Escape") return;
     if (event.target?.isContentEditable || event.target?.matches?.("input,textarea,select")) return;
     event.preventDefault();
     event.stopPropagation();
-    const open = [...this.behaviourPreview.overlays.values()].filter(layer => layer.open && layer.shown);
+    const open = [...run.overlays.values()].filter(layer => layer.open && layer.shown &&
+      (!run.dialog || layer === run.dialog || run.dialog.children.has(layer.content)));
     for (const layer of open) {
       if (!open.some(other => layer.children.has(other.content))) layer.escape();
     }
@@ -11109,6 +11121,7 @@ class Workspace {
     this.behaviourPreview = null;
     this.cancelBehaviourFrame(run);
     for (const layer of run.overlays.values()) layer.dispose();
+    this.placeBehaviourDialog(run, null);
     run.bitmap?.close();
     run.canvas.tabIndex = run.canvasTab;
     run.overlay.hidden = true;
@@ -11186,11 +11199,12 @@ class Workspace {
   }
   bindBehaviourOverlay(run, control) {
     const { path, kind } = control;
-    const popover = kind === "popover";
+    const dialog = kind === "dialog";
+    const press = dialog || kind === "popover";
     const content = document.createElement("div");
     content.id = `preview-${kind}-${run.runId}-${run.overlays.size}`;
     content.style.position = "absolute";
-    content.setAttribute("role", popover ? "group" : "tooltip");
+    if (!dialog) content.setAttribute("role", press ? "group" : "tooltip");
     // The content hit area sits below its interactive children in paint order.
     run.buttons.get(path).after(content);
     const listeners = new AbortController();
@@ -11199,21 +11213,30 @@ class Workspace {
       clearTimeout(timer);
       if (open === layer.open || (open && control.disabled)) return;
       layer.open = open;
-      const type = popover ? (open ? "click" : "closePopover") : (open ? "openTooltip" : "closeTooltip");
-      this.triggerBehaviour(run, path, type);
+      const activate = press ? "click" : "openTooltip";
+      const dismiss = dialog ? "closeDialog" : press ? "closePopover" : "closeTooltip";
+      this.triggerBehaviour(run, path, open ? activate : dismiss);
     };
     const inside = node => layer.targets.includes(node) || node === content || layer.children.has(node);
     const outside = event => {
       // The press that opens a parent must not dismiss its still-hidden child.
-      if (popover && !layer.shown) return;
-      if (!event.composedPath().some(inside)) setOpen(false);
+      if (press && !layer.shown) return;
+      const path = event.composedPath();
+      if (path.some(inside)) return;
+      // Keep the parent containing the Dialog trigger open on backdrop dismissal.
+      const inPreview = path.includes(run.overlay);
+      if (inPreview && run.dialog && layer.children.has(run.dialog.content)) return;
+      if (dialog && layer.open && inPreview) {
+        event.preventDefault();
+        layer.escape();
+      } else setOpen(false);
     };
     const layer = {
       kind, content, targets: [], children: new Set(), open: control.open,
       escape() {
         const active = run.overlay.getRootNode().activeElement;
         // The closed variant can delegate focus to a different Button.
-        if (popover && inside(active)) layer.returnFrom = active;
+        if (press && (inside(active) || dialog)) layer.returnFrom = active;
         setOpen(false);
       },
       dispose() {
@@ -11224,7 +11247,17 @@ class Workspace {
     run.overlays.set(path, layer);
     const capture = { capture: true, signal: listeners.signal };
     window.addEventListener("pointerdown", outside, capture);
-    if (popover) {
+    if (dialog) {
+      content.addEventListener("pointerdown", event => event.preventDefault(), capture);
+      window.addEventListener("focusin", event => {
+        if (run.dialog !== layer || !layer.open) return;
+        const targets = this.dialogTargets(layer);
+        const active = event.composedPath()[0];
+        if (targets.length ? !targets.includes(active) : active !== run.overlay)
+          (targets[0] ?? run.overlay).focus({ preventScroll: true });
+      }, capture);
+    }
+    if (press) {
       // Keep the padding of a delegated trigger clickable without giving
       // the wrapper a second focus stop.
       const wrapper = run.buttons.get(path);
@@ -11234,7 +11267,7 @@ class Workspace {
       // Native buttons synthesize one click for Enter or Space, including
       // when a Button nested in the trigger owns its keyboard activation.
       run.overlay.addEventListener("click", event => {
-        if (!control.disabled && layer.targets.includes(event.target)) setOpen(!layer.open);
+        if (!control.disabled && layer.targets.includes(event.target)) setOpen(dialog || !layer.open);
       }, capture);
       return;
     }
@@ -11266,6 +11299,30 @@ class Workspace {
           !layer.targets.some(target => target.matches(":hover"))) setOpen(false);
     }, capture);
   }
+  dialogTargets(layer) {
+    return [...layer.children].filter(node => !node.hidden && !node.disabled && node.tabIndex >= 0);
+  }
+  placeBehaviourDialog(run, dialog) {
+    // All hit targets share the raster's coordinate system. Use their
+    // common container as the focus scope, leaving only panel controls live.
+    const { overlay } = run;
+    if (!dialog && !run.dialog) return;
+    run.dialog = dialog;
+    for (const child of overlay.children)
+      child.inert = Boolean(dialog && child !== dialog.content && !dialog.children.has(child));
+    if (!dialog) {
+      for (const attr of ["role", "aria-modal", "aria-label", "aria-description"]) overlay.removeAttribute(attr);
+      return;
+    }
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.setAttribute("aria-label", dialog.title);
+    if (dialog.description) overlay.setAttribute("aria-description", dialog.description);
+    else overlay.removeAttribute("aria-description");
+    const targets = this.dialogTargets(dialog);
+    if (dialog.open && !targets.includes(overlay.getRootNode().activeElement))
+      (targets[0] ?? overlay).focus({ preventScroll: true });
+  }
   placeBehaviourControls(run, controls) {
     const { overlay, buttons, viewport } = run;
     const active = overlay.getRootNode?.().activeElement;
@@ -11282,7 +11339,7 @@ class Workspace {
           // listener already handles activation once for the whole frame.
           if (type === "click") return;
           for (const [owner, layer] of run.overlays) {
-            if (layer.kind === "popover" && owner !== path && layer.targets.includes(button))
+            if (layer.kind !== "tooltip" && owner !== path && layer.targets.includes(button))
               this.triggerBehaviour(run, owner, type);
           }
         };
@@ -11305,14 +11362,15 @@ class Workspace {
       else button.removeAttribute("aria-invalid");
       if (kind === "switch") button.setAttribute("aria-checked", String(checked));
       // An authored-open panel can replace its trigger completely.
-      if ((kind === "popover" || kind === "tooltip") && !run.overlays.has(path))
+      if ((kind === "popover" || kind === "dialog" || kind === "tooltip") && !run.overlays.has(path))
         this.bindBehaviourOverlay(run, control);
     }
+    let dialog;
     for (const control of controls) {
       const layer = run.overlays.get(control.path);
       if (!layer) continue;
       const { content, children } = layer;
-      const popover = control.kind === "popover";
+      const press = control.kind !== "tooltip";
       const button = buttons.get(control.path);
       const targets = [button];
       children.clear();
@@ -11328,9 +11386,9 @@ class Workspace {
       // focus on a wrapper that opened the overlay by keyboard.
       const delegate = !button.matches(":focus") &&
         targets.some(child => child !== button && !child.hidden && !child.disabled);
-      if (popover) button.tabIndex = delegate ? -1 : 0;
+      if (press) button.tabIndex = delegate ? -1 : 0;
       if (delegate) {
-        if (!popover) button.disabled = true;
+        if (!press) button.disabled = true;
         button.setAttribute("aria-hidden", "true");
       } else button.removeAttribute("aria-hidden");
       for (const previous of layer.targets) {
@@ -11342,19 +11400,29 @@ class Workspace {
       }
       layer.targets = targets;
       this.placeBehaviourLayer(viewport, content, control.contentBounds);
-      layer.shown = popover ? control.shown : !button.hidden || !content.hidden;
-      content.setAttribute("aria-label", control.description || "");
+      layer.shown = press ? control.shown : !button.hidden || !content.hidden;
+      if (control.kind === "dialog") {
+        if (control.open && layer.shown) {
+          dialog = layer;
+          layer.title = control.title || control.name || control.path;
+          layer.description = control.description;
+        }
+      } else content.setAttribute("aria-label", control.description || "");
       for (const target of targets) {
         target.setAttribute("aria-expanded", String(control.open));
-        if (popover) {
+        if (press) {
           target.setAttribute("aria-haspopup", "dialog");
           target.setAttribute("aria-controls", content.id);
         } else if (control.open) target.setAttribute("aria-describedby", content.id);
         else target.removeAttribute("aria-describedby");
       }
-      if (layer.returnFrom && !control.open) {
+    }
+    this.placeBehaviourDialog(run, dialog);
+    for (const control of controls) {
+      const layer = run.overlays.get(control.path);
+      if (layer?.returnFrom && !control.open) {
         if (active === layer.returnFrom)
-          targets.find(target => !target.hidden && !target.disabled && target.tabIndex >= 0)?.focus({ preventScroll: true });
+          layer.targets.find(target => !target.hidden && !target.disabled && target.tabIndex >= 0)?.focus({ preventScroll: true });
         layer.returnFrom = null;
       }
     }
