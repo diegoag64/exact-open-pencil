@@ -833,6 +833,61 @@ await run("variable-override-precedence", () => {}, ({ graph, both, cycle }) => 
       orderPort.close();
       stopFigReaderWorker(orderCore);
     }
+    const groupPort = await openArchive(saved), groupCore = await parseFigFile(saved, { populate: "first-page" });
+    const groupSession = bindDocument("move existing FIG variables to a group", groupPort.graph);
+    const groupWriter = groupSession.attach("writer"), groupEditor = createEditor({ graph: groupCore });
+    const variableIds = [width, primitive];
+    const groupIntent = { kind: "variableMoveToGroup", variableIds, group: " Brand / Primary " };
+    const label = "Move variables to group";
+    try {
+      const original = project(groupPort.graph);
+      const move = (intent, path) => {
+        send(groupWriter, intent);
+        groupEditor.undo.runBatch(label, () => {
+          for (const id of variableIds) {
+            const name = groupCore.variables.get(id).name;
+            const leaf = name.slice(name.lastIndexOf("/") + 1);
+            const next = path ? `${path}/${leaf}` : leaf;
+            if (name !== next) groupEditor.renameVariable(id, next);
+          }
+        });
+      };
+      const checkGroup = async (state, names, revision, undo, redo) => {
+        const expected = { ...original, variables: original.variables.map(variable => {
+          const index = variableIds.indexOf(variable.id);
+          return index < 0 ? variable : { ...variable, name: names[index] };
+        }) };
+        equal(project(groupPort.graph), expected, state + " changes only names");
+        equal(project(groupCore), expected, state + " matches Core");
+        const current = groupWriter.snapshot();
+        equal([current.revision, current.undo, current.redo], [revision, undo, redo], state + " history");
+        equal([current.undo, current.redo], [groupEditor.undo.undoLabel, groupEditor.undo.redoLabel], state + " Core history");
+        await reopenTwice(state, undefined, groupPort, groupCore);
+      };
+      move(groupIntent, "Brand/Primary");
+      const grouped = ["Brand/Primary/Wide", "Brand/Primary/New number"];
+      await checkGroup("moved to nested group", grouped, 1, label, null);
+      move({ ...groupIntent, group: "" }, "");
+      const ungrouped = ["Wide", "New number"];
+      await checkGroup("moved to no group", ungrouped, 2, label, null);
+      send(groupWriter, { kind: "undo" });
+      groupEditor.undo.undo();
+      await checkGroup("group move undone", grouped, 3, label, label);
+      send(groupWriter, { kind: "undo" });
+      groupEditor.undo.undo();
+      await checkGroup("original names restored", ["Layout/Wide", "New number"], 4, null, label);
+      send(groupWriter, { kind: "redo" });
+      groupEditor.undo.redo();
+      await checkGroup("nested move redone", grouped, 5, label, label);
+      send(groupWriter, { kind: "redo" });
+      groupEditor.undo.redo();
+      await checkGroup("no-group move redone", ungrouped, 6, label, null);
+      console.log("Variable group move FIG: names, order, alias, values and bound width match Core through undo, redo and two reopens per state");
+    } finally {
+      groupSession.close();
+      groupPort.close();
+      stopFigReaderWorker(groupCore);
+    }
   } finally {
     session.close();
     port.close();

@@ -496,6 +496,33 @@ export function variableRenameError(graph, { variableId, name }) {
   return variableTargetError(graph, variableId) ?? (validName(name) ? null : "invalid");
 }
 
+export function variableMoveToGroupError(graph, { variableIds, group }) {
+  if (!Array.isArray(variableIds) || !variableIds.length || typeof group !== "string" || !text(group))
+    return "invalid";
+  for (const id of variableIds) {
+    const reason = variableTargetError(graph, id);
+    if (reason) return reason;
+  }
+  return null;
+}
+
+function variableGroupNames(graph, { variableIds, group }) {
+  const path = group.split("/").map(segment => segment.trim()).filter(Boolean).join("/");
+  return [...new Set(variableIds)].flatMap(id => {
+    const { name } = graph.variables.get(id);
+    const leaf = name.slice(name.lastIndexOf("/") + 1);
+    const next = path ? `${path}/${leaf}` : leaf;
+    return name === next ? [] : [[id, next]];
+  });
+}
+
+export function moveVariablesToGroup(editor, intent) {
+  const names = variableGroupNames(editor.graph, intent);
+  editor.undo.runBatch("Move variables to group", () => {
+    for (const [id, name] of names) editor.renameVariable(id, name);
+  });
+}
+
 export function variableDuplicateError(graph, { variableId, name }) {
   const variable = graph.variables.get(variableId);
   const collection = variable && graph.variableCollections.get(variable.collectionId);
@@ -591,6 +618,7 @@ export function editCollection(editor, { kind, collectionId, modeId, name, type 
 export function unchangedVariable(graph, intent) {
   if (intent.kind === "variableRename")
     return graph.variables.get(intent.variableId).name === intent.name.trim();
+  if (intent.kind === "variableMoveToGroup") return variableGroupNames(graph, intent).length === 0;
   if (intent.kind === "variableReorder") {
     const order = graph.variableCollections.get(intent.collectionId).variableIds;
     return order.indexOf(intent.variableId) === Math.min(intent.index, order.length - 1);
