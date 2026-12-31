@@ -4054,6 +4054,12 @@ def verify_diagnostics(product, folder, visual_out=None):
         assert json.loads(stored) == events, f"{trial}: unexpected diagnostics fields or count"
         previous = stored
 
+    # FigJam uses the same engine path but must not produce a FIG event.
+    fixture.with_suffix(".jam").write_bytes(fixture.read_bytes())
+    output = launch(product, work, "welcome-diagnostics-jam", "press:open;wait:3000")
+    assert "unexpected diagnostics request" not in output
+    assert "Invalid FIG chunks" in output and logs[0].read_bytes() == previous, "FigJam failure"
+
     subprocess.run([runtime(), "-e", """
       import { SceneGraph } from "@open-pencil/scene-graph";
       import { figFormat } from "@open-pencil/core/io";

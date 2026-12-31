@@ -239,7 +239,8 @@ extension Board {
 
   func testOpen() {
     if trial.hasPrefix("welcome-diagnostics-") {
-      open(folder.appendingPathComponent("PRIVATE_NAME.fig"))
+      let name = trial == "welcome-diagnostics-jam" ? "PRIVATE_NAME.jam" : "PRIVATE_NAME.fig"
+      open(folder.appendingPathComponent(name))
       return
     }
     if trial.hasPrefix("commands-panel-"), state != nil {

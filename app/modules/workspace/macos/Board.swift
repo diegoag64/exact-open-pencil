@@ -5827,8 +5827,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     do {
       snapshot = try await next.request(message)
     } catch let error as Failure {
-      // A recovered draft also sends "open". Only record local file failures.
-      if !closed, path != nil, diagnosticsEnabled {
+      // Recovered drafts and FigJam share this engine path with local FIG files.
+      if !closed, path?.pathExtension.lowercased() == "fig", diagnosticsEnabled {
         try? await ScopedFileRecords.shared.recordFIGOpenFailure()
       }
       throw error
