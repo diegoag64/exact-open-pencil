@@ -122,7 +122,11 @@ Step 48 adds read-only Dialog playback in the selected web root. On #587 a Dialo
 
 The Step 48 recheck covers inherited panel colours, a closed Popover introduced by a Dialog and a Dialog backdrop press outside its parent Popover. A Switch replacing a trigger at the same path now receives clicks only in its own variant. Background AppKit stopped at “Split pan settle” again. Compare active pane, crops and selection after each cancellation using the Step 47 replay.
 
-Next: support a Select inside a Dialog, including keyboard choice and inner-first dismissal. Lottie and native preview remain open. Native presenter keyboard parity awaits a native presenter route.
+Step 49 adds Select inside Dialog in the selected web root. On `ae02071a` Select alone returned `no-controls`. The preview now resolves options in the open variant, returns focus after choice or Escape and keeps the chosen text on the private graph until preview ends. Chromium and WebKit checked keyboard and pointer input, the rendered label, inner-first dismissal, reset and authored FIG copies. The [Step 49 proof](../evidence/0303.md#step-49-select-inside-dialog) records the visual, negative controls and Exact checks.
+
+The Step 49 review added coverage for a Button instance as an option, a Dialog authored open and Tab navigation from an option between sibling switches. Exact hostless verify repeated the two Home failures on base and change. Background AppKit again stopped at “Split pan settle” at revision 0. Use the Step 47 cancellation replay to isolate the active pane.
+
+Next: support Dropdown Menu with open-only menu items, separators and keyboard dismissal in web preview. Lottie and native preview remain open. Native presenter keyboard parity awaits a native presenter route.
 
 ## Verification
 
@@ -177,3 +181,4 @@ Next: support a Select inside a Dialog, including keyboard choice and inner-firs
 - [Step 46: Read-only Popover playback](../evidence/0303.md#step-46-read-only-popover-playback)
 - [Step 47: Stacked Popovers](../evidence/0303.md#step-47-stacked-popovers)
 - [Step 48: Read-only Dialog playback](../evidence/0303.md#step-48-read-only-dialog-playback)
+- [Step 49: Select inside Dialog](../evidence/0303.md#step-49-select-inside-dialog)

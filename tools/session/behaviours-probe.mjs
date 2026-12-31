@@ -203,6 +203,25 @@ assert.equal(modal.sampleGraph().preview.content.visible, false);
 assert.equal(previewOverlay({ ...dialog, booleans: { disabled: bound(true) } }).trigger("Hint", "Space").open, false);
 console.log("PASS Dialog activation, repeated click, disabled trigger and explicit dismissal");
 
+const select = { ...tooltip, kind: "select", behaviour: { texts: { value: { propertyId: "Value" } } },
+  options: [{ path: "Hint/Content/Apple", text: "Apple" }, { path: "Hint/Content/Banana", text: "Banana" }] };
+const picker = previewOverlay(select);
+assert.equal(picker.reason, undefined, "Select alone enables playback");
+const choose = { option: select.options[1].path };
+assert.equal(picker.trigger("Hint", choose).reason, "invalid", "closed Select");
+assert.equal(picker.trigger("Hint", "Enter").open, true);
+assert.equal(picker.trigger("Hint", { option: "Hint/Content/Heading" }).reason, "invalid");
+assert.equal(picker.trigger("Hint", choose).open, false);
+assert.deepEqual(picker.sampleGraph().preview.override.properties, { Value: "Banana" });
+assert.equal(picker.trigger("Hint", "Space").open, true);
+assert.equal(picker.trigger("Hint", "closeSelect").open, false);
+assert.deepEqual(picker.sampleGraph().preview.override.properties, { Value: "Banana" });
+picker.reset();
+assert.deepEqual(picker.sampleGraph().preview.override.properties, {});
+assert.equal(modal.trigger("Hint", choose).reason, "invalid");
+assert.equal(previewOverlay({ ...select, booleans: { disabled: bound(true) } }).trigger("Hint", "click").open, false);
+console.log("PASS Select validates choices, retains the preview value on dismissal and resets");
+
 assert.equal(trigger("Group/Switch", "click").checked, true);
 view.busy = true;
 assert.equal(play.sample().reason, "spec-busy");
