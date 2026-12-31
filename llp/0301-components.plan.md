@@ -101,4 +101,8 @@ Review exposed a path back to Pair through an assigned slot and a valid badge hi
 
 [Step 34 evidence](../evidence/0301.md#step-34-follow-badge-references-across-two-unopened-pages) covers a badge on Choices with a nested definition on Parts. The existing picker accepts Nested → Violet and rejects Indirect → Contains Pair inside Pair. Locks and circular requests leave both pages untouched. The session checks the exact definitions loaded through undo, redo and FIG reopen on Plain and Light. Both pages stay pending.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next, visit Parts after choosing Nested, edit Violet’s Mark, then open Choices. Compare instance updates, layer order and duplicate IDs against Core through undo, redo and FIG reopen. Native workspace parity remains open.
+[Step 35 evidence](../evidence/0301.md#step-35-edit-mark-before-opening-choices) follows Nested into Parts. Turning off Violet’s Mark updates the two restored badges and opening Choices adds a hidden copy in the slot. The session matches Core’s ordered layers through undo, redo and FIG reopen. Reversing Choices passed Step 34 and now fails, as do duplicate IDs and stale copies.
+
+Chromium and WebKit reopened both Orbit badges without their stars. The captures show five Premium badges retaining their appearance. Packaged Exact checks and background AppKit shape probes passed with the existing hostless verification gaps.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next, save immediately after editing Mark with Choices still pending. Reopen and check the slot copy, both badges and layer order against Core on the first visit to Choices. Native workspace parity remains open.

@@ -395,7 +395,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       await checkSwitches();
       const pairs = await tab.workers()[0].evaluate(() => {
         const graph = self.viewportTestGraph();
-        const [sheet, pairPage, choices, parts] = graph.getPages();
+        const [sheet, pairPage, parts, choices] = graph.getPages();
         for (const page of [choices, parts]) {
           const unexpected = graph.getChildren(page.id).find(node =>
             ["Unrelated", "Contains Pair", "Indirect"].includes(node.name));
@@ -448,7 +448,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
         const graph = self.viewportTestGraph();
         return graph.getPages().slice(2).map(page => graph.getChildren(page.id).map(node => node.name));
       });
-      const expected = { Violet: [["Violet"], []], Orbit: [["Orbit"], ["Star"]] };
+      const expected = { Violet: [[], ["Violet"]], Orbit: [["Star"], ["Orbit"]] };
       assert.deepEqual(loaded, expected[choice] ?? [[], []]);
       await nested.scrollIntoViewIfNeeded();
       if (engine === "chromium" && capturePath) await tab.screenshot({ path: capturePath });
@@ -491,8 +491,67 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await editPlain("Custom", "Basic", "edited", process.env.PENCIL_EDITED_PLAIN_PNG, process.env.PENCIL_EDITED_LIGHT_PNG);
     await editPlain("Basic", "Violet", "third", process.env.PENCIL_THIRD_PLAIN_PNG, process.env.PENCIL_THIRD_LIGHT_PNG);
     await editPlain("Violet", "Orbit", "nested", process.env.PENCIL_ORBIT_PLAIN_PNG, process.env.PENCIL_ORBIT_LIGHT_PNG);
-    await tab.getByTestId("close").click();
     console.log("Passed dormant swaps across two unopened pages, history and FIG reopen", engine, browser.version());
+
+    // Orbit → Star is the rendered counterpart of Nested → Violet in the session case.
+    const checkMarks = async (visible, choicesOpen) => {
+      const result = await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const [, pairs, parts, choices] = graph.getPages();
+        const roots = page => graph.getChildren(page.id).map(node => node.name);
+        const [star] = graph.getChildren(parts.id);
+        const orbit = graph.getChildren(choices.id).find(node => node.name === "Orbit");
+        const editable = graph.getChildren(pairs.id).find(node => node.name === "Editable pair");
+        const [action] = graph.getChildren(editable.id);
+        const badges = graph.getChildren(action.id).filter(node => node.type === "INSTANCE");
+        const sources = [star, ...[orbit, ...badges].map(badge =>
+          graph.getChildren(badge.id).find(child => child.componentId === star.id))];
+        const marks = sources.flatMap(source => graph.getChildren(source.id));
+        return {
+          parts: roots(parts), choices: roots(choices),
+          distinct: new Set(marks.map(mark => mark.id)).size,
+          marks: marks.map(mark => [mark.name, mark.visible]),
+        };
+      });
+      assert.deepEqual(result, {
+        parts: ["Star", "Contains Pair", "Unrelated"],
+        choices: choicesOpen ? ["Violet", "Orbit", "Indirect", "Unrelated"] : ["Orbit"],
+        distinct: 4, marks: Array(4).fill(["Mark", visible]),
+      });
+    };
+    await visit("next");
+    await select("Star");
+    await checkMarks(true, false);
+    const visibility = tab.getByRole("region", { name: "Visibility properties" });
+    await visibility.getByRole("combobox", { name: "Layer" }).selectOption({ label: "Mark" });
+    const propertyName = visibility.getByRole("textbox", { name: "Property name" });
+    await propertyName.fill("Show mark");
+    await propertyName.press("Enter");
+    await ready(1);
+    await visibility.getByRole("checkbox", { name: /^Show mark/ }).click();
+    await ready(2);
+    await checkMarks(false, false);
+    await visit("next");
+    await select("Orbit");
+    await checkMarks(false, true);
+    await tab.getByTestId("undo").click();
+    await ready(3);
+    await checkMarks(true, true);
+    await tab.getByTestId("redo").click();
+    await ready(4);
+    await checkMarks(false, true);
+    await reopenPair(4, "hidden-mark", "Light", "Orbit", process.env.PENCIL_MARK_PNG);
+    await visit("next");
+    await select("Star");
+    const toggle = visibility.getByRole("checkbox", { name: /^Show mark/ });
+    await expect(toggle).toBeVisible();
+    await expect(toggle).not.toBeChecked();
+    await checkMarks(false, false);
+    await visit("next");
+    await select("Orbit");
+    await checkMarks(false, true);
+    await tab.getByTestId("close").click();
+    console.log("Passed Parts edit before opening Choices, history and FIG reopen", engine, browser.version());
 
     const checkCards = async state => {
       const cards = await tab.workers()[0].evaluate(() => {

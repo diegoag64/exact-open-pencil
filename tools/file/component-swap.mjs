@@ -127,13 +127,13 @@ if (process.argv[2]) {
     design.createInstance(dark.id, pair.id, { name, x: 16, y: 16 + index * 192, isExposedInstance: true });
   design.createInstance(pair.id, pairs.id, { name: "Peer", x: 240 });
   design.createInstance(pair.id, pairs.id, { name: "Editable pair", x: 480 });
-  const choices = design.addPage("Choices");
   const parts = design.addPage("Parts");
+  const choices = design.addPage("Choices");
   createBadge(choices, "Violet", 16, fill(0.43, 0.19, 0.78));
   const star = design.createNode("COMPONENT", parts.id, {
     name: "Star", x: 16, width: 24, height: 24, fills: [],
   });
-  design.createNode("STAR", star.id, { width: 24, height: 24, fills: fill(1, 0.8, 0.22) });
+  design.createNode("STAR", star.id, { name: "Mark", width: 24, height: 24, fills: fill(1, 0.8, 0.22) });
   const orbit = createBadge(choices, "Orbit", 222, fill(0.14, 0.24, 0.6));
   design.createInstance(star.id, orbit.id, { x: 12, y: 10 });
   const cyclic = design.createNode("COMPONENT", parts.id, { name: "Contains Pair", x: 90 });
