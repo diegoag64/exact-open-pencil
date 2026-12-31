@@ -664,6 +664,15 @@ extension Board {
     print("PASS native room pins cleared on leave")
   }
 
+  private func chooseRoomThread(_ text: String, picker: NSPopUpButton) async throws {
+    try await untilRoom("Thread picker did not become available") { !busy && picker.isEnabled }
+    guard let index = picker.itemArray.firstIndex(where: { $0.title.contains(text) }),
+          let menu = picker.menu else { throw Failure("Missing thread choice: " + text) }
+    menu.performActionForItem(at: index)
+    try await untilRoom("Share navigation did not settle") { !busy }
+    guard picker.indexOfSelectedItem == index else { throw Failure("Share lost the selected thread") }
+  }
+
   private func testRoomsPinThreads(peer: Board, first: RoomComment, window: NSWindow, content: NSView,
                                    controls: RoomControls) async throws {
     func find(_ view: NSView, _ id: String) -> NSView? {
@@ -721,12 +730,14 @@ extension Board {
       return color
     }
     // At the strict gap the two 32 pt pins still overlap by 4 pt.
+    let peerRevision = peer.state?.revision
     guard try await native.addRoomComment(text: "Check spacing", roomId: roomId, pageId: page,
                                           visit: snapshot.visit, at: CGPoint(x: first.x + 28, y: first.y)) else {
       throw Failure("Could not create the second pin")
     }
     try await untilRoom("Both threads did not reach the room peers") {
-      !busy && !peer.busy && roomComments.count == 2 && peer.roomComments.count == 2
+      !busy && !peer.busy && state?.revision != snapshot.revision && peer.state?.revision != peerRevision &&
+        roomComments.count == 2 && peer.roomComments.count == 2
     }
     guard let second = roomComments.first(where: { $0.id != first.id }), let top = roomComments.last else {
       throw Failure("Missing overlapping pin")
@@ -736,6 +747,7 @@ extension Board {
     guard input.isHiddenOrHasHiddenAncestor, list.isHiddenOrHasHiddenAncestor else {
       throw Failure("Share was not closed before the first pin click")
     }
+    try await untilRoom("Board still refreshing before Pen") { !busy }
     armVector(.pen)
     try press(point(first, dx: -48))
     guard penDraft?.points.count == 1 else { throw Failure("Pen did not start beside the pin") }
@@ -875,6 +887,98 @@ extension Board {
       }
     }
     print("PASS both native pin thread peers saved scoped FIG copies")
+
+    // Follow the peer offscreen in the right pane. Share should navigate
+    // this pane, even though the left pane already shows the chosen pin.
+    paneCommand("focusPane", index: 1)
+    try await untilRoom("Missing second pane for Share") { !busy && state?.activePane == 1 }
+    guard let peerID = room?.peers.first?.peerId, let other = peer.state,
+          let comment = find(controls, "room-comment-input") as? NSTextField else {
+      throw Failure("Missing Share peer or page comment field")
+    }
+    let distant: Snapshot = try await remote.request(["op": "zoomPane", "index": 0,
+      "revision": other.revision, "visit": other.visit, "camera": ["x": -900, "y": 500, "zoom": 2]])
+    try peer.show(distant)
+    followRoomPeer(peerID)
+    try await untilRoom("Share did not start offscreen at 200%") {
+      !busy && state?.page == page && state?.activePane == 1 && state?.paneCameras?[1]?.zoom == 2
+    }
+    try click("room-show-resolved")
+    comment.stringValue = "Page draft"
+    guard !panes[1].bounds.contains(point(first, pane: 1)) else { throw Failure("Expected an offscreen pin") }
+    func choose(_ thread: RoomComment, zoom: CGFloat, draft: String) async throws {
+      guard let before = state else { throw Failure("Missing Share snapshot") }
+      try await chooseRoomThread(thread.text, picker: picker)
+      let tip = point(thread, pane: 1, dx: 0, dy: 0)
+      let pane = panes[1]
+      guard abs(tip.x - pane.bounds.midX) < 0.01, abs(tip.y - pane.bounds.midY) < 0.01 else {
+        throw Failure("Share left the pin off center by \(tip.x - pane.bounds.midX), \(tip.y - pane.bounds.midY)")
+      }
+      guard pane.scale == zoom else { throw Failure("Share changed zoom to \(pane.scale)") }
+      let marks = roomPins(in: pane, index: 1, page: page, pan: .zero)
+      guard marks.pins.contains(where: { $0.selected && $0.thread.id == thread.id }),
+            editor(thread)?.string == draft, comment.stringValue == "Page draft" else {
+        throw Failure("Share lost the selected pin, focus or drafts")
+      }
+      guard let after = state, after.activePane == 1, after.paneCameras?[0] == before.paneCameras?[0],
+            after.paneSelections == before.paneSelections, after.visit == before.visit,
+            after.revision == before.revision, !after.dirty, after.undo == before.undo, after.redo == before.redo,
+            peer.state?.paneCameras == distant.paneCameras, peer.state?.revision == distant.revision else {
+        throw Failure("Share changed another pane, peer, selection or document")
+      }
+    }
+    try await choose(first, zoom: 2, draft: "Keep anchor draft")
+    try await untilRoom("Share kept following the peer") { room?.followedPeerId == nil }
+    guard let centered = try capture(content, content.bounds).representation(using: .png, properties: [:])
+    else { throw Failure("Missing centered pin PNG") }
+    try centered.write(to: folder.appendingPathComponent("native-rooms-share-thread.png"))
+    picker.menu?.performActionForItem(at: 0)
+    guard selectedRoomPin == nil, input.isHiddenOrHasHiddenAncestor else { throw Failure("Share kept the pin selected") }
+    paneCommand("zoomPane", index: 1, zoom: 0.5)
+    try await untilRoom("Share zoom did not settle") { !busy }
+    content.layoutSubtreeIfNeeded()
+    guard roomPins(in: panes[1], index: 1, page: page, pan: .zero).counts.count == 1 else {
+      throw Failure("Expected a cluster at 50%")
+    }
+    try await choose(second, zoom: 0.5, draft: "Keep spacing draft")
+    print("PASS Share centered offscreen and clustered tips at 200% and 50% with Reply focused")
+
+    // Moving focus from Properties to Reply commits the anchor's new X.
+    selectLayers("selectAll")
+    try await untilRoom("Missing anchor selection") { !busy && state?.selection.count == 1 }
+    guard window.makeFirstResponder(xField), let xEditor = xField.currentEditor() as? NSTextView else {
+      throw Failure("Missing Properties X field")
+    }
+    type("144", in: xEditor)
+    try await chooseRoomThread(first.text, picker: picker)
+    try await untilRoom("Share did not commit the X edit") {
+      !busy && roomComments.first(where: { $0.id == first.id })?.x == first.x + 64
+    }
+    content.layoutSubtreeIfNeeded()
+    guard state?.paneCameras?[1]?.x == first.x + 64, state?.paneCameras?[1]?.y == first.y,
+          editor(first)?.string == "Keep anchor draft" else {
+      throw Failure("Share missed the moved tip after the Properties commit")
+    }
+    print("PASS Share centered the moved tip after committing Properties")
+
+    // Fit a short pane by height, then let the Reply row take 29 points.
+    picker.menu?.performActionForItem(at: 0)
+    split(down: true)
+    try await untilRoom("Missing lower pane for Fit") { !busy && state?.activePane == 2 }
+    zoomActive(to: nil)
+    try await untilRoom("Fit did not settle") { !busy && state?.paneCameras?[2] == nil }
+    content.layoutSubtreeIfNeeded()
+    let fitted = panes[2]
+    guard fitted.scale < 1, input.isHiddenOrHasHiddenAncestor else { throw Failure("Expected height-limited Fit") }
+    try await chooseRoomThread(second.text, picker: picker)
+    content.layoutSubtreeIfNeeded()
+    guard panes[2].bounds.height < fitted.bounds.height, editor(second)?.string == "Keep spacing draft" else {
+      throw Failure("Reply did not shorten the fitted pane")
+    }
+    guard panes[2].scale == fitted.scale else {
+      throw Failure("Share shrank Fit from \(fitted.scale) to \(panes[2].scale)")
+    }
+    print("PASS Share preserved Fit zoom when Reply shortened the pane")
     try click("room-leave")
     try await untilRoom("Leaving did not clear the selected pin thread") {
       !busy && room == nil && picker.indexOfSelectedItem == 0 && input.isHiddenOrHasHiddenAncestor
@@ -1326,12 +1430,9 @@ extension Board {
         !picker.isHiddenOrHasHiddenAncestor && picker.numberOfItems == 3
     }
     guard let layout = original.first(where: { $0.text == "Check layout" }) else { throw Failure("Missing layout thread") }
-    func select(_ text: String) throws {
-      guard let index = picker.itemArray.firstIndex(where: { $0.title.contains(text) }),
-            let menu = picker.menu else { throw Failure("Missing thread choice: " + text) }
-      menu.performActionForItem(at: index)
-      guard picker.indexOfSelectedItem == index,
-            !input.isHiddenOrHasHiddenAncestor, window.firstResponder === input.currentEditor() else {
+    func select(_ text: String) async throws {
+      try await chooseRoomThread(text, picker: picker)
+      guard !input.isHiddenOrHasHiddenAncestor, window.firstResponder === input.currentEditor() else {
         throw Failure("Thread selection did not open and focus Reply")
       }
     }
@@ -1347,15 +1448,15 @@ extension Board {
       field.insertText(text, replacementRange: field.selectedRange())
     }
     func draft() -> String { input.currentEditor()?.string ?? input.stringValue }
-    try select("Check layout")
+    try await select("Check layout")
     try type("    ")
     guard !send.isEnabled else { throw Failure("Whitespace reply enabled Post reply") }
     try field().doCommand(by: #selector(NSResponder.insertNewline(_:)))
     try type("  Native reply <24 px>  ")
-    try select("Check color")
+    try await select("Check color")
     guard draft().isEmpty, !send.isEnabled else { throw Failure("Reply draft crossed threads") }
     try type("Color draft")
-    try select("Check layout")
+    try await select("Check layout")
     guard draft() == "  Native reply <24 px>  " && send.isEnabled else { throw Failure("Switching threads lost a draft") }
     changePage(next: true)
     try await untilRoom("Native did not switch to an empty page") {
@@ -1421,9 +1522,9 @@ extension Board {
       throw Failure("Negative control delivered the dropped reply")
     }
     try await untilRoom("Enter reply did not reach the host", delivered)
-    try select("Check color")
+    try await select("Check color")
     guard draft() == "Color draft" else { throw Failure("Posting cleared a different thread's draft") }
-    try select("Check layout")
+    try await select("Check layout")
     guard draft().isEmpty else { throw Failure("Sent reply returned as a draft") }
     try type("Button reply")
     send.performClick(nil)
@@ -1493,12 +1594,9 @@ extension Board {
       }
       return thread
     }
-    func select(_ text: String) throws {
-      guard let index = picker.itemArray.firstIndex(where: { $0.title.contains(text) }), let menu = picker.menu else {
-        throw Failure("Missing thread choice: " + text)
-      }
-      menu.performActionForItem(at: index)
-      guard picker.indexOfSelectedItem == index, !input.isHiddenOrHasHiddenAncestor else {
+    func select(_ text: String) async throws {
+      try await chooseRoomThread(text, picker: picker)
+      guard !input.isHiddenOrHasHiddenAncestor else {
         throw Failure("Thread selection did not show Reply")
       }
     }
@@ -1565,7 +1663,7 @@ extension Board {
     }
     print("PASS native resolution refused stale page, wrong room, missing thread and wrong resolution")
 
-    try select("Check contrast")
+    try await select("Check contrast")
     guard let editor = input.currentEditor() as? NSTextView, action.isEnabled, action.title == "Resolve" else {
       throw Failure("Missing Resolve on the selected open thread")
     }
@@ -1600,7 +1698,7 @@ extension Board {
     show.performClick(nil)
     guard show.state == .on, picker.numberOfItems == 3, picker.indexOfSelectedItem == 0,
           list.string.contains(contrast.text) else { throw Failure("Show resolved did not reveal the deselected thread") }
-    try select(contrast.text)
+    try await select(contrast.text)
     guard draft() == "Keep this draft", action.title == "Reopen" else {
       throw Failure("Showing a resolved thread lost its draft or Reopen action")
     }
@@ -1609,7 +1707,7 @@ extension Board {
       throw Failure("Hiding a selected resolved thread did not deselect it")
     }
     show.performClick(nil)
-    try select(contrast.text)
+    try await select(contrast.text)
     guard draft() == "Keep this draft", state?.dirty == false else {
       throw Failure("Local visibility changed the draft or dirtied the saved document")
     }
@@ -1646,7 +1744,7 @@ extension Board {
         draft().isEmpty && action.title == "Resolve"
     }
     try await resolveFromPeer(spacing.id)
-    try select(spacing.text)
+    try await select(spacing.text)
     try await untilRoom("Peer resolution did not update native Reopen") { action.title == "Reopen" && action.isEnabled }
     print("PASS replying to a visibly resolved thread reopened it on both peers")
 
