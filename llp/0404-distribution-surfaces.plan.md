@@ -43,6 +43,7 @@
 | `0404/native-preparation-diagnostics` | Opening a local FIG in AppKit records one classified preparation in Settings with the terminal phase and a duration bucket. Teardown cancels once. Opt-out suppresses the event, private file data stays out of the log and the synthetic request sink stays silent. (Step 29) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-recovery-diagnostics` | Each attempted AppKit draft restore records one classified outcome with its phase and duration bucket. Failed drafts survive and later drafts open. Teardown cancels once, opt-out suppresses recording and private draft data stays out of the log and Settings. (Step 30) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-page-switch-diagnostics` | AppKit Page Up and Page Down record a classified outcome, terminal phase and duration bucket. Page boundaries and opt-out add nothing. Teardown cancels once and private page data stays out of the log and Settings. (Step 31) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
+| `0404/native-font-retry-diagnostics` | AppKit times explicit font retries from the action. Settings shows classified outcomes and duration buckets. Lookup and render failures keep font-failed. Teardown cancels once. Opt-out suppresses queued and active retries and private details stay out of the log and Settings. (Step 32) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -369,6 +370,16 @@ macOS and test passed. Hostless verify and governs retained
 Step 30's findings. Coverage is one background window with a
 synthetic FIG and local store.
 
-Next open step (Step 32) is native font retry preparation
-diagnostics. Compare Step 15 on timing from Retry, success,
-failure, cancellation and opt-out.
+Step 32, [Native font retry preparation diagnostics](../evidence/0404.md#step-32-native-font-retry-preparation-diagnostics),
+adds the missing Retry rows to native Settings. A five-second wait
+behind an inspector edit counted toward the completion. The capture
+shows both failure phases as font-failed, with reading expanded,
+and one teardown cancellation. Synthetic stores exercised opt-out
+across relaunch. Controls caught a shifted boundary, private fields
+and a late duplicate. Exact Contract, web, macOS and test passed.
+Hostless verify and governs retained Step 31's findings. Coverage
+ends at snapshot application in one background AppKit window.
+
+Next open step (Step 33) is native document failure diagnostics.
+Compare Step 16's SVG drop and inspector export with the pinned
+recorder, including cancellation, successful retry and opt-out.

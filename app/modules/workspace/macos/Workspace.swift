@@ -991,13 +991,14 @@ private final class Drawing: LocalWorkspace_DrawingView {
       let detail: String
       switch result.outcome {
       case .completed: detail = label("preparationCompleted")
-      case .failed: detail = label("preparationFailed").replacingOccurrences(of: "{code}", with: result.phase.failureCode)
+      case .failed: detail = label("preparationFailed").replacingOccurrences(of: "{code}", with: result.failure)
       case .cancelled: detail = label("preparationCancelled").replacingOccurrences(of: "{reason}", with: "tab-closed")
       }
       let title = switch result.kind {
       case .documentOpen: "preparationDocumentOpen"
       case .recoveryRestore: "preparationRecoveryRestore"
       case .pageSwitch: "preparationPageSwitch"
+      case .fontRetry: "preparationFontRetry"
       }
       return (label(title), detail.replacingOccurrences(of: "{duration}", with: result.bucket.label))
     case .runtime(let name): return (label("runtimeError").replacingOccurrences(of: "{name}", with: name), "")

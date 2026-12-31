@@ -4442,7 +4442,8 @@ def verify_fig_preparations(product, folder, visual_out):
     for path in (fixture, overflow, unsupported):
         print(path.name, hashlib.sha256(path.read_bytes()).hexdigest())
     original = fixture.read_bytes()
-    verify_page_preparations(product, work / "pages", original, visual_out)
+    for kind in ("font-retry", "page-switch"):
+        verify_pane_preparations(product, work / kind, original, visual_out, kind)
     events = []
     prefix = "welcome-diagnostics-preparation-"
 
@@ -4514,7 +4515,12 @@ def verify_fig_preparations(product, folder, visual_out):
                                  unsupported.read_bytes(), overflow.read_bytes(), visual_out)
 
 
-def verify_page_preparations(product, work, original, visual_out):
+def verify_pane_preparations(product, work, original, visual_out, kind):
+    fonts = kind == "font-retry"
+    prefix = "welcome-diagnostics-fonts-" if fonts else "welcome-diagnostics-pages-"
+    phase = "reading" if fonts else "populating-page"
+    code = "font-failed" if fonts else "layout-failed"
+    title = "Retry fonts" if fonts else "Switch page"
     work.mkdir()
     (work / "welcome.done").touch()
     (work / "language.txt").write_text("en")
@@ -4524,8 +4530,10 @@ def verify_page_preparations(product, work, original, visual_out):
     started = time.time_ns() // 1_000_000
 
     def replay(name):
-        output = launch(product, work, "welcome-diagnostics-pages-" + name, "press:open;wait:6000")
-        assert "page preparations settled" in output and "unexpected diagnostics request" not in output
+        wait = 11000 if fonts and name == "retry" else 6000
+        output = launch(product, work, prefix + name, f"press:open;wait:{wait}")
+        marker = "font preparations settled" if fonts else "page preparations settled"
+        assert marker in output and "unexpected diagnostics request" not in output
         assert fixture.read_bytes() == original
         log, = work.glob("*/storage-v1/diagnostics.json")
         events = json.loads(log.read_bytes())
@@ -4537,34 +4545,37 @@ def verify_page_preparations(product, work, original, visual_out):
             assert marker not in json.dumps(events)
         return events
 
-    events = replay("switch")
+    events = replay("retry" if fonts else "switch")
     assert preference.read_text() == "false"
-    opened, timed, failure, previous = events
+    opened, timed, failure, last = events
     check_fig_preparation([opened], "completed", "preparing-render")
-    for entry in (timed, previous):
-        check_fig_preparation([entry], "completed", "preparing-render", kind="page-switch")
-    assert timed["attributes"]["durationBucket"] == "1s-5s"
-    check_fig_preparation([failure], "failed", "populating-page", "layout-failed", kind="page-switch")
+    check_fig_preparation([timed], "completed", "preparing-render", kind=kind)
+    assert timed["attributes"]["durationBucket"] == ("5s-30s" if fonts else "1s-5s")
+    check_fig_preparation([failure], "failed", phase, code, kind=kind)
+    if fonts:
+        check_fig_preparation([last], "failed", "preparing-render", code, kind=kind)
+    else:
+        check_fig_preparation([last], "completed", "preparing-render", kind=kind)
     resumed = replay("resume")
     assert preference.read_text() == "true" and resumed[:-1] == events
-    check_fig_preparation(resumed[-1:], "cancelled", "populating-page", kind="page-switch")
+    check_fig_preparation(resumed[-1:], "cancelled", phase, kind=kind)
 
     row = "diagnostic-" + failure["id"]
-    trial = "welcome-diagnostics-pages-expanded"
+    trial = prefix + "expanded"
     script = f"press:settings-open;wait:500;focus:{row};press:{row};wait:400;scroll:settings-scroll:350;wait:250"
     output = launch(product, work, trial, script, "light")
     assert "unexpected diagnostics request" not in output
     texts = json.loads((work / (trial + ".json")).read_text())["texts"]
     assert not any("PRIVATE_" in text or "Find Source" in text or "Find Destination" in text for text in texts)
-    assert texts.count("Switch page") == 4 and "Completed · 1–5 s" in texts
-    for label in ("Cancelled: tab-closed", "Failed: layout-failed"):
-        assert any(text.startswith(label + " · ") for text in texts), label
-    assert ("kind: page-switch · outcome: failed · failureCode: layout-failed · terminalPhase: populating-page"
+    assert texts.count(title) == 4 and ("Completed · 5–30 s" if fonts else "Completed · 1–5 s") in texts
+    assert any(text.startswith("Cancelled: tab-closed · ") for text in texts)
+    assert sum(text.startswith(f"Failed: {code} · ") for text in texts) == (2 if fonts else 1)
+    assert (f"kind: {kind} · outcome: failed · failureCode: {code} · terminalPhase: {phase}"
             " · durationBucket: " + failure["attributes"]["durationBucket"]) in texts
     if visual_out:
         visual_out.mkdir(parents=True, exist_ok=True)
-        shutil.copy(work / (trial + "-host.png"), visual_out / "0404-native-page-switch.png")
-    print("Passed native page switch timing, layout failure, cancellation and opt-out")
+        shutil.copy(work / (trial + "-host.png"), visual_out / f"0404-native-{kind}.png")
+    print(f"Passed native {kind} timing, failure, cancellation and opt-out")
 
 
 def verify_recovery_preparations(product, work, log_path, valid, layout, overflow, visual_out):
