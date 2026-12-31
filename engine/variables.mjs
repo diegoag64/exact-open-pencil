@@ -32,6 +32,12 @@ export function preserveRenderVariableModes(source, scene, node) {
 }
 
 const channels = ["r", "g", "b", "a"];
+const scopesByType = new Map([
+  ["COLOR", ["ALL_FILLS", "FRAME_FILL", "SHAPE_FILL", "TEXT_FILL", "STROKE", "EFFECT_COLOR"]],
+  ["FLOAT", ["CORNER_RADIUS", "WIDTH_HEIGHT", "GAP", "STROKE_FLOAT", "OPACITY", "EFFECT_FLOAT",
+    "FONT_STYLE", "FONT_SIZE", "LINE_HEIGHT", "LETTER_SPACING", "PARAGRAPH_SPACING", "PARAGRAPH_INDENT"]],
+  ["STRING", ["TEXT_CONTENT", "FONT_FAMILY", "FONT_STYLE"]],
+]);
 const number = value => typeof value === "number" && Number.isFinite(value) && Number.isFinite(Math.fround(value));
 // The FIG writer refuses a null character and would not keep a lone surrogate.
 const text = value => value.isWellFormed() && !value.includes("\0");
@@ -319,6 +325,8 @@ function projectVariableValue(graph, variable, live) {
   return {
     id, name: variable.name, type: variable.type, collectionName: collection.name,
     description: variable.description ?? "",
+    scopes: [...(variable.scopes ?? [])],
+    scopeOptions: [...(scopesByType.get(variable.type) ?? [])],
     hiddenFromPublishing: isLibraryVariable(variable) ? null : (variable.hiddenFromPublishing ?? false),
     readOnly, libraryCollection,
     modes: collection.modes.map(({ modeId, name }) => {
@@ -509,6 +517,20 @@ export function variablePublishingVisibilityError(graph, { variableId, hiddenFro
       typeof hiddenFromPublishing === "boolean" ? null : "invalid");
 }
 
+export function variableScopeError(graph, { variableId, scope, checked }) {
+  const targetError = variableTargetError(graph, variableId);
+  if (targetError) return targetError;
+  const variable = graph.variables.get(variableId);
+  if (!graph.variableCollections.has(variable.collectionId)) return "unknown-variable";
+  return typeof checked === "boolean" && scopesByType.get(variable.type)?.includes(scope) ? null : "invalid";
+}
+
+export function toggleVariableScope(editor, { variableId, scope, checked }) {
+  const scopes = (editor.graph.variables.get(variableId).scopes ?? []).filter(item => item !== "ALL_SCOPES");
+  const next = checked ? [...scopes, scope] : scopes.filter(item => item !== scope);
+  editor.updateVariableToken(variableId, { scopes: next.length ? next : undefined });
+}
+
 export function variableMoveToGroupError(graph, { variableIds, group }) {
   if (!Array.isArray(variableIds) || !variableIds.length || typeof group !== "string" || !text(group))
     return "invalid";
@@ -640,6 +662,8 @@ export function unchangedVariable(graph, intent) {
     return (graph.variables.get(intent.variableId).description ?? "") === intent.description;
   if (intent.kind === "variablePublishingVisibility")
     return (graph.variables.get(intent.variableId).hiddenFromPublishing ?? false) === intent.hiddenFromPublishing;
+  if (intent.kind === "variableScope")
+    return (graph.variables.get(intent.variableId).scopes?.includes(intent.scope) ?? false) === intent.checked;
   if (intent.kind === "variableMoveToGroup") return variableGroupNames(graph, intent).length === 0;
   if (intent.kind === "variableReorder") {
     const order = graph.variableCollections.get(intent.collectionId).variableIds;
