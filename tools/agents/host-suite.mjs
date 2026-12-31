@@ -514,7 +514,7 @@ await check(async () => {
   assert.equal(agent.received.length, 3);
 });
 
-await check(async () => {
+async function checkDiscard(duringPreview) {
   const survivor = fixture();
   const { canvas } = survivor;
   canvas.apply(canvas.request(survivor.move(30)));
@@ -522,7 +522,18 @@ await check(async () => {
   const history = canvas.sync(-1);
   assert.ok(history.undo && history.redo);
 
-  const { f, agent, replacement } = await pendingLookupRetry("failed", "during retry");
+  async function previewRetry({ f, agent, replacement, revision }, x) {
+    const turn = await agent.resolveLookup(replacement.id, "retry fixture");
+    turn.preview("one", f.move(x));
+    await until(() => f.state.published.preview?.revision === revision, "the retry preview");
+    assert.deepEqual(f.state.published.preview.intent, f.move(x));
+    assert.deepEqual([f.x(), f.state.changes], [20, 0]);
+    return turn;
+  }
+
+  const owner = await pendingLookupRetry("failed", "during retry");
+  const { f, agent, replacement } = owner;
+  if (duringPreview) await previewRetry(owner, 40);
   const closedDocument = f.canvas.sync(-1);
   const lastChat = f.state.published;
   f.host.close();
@@ -531,23 +542,41 @@ await check(async () => {
 
   const next = await pendingLookupRetry("failed", "during retry");
   assert.equal(next.replacement.id, replacement.id);
+  const live = duringPreview ? await previewRetry(next, 50) : null;
   const waiting = next.f.state.published;
   const manual = next.f.canvas.sync(-1);
   // Simulate a message already dispatched when the port closed. Posting
   // through the disconnected peer alone could never exercise the receiver.
-  const data = { type: "credential", id: replacement.id, credential: "closed fixture" };
+  const data = duringPreview
+    ? { type: "event", id: replacement.id, event: { type: "commit", callId: "one", intent: f.move(40) } }
+    : { type: "credential", id: replacement.id, credential: "closed fixture" };
   agent.host.dispatchEvent(new MessageEvent("message", { data }));
   await f.host.control("regenerate");
   await next.f.host.control("snapshot");
   assert.deepEqual(next.f.state.published, waiting);
   assert.deepEqual(next.f.canvas.sync(-1), manual);
   assert.deepEqual(canvas.sync(-1), history);
-  await next.f.host.control("stop");
-  assert.equal((await next.agent.next("abort")).id, next.replacement.id);
+  if (live) {
+    live.commit("one", next.f.move(50));
+    live.commit("one", next.f.move(50));
+    live.done();
+    await next.f.settled(2, "the surviving preview's commit");
+    assert.deepEqual(next.f.turns(), [next.original, { state: "completed", calls: ["committed"] }]);
+    assert.deepEqual([next.f.x(), next.f.state.changes, next.f.canvas.sync(-1).revision],
+      [50, 1, manual.revision + 1]);
+    assert.deepEqual(canvas.sync(-1), history);
+    await next.f.host.control("undo");
+    const restored = next.f.canvas.sync(-1);
+    assert.deepEqual([next.f.x(), restored.revision, restored.undo, restored.redo],
+      [20, manual.revision + 2, manual.undo, manual.undo]);
+  } else {
+    await next.f.host.control("stop");
+    assert.equal((await next.agent.next("abort")).id, next.replacement.id);
+  }
   next.f.canvas.apply(next.f.canvas.request({ kind: "undo" }));
   assert.equal(next.f.x(), 0);
   const undone = next.f.canvas.sync(-1);
-  assert.equal(undone.revision, manual.revision + 1);
+  assert.equal(undone.revision, manual.revision + (live ? 3 : 1));
   assert.equal(undone.redo, manual.undo);
   canvas.apply(canvas.request({ kind: "redo" }));
   assert.equal(survivor.x(), 30);
@@ -556,9 +585,14 @@ await check(async () => {
   assert.deepEqual(f.canvas.sync(-1), closedDocument);
   assert.equal(f.state.published, lastChat);
   assert.equal(f.state.changes, 0);
-  assert.deepEqual(agent.received.map(message => message.type), ["credential", "credential", "observed", "abort"]);
-  assert.deepEqual(next.opened(), []);
-});
+  assert.deepEqual(agent.received.map(message => message.type),
+    ["credential", "credential", "observed", ...(duringPreview ? ["open"] : []), "abort"]);
+  assert.deepEqual(owner.opened(), duringPreview ? [replacement.id] : []);
+  assert.deepEqual(next.opened(), duringPreview ? [replacement.id] : []);
+}
+
+await check(() => checkDiscard(false));
+await check(() => checkDiscard(true));
 
 for (const port of open) port.close();
 console.log("Agent host wiring checks passed:", checks);

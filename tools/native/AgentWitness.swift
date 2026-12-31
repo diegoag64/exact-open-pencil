@@ -883,14 +883,18 @@ extension Board {
                  lookupChat.transcript.string == transcript && lookupChat.status.stringValue == "Access revoked" &&
                  agent.state?.preview == nil && agent.state?.canUndo == false, "Retry crossed chat panels")
     }
-    func checkRetry(_ revision: Int, _ x: CGFloat, _ y: CGFloat, undo: String?, redo: String?) async throws {
-      let snapshot: Snapshot = try await retryEngine.request(["op": "automationSnapshot"])
-      for document in [active == retryTab ? state : tabs[retryTab]?.state, snapshot] {
-        try expect(document?.revision == revision && document?.rows.first?.id == retryLayer.id &&
+    func checkTabHistory(_ tab: String, _ engine: Engine, _ layer: Layer, _ revision: Int,
+                      _ x: CGFloat, _ y: CGFloat, undo: String?, redo: String?) async throws {
+      let snapshot: Snapshot = try await engine.request(["op": "automationSnapshot"])
+      for document in [active == tab ? state : tabs[tab]?.state, snapshot] {
+        try expect(document?.revision == revision && document?.rows.first?.id == layer.id &&
                    document?.rows.first?.x == x && document?.rows.first?.y == y &&
                    document?.undo == undo && document?.redo == redo,
-                   "Wrong retry card or history at revision \(revision)")
+                   "Wrong card or history in \(tab) at revision \(revision)")
       }
+    }
+    func checkRetry(_ revision: Int, _ x: CGFloat, _ y: CGFloat, undo: String?, redo: String?) async throws {
+      try await checkTabHistory(retryTab, retryEngine, retryLayer, revision, x, y, undo: undo, redo: redo)
     }
     try await selectTab(otherTab)
     try await checkOther()
@@ -994,5 +998,89 @@ extension Board {
                closingBridge.opens.isEmpty && newBridge.opens.isEmpty && children.count == beforeClose &&
                closingBridge.observed == nil && newBridge.observed == nil, "Late result reopened a retry")
     try capture("close-redo")
+
+    // Keep the stopped tab's manual Redo while another child reaches its preview.
+    try await selectTab(newTab)
+    func checkSurvivor() async throws {
+      try await checkTabHistory(newTab, newEngine, newLayer, 3, 40, 40, undo: undone.undo, redo: "Move")
+      try expect(newChat.status.stringValue == "Stopped" && newAgent.state?.preview == nil,
+                 "Discard changed the stopped chat")
+    }
+    mode = "delayed"
+    let (oldLayer, oldAgent, oldBridge, oldChat, oldLookup) = try await holdRetry()
+    let oldTab = active
+    oldBridge.holdCommit = true
+    try await oldLookup.reply(["type": "credential", "credential": current])
+    try await wait("commit held behind owner preview") {
+      oldBridge.held != nil && oldAgent.state?.preview?.intent.x == 240 && !oldAgent.acting
+    }
+    guard let discardedCommit = oldBridge.held, discardedCommit.id == oldLookup.id, let oldEngine = engine,
+          children.count == beforeClose + 1, let child = children.last, child.isRunning else {
+      throw Failure("Missing owner child or delayed commit")
+    }
+    closeTab { _ in }
+    try expect(pendingClose?.id == oldTab, "Missing preview close prompt")
+    resolveClose("cancel")
+    try expect(oldBridge.aborts.isEmpty && oldBridge.abortsAtClose == nil && child.isRunning &&
+               oldChat.stop.isEnabled && oldAgent.state?.preview?.revision == 2, "Cancel ended the preview")
+    try await checkTabHistory(oldTab, oldEngine, oldLayer, 2, 96, 40, undo: "Move", redo: nil)
+    try capture("discard-preview", preview: true, previewX: 240)
+    closeTab { _ in }
+    try expect(pendingClose?.id == oldTab, "Missing preview discard prompt")
+    resolveClose("discard")
+    try await wait("discard preview owner") { !order.contains(oldTab) && active == newTab && !child.isRunning }
+    try expect(oldBridge.abortsAtClose == [discardedCommit.id], "Missing preview abort before companion close")
+    try expect(oldAgent.state == nil && oldAgent.chat == nil && oldChat.superview == nil &&
+               self.agent(in: oldTab) == nil, "Discard retained the preview owner")
+    try await checkSurvivor()
+
+    try FileManager.default.removeItem(at: release)
+    mode = "gated"
+    let (liveLayer, liveAgent, liveBridge, liveChat, liveLookup) = try await holdRetry()
+    defer { liveBridge.close() }
+    let liveTab = active
+    guard let liveEngine = engine, liveTab != oldTab, liveLookup.id == discardedCommit.id else {
+      throw Failure("Expected matching local request numbers")
+    }
+    try await liveLookup.reply(["type": "credential", "credential": current])
+    try await wait("new tab preview") { liveAgent.state?.preview?.intent.x == 340 && !liveAgent.acting }
+    let liveTranscript = liveChat.transcript.string
+    try await discardedCommit.deliver()
+    try await checkTabHistory(liveTab, liveEngine, liveLayer, 2, 96, 40, undo: "Move", redo: nil)
+    try await checkSurvivor()
+    try expect(chat === liveChat && liveChat.transcript.string == liveTranscript &&
+               liveChat.stop.isEnabled && liveAgent.state?.conversation.map(\.state) == ["failed", "streaming"] &&
+               liveAgent.state?.conversation.last?.calls.map(\.state) == ["preview"] &&
+               liveAgent.state?.preview?.revision == 2 && liveAgent.state?.preview?.intent.x == 340 &&
+               liveAgent.state?.canUndo == false && liveBridge.observed == nil && oldBridge.observed == nil &&
+               children.count == beforeClose + 2 && children.last?.isRunning == true,
+               "Discarded commit reached the live preview")
+    try capture("discard-late", preview: true)
+    try Data().write(to: release)
+    try await wait("live duplicate commits") {
+      state?.revision == 3 && liveChat.undo.isEnabled && !liveChat.undo.isHidden &&
+        liveAgent.state?.conversation.last?.state == "completed" && !liveAgent.acting
+    }
+    try await checkTabHistory(liveTab, liveEngine, liveLayer, 3, 340, 160, undo: "Move", redo: nil)
+    try await checkSurvivor()
+    try capture("discard-commit")
+    liveChat.undo.performClick(nil)
+    try await wait("live Undo reply") { state?.revision == 4 && liveChat.undo.isHidden && !liveAgent.acting }
+    try await checkTabHistory(liveTab, liveEngine, liveLayer, 4, 96, 40, undo: "Move", redo: "Move")
+    try expect(liveAgent.state?.conversation.last?.calls.map(\.state) == ["undone"] &&
+               liveBridge.opens == [liveLookup.id] && liveBridge.aborts.isEmpty &&
+               oldBridge.opens == [discardedCommit.id] && oldBridge.aborts == [discardedCommit.id], "Wrong reply after discard")
+    try capture("discard-undo")
+    try await selectTab(newTab)
+    try await checkSurvivor()
+    history("redo")
+    try await wait("stopped tab Redo") { state?.revision == 4 }
+    try await checkTabHistory(newTab, newEngine, newLayer, 4, 96, 40, undo: "Move", redo: nil)
+    try await checkTabHistory(liveTab, liveEngine, liveLayer, 4, 96, 40, undo: "Move", redo: "Move")
+    try await selectTab(liveTab)
+    history("undo")
+    try await wait("live document Undo") { state?.revision == 5 }
+    try await checkTabHistory(liveTab, liveEngine, liveLayer, 5, 40, 40, undo: undone.undo, redo: "Move")
+    try await checkTabHistory(newTab, newEngine, newLayer, 4, 96, 40, undo: "Move", redo: nil)
   }
 }
