@@ -67,6 +67,8 @@
 
 **Step 32.** Use document Redo to restore X 400. Check that only the newest reply regains Undo reply even though its call ID matches the X 340 call. Undo that reply again and verify the original X 288 step survives.
 
+**Step 33.** Redo X 400 again and enter X 448 in the inspector. Keep the X 400 call Committed and refuse Undo reply while the manual step is newest. Use document Undo to recover X 400, then Undo reply to recover X 288. Check that both steps survive in Redo order.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -133,4 +135,6 @@
 
 [Step 32 evidence](../evidence/0401.md#step-32-redo-the-newest-reply) shows document Redo restoring X 400 and Undo reply returning to X 288 in Chromium, WebKit and background AppKit. The X 340 call stayed Undone. The host caught six faults, including a substituted manual step ID. Exact host checks passed. Hostless verification and ownership findings matched the base.
 
-Next, redo X 400 and make a manual move to X 448. Check that it hides Undo reply until document Undo restores X 400, then undo the newest reply back to X 288. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 33 evidence](../evidence/0401.md#step-33-manual-move-over-a-redone-reply) shows the X 400 call staying Committed under a manual move to X 448. Chromium, WebKit and background AppKit hide Undo reply until document Undo restores X 400. Undo reply then restores X 288. The host refused a stale request and verified both Redo step IDs. Seven faults escaped Step 32 and failed Step 33. Exact host checks passed. Hostless verification and ownership findings matched the base.
+
+Next, add the pinned chat's Restore reply action. At X 288 only the X 400 reply owns the next Redo step. Restoring it must leave X 448 for document Redo. Refuse a stale restore after a new edit clears Redo. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
