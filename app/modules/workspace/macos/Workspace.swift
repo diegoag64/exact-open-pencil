@@ -954,25 +954,69 @@ private final class Drawing: LocalWorkspace_DrawingView {
 
   private var diagnosticsUpdate: Task<Void, Never>?
   private var displayedRetention: Int?
-  private var displayedDiagnostics: ScopedFileRecords.DiagnosticsStats?
   private static let diagnosticsPageSize = 20
-  private var diagnosticsLimit = Drawing.diagnosticsPageSize
-  private var documentFailureLabel = ""
+  private var diagnosticMessages: [String: String] = [:]
+  private var displayedDiagnostics: DiagnosticsPage?
 
-  private func publishDiagnostics(_ stats: ScopedFileRecords.DiagnosticsStats, status: String, offset: Int = 0) {
+  private struct DiagnosticsPage {
+    let stats: ScopedFileRecords.DiagnosticsStats
+    let level: String
+    let category: String
+    let categories: [String]
+    let matches: [ScopedFileRecords.DiagnosticRow]
+    var limit: Int
+
+    init(_ stats: ScopedFileRecords.DiagnosticsStats, level: String, category: String, limit: Int) {
+      self.stats = stats
+      self.level = level
+      self.category = category
+      self.limit = limit
+      var seen = Set<String>()
+      var choices = stats.recent.map(\.category).filter { seen.insert($0).inserted }
+      // Pruning can remove the last event of the selected category.
+      if category != "all" && !seen.contains(category) { choices.append(category) }
+      categories = choices
+      matches = stats.recent.filter {
+        (level == "all" || $0.level == "warning" || $0.level == "error") &&
+          (category == "all" || $0.category == category)
+      }
+    }
+  }
+
+  private func diagnosticText(_ summary: ScopedFileRecords.DiagnosticRow.Summary) -> (String, String) {
+    func label(_ key: String) -> String { diagnosticMessages[key] ?? "" }
+    switch summary {
+    case .document(let name): return (label("documentFailed"), name)
+    case .runtime(let name): return (label("runtimeError").replacingOccurrences(of: "{name}", with: name), "")
+    case .chatCompleted(let reason): return (label("chatCompleted"), reason)
+    case .toolFailure(let tool, let duration):
+      let detail = duration.map { label("durationMs").replacingOccurrences(of: "{ms}", with: String($0)) }
+      return (label("toolFailed").replacingOccurrences(of: "{tool}", with: tool), detail ?? "")
+    case .rendererSample: return ("renderer.sample", "")
+    }
+  }
+
+  private func publishDiagnostics(status: String, offset: Int = 0) {
+    guard let page = displayedDiagnostics else { return }
     let clock = DateFormatter()
     clock.locale = Locale(identifier: settingsLanguage)
     clock.timeStyle = .medium
-    let more = stats.recent.count > diagnosticsLimit ? String(stats.recent.count) : ""
-    let summary = "\(status)|\(stats.count)|\(stats.sizeKB)|\(more)"
+    let more = page.matches.count > page.limit ? String(page.matches.count) : ""
+    let options = page.categories.map { id in
+      let key = id == "ai" ? "AI" : id.capitalized
+      return "\(id):\(diagnosticMessages["category" + key] ?? id)"
+    }
+    let header = [status, String(page.stats.count), String(page.stats.sizeKB), more, page.level, page.category]
+    let summary = (header + options).joined(separator: "|")
     // Contract accepts at most 20 rows per message. Stage a refreshed prefix
     // in batches, but append only the new page on Show more.
-    let end = min(diagnosticsLimit, stats.recent.count)
+    let end = min(page.limit, page.matches.count)
     var start = offset
     repeat {
       let next = min(start + Self.diagnosticsPageSize, end)
-      let rows = stats.recent[start..<next].map { row in
-        [row.id, clock.string(from: row.date), "error", documentFailureLabel, row.errorName].joined(separator: "|")
+      let rows = page.matches[start..<next].map { row in
+        let (label, detail) = diagnosticText(row.summary)
+        return [row.id, clock.string(from: row.date), row.level, label, detail].joined(separator: "|")
       }
       try? emitDiagnosticsLog(([next < end ? "partial" : summary] + rows).joined(separator: "\n"))
       start = next
@@ -984,14 +1028,14 @@ private final class Drawing: LocalWorkspace_DrawingView {
     // Reset every watching panel before the read, even if an immediate
     // refill supersedes the empty snapshot.
     if change?.userInfo?["cleared"] as? Bool == true {
-      diagnosticsLimit = Self.diagnosticsPageSize
       displayedDiagnostics = nil
     }
     diagnosticsUpdate?.cancel()
     diagnosticsUpdate = Task { [weak self] in
       let (limit, stats, retryUnreadable) = await ScopedFileRecords.shared.diagnosticsSnapshot()
       guard !Task.isCancelled, let self else { return }
-      displayedDiagnostics = stats
+      let previous = displayedDiagnostics
+      displayedDiagnostics = nil
       // A new event or Clear must not discard an in-progress custom edit.
       if limit == nil || displayedRetention != limit {
         displayedRetention = limit
@@ -1001,13 +1045,17 @@ private final class Drawing: LocalWorkspace_DrawingView {
         try? emitDiagnosticsLog(retryUnreadable ? "unreadable" : "")
         return
       }
+      let filters = stats.count > 0 ? previous : nil
+      displayedDiagnostics = DiagnosticsPage(stats, level: filters?.level ?? "all",
+                                            category: filters?.category ?? "all",
+                                            limit: filters?.limit ?? Self.diagnosticsPageSize)
       let status: String
       if let limit, stats.count > limit {
         status = "overflow"
       } else {
         status = stats.count == 0 ? (cleared ? "cleared" : "empty") : "ready"
       }
-      publishDiagnostics(stats, status: status)
+      publishDiagnostics(status: status)
     }
   }
 
@@ -1274,14 +1322,16 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitCloseLabels(closing.toString())
     try? emitThemeLabels(theme.toString())
     try? emitMotionLabels(motion.toString())
-    let diagnosticLabels = diagnostics.toString() ?? ""
-    try? emitDiagnosticsLabels(diagnosticLabels)
+    diagnosticMessages = module.forProperty("diagnosticMessages")?.forProperty(code.lowercased())?
+      .toDictionary() as? [String: String] ?? [:]
+    let filters = ["filterLevel", "filterAll", "filterProblems", "filterCategory", "allCategories", "noMatchingEvents"]
+    let labels = [diagnostics.toString() ?? ""] + filters.map { diagnosticMessages[$0] ?? "" }
+    try? emitDiagnosticsLabels(labels.joined(separator: "|"))
     try? emitFallbackLabels(module.forProperty("fallbackLabels")?.forProperty(code)?.toString() ?? "")
     settingsLanguage = code
-    documentFailureLabel = diagnosticLabels.components(separatedBy: "|").dropFirst(14).first ?? ""
-    if let displayedDiagnostics, !displayedDiagnostics.recent.isEmpty {
+    if let displayedDiagnostics, !displayedDiagnostics.categories.isEmpty {
       // Reformat the same rows without replacing a failed Clear or pending Retry.
-      publishDiagnostics(displayedDiagnostics, status: "filtered")
+      publishDiagnostics(status: "filtered")
     }
     try? emitFontCacheLabels(module.forProperty("fontCacheLabels")?.forProperty(code)?.toString() ?? "")
     refreshCache()
@@ -1396,7 +1446,6 @@ private final class Drawing: LocalWorkspace_DrawingView {
       NotificationCenter.default.removeObserver(self, name: changed, object: nil)
       diagnosticsUpdate?.cancel()
       displayedDiagnostics = nil
-      diagnosticsLimit = Self.diagnosticsPageSize
       if shown {
         displayedRetention = nil
         try emitDiagnosticsState(board.diagnosticsEnabled ? "on" : "off")
@@ -1405,15 +1454,22 @@ private final class Drawing: LocalWorkspace_DrawingView {
       }
       return
     }
+    if case .filterDiagnostics(let level, let category) = command {
+      guard let page = displayedDiagnostics, level == "all" || level == "problems",
+            category == "all" || page.categories.contains(category),
+            level != page.level || category != page.category else { return }
+      displayedDiagnostics = DiagnosticsPage(page.stats, level: level, category: category, limit: Self.diagnosticsPageSize)
+      publishDiagnostics(status: "filtered")
+      return
+    }
     if case .showMoreDiagnostics = command {
-      guard let stats = displayedDiagnostics, diagnosticsLimit < stats.recent.count else { return }
-      let offset = diagnosticsLimit
-      diagnosticsLimit += Self.diagnosticsPageSize
-      publishDiagnostics(stats, status: "added", offset: offset)
+      guard let page = displayedDiagnostics, page.limit < page.matches.count else { return }
+      displayedDiagnostics?.limit += Self.diagnosticsPageSize
+      publishDiagnostics(status: "added", offset: page.limit)
       return
     }
     if case .inspectDiagnostic(let id) = command {
-      if let row = displayedDiagnostics?.recent.prefix(diagnosticsLimit).first(where: { $0.id == id }) {
+      if let page = displayedDiagnostics, let row = page.matches.prefix(page.limit).first(where: { $0.id == id }) {
         try emitDiagnosticFields(row.fields)
       }
       return

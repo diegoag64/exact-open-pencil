@@ -29,6 +29,22 @@ def bundle_palette(destination, native=False):
                    input=(ROOT / "engine/palette.mjs").read_bytes())
 
 
+def diagnostic_messages():
+    # Share the pinned local event templates across hosts in every locale.
+    i18n = SOURCE / "packages/vue/src/i18n"
+    defaults = (i18n / "messages/diagnostics.ts").read_text()
+    section = defaults[defaults.index("  chatCompleted:"):defaults.index("  showMore:")]
+    english = dict(re.findall(r"^  (\w+): (?:params\()?'([^']+)'\)?,", section, re.M))
+    if len(english) != len(section.splitlines()):
+        raise ValueError("Review updated diagnostics message templates")
+    del english["preparationStorageOpen"]
+    labels = {"en": english}
+    for path in sorted((i18n / "locales").glob("*/diagnostics.json")):
+        messages = json.loads(path.read_text())
+        labels[path.parent.name] = {key: messages[key] for key in english}
+    return labels
+
+
 def bundle_diagnostics(destination):
     # Keep the pinned recorder, schema and IndexedDB queue. Background writes
     # may fall back to memory, but explicit deletions must report failure.
@@ -40,19 +56,7 @@ def bundle_diagnostics(destination):
                        "events/runtime.ts", "events/preparation.ts", "summary.ts"):
             shutil.copyfile(source / module, stage / module)
         shutil.copyfile(ROOT / "engine/diagnostics-runtime.mjs", stage / "error.js")
-        # Only the local event list needs messages. Keep reporting and sharing
-        # strings out of the bundle and use the same templates in every locale.
-        i18n = SOURCE / "packages/vue/src/i18n"
-        defaults = (i18n / "messages/diagnostics.ts").read_text()
-        section = defaults[defaults.index("  chatCompleted:"):defaults.index("  showMore:")]
-        english = dict(re.findall(r"^  (\w+): (?:params\()?'([^']+)'\)?,", section, re.M))
-        if len(english) != len(section.splitlines()):
-            raise ValueError("Review updated diagnostics message templates")
-        del english["preparationStorageOpen"]
-        labels = {"en": english}
-        for path in sorted((i18n / "locales").glob("*/diagnostics.json")):
-            messages = json.loads(path.read_text())
-            labels[path.parent.name] = {key: messages[key] for key in english}
+        labels = diagnostic_messages()
         recorder = (source / "recorder.ts").read_text()
         queued_write = "pendingWrites.then(operation)"
         if recorder.count(queued_write) != 1:
