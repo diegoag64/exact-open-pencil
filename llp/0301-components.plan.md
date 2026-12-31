@@ -107,4 +107,6 @@ Chromium and WebKit reopened both Orbit badges without their stars. The captures
 
 [Step 36 evidence](../evidence/0301.md#step-36-save-mark-with-choices-pending) covers saving immediately after hiding Mark. The FIG writer loads Choices during export. Reopening the copy and visiting Choices for the first time restores the hidden Mark in the slot and both badges, with the same ordered layers as Core.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next, undo the Mark edit from Parts immediately after that save. Check the copies loaded during export, save again and compare the first visit to Choices with Core after reopening each file. Native workspace parity remains open.
+[Step 37 evidence](../evidence/0301.md#step-37-undo-on-parts-immediately-after-export) covers Undo from Parts after the writer loads Choices. Undo restores all five Marks and makes the document dirty. Saving again leaves two independent FIGs. The session matches Core on the first visit to Choices in each file. Chromium and WebKit recover the hidden and visible copies from the same workspace.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next, redo on Parts after saving the restored copy. Check the save checkpoint through Redo and Undo, export the redone state and compare all three reopened files with Core. Native workspace parity remains open.

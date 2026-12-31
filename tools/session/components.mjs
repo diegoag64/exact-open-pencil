@@ -1583,7 +1583,7 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
         equal(new Set(rows.map(row => row.id)).size, rows.length);
         return rows;
       };
-      const compare = (design, visible, { pending = false, core = reference.graph } = {}) => {
+      const compare = (design, visible, { pending = false, core = reference.graph, exposed = true } = {}) => {
         reference.flushComponentSync();
         const expected = layers(core, pending);
         const marks = expected.filter(row => row.name === "Mark");
@@ -1596,17 +1596,49 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
           equal(Object.hasOwn(owner.componentPropertyAssignments, slotPropertyId(body)), true);
           equal(design.getChildren(body.id).map(child => child.componentId), [violet.id]);
         }
-        if (core.getNode(violet.id).componentPropertyDefinitions.length) {
-          const [definition] = design.getNode(violet.id).componentPropertyDefinitions;
+        for (const graph of [core, design]) {
+          const definitions = graph.getNode(violet.id).componentPropertyDefinitions;
+          equal(definitions.length, exposed ? 1 : 0);
+          if (!exposed) continue;
+          const [definition] = definitions;
           equal([definition.name, definition.type, definition.defaultValue], [name, "BOOLEAN", String(visible)]);
-          equal(design.getNode(mark.id).componentPropertyReferences, [{ propertyId: definition.id, field: "VISIBLE" }]);
+          equal(graph.getNode(mark.id).componentPropertyReferences, [{ propertyId: definition.id, field: "VISIBLE" }]);
+        }
+      };
+      const save = async visible => {
+        const ticket = editing.beginSave();
+        const saved = (await file.save()).data;
+        equal(ticket.complete(true), true);
+        equal(view.snapshot().dirty, false);
+        equal(file.pending(choices.id), false);
+        compare(file.graph, visible);
+        const expected = (await figFormat.writeDocument(reference.graph)).data;
+        return { saved, expected, visible };
+      };
+      const checkCopy = async ({ saved, expected, visible }) => {
+        const records = parseFigBuffer(saved.slice().buffer).nodeChanges;
+        equal(new Set(records.map(record => JSON.stringify(record.guid))).size, records.length);
+        const core = await parseFigFile(expected);
+        compare(await parseFigFile(saved), visible, { core });
+        const copy = await openArchive(saved);
+        try {
+          await copy.load(pairs.id);
+          checkPending(copy, nested);
+          await copy.load(parts.id);
+          equal(copy.pending(choices.id), true);
+          compare(copy.graph, visible, { core, pending: true });
+          equal(await copy.load(choices.id), true);
+          equal(copy.pending(choices.id), false);
+          compare(copy.graph, visible, { core });
+        } finally {
+          copy.close();
         }
       };
       try {
         send(view, { kind: "page", id: parts.id });
         equal(file.pending(parts.id), false);
         equal(file.pending(choices.id), true);
-        compare(file.graph, true, { pending: true });
+        compare(file.graph, true, { pending: true, exposed: false });
         const { propertyId } = send(view, { kind: "componentPropertyExpose", id: mark.id, name });
         const key = reference.exposeComponentProperty(mark.id, "VISIBLE", name);
         send(view, { kind: "componentPropertyDefault", id: violet.id, propertyId, value: "false" });
@@ -1625,26 +1657,18 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
         }
         // Core's FIG writer loads pages that use an edited component during export.
         equal(file.pending(choices.id), savePending);
-        const saved = (await file.save()).data;
-        equal(file.pending(choices.id), false);
-        compare(file.graph, false);
-        const records = parseFigBuffer(saved.slice().buffer).nodeChanges;
-        equal(new Set(records.map(record => JSON.stringify(record.guid))).size, records.length);
-        const reopened = await parseFigFile((await figFormat.writeDocument(reference.graph)).data);
-        compare(await parseFigFile(saved), false, { core: reopened });
-        const copy = await openArchive(saved);
-        try {
-          await copy.load(pairs.id);
-          checkPending(copy, nested);
-          await copy.load(parts.id);
-          equal(copy.pending(choices.id), true);
-          compare(copy.graph, false, { core: reopened, pending: true });
-          equal(await copy.load(choices.id), true);
-          equal(copy.pending(choices.id), false);
-          compare(copy.graph, false, { core: reopened });
-        } finally {
-          copy.close();
+        const hidden = await save(false);
+        if (savePending) {
+          equal(view.snapshot().page, parts.id);
+          send(view, undo);
+          reference.undo.undo();
+          const { page, revision, dirty } = view.snapshot();
+          equal([page, revision, dirty], [parts.id, 3, true]);
+          compare(file.graph, true);
+          const restored = await save(true);
+          await checkCopy(restored);
         }
+        await checkCopy(hidden);
       } finally {
         editing.close();
       }

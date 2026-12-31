@@ -24,15 +24,20 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       await expect(layer).toHaveAttribute("aria-pressed", "true");
     };
     const copyName = name => engine + "-" + name + "-copy.fig";
-    const reopen = async (revision, name) => {
+    const save = async revision => {
       await tab.getByTestId("save").click();
       await tab.locator(`[data-saved="${revision}"][aria-busy="false"]`).waitFor();
+    };
+    const downloadCopy = async name => {
       const download = tab.waitForEvent("download");
       await tab.getByRole("link", { name: "Download FIG" }).click();
-      const copy = copyName(name);
-      await (await download).saveAs(capture + "/" + copy);
+      await (await download).saveAs(capture + "/" + copyName(name));
+    };
+    const reopen = async (revision, name) => {
+      await save(revision);
+      await downloadCopy(name);
       await tab.getByTestId("close").click();
-      await open(copy);
+      await open(copyName(name));
     };
     const visit = async direction => {
       await tab.getByTestId("view-menu").click();
@@ -440,8 +445,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await badge("Action").selectOption({ label: "Custom" });
     await ready(1);
     await checkPairs("Dark", "Custom");
-    const reopenPair = async (revision, file, state, choice, capturePath) => {
-      await reopen(revision, file);
+    const checkPairPage = async (state, choice, capturePath) => {
       await visit("next");
       await select("Editable pair");
       await checkPairs(state, choice);
@@ -453,6 +457,10 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       assert.deepEqual(loaded, expected[choice] ?? [[], []]);
       await nested.scrollIntoViewIfNeeded();
       if (engine === "chromium" && capturePath) await tab.screenshot({ path: capturePath });
+    };
+    const reopenPair = async (revision, file, state, choice, capturePath) => {
+      await reopen(revision, file);
+      await checkPairPage(state, choice, capturePath);
     };
     const switchAction = async (from, to, revision, file, capturePath, choice = "Custom") => {
       await action.selectOption(to);
@@ -543,16 +551,16 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       await ready(2);
       await checkMarks(false, false);
     };
-    const reopenMark = async (revision, name, capturePath, choicesPath) => {
-      await reopenPair(revision, name, "Light", "Orbit", capturePath);
+    const checkMarkCopy = async (visible, capturePath, choicesPath) => {
+      await checkPairPage("Light", "Orbit", capturePath);
       await visit("next");
       await select("Star");
       await expect(toggle).toBeVisible();
-      await expect(toggle).not.toBeChecked();
-      await checkMarks(false, false);
+      await expect(toggle).toBeChecked({ checked: visible });
+      await checkMarks(visible, false);
       await visit("next");
       await select("Orbit");
-      await checkMarks(false, true);
+      await checkMarks(visible, true);
       if (engine === "chromium" && choicesPath) await tab.screenshot({ path: choicesPath });
       await tab.getByTestId("close").click();
     };
@@ -566,7 +574,8 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await tab.getByTestId("redo").click();
     await ready(4);
     await checkMarks(false, true);
-    await reopenMark(4, "hidden-mark", process.env.PENCIL_MARK_PNG);
+    await reopen(4, "hidden-mark");
+    await checkMarkCopy(false, process.env.PENCIL_MARK_PNG);
     console.log("Passed Parts edit before opening Choices, history and FIG reopen", engine, browser.version());
 
     await open(copyName("nested-light"));
@@ -574,8 +583,29 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await select("Editable pair");
     await checkPairs("Light", "Orbit");
     await hideMark();
-    await reopenMark(2, "pending-mark", process.env.PENCIL_PENDING_MARK_PNG, process.env.PENCIL_PENDING_CHOICES_PNG);
-    console.log("Passed Mark save before visiting Choices and slotted Star on first visit", engine, browser.version());
+    await save(2);
+    const copies = tab.locator(".copies");
+    const hiddenCopy = await copies.inputValue();
+    await expect(tab.locator("#page")).toHaveText("Parts");
+    await expect(tab.locator("[data-page]")).toHaveAttribute("data-dirty", "false");
+    await checkMarks(false, true);
+    await tab.getByTestId("undo").click();
+    await ready(3);
+    await expect(tab.locator("#page")).toHaveText("Parts");
+    await expect(tab.locator("[data-page]")).toHaveAttribute("data-dirty", "true");
+    await checkMarks(true, true);
+    await save(3);
+    await expect(tab.locator("[data-page]")).toHaveAttribute("data-dirty", "false");
+    assert.notEqual(await copies.inputValue(), hiddenCopy);
+    await downloadCopy("restored-mark");
+    await copies.selectOption(hiddenCopy);
+    await downloadCopy("pending-mark");
+    await tab.getByTestId("close").click();
+    await open(copyName("pending-mark"));
+    await checkMarkCopy(false, process.env.PENCIL_PENDING_MARK_PNG, process.env.PENCIL_PENDING_CHOICES_PNG);
+    await open(copyName("restored-mark"));
+    await checkMarkCopy(true, process.env.PENCIL_RESTORED_MARK_PNG, process.env.PENCIL_RESTORED_CHOICES_PNG);
+    console.log("Passed Undo on Parts after export and first Choices visit in both copies", engine, browser.version());
 
     const checkCards = async state => {
       const cards = await tab.workers()[0].evaluate(() => {
