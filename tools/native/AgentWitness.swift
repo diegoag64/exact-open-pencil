@@ -45,6 +45,10 @@
   var held: Commit?
   var observed: [String: Any]?
   var credential: String?
+  var holdLookup = false
+  private(set) var lookup: (id: Int, reply: ProcessCompanion.Reply)?
+  private(set) var aborted: Int?
+  private(set) var opens: [Int] = []
   private var credentialRequest: Int?
   private(set) var opened: (id: Int, revision: Int, reply: ProcessCompanion.Reply)?
 
@@ -56,9 +60,15 @@
       if request["type"] as? String == "credential" {
         credentialRequest = id
         opened = nil
+        if holdLookup {
+          lookup = (id, reply)
+          return
+        }
         Task { try? await reply(["type": "credential", "credential": credential]) }
         return
       }
+      if request["type"] as? String == "abort" { aborted = id }
+      if request["type"] as? String == "open" { opens.append(id) }
       if request["type"] as? String == "open", id == credentialRequest,
          request["credential"] as? String == credential, let revision = request["credentialRevision"] as? Int {
         opened = (id, revision, reply)
@@ -637,12 +647,34 @@ extension Board {
     try capture("retry-stopped", previewX: 240)
 
     mode = "resume"
+    delayed.holdLookup = true
     controls.again.performClick(nil)
+    try await wait("pending credential") { delayed.lookup != nil && controls.stop.isEnabled && !client.acting }
+    guard let pending = delayed.lookup, pending.id != stopped.id else { throw Failure("Missing lookup") }
+    controls.stop.performClick(nil)
+    try await wait("stop during lookup") {
+      delayed.aborted == pending.id && controls.status.stringValue == "Stopped" && controls.again.isEnabled
+    }
+    try expect(processCalls() == [] && children.count == 10, "Lookup started a child before Stop")
+    controls.again.performClick(nil)
+    try await wait("replacement lookup") { delayed.lookup?.id != pending.id && !client.acting }
+    guard let fresh = delayed.lookup, fresh.id != stopped.id else { throw Failure("Reused lookup") }
+    delayed.holdLookup = false
+    delayed.observed = nil
+    try await pending.reply(["type": "credential", "credential": previous, "witness": true])
+    try await wait("late credential at the host") { delayed.observed != nil && !client.acting }
+    try checkCard(24, 96, 80)
+    try expect(delayed.observed?["id"] as? Int == pending.id && delayed.observed?["revision"] as? Int == 24 &&
+               delayed.opens == [stopped.id] && children.count == 10 && client.state?.preview == nil &&
+               controls.status.stringValue == "Streaming" && processCalls() == [] && state?.redo != nil,
+               "Late credential opened a stream or changed the document")
+    try capture("lookup-late")
+    try await fresh.reply(["type": "credential", "credential": current])
     try await wait("same call on the next child") {
       client.state?.preview?.intent.x == 300 && !client.acting
     }
     try expect(children.count == 11 && children[10].isRunning, "Missing subsequent retry")
-    guard let replacement = delayed.opened, replacement.id != stopped.id, replacement.revision == 1 else {
+    guard let replacement = delayed.opened, replacement.id == fresh.id, replacement.revision == 1 else {
       throw Failure("Expected a fresh request with the rotated credential")
     }
     try await deliver(stopped, x: 240, revision: 24)
@@ -677,8 +709,9 @@ extension Board {
       state?.revision == 26 && processCalls() == ["undone"] && controls.undo.isHidden
     }
     try checkCard(26, 96, 80)
-    let replies = client.state?.conversation.suffix(2)
-    try expect(replies?.map(\.state) == ["stopped", "completed"] &&
+    let replies = client.state?.conversation.suffix(3)
+    try expect(delayed.opens == [stopped.id, fresh.id] && replies?.map(\.state) == ["stopped", "stopped", "completed"] &&
+               replies?.dropFirst().first?.calls.isEmpty == true &&
                replies?.first?.calls.map(\.state) == ["discarded"] && state?.redo != nil &&
                client.state?.canUndo == false, "Undo lost the stopped reply or crossed the manual edit")
     try capture("retry-undone")
