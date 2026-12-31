@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
+import { checkReferencePreparations, exercisePreparations } from "./diagnostics/preparation.mjs";
 import { exerciseRuntime, exerciseWorkspace, longEvent, mixedEvents, runtimeBurst, checkRuntime } from "./diagnostics/workspace.mjs";
 
 const source = resolve(".parity/source");
@@ -88,6 +89,9 @@ async function installSink(context, publication) {
   await context.route("**/*", async route => {
     const request = route.request();
     const url = request.url();
+    // WebKit routes the FIG worker's in-memory blob reads here too.
+    if (assets && request.method() === "GET" && url.startsWith("blob:" + origin + "/"))
+      return route.continue();
     if (assets && request.method() === "GET" && url.startsWith(origin + "/")) {
       const file = url.slice(origin.length + 1) || "index.html";
       if (assets.has(file)) return route.fulfill({ path: resolve(publication, file) });
@@ -306,7 +310,16 @@ async function capture(browser, rows) {
 }
 
 const publication = process.argv.includes("--workspace") ? resolve(".parity/diagnostics-site") : null;
-if (publication) execFileSync("python3", ["tools/file.py", "--build", publication], { stdio: "inherit" });
+const archive = resolve(".parity/PRIVATE_NAME.fig");
+const overflow = resolve(".parity/PRIVATE_OVERFLOW.fig");
+const unsupported = resolve(".parity/PRIVATE_UNSUPPORTED.fig");
+if (publication) {
+  execFileSync("python3", ["tools/file.py", "--build", publication], { stdio: "inherit" });
+  const bun = execFileSync("python3", ["-c", "import sys; sys.path.insert(0,'tools/parity'); import run; print(run.pinned_bun())"],
+    { encoding: "utf8" }).trim();
+  execFileSync(bun, ["-e", await readFile("tools/file/find-fixture.mjs", "utf8"),
+    archive, "PRIVATE_FONT", overflow, unsupported], { cwd: source });
+}
 const dev = await bundle(false, "on");
 const fork = await bundle(true, "off");
 const release = await bundle(true, "on");
@@ -318,10 +331,11 @@ for (const engine of [chromium, webkit]) {
     await reference.page.evaluate(runtimeBurst, true);
     const recorded = await reference.page.evaluate(() => fixture.diagnostics.list());
     checkRuntime(recorded, "fixture", "0.19.0-beta.2");
+    await checkReferencePreparations(reference.page);
     assert.deepEqual(reference.requests, []);
     assert.deepEqual(reference.errors, []);
     await reference.page.close();
-    console.log("PASS reference runtime recording and scrubbing");
+    console.log("PASS reference runtime and preparation recording and scrubbing");
     const rows = [
       await exercise(browser, dev, { name: "development", official: false, consent: true }),
       await exercise(browser, fork, { name: "unofficial", official: false, consent: true }),
@@ -339,6 +353,18 @@ for (const engine of [chromium, webkit]) {
     ]) rows.push(await exercise(browser, release, { official: true, ...scenario }));
     if (engine === chromium && process.env.PENCIL_DIAGNOSTICS_PNG) await capture(browser, rows);
     if (publication) {
+      const preparations = await engine.launchPersistentContext("", {
+        headless: true, serviceWorkers: "block", locale: "en-US",
+      });
+      try {
+        const sink = await installSink(preparations, publication);
+        await exercisePreparations(preparations, origin, expect, { archive, overflow, unsupported },
+          engine === chromium && process.env.PENCIL_PREPARATION_PNG);
+        assert.deepEqual(sink, { requests: [], errors: [] });
+        console.log("PASS local preparations, terminal phases, duration buckets, cancellation, opt-out and silent sink");
+      } finally {
+        await preparations.close();
+      }
       const runtime = await browser.newContext({ serviceWorkers: "block", locale: "en-US" });
       try {
         const sink = await installSink(runtime, publication);
