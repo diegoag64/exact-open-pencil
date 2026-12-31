@@ -19,6 +19,7 @@ import { createPresenterLink, mountSpeakerWindow } from "./speaker-window.mjs";
 import { speakerWindowLabels } from "./locale.mjs";
 import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, maxWidthLabels, minHeightLabels, maxHeightLabels, currentSizeLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAddLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableCollectionLabels, variableDuplicateLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
 import { variableScopeLabels } from "./locale.mjs";
+import { cssLabels, parseCSSName, validator as cssValidator } from "./variable-css.mjs";
 import { styleBindingLabels, variableGroupFilterLabels, variableGroupLabels, variableOrderLabels, variableTypeFilterLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
@@ -1848,6 +1849,9 @@ class Workspace {
             <label><span></span><input type="search" dir="auto" autocomplete="off" spellcheck="false"></label>
             <label><span></span><select dir="auto"></select></label>
             <label class="variable-name" hidden><span></span><input dir="auto" autocomplete="off" disabled></label>
+            <label class="variable-css-name" hidden><span></span><input dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" disabled><span aria-hidden="true">--</span></label>
+            <small id="variable-css-hint" hidden></small>
+            <small id="variable-css-error" role="alert" hidden></small>
             <fieldset class="variable-scopes" hidden disabled><legend></legend><div></div></fieldset>
             <label class="variable-description" hidden><span></span><textarea dir="auto" rows="2" disabled></textarea></label>
             <div class="variable-publishing-visibility" hidden>
@@ -3473,6 +3477,16 @@ class Workspace {
       if (this.editing) this.pendingEdits.push({ variableRename: intent });
       else if (!this.busy) this.apply(intent);
     };
+    this.variableCssName = this.find(".variable-css-name input");
+    this.variableCssName.oninput = () => this.validateVariableCssName();
+    this.variableCssName.onkeydown = event => {
+      if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") event.target.value = event.target.defaultValue;
+      if (this.validateVariableCssName() !== null || event.key === "Escape")
+        this.activeCanvas().focus({ preventScroll: true });
+    };
     this.variableScopes = this.find(".variable-scopes");
     this.variableScopes.onchange = ({ target }) => {
       const variable = this.state?.browsedVariable;
@@ -3485,20 +3499,23 @@ class Workspace {
       if (this.variableScopes.disabled || variable.readOnly || this.state.access !== "edit" ||
           (browse && browse.id !== variable.id) || checked === target.checked) return;
       const intent = { kind: "variableScope", variableId: variable.id, scope, checked };
-      if (this.editing) this.pendingEdits.push({ variableScope: intent, tab: this.active });
+      if (this.editing) this.pendingEdits.push({ variableMetadata: intent, tab: this.active });
       else if (!this.busy) this.apply(intent);
     };
     this.variableDescription = this.find(".variable-description textarea");
-    this.variableDescription.onchange = ({ target }) => {
+    this.variableCssName.onchange = this.variableDescription.onchange = ({ target }) => {
       const { tab, variableId } = target.dataset;
       const variable = this.state?.browsedVariable;
-      const description = target.value;
+      const css = target === this.variableCssName;
+      const value = css ? this.validateVariableCssName() : target.value;
+      if (value === null) return;
       target.value = target.defaultValue;
       const browse = this.pendingEdits.findLast(edit => edit.browseVariable)?.browseVariable;
-      if (target.disabled || tab !== this.active || !variable || variable.id !== variableId ||
-          (browse && browse.id !== variableId) || description === target.value) return;
-      const intent = { kind: "variableDescription", variableId, description };
-      if (this.editing || this.navigating) this.pendingEdits.push({ variableDescription: intent, tab });
+      if (target.disabled || tab !== this.active || !variable || variable.id !== variableId || variable.readOnly ||
+          this.state.access !== "edit" || (browse && browse.id !== variableId) || value === target.value) return;
+      const intent = css ? { kind: "variableCssName", variableId, cssName: value }
+        : { kind: "variableDescription", variableId, description: value };
+      if (this.editing || this.navigating) this.pendingEdits.push({ variableMetadata: intent, tab });
       else if (!this.busy) this.apply(intent);
     };
     this.variablePublishingVisibility = this.find(".variable-publishing-visibility input");
@@ -3511,7 +3528,7 @@ class Workspace {
           (browse && browse.id !== variable.id) ||
           hiddenFromPublishing === target.checked) return;
       const intent = { kind: "variablePublishingVisibility", variableId: variable.id, hiddenFromPublishing };
-      if (this.editing) this.pendingEdits.push({ variablePublishingVisibility: intent, tab: this.active });
+      if (this.editing) this.pendingEdits.push({ variableMetadata: intent, tab: this.active });
       else if (!this.busy) this.apply(intent);
     };
     this.variableDuplicate = this.find(".variable-duplicate");
@@ -3890,14 +3907,13 @@ class Workspace {
   }
   pendingInput() {
     // A submitted spacing edit can still be waiting for the camera reply.
-    const working = this.pendingEdits.some(edit => edit.spacing || edit.variableDescription) ||
+    const working = this.pendingEdits.some(edit => edit.spacing || edit.variableMetadata) ||
       (this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit));
     const label = this.textSelection;
     const notesDraft = this.slideNotesTarget && !this.presentation && !this.slideNotesField?.disabled && this.slideNotesField.value !== this.slideNotesTarget.notes;
-    const description = this.variableDescription;
-    const descriptionDraft = !description.disabled && description.matches(":focus") &&
-      description.value !== description.defaultValue;
-    return working || notesDraft || descriptionDraft || label?.point?.edits.length ||
+    const variableDraft = [this.variableDescription, this.variableCssName].some(input =>
+      !input.disabled && input.matches(":focus") && input.value !== input.defaultValue);
+    return working || notesDraft || variableDraft || label?.point?.edits.length ||
       (label?.changed && (label.rich?.steps.length || label.input.value !== label.text));
   }
   prepareReload(confirm) {
@@ -5068,7 +5084,8 @@ class Workspace {
       this.variableRemove.disabled = true;
       this.variablePublishingVisibility.disabled = true;
       this.variableScopes.disabled = true;
-      if (!navigating || !this.variableDescription.matches(":focus")) this.variableDescription.disabled = true;
+      for (const input of [this.variableDescription, this.variableCssName])
+        if (!navigating || !input.matches(":focus")) input.disabled = true;
       for (const button of this.variableOrder.querySelectorAll("button")) button.disabled = true;
       for (const field of this.variableCollectionGroup.querySelectorAll("input, button, select")) field.disabled = true;
       this.paddingToggle.disabled = true;
@@ -5088,10 +5105,9 @@ class Workspace {
       // A non-editing action (such as a zoom) can also own the worker.
       for (let i; !this.closed && (i = this.pendingEdits.findIndex(edit => edit.nudge)) >= 0;)
         await this.applyNudge(this.pendingEdits.splice(i, 1)[0]);
-      for (let i; !this.closed &&
-        (i = this.pendingEdits.findIndex(edit => edit.variableDescription || edit.variablePublishingVisibility || edit.variableScope)) >= 0;) {
-        const { tab, variableDescription, variablePublishingVisibility, variableScope } = this.pendingEdits.splice(i, 1)[0];
-        await this.applyBrowsedVariableMetadata(tab, variableDescription ?? variablePublishingVisibility ?? variableScope);
+      for (let i; !this.closed && (i = this.pendingEdits.findIndex(edit => edit.variableMetadata)) >= 0;) {
+        const { tab, variableMetadata } = this.pendingEdits.splice(i, 1)[0];
+        await this.applyBrowsedVariableMetadata(tab, variableMetadata);
       }
       followUp = this.afterEdit;
     } catch (error) {
@@ -8130,8 +8146,8 @@ class Workspace {
           await this.applyOnce(edit.collectionEdit);
           continue;
         }
-        if (edit.variableDescription || edit.variablePublishingVisibility || edit.variableScope) {
-          await this.applyBrowsedVariableMetadata(edit.tab, edit.variableDescription ?? edit.variablePublishingVisibility ?? edit.variableScope);
+        if (edit.variableMetadata) {
+          await this.applyBrowsedVariableMetadata(edit.tab, edit.variableMetadata);
           continue;
         }
         if (edit.variableRename || edit.variableRemove) {
@@ -8332,13 +8348,11 @@ class Workspace {
       tab.collapsedLayers?.delete(intent.parentId);
     if (intent?.kind === "variableCollectionRemove" || intent?.kind === "variableRemove") {
       const live = new Set(state.variableCatalog.map(variable => variable.id));
-      this.pendingEdits = this.pendingEdits.filter(({ collectionEdit, variableValue, variableRename, variableDescription, variablePublishingVisibility, variableScope, variableDuplicate, variableRemove, variableReorder, browseVariable }) =>
+      this.pendingEdits = this.pendingEdits.filter(({ collectionEdit, variableValue, variableRename, variableMetadata, variableDuplicate, variableRemove, variableReorder, browseVariable }) =>
         (intent.kind !== "variableCollectionRemove" || collectionEdit?.collectionId !== intent.collectionId) &&
         (!variableValue || live.has(variableValue.id)) &&
         (!variableRename || live.has(variableRename.variableId)) &&
-        (!variableDescription || live.has(variableDescription.variableId)) &&
-        (!variablePublishingVisibility || live.has(variablePublishingVisibility.variableId)) &&
-        (!variableScope || live.has(variableScope.variableId)) &&
+        (!variableMetadata || live.has(variableMetadata.variableId)) &&
         (!variableDuplicate || live.has(variableDuplicate.variableId)) &&
         (!variableRemove || live.has(variableRemove.variableId)) &&
         (!variableReorder || this.variableReorderIntent(variableReorder, state)) &&
@@ -8974,7 +8988,7 @@ class Workspace {
   }
   get inspectorInputs() {
     return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.limitMenus, ...this.layoutFields.map(entry => entry.input), ...this.gridTracks.querySelectorAll("input, select"), this.linkInput, ...this.typography, ...this.vectorCaps, this.vectorVertex, this.vectorRadius,
-      this.variableSearch, this.variableName, this.variableDescription, this.variableGroupName, this.slideNotesPicker, this.slideNotesField,
+      this.variableSearch, this.variableName, this.variableCssName, this.variableDescription, this.variableGroupName, this.slideNotesPicker, this.slideNotesField,
       ...this.variableCollectionGroup.querySelectorAll("input"),
       // A checkbox commits as it is clicked.
       ...this.variableValueGroup.querySelectorAll("input:not([type=checkbox]), textarea")];
@@ -9937,6 +9951,18 @@ class Workspace {
     for (const input of controls.querySelectorAll("input"))
       input.checked = variable.scopes.includes(input.dataset.scope);
   }
+  validateVariableCssName() {
+    const input = this.variableCssName;
+    const draft = input.value.trim();
+    const name = parseCSSName(draft) ?? draft;
+    const invalid = name !== "" && !cssValidator.name(name);
+    input.setAttribute("aria-invalid", String(invalid));
+    input.setAttribute("aria-describedby", invalid ? "variable-css-error" : "variable-css-hint");
+    const hint = this.find("#variable-css-hint"), error = this.find("#variable-css-error");
+    hint.hidden = input.parentElement.hidden || invalid;
+    error.hidden = input.parentElement.hidden || !invalid;
+    return invalid ? null : name;
+  }
   inspectVariableBrowser() {
     const [search, picker, layer, empty, name, remove, description, publishingVisibility, publishingHint] =
       variableBrowserLabels[this.language] ?? variableBrowserLabels.en;
@@ -9947,18 +9973,24 @@ class Workspace {
     const readOnly = !browsed || browsed.readOnly || this.state.access !== "edit" || !!this.textSelection;
     const disabled = readOnly || (this.busy && !this.editing);
     this.inspectVariableScopes(browsed, disabled);
+    const css = cssLabels[this.language.toLowerCase()] ?? cssLabels.en;
     for (const [input, value, label] of [[this.variableName, browsed?.name ?? "", name],
+      [this.variableCssName, browsed?.cssName ?? "", css.cssName],
       [this.variableDescription, browsed?.description?.replace(/\r\n?/g, "\n") ?? "", description]]) {
       if (input.dataset.tab !== this.active || input.dataset.variableId !== variableId ||
           input.defaultValue !== value || !input.matches(":focus")) input.value = value;
       input.dataset.tab = this.active;
       input.dataset.variableId = variableId;
       if (input.defaultValue !== value) input.defaultValue = value;
-      input.disabled = disabled && !(input === this.variableDescription && !readOnly &&
+      input.disabled = disabled && !(input !== this.variableName && !readOnly &&
         this.navigating && input.matches(":focus"));
       input.parentElement.hidden = !browsed;
       input.previousElementSibling.textContent = label;
     }
+    this.variableCssName.placeholder = browsed?.cssPlaceholder ?? "";
+    this.find("#variable-css-hint").textContent = css.cssNameHint;
+    this.find("#variable-css-error").textContent = css.cssNameInvalid;
+    this.validateVariableCssName();
     const publishing = this.variablePublishingVisibility;
     publishing.checked = browsed?.hiddenFromPublishing ?? false;
     publishing.disabled = disabled || browsed?.hiddenFromPublishing == null;
@@ -14032,7 +14064,7 @@ class Workspace {
         ? coordinate(hit, position.axis, position.value) : NaN;
       const focused = this.host.shadowRoot.activeElement;
       const commitsOnBlur = focused === this.canvasSpacingEditor?.input ||
-        focused === this.linkInput || focused === this.variableName || focused === this.variableDescription ||
+        focused === this.linkInput || focused === this.variableName || focused === this.variableDescription || focused === this.variableCssName ||
         this.variableValueGroup.contains(focused) || this.variableCollectionGroup.contains(focused) ||
         (this.gridTrackDraft && focused === this.gridTrackDraft.input) ||
         this.layoutFields.some(entry => entry.input === focused) || position?.ids.length > 1;
