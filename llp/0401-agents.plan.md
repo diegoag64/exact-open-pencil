@@ -49,6 +49,8 @@
 
 **Step 23.** Cancel close, then discard the document awaiting the replacement lookup. Abort that request before disconnecting the companion. Start another document's retry with the same local request number and deliver the old answer. Check zero opens, stop the new retry and exercise its Undo and the surviving tab's Redo independently.
 
+**Step 24.** Cancel close during a replacement preview, then discard its owner. Abort the open request before companion close. Deliver its held commit while another document previews a move with the same local request and call IDs. Commit the live move twice, undo the reply once and check the surviving tab's Redo and the new document's Undo independently.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -97,4 +99,6 @@
 
 [Step 23 evidence](../evidence/0401.md#step-23-close-during-the-replacement-lookup) records the missing AppKit abort before companion close and the synchronous fix. The host catches missing and misnumbered aborts. Chromium, WebKit and background AppKit show the new retry waiting at X 96 after late delivery, with zero opens. Undo there restores X 40 and the surviving document's Redo restores X 96. Exact host checks passed with the same hostless and ownership findings as the base.
 
-Next, discard the owner during a replacement preview. Deliver its late commit while a new document has a live preview and check both histories. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 24 evidence](../evidence/0401.md#step-24-discard-during-the-replacement-preview) records how AppKit lost the request number on credential resolution. It now aborts an open stream before companion close. Misrouting the held commit or aborting the wrong request fails the new probes. Chromium, WebKit and background AppKit show X 340 still previewing after late delivery, a single commit and Undo reply to X 96. The stopped tab's Redo and the live tab's Undo remain independent. Exact host checks passed with the same hostless and ownership findings as the base.
+
+Next, discard after a replacement's first committed move while its second call previews. Deliver that second commit during another tab's retry and check both histories. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
