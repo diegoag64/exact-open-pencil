@@ -1313,6 +1313,7 @@ struct RoomStatus: Decodable, Equatable {
   override init() {
     let transferClipboard = self.transferClipboard
     let config = WKWebViewConfiguration()
+    if #available(macOS 14.0, *) { config.preferences.inactiveSchedulingPolicy = .none }
     let automation = AutomationMessages()
     config.userContentController.addScriptMessageHandler(automation, contentWorld: .page, name: "automationConsent")
     config.userContentController.add(automation, name: "automationChanged")

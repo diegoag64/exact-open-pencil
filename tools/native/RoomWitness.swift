@@ -262,6 +262,17 @@ extension Board {
       }
       return button
     }
+    func capture(_ name: String) throws {
+      content.layoutSubtreeIfNeeded()
+      guard let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
+        throw Failure("Missing native room capture")
+      }
+      content.cacheDisplay(in: content.bounds, to: bitmap)
+      guard let png = bitmap.representation(using: .png, properties: [:]) else {
+        throw Failure("Missing native room PNG")
+      }
+      try png.write(to: folder.appendingPathComponent(name))
+    }
     func peerState(_ peer: Engine) async throws -> Snapshot {
       try await peer.request(["op": "automationSnapshot"])
     }
@@ -394,14 +405,7 @@ extension Board {
           !disclosure.isHiddenOrHasHiddenAncestor else {
       throw Failure("Missing visible room link or edit warning")
     }
-    guard let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
-      throw Failure("Missing native room capture")
-    }
-    content.cacheDisplay(in: content.bounds, to: bitmap)
-    guard let png = bitmap.representation(using: .png, properties: [:]) else {
-      throw Failure("Missing native room PNG")
-    }
-    try png.write(to: folder.appendingPathComponent("native-rooms.png"))
+    try capture("native-rooms.png")
 
     let text = try await edit(peer, ["kind": "create", "shape": "TEXT", "name": "Room text",
                                      "x": 260, "y": 180, "width": 100, "height": 40])
@@ -549,11 +553,25 @@ extension Board {
     }
     print("PASS native leave retained the swapped component while the peer reverted; scoped save acknowledged")
 
+    let suspendOnRejoin = trial == "native-rooms-rejoin-control"
+    if suspendOnRejoin { try await Task.sleep(for: .seconds(5)) }
     input.stringValue = remote.id
     try button("room-join").performClick(nil)
+    if suspendOnRejoin {
+      try await untilRoom("Second join did not create the room tab") {
+        !busy && active != joinedTab && room?.id == remote.id
+      }
+      print("PASS negative control: second join opened a room tab")
+    }
     try await untilRoom("Second join did not reopen the room", timeout: .seconds(24)) {
       !busy && room?.id == remote.id && room?.hasDocument == true
     }
+    try await untilRoom("Second join did not project the current room document") {
+      !busy && active != joinedTab &&
+        state?.rows.contains { $0.id == instance.id && $0.componentId == component } == true
+    }
+    try capture("native-rooms-rejoin.png")
+    print("PASS native second join opened a new tab with the current room document")
     let closingTab = active
     _ = try await edit(peer, ["kind": "create", "name": "Edit before closing",
                               "x": 370, "y": 80, "width": 70, "height": 60])

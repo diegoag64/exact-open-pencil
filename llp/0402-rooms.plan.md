@@ -39,6 +39,7 @@
 | `0402/native-rooms` | The native workspace shares and copies an edit link, joins a room in a new tab without changing the original file, exchanges live edits including an instance swap, and saves the detached copy as a scoped FIG without applying later peer edits. (Step 30) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms` | holds |
 | `0402/native-browser-rooms` | Native macOS and browser peers share and join each other's room links in both directions, exchange live edits, survive a WebRTC partition with concurrent offline edits, reconnect on a new WebRTC connection and converge, and save matching detached FIG copies isolated from later peer edits. (Step 31) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-room-presence` | Native room peers exchange guest names, cursors and page/viewport presence; following tracks the peer until unfollow, local navigation or disconnect. Presence never enters the FIG or undo history. (Step 32) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-presence` | holds |
+| `0402/native-room-rejoin` | After leaving and saving a detached copy, a native guest can rejoin the same room in a new tab, receive the current document, and save and close after new peer edits. (Step 33) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms` | holds |
 
 ## Implementation
 
@@ -302,7 +303,13 @@ peer's page and viewport. The background AppKit witness checks page
 synchronization when unfollow interrupts a page switch, cursor movement during
 a rectangle drag, and compares the detached
 scoped FIG with the original. Blocking outbound awareness after join failed
-the peer-name check as expected. The existing native room check passed on
-retest, but the second join has also timed out on the same code. Resolve the
-intermittent second join before qualifying native room comments. Cloud and
-S3 remain deferred to LLP 0403.
+the peer-name check as expected. The native room witness sometimes timed out
+on its second join.
+
+[Step 33 evidence](../evidence/0402.md#step-33-native-room-rejoin) records
+the failure and keeps the detached native WebKit engine active on macOS 14
+and later so it can process unsolicited room signaling without a native
+request. The native witness opens a new tab with the host's current
+document after leaving and saving the detached copy, then saves and closes
+the new tab after more peer edits. Next, qualify native room comments.
+Cloud and S3 remain deferred to LLP 0403.
