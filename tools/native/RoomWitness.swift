@@ -875,6 +875,10 @@ extension Board {
           picker.itemArray.last?.title.contains(margins.text) == true else {
       throw Failure("Missing Only current page or default all-page Share results")
     }
+    guard let hide = find(controls, "room-hide-comments") as? NSButton, hide.state == .off,
+          hide.title == "Hide comments", controls.stops.dropFirst(searchIndex + 4).first === hide else {
+      throw Failure("Missing native Hide comments in Share")
+    }
     try click("room-only-page")
     try checkOrder([second.text, first.text])
     // Exercise equal start times without depending on two real posts sharing a millisecond.
