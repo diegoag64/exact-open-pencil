@@ -171,7 +171,8 @@ try {
   else if (mode === "--boolean") await verifyBoolean();
   else if (mode === "--strokes") await verifyStrokes();
   else if (mode === "--effect-dependencies") await verifyEffect("drop-shadow", true);
-  else if (["--effect-style", "--shadow-radius", "--scaled-shadow-radius", "--shadow-offsets", "--shadow-spread"].includes(mode))
+  else if (["--effect-style", "--shadow-radius", "--scaled-shadow-radius", "--shadow-offsets", "--shadow-spread",
+    "--shadow-color"].includes(mode))
     await verifyEffect("drop-shadow");
   else if (["--drop-shadow", "--inner-shadow", "--foreground-blur", "--background-blur",
     "--progressive-background-blur", "--glass", "--noise", "--texture"].includes(mode))
@@ -635,6 +636,7 @@ try {
     const bound = mode === "--shadow-radius" || scale !== 1;
     const offsets = mode === "--shadow-offsets";
     const spread = mode === "--shadow-spread";
+    const color = mode === "--shadow-color";
     const inner = kind === "inner-shadow", blur = kind === "foreground-blur";
     const progressive = kind === "progressive-background-blur";
     const glass = kind === "glass";
@@ -700,6 +702,13 @@ try {
         const y = graph.createVariable("Shadow Y", "FLOAT", position.id, 20);
         graph.bindVariable(subject.id, "effects/0/offsetX", x.id);
         graph.bindVariable(subject.id, "effects/0/offsetY", y.id);
+      }
+      if (${color}) {
+        const theme = graph.createCollection("Elevation");
+        const ink = graph.createVariable("Shadow color", "COLOR", theme.id, subject.effects[0].color);
+        const x = graph.createVariable("Shadow X", "FLOAT", theme.id, 24);
+        graph.bindVariable(subject.id, "effects/0/color", ink.id);
+        graph.bindVariable(subject.id, "effects/0/offsetX", x.id);
       }
       if (${spread}) {
         const extent = graph.createVariable("Shadow spread", "FLOAT", graph.createCollection("Elevation").id, 4);
@@ -877,14 +886,33 @@ try {
       await value.scrollIntoViewIfNeeded();
       console.log(`PASS pasted Shadow radius edits from ${4 / scale} to ${32 / scale} with a ${scale}× halo`);
     }
-    const shadowPixels = points => canvas.evaluate((element, [x, y, points]) => {
+    const shadowPixels = (points, green = false) => canvas.evaluate((element, [x, y, points, green]) => {
       const ctx = element.getContext("2d");
       return points.map(([dx, dy]) => {
         const point = new DOMPoint(x + dx, y + dy).matrixTransform(ctx.getTransform());
         const [r, g, , a] = ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data;
-        return (r - g) * a / 255 > 120;
+        return (green ? g - r : r - g) * a / 255 > 120;
       });
-    }, [Number(x), Number(y), points]);
+    }, [Number(x), Number(y), points, green]);
+    if (color) {
+      const points = [[152, 70], [176, 70]];
+      await expect.poll(() => shadowPixels(points)).toEqual([true, false]);
+      await layer(replacement).click();
+      const ink = page.getByRole("textbox", { name: /Shadow color/ });
+      const horizontal = page.getByRole("spinbutton", { name: /Shadow X/ });
+      await ink.fill("#10CC74");
+      await ink.blur();
+      await snapshot(5);
+      await expect(horizontal).toHaveValue("24");
+      await expect.poll(() => shadowPixels(points, true)).toEqual([true, false]);
+      await horizontal.fill("48");
+      await horizontal.blur();
+      await snapshot(6);
+      await expect(ink).toHaveValue("#10CC74");
+      await expect.poll(() => shadowPixels(points, true)).toEqual([true, true]);
+      await ink.scrollIntoViewIfNeeded();
+      console.log("PASS pasted shadow turns green and keeps its color after editing X from 24 to 48");
+    }
     if (spread) {
       // Right edge at 140 + 24 + spread. Distinguish both edits from an unspread shadow.
       const edge = () => shadowPixels([[148, 70], [160, 70], [179, 70], [192, 70]]);
