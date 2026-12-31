@@ -1777,11 +1777,102 @@ extension Board {
     try await chooseRoomThread(margins.text, picker: picker)
     guard editor(margins)?.string == "Margins reply draft", pageInput.stringValue == "Margins page draft"
     else { throw Failure("Thread Delete lost drafts on the other page") }
+    try click("room-show-resolved")
+    try await testSplitPinZoom(peer: peer, thread: margins, content: content)
+    try click("room-show-resolved")
+    content.layoutSubtreeIfNeeded()
+    let lower = roomPins(in: panes[1], index: 1, page: margins.pageId, pan: .zero)
+    guard let pin = lower.pins.first, pin.thread.id == margins.id, pin.thread.resolved,
+          panes[1].bounds.contains(pin.frame),
+          let png = try capture(content, content.bounds).representation(using: .png, properties: [:])
+    else { throw Failure("Missing resolved pin after Zoom In") }
+    try png.write(to: folder.appendingPathComponent("native-rooms-split-zoom.png"))
+    try await chooseRoomThread(margins.text, picker: picker)
+    guard editor(margins)?.string == "Margins reply draft", pageInput.stringValue == "Margins page draft"
+    else { throw Failure("Split zoom lost the second page drafts") }
     try click("room-leave")
     try await untilRoom("Leaving did not clear the selected pin thread") {
       !busy && room == nil && picker.indexOfSelectedItem == 0 && input.isHiddenOrHasHiddenAncestor
     }
     print("PASS leaving the room cleared the selected pin thread")
+  }
+
+  private func testSplitPinZoom(peer: Board, thread: RoomComment, content: NSView) async throws {
+    guard let window, let native = engine, state?.activePane == 2, !showResolvedRoomComments,
+          let guest = peer.state, let layer = guest.rows.first(where: { $0.name == "Anchor layer" }) else {
+      throw Failure("Missing split room pages for Zoom In")
+    }
+    paneCommand("closePane", index: 1)
+    try await untilRoom("Missing lower pin pane") { !busy && state?.activePane == 1 }
+    zoomActive(to: 1)
+    try await untilRoom("Missing lower camera") { !busy && state?.paneCameras?[1]?.zoom == 1 }
+    paneCommand("zoomPane", index: 0, zoom: 1)
+    try await untilRoom("Missing active upper pane") { !busy && state?.activePane == 0 }
+    content.layoutSubtreeIfNeeded()
+    guard let before = state, before.page == guest.page, before.page != thread.pageId,
+          before.panePages?[1].page == thread.pageId, panes.map(\.scale) == [1, 1],
+          let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "=", charactersIgnoringModifiers: "=",
+            isARepeat: false, keyCode: 24) else { throw Failure("Expected two different pages at 100%") }
+
+    var menu: NSMenu?
+    let present = presentRoomPinMenu
+    presentRoomPinMenu = { captured, _, _ in menu = captured }
+    defer { presentRoomPinMenu = present }
+    let origin = tip(on: self, at: CGPoint(x: thread.x, y: thread.y), pane: 1)
+    try roomMouse(.rightMouseDown, at: CGPoint(x: origin.x + 16, y: origin.y - 16))
+    guard let item = menu?.item(withTitle: "Resolve"), let action = item.action,
+          state?.activePane == 0, window.firstResponder === self else { throw Failure("Missing inactive Resolve") }
+
+    // Hold the native acknowledgement after the engine has switched panes.
+    // A peer move must reach the room before AppKit installs the new projection.
+    var resolving = false, release = false
+    native.witnessNativeReply = { request in
+      guard request["op"] as? String == "roomResolveComment" else { return }
+      resolving = true
+      while !release { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+    defer { release = true; native.witnessNativeReply = nil }
+    guard NSApp.sendAction(action, to: item.target, from: item) else { throw Failure("Could not resolve lower pin") }
+    try await untilRoom("Peer did not receive Resolve") {
+      resolving && busy && !peer.busy && peer.state?.revision == guest.revision + 1 &&
+        peer.room?.comments?.threads.first(where: { $0.id == thread.id })?.resolved == true
+    }
+    var moved = false
+    let changed = native.onRoomDocumentChanged
+    native.onRoomDocumentChanged = { moved = true; changed?() }
+    defer { native.onRoomDocumentChanged = changed }
+    let y = layer.box.minY + 1
+    peer.apply(["kind": "move", "id": layer.id, "x": layer.box.minX, "y": y])
+    try await untilRoom("Missing peer move during Resolve") {
+      moved && !peer.busy && peer.state?.rows.first(where: { $0.id == layer.id })?.box.minY == y
+    }
+    // Dispatch at the first idle turn, before the queued refresh starts.
+    var pendingZoomHandled = false
+    afterEdit = { [self] in
+      pendingZoomHandled = state?.activePane == 0 && window.firstResponder === self &&
+        !busy && performKeyEquivalent(with: key) && !busy
+    }
+    release = true
+    try await untilRoom("Lower pane did not receive the refreshed focus") {
+      !busy && state?.activePane == 1 && state?.revision == before.revision + 2
+    }
+    guard pendingZoomHandled else { throw Failure("Zoom In escaped while pin focus was pending") }
+    content.layoutSubtreeIfNeeded()
+    guard let focused = state, focused.page == thread.pageId, window.firstResponder === self,
+          focused.panePages?[0].rows.first(where: { $0.id == layer.id })?.box.minY == y,
+          focused.paneCameras == before.paneCameras, focused.paneSelections == before.paneSelections,
+          roomPins(in: panes[1], index: 1, page: thread.pageId, pan: .zero).pins.isEmpty,
+          performKeyEquivalent(with: key) else { throw Failure("Resolve lost focus, peer edit or cameras") }
+    try await untilRoom("Zoom In did not finish") { !busy }
+    content.layoutSubtreeIfNeeded()
+    guard let zoomed = state, zoomed.activePane == 1, window.firstResponder === self,
+          panes.map(\.scale) == [1, 1.25], zoomed.paneCameras?[0] == focused.paneCameras?[0],
+          zoomed.paneSelections == focused.paneSelections, zoomed.revision == focused.revision,
+          zoomed.dirty == focused.dirty, zoomed.undo == focused.undo, zoomed.redo == focused.redo,
+          peer.state?.revision == guest.revision + 2, peer.state?.paneCameras == guest.paneCameras
+    else { throw Failure("Zoom In did not isolate the resolved pin pane") }
+    print("PASS inactive Resolve kept canvas focus through a peer move and Zoom In changed only the lower pane")
   }
 
   private func testReplyDeletion(peer: Board, threadId: String, controls: RoomControls, other: RoomControls,
