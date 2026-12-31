@@ -170,7 +170,8 @@ try {
   else if (mode === "--pages") await verifyPages();
   else if (mode === "--boolean") await verifyBoolean();
   else if (mode === "--strokes") await verifyStrokes();
-  else if (["--drop-shadow", "--inner-shadow", "--foreground-blur"].includes(mode)) await verifyEffect(mode.slice(2));
+  else if (["--drop-shadow", "--inner-shadow", "--foreground-blur", "--background-blur"].includes(mode))
+    await verifyEffect(mode.slice(2));
   else if (mode === "--shapes") await verifyShapes();
   else if (mode === "--groups") await verifyGroups();
   else if (mode === "--vectors") {
@@ -625,47 +626,88 @@ try {
   }
 
   async function verifyEffect(kind) {
-    const inner = kind === "inner-shadow", blur = kind === "foreground-blur";
+    const inner = kind === "inner-shadow", blur = kind === "foreground-blur", backdrop = kind === "background-blur";
     const name = `${kind}.fig`;
-    const layerName = blur ? "Blurred rectangle" : "Shadowed rectangle";
+    const layerName = blur || backdrop ? "Blurred rectangle" : "Shadowed rectangle";
     const input = resolve(`.parity/${name}`);
     execFileSync(process.env.BUN || "bun", ["-e", `
       import { figFormat } from "@open-pencil/core/io";
       import { SceneGraph } from "@open-pencil/scene-graph";
       const graph = new SceneGraph();
       const [page] = graph.getPages();
-      graph.createNode("RECTANGLE", page.id, {
+      const host = ${backdrop} ? graph.createNode("FRAME", page.id, {
+        name: "Backdrop", width: 220, height: 180,
+      }) : page;
+      if (${backdrop}) {
+        for (const [x, level] of [[0, 0], [110, 1]]) {
+          graph.createNode("RECTANGLE", host.id, {
+            x, y: 0, width: 110, height: 180,
+            fills: [{ type: "SOLID", color: { r: level, g: level, b: level, a: 1 }, visible: true, opacity: 1 }],
+          });
+        }
+      }
+      graph.createNode("RECTANGLE", host.id, {
         name: "${layerName}", x: 40, y: 40, width: 140, height: 100,
-        fills: [{ type: "SOLID", color: { r: 0, g: 0.5, b: 1, a: 1 }, visible: true, opacity: 1 }],
+        fills: [{ type: "SOLID", color: { r: ${backdrop ? 1 : 0}, g: ${backdrop ? 1 : 0.5}, b: 1, a: 1 },
+          visible: true, opacity: ${backdrop ? 0.01 : 1} }],
         effects: [{ type: "${kind.toUpperCase().replace("-", "_")}",
-          color: { r: 0.875, g: 0.125, b: 0.25, a: 1 }, offset: { x: ${inner || blur ? 0 : 24}, y: ${blur ? 0 : 20} },
-          radius: ${blur ? 16 : 4}, spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: false }],
+          color: { r: 0.875, g: 0.125, b: 0.25, a: 1 }, offset: { x: ${inner || blur || backdrop ? 0 : 24},
+            y: ${blur || backdrop ? 0 : 20} },
+          radius: ${blur || backdrop ? 16 : 4}, spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: false }],
       });
       await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
     `, input], { cwd: source, stdio: "inherit" });
     await drop([{ name, bytes: await readFile(input, "base64") }]);
     await page.locator("#workspace-tabs").getByRole("button", { name: new RegExp(`^${kind}\\.fig`, "i") }).waitFor();
+    if (backdrop) await expect(page.locator("button[data-layer]").filter({ hasText: "Backdrop" })).toHaveCount(1);
     const initial = await snapshot(0);
+    const frame = backdrop ? initial.children : null;
     const layer = id => page.locator(`button[data-layer="${id}"]`);
-    await layer(initial.children).click();
-    await expect(board).toHaveAttribute("data-selection", initial.children);
+    const original = backdrop
+      ? await page.locator("button[data-layer]").filter({ hasText: layerName }).getAttribute("data-layer")
+      : initial.children;
+    await layer(original).click();
+    await expect(board).toHaveAttribute("data-selection", original);
     await canvas.press(mod + "+c");
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(layerName);
     await canvas.press(mod + "+x");
     const cut = await snapshot(1);
-    assert.deepEqual([cut.children, cut.undo], ["", "Cut"]);
-    await canvas.press(mod + "+v");
+    assert.deepEqual([cut.children, cut.undo], [frame ?? "", "Cut"]);
+    await expect(layer(original)).toHaveCount(0);
+    const backdropPixels = () => canvas.evaluate(element => {
+      const ctx = element.getContext("2d");
+      return [[106, 90], [114, 90], [106, 30], [114, 30], [65, 90], [155, 90]].map(([x, y]) => {
+        const point = new DOMPoint(x, y).matrixTransform(ctx.getTransform());
+        return ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data[0];
+      });
+    });
+    if (backdrop) {
+      await expect.poll(backdropPixels).toEqual([0, 255, 0, 255, 0, 255]);
+      await layer(frame).click();
+      await expect(board).toHaveAttribute("data-selection", frame);
+    }
+    await canvas.press(mod + (backdrop ? "+Shift+v" : "+v"));
     const pasted = await snapshot(2);
-    assert.ok(pasted.children && pasted.children !== initial.children);
-    assert.deepEqual([pasted.selection, pasted.undo], [pasted.children, "Paste"]);
+    const replacement = pasted.selection;
+    assert.ok(replacement && replacement !== original);
+    assert.deepEqual([pasted.children, pasted.undo], [frame ?? replacement, "Paste"]);
+    if (backdrop) await expect(layer(replacement)).toHaveAttribute("data-parent", frame);
     await canvas.press(mod + "+z");
-    assert.equal((await snapshot(3)).children, "");
+    assert.equal((await snapshot(3)).children, frame ?? "");
+    await expect(layer(replacement)).toHaveCount(0);
     await canvas.press(mod + "+Shift+z");
-    assert.equal((await snapshot(4)).selection, pasted.children);
-    const [x, y] = await Promise.all(["X", "Y"].map(name => page.getByLabel(name, { exact: true }).inputValue()));
+    assert.equal((await snapshot(4)).selection, replacement);
+    const [x, y] = backdrop ? [] : await Promise.all(["X", "Y"].map(name =>
+      page.getByLabel(name, { exact: true }).inputValue()));
     await canvas.press("Escape");
     await expect(board).toHaveAttribute("data-selection", "");
-    await expect.poll(() => canvas.evaluate((element, [x, y, inner, blur]) => {
+    if (backdrop) {
+      await expect.poll(async () => {
+        const [left, right, outsideLeft, outsideRight, farLeft, farRight] = await backdropPixels();
+        return [left > 25 && right < 230 && right > left,
+          outsideLeft === 0 && outsideRight === 255, farLeft < 10 && farRight > 245];
+      }).toEqual([true, true, true]);
+    } else await expect.poll(() => canvas.evaluate((element, [x, y, inner, blur]) => {
       const ctx = element.getContext("2d");
       const pixel = (dx, dy) => {
         const point = new DOMPoint(x + dx, y + dy).matrixTransform(ctx.getTransform());
