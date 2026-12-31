@@ -333,6 +333,19 @@ export async function specArchiveCase(equal, ids, send) {
     equal((await readSpec(links, spec.id)).startsWith("See [Guide](https://example.test/new)"), true);
     links.updateNode(block.id, { text: block.text.replace("See", "Use") });
     equal((await readSpec(links, spec.id)).startsWith("Use [Guide](https://example.test/new)"), true);
+
+    const token = "Ink {colors.unused}.\n";
+    await sendSpec(view, replacement(spec.id, token));
+    const copy = await writeDocument("fig", imported);
+    const { graph: colors } = await readDocument({ name: "colors.fig", data: copy.data });
+    const [ink] = colors.getChildren(spec.id);
+    const styles = structuredClone(ink.styleRuns);
+    equal(styles[0].style.fills[0].blendMode, "NORMAL");
+    equal(await readSpec(colors, spec.id), token);
+    equal(ink.styleRuns, styles);
+    styles[0].style.fills[0].blendMode = "MULTIPLY";
+    colors.updateNode(ink.id, { styleRuns: styles });
+    equal(await readSpec(colors, spec.id), 'Ink :token{name="colors/unused"}.\n');
   } finally {
     session.close();
   }

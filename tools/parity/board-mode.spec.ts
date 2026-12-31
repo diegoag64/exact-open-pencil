@@ -5,6 +5,7 @@ import { boardDriver } from '#tests/helpers/canvas/board-driver'
 import { waitForSettledScene } from '#tests/helpers/canvas/page-scene'
 import { specDriver } from '#tests/helpers/canvas/spec-driver'
 import type { SceneNode } from '@open-pencil/scene-graph'
+import { tokenSnapshot } from './spec-tokens.mjs'
 
 const editor = useEditorSetup()
 const board = boardDriver(() => editor.page)
@@ -91,6 +92,17 @@ test('edit a Markdown paragraph, undo, redo and reopen its FIG', async () => {
   await record('reopen', edited)
 })
 
+async function editorMarkdown(id: string, heading: string) {
+  const { page } = editor
+  await page.getByTestId('properties-tab-design').click()
+  await specDriver(() => page).select(id)
+  await page.getByTestId('spec-edit-markdown').click()
+  await expect(page.getByTestId('code-panel-source')).toHaveText('Markdown')
+  const lines = page.locator('[data-slot="code-editor"] .cm-content .cm-line')
+  await expect(lines.first()).toHaveText(heading)
+  return (await lines.allTextContents()).join('\n')
+}
+
 test('broken references and unsafe links stay unlinked across FIG reopen', async () => {
   const { page, canvas } = editor
   const spec = specDriver(() => page)
@@ -106,13 +118,7 @@ test('broken references and unsafe links stay unlinked across FIG reopen', async
   await spec.setMarkdown(id, markdown)
   for (const phase of ['edited', 'reopen']) {
     if (phase === 'reopen') await reopenCopy('Links.fig')
-    await page.getByTestId('properties-tab-design').click()
-    await spec.select(id)
-    await page.getByTestId('spec-edit-markdown').click()
-    await expect(page.getByTestId('code-panel-source')).toHaveText('Markdown')
-    const lines = page.locator('[data-slot="code-editor"] .cm-content .cm-line')
-    await expect(lines.first()).toHaveText('# Release links')
-    const editorSource = (await lines.allTextContents()).join('\n')
+    const editorSource = await editorMarkdown(id, '# Release links')
     await expect.poll(async () => (await spec.specs()).map(s => s.markdown)).toEqual([markdown])
     await expect.poll(spec.fontsReady).toBe(true)
     await waitForSettledScene(page)
@@ -136,6 +142,66 @@ test('broken references and unsafe links stay unlinked across FIG reopen', async
       await page.screenshot({ path: join(output, '0302-openpencil-links.png') })
     }
   }
+})
+
+test('resolve and refresh a spec token and table through history and FIG reopen', async () => {
+  test.setTimeout(45_000)
+  const { page, canvas } = editor
+  const spec = specDriver(() => page)
+  const source = process.env.SPEC_TOKENS
+  if (!source) throw new Error('Missing spec token fixture')
+  await canvas.clearCanvas()
+  await canvas.setView({ zoom: 1, panX: -200, panY: -80 })
+  await page.evaluate(() => {
+    const store = window.openPencil!.getStore!()
+    const id = store.graph.nextNodeId()
+    const modeId = store.graph.nextNodeId(new Set([id]))
+    store.addCollection({ id, name: 'Theme', modes: [{ modeId, name: 'Mode 1' }],
+      defaultModeId: modeId, variableIds: [] })
+  })
+  const id = await spec.place('# Draft\n', { x: 250, y: 165 })
+  await spec.setMarkdown(id, source)
+  const blue = '#0066FF'
+  const purple = '#9933FF'
+  async function record(phase: string, value?: string) {
+    const snapshot = () => page.evaluate(tokenSnapshot, id)
+    await expect.poll(async () => (await snapshot()).rows[1]?.[1][0]).toBe(value)
+    await expect.poll(async () => (await snapshot()).text).toBe(
+      value ? 'Accent ●\u2009' + value : 'Accent {colors.accent}'
+    )
+    await waitForSettledScene(page)
+    const [current] = await spec.specs()
+    expect(current.id).toBe(id)
+    const history = await page.evaluate(() => {
+      const { undo } = window.openPencil!.getStore!()
+      return { undo: undo.undoLabel ?? '', redo: undo.redoLabel ?? '' }
+    })
+    const data = await snapshot()
+    const editorSource = phase === 'reopen' ? await editorMarkdown(id, '# Theme colors') : undefined
+    console.log('0302 T ' + JSON.stringify({ phase, markdown: current.markdown, editorSource, ...history, data }))
+    return data
+  }
+  const { collectionId, modeId } = await record('missing')
+  await page.evaluate(({ collectionId, modeId }) => {
+    const store = window.openPencil!.getStore!()
+    store.addVariable({ id: store.graph.nextNodeId(), collectionId, type: 'COLOR', name: 'colors/accent',
+      valuesByMode: { [modeId]: { r: 0, g: 0.4, b: 1, a: 1 } }, description: '', hiddenFromPublishing: false })
+  }, { collectionId, modeId })
+  const { variableId } = await record('resolved', blue)
+  await spec.undo()
+  await record('undo-add')
+  await page.evaluate(() => window.openPencil!.getStore!().redoAction())
+  await record('redo-add', blue)
+  await spec.setColorVariable(variableId, { r: 0.6, g: 0.2, b: 1 })
+  await record('changed', purple)
+  await spec.undo()
+  await record('undo-change', blue)
+  await page.evaluate(() => window.openPencil!.getStore!().redoAction())
+  await record('redo-change', purple)
+  const output = process.env.BOARD_MODE_VISUAL_OUT
+  if (output) await page.screenshot({ path: join(output, '0302-openpencil-tokens.png') })
+  await reopenCopy('Theme.fig')
+  await record('reopen', purple)
 })
 
 test('R draws the mode-specific node from a host drag', async () => {
