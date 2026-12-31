@@ -364,6 +364,15 @@ function slotError(graph, page, intent, selection) {
   return null;
 }
 
+function variantMemberError(graph, setId) {
+  for (const variant of getComponentSetVariants(graph, setId)) {
+    const capability = getNodeEditCapability(graph, variant.id);
+    if (!capability.editable) return capability.reason;
+    if (variant.locked || variant.internalOnly) return "invalid";
+  }
+  return null;
+}
+
 function variantError(graph, node, { kind, propertyId, name, value, previousValue, replacement }) {
   const editsVariant = kind === "variantValueSet";
   if (node.type !== (editsVariant ? "COMPONENT" : "COMPONENT_SET")) return "invalid";
@@ -373,10 +382,8 @@ function variantError(graph, node, { kind, propertyId, name, value, previousValu
   if (!owned.editable) return owned.reason;
   // Set edits reach every saved variant, including ones this file has not built yet.
   if (!editsVariant && !buildSavedVariants(graph, set.id)) return "invalid";
-  for (const variant of getComponentSetVariants(graph, set.id)) {
-    const capability = getNodeEditCapability(graph, variant.id);
-    if (!capability.editable) return capability.reason;
-  }
+  const memberError = variantMemberError(graph, set.id);
+  if (memberError) return memberError;
   if (kind === "variantPropertyAdd")
     return trimmed(name) && trimmed(value) && !componentPropertyNameExists(graph, set, trimmed(name)) ? null : "invalid";
   const def = getVariantDefinitions(graph, set.id).find(item => item.id === propertyId);
@@ -521,10 +528,7 @@ function variantControls(graph, page, node, projected) {
   if (!set && node.type !== "INSTANCE") return;
   const axes = projected.componentPropertyDefinitions.filter(def => def.type === "VARIANT");
   const disabled = projected.access !== "edit" || !!propertyTargetError(graph, page, node);
-  if (set) {
-    const locked = projected.componentVariants.some(({ id }) => !getNodeEditCapability(graph, id).editable);
-    return { axes, disabled: disabled || locked };
-  }
+  if (set) return { axes, disabled: disabled || !!variantMemberError(graph, node.id) };
   if (!axes.length) return;
   const main = instanceMainComponent(graph, node);
   if (!main?.parentId) return;

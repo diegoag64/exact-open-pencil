@@ -50,6 +50,16 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       assert.deepEqual(sizes, expected);
     };
 
+    await open("variants-locked.fig");
+    await visit("next");
+    for (const layer of ["Button", "Locked member"]) {
+      await select(layer);
+      await expect(menu("State")).toBeDisabled();
+      await expect(box("Property name")).toBeDisabled();
+      await panel.locator("summary").filter({ hasText: "State" }).click();
+      await expect(button("Delete property: State")).toBeDisabled();
+    }
+    await tab.getByTestId("close").click();
     await open("variants-inferred.fig");
     await expect(panel).toBeHidden();
     await select("Overridden instance");
@@ -129,14 +139,6 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await expect(box("Rename value: Large")).toBeVisible();
     if (engine === "chromium" && process.env.PENCIL_VARIANTS_PNG)
       await tab.screenshot({ path: process.env.PENCIL_VARIANTS_PNG });
-    await tab.getByTestId("close").click();
-    await open("variants-locked.fig");
-    await visit("next");
-    await select("Button");
-    await expect(menu("State")).toBeDisabled();
-    await expect(box("Property name")).toBeDisabled();
-    await panel.locator("summary").filter({ hasText: "State" }).click();
-    await expect(button("Delete property: State")).toBeDisabled();
     console.log("Passed workspace variant axes, values, switching, history and FIG reopen", engine, browser.version());
   } finally {
     await profile.close();

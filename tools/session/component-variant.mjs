@@ -50,6 +50,12 @@ for (const change of message.nodeChanges) {
 files["canvas.fig"] = buildFigKiwi(schema, codec.encodeMessage(message));
 await Bun.write(process.argv[2], zipSync(files, { level: 0 }));
 if (process.argv[3]) {
+  const partial = graph.createNode("COMPONENT_SET", components.id, {
+    name: "Locked member", y: 100, componentPropertyDefinitions: set.componentPropertyDefinitions,
+  });
+  graph.createNode("COMPONENT", partial.id, {
+    name: "State=Default", componentPropertyValues: { State: "Default" }, locked: true,
+  });
   graph.updateNode(set.id, { locked: true });
   await Bun.write(process.argv[3], (await figFormat.writeDocument(graph)).data);
 }
