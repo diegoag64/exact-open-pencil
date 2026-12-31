@@ -9,7 +9,7 @@ import {
 } from "@open-pencil/core/library";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { componentPropertyDefinitions, createComponentPropertyId, exposedInstances } from "@open-pencil/scene-graph/components";
-import { canCreateInstance, instanceMainComponent, recordInstanceOverride } from "@open-pencil/scene-graph/instances";
+import { canCreateInstance, hasLayerOverride, instanceMainComponent, recordInstanceOverride } from "@open-pencil/scene-graph/instances";
 import { clearSlotContent, instanceSlotFrames, slotPropertyId, slotScope } from "@open-pencil/scene-graph/slots";
 import { projectPropertyControls } from "../../engine/components.mjs";
 import { receive } from "../../engine/projection.mjs";
@@ -1777,6 +1777,10 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
     const properties = design => design.getNode(set.id).componentPropertyDefinitions.filter(def => def.type === "INSTANCE_SWAP");
     const owners = [member, inherited, explicit, dark.member, dark.inherited, dark.explicit];
     const instances = [inherited, explicit, dark.inherited, dark.explicit];
+    const overrides = design => ({
+      name: hasLayerOverride(design, design.getNode(explicit.id), "name"),
+      swaps: design.getChildren(explicit.id).map(child => hasLayerOverride(design, child, "componentId")),
+    });
     const read = design => {
       const defs = properties(design);
       const name = id => defs.find(def => def.id === id)?.name;
@@ -1819,6 +1823,7 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
           children: [pair, pair, badges, otherChild, otherChild, otherChild],
         });
         equal(read(port), expected);
+        equal(overrides(port), overrides(reference));
         const expectedIds = originalIds.slice();
         if (current === dark.member.id) expectedIds[owners.indexOf(explicit)] = [`I${explicit.id};${dark.layer.id}`];
         equal(childIds(reference), expectedIds);
@@ -1828,6 +1833,7 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
         try {
           equal(read(reopened), expected);
           equal(read(copy.graph), expected);
+          equal(overrides(copy.graph), overrides(reopened));
           equal(childIds(copy.graph), childIds(reopened));
         } finally {
           copy.close();
@@ -1897,11 +1903,7 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
         const returned = { member: member.id, badges: [custom.id, special?.id ?? returnedBadge] };
         const axis = design => design.getNode(set.id).componentPropertyDefinitions.find(def => def.type === "VARIANT").id;
         let revision = 3;
-        const switchTo = async (value, before, after) => {
-          editor.setInstanceComponentProperty(explicit.id, axis(reference), value);
-          const change = { kind: "instancePropertySet", id: explicit.id, propertyId: axis(port), value };
-          equal(send(writer, change).revision, ++revision);
-          await compare(false, after);
+        const checkHistory = async (before, after) => {
           editor.undo.undo();
           equal(send(writer, undo).revision, ++revision);
           await compare(false, before);
@@ -1909,8 +1911,34 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
           equal(send(writer, redo).revision, ++revision);
           await compare(false, after);
         };
+        const switchTo = async (value, before, after) => {
+          editor.setInstanceComponentProperty(explicit.id, axis(reference), value);
+          const change = { kind: "instancePropertySet", id: explicit.id, propertyId: axis(port), value };
+          equal(send(writer, change).revision, ++revision);
+          await compare(false, after);
+          await checkHistory(before, after);
+        };
         await switchTo("Dark", undefined, onDark);
         await switchTo("Light", onDark, returned);
+
+        // FIG import gives the card a name override. Reset clears it even
+        // when both badges already show their property values.
+        const imported = reference !== core.graph;
+        const reset = { member: member.id, badges: [custom.id, special?.id ?? premium.id] };
+        const staleSwap = returned.badges[1] !== reset.badges[1];
+        equal(overrides(reference), { name: imported, swaps: [true, !!special || staleSwap] });
+        const api = new FigmaAPI(reference, { flushComponentSync: editor.flushComponentSync });
+        editor.recordEdit({ label: "Reset instance", selection: "keep" }, () => {
+          api.getNodeById(explicit.id).removeOverrides();
+          editor.runLayoutForNode(explicit.id);
+        });
+        const recorded = imported || staleSwap;
+        equal(overrides(reference), { name: false, swaps: [true, !!special] });
+        equal(editor.undo.undoLabel, recorded ? "Reset instance" : "Switch variant");
+        if (recorded) revision++;
+        equal(send(writer, { kind: "instanceReset", id: explicit.id }).revision, revision);
+        await compare(false, reset);
+        await checkHistory(recorded ? returned : onDark, reset);
       } finally {
         session.close();
         editor.dispose();
