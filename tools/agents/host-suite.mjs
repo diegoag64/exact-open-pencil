@@ -870,6 +870,54 @@ async function regenerateOnBranch(retry, previousId, manualStep, discardedStep) 
     assert.equal(f.canvas.undoStep(), expected);
   }
   assert.deepEqual(f.canvas.sync(-1).rows, edited.rows);
+
+  // Return to the same boundary, this time restoring through chat.
+  await restoreLatest("undo", branch.revision + 11, changes + 4);
+  await undoLatest(branch.revision + 12, changes + 5);
+  assert.equal(f.state.published.canRestore, true);
+  f.state.ready = false;
+  await f.host.control("restore");
+  assert.equal(f.canvas.undoStep(), manualStep);
+  f.state.ready = true;
+  await f.host.control("restore");
+  const restored = f.canvas.sync(-1);
+  assert.deepEqual([restored.rows, restored.revision, restored.redo, f.canvas.undoStep()],
+    [moved.rows, branch.revision + 13, "Move", step]);
+  assert.deepEqual(f.state.published, committed);
+  assert.equal(f.state.published.canRestore, false);
+  await f.host.control("restore");
+  assert.deepEqual(f.canvas.sync(-1), restored);
+  assert.equal(f.state.changes, changes + 6);
+  f.canvas.apply(f.canvas.request({ kind: "redo" }));
+  assert.equal(f.canvas.undoStep(), editStep);
+  assert.deepEqual(f.canvas.sync(-1).rows, edited.rows);
+  await f.host.control("snapshot");
+  assert.deepEqual(f.state.published, blocked);
+
+  await restoreLatest("undo", branch.revision + 15, changes + 6);
+  await undoLatest(branch.revision + 16, changes + 7);
+  // Queue Restore while offered, but let a new edit discard the reply first.
+  const release = f.block();
+  const stale = f.host.control("restore");
+  f.canvas.apply(f.canvas.request(f.move(55)));
+  const replacementStep = f.canvas.undoStep();
+  const replacementMove = f.canvas.sync(-1);
+  assert.deepEqual([f.x(), replacementMove.redo], [55, null]);
+  await release();
+  await stale;
+  assert.deepEqual(f.canvas.sync(-1), replacementMove);
+  assert.equal(f.state.published.canRestore, false);
+  assert.deepEqual(f.turns(), [...prior, { state: "completed", calls: ["undone"] }]);
+  const abandoned = f.state.published;
+  f.canvas.apply(f.canvas.request({ kind: "undo" }));
+  const manualRedo = f.canvas.sync(-1);
+  assert.deepEqual([manualRedo.rows, manualRedo.redo], [branch.rows, "Move"]);
+  await f.host.control("restore");
+  assert.deepEqual(f.canvas.sync(-1), manualRedo);
+  assert.deepEqual(f.state.published, abandoned);
+  assert.equal(f.state.changes, changes + 7);
+  f.canvas.apply(f.canvas.request({ kind: "redo" }));
+  assert.equal(f.canvas.undoStep(), replacementStep);
   assert.deepEqual(retry.opened(), [...opened, lookup.id]);
 }
 

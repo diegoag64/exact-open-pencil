@@ -29,6 +29,7 @@ export function createChatPanel(control) {
     <div class="transcript" tabindex="0" role="log" aria-label="Recent replies"></div>
     <div class="chat-actions">
       <button class="undo">Undo reply</button>
+      <button class="restore">Restore reply</button>
       <button class="again">Regenerate</button>
     </div>
     <textarea rows="2" dir="auto" maxlength="65536" aria-label="Message" placeholder="Ask for a change…"></textarea>
@@ -39,7 +40,7 @@ export function createChatPanel(control) {
     </footer>`;
   const find = selector => panel.querySelector(selector);
   const input = find("textarea"), send = find(".send"), stop = find(".stop");
-  const again = find(".again"), undo = find(".undo"), revoke = find(".revoke");
+  const again = find(".again"), undo = find(".undo"), restore = find(".restore"), revoke = find(".revoke");
   const log = find(".transcript"), status = find("[role=status]");
   let state, shownMove, blocked;
 
@@ -65,6 +66,7 @@ export function createChatPanel(control) {
   revoke.onclick = () => control("revoke");
   again.onclick = () => control("regenerate");
   undo.onclick = () => control("undo");
+  restore.onclick = () => control("restore");
 
   function update(snapshot, page, revision, busy) {
     const { conversation, granted, preview } = snapshot;
@@ -85,7 +87,8 @@ export function createChatPanel(control) {
     send.hidden = streaming || !granted;
     again.hidden = !granted || !last || streaming;
     undo.hidden = again.hidden || !snapshot.canUndo;
-    again.disabled = undo.disabled = busy || !samePage;
+    restore.hidden = again.hidden || !snapshot.canRestore;
+    again.disabled = undo.disabled = restore.disabled = busy || !samePage;
     blocked = busy;
     syncSend();
   }
