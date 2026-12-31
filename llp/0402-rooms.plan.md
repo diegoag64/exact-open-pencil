@@ -49,6 +49,7 @@
 | `0402/native-room-cluster-activation` | Clicking a native count fits the member tips in the clicked pane, including an inactive pane. The other pane and peer keep their cameras. Coincident tips stay grouped at 256×. (Step 40) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-clusters` | holds |
 | `0402/native-room-pin-drag` | Dragging a pin at least 3 points previews it in the pressed pane. Release updates its anchor at that pane's zoom on both peers and in both FIG copies. Escape, window resignation and a peer edit cancel the drag. (Step 41) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-drag` | holds |
 | `0402/native-share-thread` | Choosing a current-page thread in native Share centers its tip at the active pane's zoom, stops following and focuses Reply with its draft. Other cameras and document history stay fixed. (Step 42) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
+| `0402/native-comment-search` | Native Share filters the current page's list and picker by text, author, live replies and stored page or layer name. Search respects Show resolved and preserves pins, drafts and search focus across incoming replies. (Step 43) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 
 ## Implementation
 
@@ -384,5 +385,13 @@ Share waits for a Properties edit before resolving the tip and keeps
 the Fit scale measured before Reply takes space from the canvas.
 The signed Exact build passed. Hostless verification still reports
 the baseline control and termination findings. The witness uses
-background AppKit menu actions on the current page. Next, qualify
-native Share comment search.
+background AppKit menu actions on the current page.
+
+[Step 43 evidence](../evidence/0402.md#step-43-native-share-comment-search)
+shows a peer reply revealing a matching thread while the query selection,
+two drafts and both pins survive. The previous app lacked the search field.
+Removing reply text from the filter failed the match check. The signed
+Exact build passed. Hostless verification still reports the baseline
+control and termination findings. The background probe switches active
+pages and uses the picker menu. Foreground keyboard and accessibility
+navigation remain open. Next, qualify native Share's Only my threads filter.

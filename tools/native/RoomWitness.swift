@@ -771,6 +771,8 @@ extension Board {
     let negative = trial.hasSuffix("negative")
     if negative { let _: Bool = try await native.request(["op": "testDropRoomUpdates"]) }
     type(reply, in: field)
+    try await untilRoom("Canvas reply never became sendable") { canPostRoomComment && send.isEnabled }
+    let revisionBeforeReply = state?.revision
     field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
     try await untilRoom("Canvas reply did not post locally and clear its field") {
       list.string.contains(reply) && (input.currentEditor()?.string ?? input.stringValue).isEmpty
@@ -794,6 +796,10 @@ extension Board {
       throw Failure("Negative control delivered the dropped pin reply")
     }
     try await untilRoom("Pin reply did not reach the peer under its thread", delivered)
+    // The comment list can update before the board accepts the new revision.
+    try await untilRoom("Board still refreshing after the pin reply") {
+      !busy && state?.revision != revisionBeforeReply
+    }
     print("PASS pin reply reached the peer under the selected thread")
 
     content.layoutSubtreeIfNeeded()
@@ -822,6 +828,66 @@ extension Board {
     }
     try press(point(first))
     guard editor(first)?.string == "Keep anchor draft" else { throw Failure("Toggling the first pin lost its draft") }
+    guard let search = find(controls, "room-comment-search") as? NSSearchField,
+          search.accessibilityLabel() == "Search comments", !search.isHiddenOrHasHiddenAncestor,
+          let searchIndex = controls.stops.firstIndex(of: search),
+          controls.stops.dropFirst(searchIndex + 1).first?.identifier?.rawValue == "room-show-resolved",
+          let pageInput = find(controls, "room-comment-input") as? NSTextField,
+          window.makeFirstResponder(pageInput), let pageEditor = pageInput.currentEditor() as? NSTextView else {
+      throw Failure("Missing native Share search before Show resolved")
+    }
+    type("Page draft", in: pageEditor)
+    guard let before = state, let peerBefore = peer.state,
+          window.makeFirstResponder(search), let query = search.currentEditor() as? NSTextView else {
+      throw Failure("Could not focus native Share search")
+    }
+    func searchFor(_ text: String, _ expected: [RoomComment]) throws {
+      type(text, in: query)
+      content.layoutSubtreeIfNeeded()
+      let options = picker.itemArray.dropFirst().filter { !$0.isHidden }
+      guard options.count == expected.count, expected.allSatisfy({ thread in
+        list.string.contains(thread.text) && options.contains { $0.title.contains(thread.text) }
+      }), [first, second].allSatisfy({ list.string.contains($0.text) == expected.contains($0) }),
+        window.firstResponder === query else { throw Failure("Wrong Share matches for " + text) }
+    }
+    try searchFor("  SPACİNG  ", [second])
+    guard picker.selectedItem?.title.contains(first.text) == true, input.stringValue == "Keep anchor draft",
+          roomPins(in: singlePane, index: 0, page: page, pan: .zero).pins.count == 2,
+          try edgeColor(first) != idle else { throw Failure("Search changed the selected pin or reply target") }
+    try searchFor("from canvas", [first])
+    for term in ["amber", "Anchor layer", "anchor revıew", "   "] { try searchFor(term, [first, second]) }
+    try searchFor("Adjusted", [])
+    query.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    guard list.string == "No comments match.", let after = state, after.revision == before.revision,
+          after.visit == before.visit, after.paneCameras == before.paneCameras, after.paneSelections == before.paneSelections,
+          after.dirty == before.dirty, after.undo == before.undo, after.redo == before.redo,
+          peer.state?.revision == peerBefore.revision, peer.state?.paneCameras == peerBefore.paneCameras,
+          window.firstResponder === query else { throw Failure("Empty search or Enter changed Share") }
+    let range = NSRange(location: 2, length: 3)
+    query.setSelectedRange(range)
+    let _: Bool = try await remote.request(["op": "roomSetGuestName", "roomId": roomId, "name": "Peer Indigo"])
+    guard try await remote.addRoomReply(text: "Adjusted the layout", roomId: roomId, pageId: page,
+                                        visit: peerBefore.visit, threadId: first.id, replyToResolved: false) else {
+      throw Failure("Could not post the matching peer reply")
+    }
+    try await untilRoom("Matching peer reply did not reveal the thread") {
+      !busy && !peer.busy && list.string.contains("Adjusted the layout") && !list.string.contains(second.text)
+    }
+    guard window.firstResponder === query, query.string == "Adjusted", query.selectedRange() == range,
+          pageInput.stringValue == "Page draft", input.stringValue == "Keep anchor draft",
+          let peerControls = (peer.superview as? WorkspaceView)?.rooms,
+          let peerList = find(peerControls, "room-comment-list") as? NSTextView,
+          peerList.string.contains(second.text), peerList.string.contains("Adjusted the layout") else {
+      throw Failure("Peer reply changed search focus, drafts or the other peer's list")
+    }
+    content.layoutSubtreeIfNeeded()
+    guard let searchPNG = try capture(content, content.bounds).representation(using: .png, properties: [:])
+    else { throw Failure("Missing search PNG") }
+    try searchPNG.write(to: folder.appendingPathComponent("native-rooms-search.png"))
+    try searchFor("indigo", [first])
+    try await chooseRoomThread(first.text, picker: picker)
+    guard editor(first)?.string == "Keep anchor draft" else { throw Failure("Filtered result lost Reply focus") }
+    print("PASS native Share searched text, authors and anchors with local pins, drafts and live reply focus")
     guard let visit = peer.state?.visit, let revision = state?.revision else {
       throw Failure("Missing remote resolution snapshot")
     }
@@ -832,6 +898,22 @@ extension Board {
       !busy && (state?.revision ?? 0) > revision && roomComments.count == 1 &&
         picker.indexOfSelectedItem == 0 && input.isHiddenOrHasHiddenAncestor
     }
+    guard list.string == "No comments match." else { throw Failure("Search included a hidden resolved reply") }
+    try click("room-show-resolved")
+    guard list.string.contains(first.text), !list.string.contains(second.text) else {
+      throw Failure("Show resolved ignored the active search")
+    }
+    try click("room-show-resolved")
+    guard window.makeFirstResponder(search), let clear = search.currentEditor() as? NSTextView else {
+      throw Failure("Could not return to search")
+    }
+    clear.selectAll(nil)
+    clear.deleteBackward(nil)
+    guard list.string.contains(second.text), !list.string.contains(first.text) else {
+      throw Failure("Clearing search did not restore the open list")
+    }
+    print("PASS native Share combined search with remote resolution and Show resolved")
+    try await untilRoom("Board still refreshing after search") { !busy }
     try press(point(second))
     guard editor(second)?.string == "Keep spacing draft" else { throw Failure("Remote resolution lost the other draft") }
     try click("room-show-resolved")
@@ -867,6 +949,13 @@ extension Board {
     }
     changePage(next: true)
     try await untilRoom("Split panes did not show separate pages") { !busy && state?.page != page }
+    guard window.makeFirstResponder(search), let otherPage = search.currentEditor() as? NSTextView else {
+      throw Failure("Could not search the second page")
+    }
+    type("spacing", in: otherPage)
+    guard list.string == "No comments match.", picker.isHidden else {
+      throw Failure("Search leaked a thread from the other page")
+    }
     try press(point(second, pane: 1))
     guard state?.activePane == 1, input.isHiddenOrHasHiddenAncestor else {
       throw Failure("Pin hit testing leaked onto a different split page")
@@ -876,6 +965,14 @@ extension Board {
     try await untilRoom("Inactive-pane pin did not activate its page and focus Reply") {
       !busy && state?.activePane == 0 && state?.page == page && editor(second)?.string == "Keep spacing draft"
     }
+    guard search.stringValue == "spacing", list.string.contains(second.text) else {
+      throw Failure("Search did not follow the active page")
+    }
+    guard window.makeFirstResponder(search), let restored = search.currentEditor() as? NSTextView else {
+      throw Failure("Could not clear the first page search")
+    }
+    restored.selectAll(nil)
+    restored.deleteBackward(nil)
     print("PASS inactive-pane pin activated its own page and focused Reply with its draft")
 
     for (board, name) in [(self, "native-pin-threads-copy.fig"), (peer, "peer-pin-threads-copy.fig")] {
