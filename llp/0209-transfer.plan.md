@@ -320,8 +320,15 @@ Packaged Chromium measured separate X and Y edits in the shadow pixels.
 The evidence records the controls and the three Exact failures on both
 revisions. Live Figma and library bindings remain open.
 
-Step 45 will measure local shadow spread bindings, including negative
-spread and edits alongside bound offsets and radius.
+[Step 45 signed shadow spread](../evidence/0209.md#step-45) replaces
+the mixed Copy refusal for local spread bindings. Drop and inner
+shadows keep direct and scaled spread through mode changes, edits to
+radius and offsets, Cut, Paste and FIG reopen. Invalid aliases and
+overflow still refuse the batch. Packaged Chromium measured the
+shadow edge after a spread edit from −8 to 20.
+
+Step 46 will measure local shadow color bindings, including edits
+alongside bound lengths and transfer across document color profiles.
 
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
