@@ -36,8 +36,21 @@ def bundle_diagnostics(destination):
     with tempfile.TemporaryDirectory(dir=WORK) as path:
         stage = Path(path)
         (stage / "events").mkdir()
-        for module in ("idb.ts", "events/document.ts"):
+        for module in ("idb.ts", "events/document.ts", "summary.ts"):
             shutil.copyfile(source / module, stage / module)
+        # Only the local event list needs messages. Keep reporting and sharing
+        # strings out of the bundle and use the same templates in every locale.
+        i18n = SOURCE / "packages/vue/src/i18n"
+        defaults = (i18n / "messages/diagnostics.ts").read_text()
+        section = defaults[defaults.index("  chatCompleted:"):defaults.index("  showMore:")]
+        english = dict(re.findall(r"^  (\w+): (?:params\()?'([^']+)'\)?,", section, re.M))
+        if len(english) != len(section.splitlines()):
+            raise ValueError("Review updated diagnostics message templates")
+        del english["preparationStorageOpen"]
+        labels = {"en": english}
+        for path in sorted((i18n / "locales").glob("*/diagnostics.json")):
+            messages = json.loads(path.read_text())
+            labels[path.parent.name] = {key: messages[key] for key in english}
         recorder = (source / "recorder.ts").read_text()
         queued_write = "pendingWrites.then(operation)"
         if recorder.count(queued_write) != 1:
@@ -64,7 +77,9 @@ function deleteFromStore(operation: () => Promise<void>) {
         subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                         "--alias:@=" + str(SOURCE / "src"), "--outfile=" + str(destination)],
                        cwd=stage, check=True, env=dict(os.environ, NODE_PATH=str(SOURCE / "node_modules")),
-                       input=(b'export { recordDocumentFailure } from "./events/document.ts";'
+                       input=(b'export { summarizeDiagnosticEvent } from "./summary.ts";'
+                              b'export const diagnosticMessages = ' + json.dumps(labels).encode() + b';'
+                              b'export { recordDocumentFailure } from "./events/document.ts";'
                               b'export { diagnostics } from "./recorder.ts";'
                               b'export { diagnosticsChanges, diagnosticsKey, diagnosticsState, setDiagnostics, retentionKey,'
                               b' getDiagnosticsRetention, setDiagnosticsRetention } from "./settings.js";'))
@@ -803,6 +818,8 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, aurora_photo=
                         str(capture / "component-visibility.fig")], cwd=SOURCE, check=True)
         subprocess.run([bun, "-e", (ROOT / "tools/file/component-nested.mjs").read_text(),
                         str(capture / "component-nested.fig")], cwd=SOURCE, check=True)
+        subprocess.run([bun, "-e", (ROOT / "tools/file/component-swap.mjs").read_text(),
+                        str(capture / "component-swap.fig")], cwd=SOURCE, check=True)
         subprocess.run([bun, "-e", (ROOT / "tools/file/component-property-management.mjs").read_text(),
                         str(capture / "component-property-management.fig")], cwd=SOURCE, check=True)
         subprocess.run([bun, "-e", (ROOT / "tools/session/component-slot.mjs").read_text(),

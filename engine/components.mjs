@@ -16,7 +16,10 @@ import {
   updateLibraryDefinitions,
 } from "@open-pencil/core/library";
 import { SceneGraph } from "@open-pencil/scene-graph";
-import { componentPropertyDefinitions, exposableInstances, exposedInstances, instanceExposureIssue } from "@open-pencil/scene-graph/components";
+import {
+  componentPropertyDefinitions, exposableInstances, exposedInstances, findComponentPropertyTargets,
+  instanceExposureIssue, resolveComponentPropertyValue,
+} from "@open-pencil/scene-graph/components";
 import {
   canCreateInstance, instanceLayerId, instanceLayerSource, instanceMainComponent, isInstanceLayerId, parseInstanceLayerId,
 } from "@open-pencil/scene-graph/instances";
@@ -490,10 +493,32 @@ export function switchedVariant(graph, { kind, id, propertyId, value }) {
   if (target && canCreateInstance(graph, target.id, instance.parentId)) return target;
 }
 
+// Only swap values are component IDs. Text can literally contain the same string.
+export function propertySwapId(graph, { kind, id, propertyId, value }) {
+  if (kind !== "instancePropertySet") return;
+  const instance = graph.getNode(id);
+  if (instance && componentPropertyDefinitions(graph, instance)
+      .some(def => def.id === propertyId && def.type === "INSTANCE_SWAP")) return value;
+}
+
+// Core can record the assignment even if one of the linked layers refuses the swap.
+// Check every destination before offering a component or accepting the edit.
+function swapParents(graph, page, instance, propertyId) {
+  const targets = findComponentPropertyTargets(graph, instance, propertyId);
+  if (targets.some(({ field, node }) => field !== "INSTANCE_SWAP" || node.type !== "INSTANCE" ||
+      propertyTargetError(graph, page, node, true))) return [];
+  return [...new Set(targets.map(({ node }) => node.parentId))];
+}
+
+function allowedSwap(graph, parents, component) {
+  return component?.type === "COMPONENT" && !component.internalOnly && parents.length > 0 &&
+    parents.every(parent => canCreateInstance(graph, component.id, parent));
+}
+
 function propertyError(graph, page, intent) {
   const { kind, id, field = "VISIBLE", name, propertyId, value, exposed } = intent;
   const node = typeof id === "string" && graph.getNode(id);
-  const targetError = propertyTargetError(graph, page, node);
+  const targetError = propertyTargetError(graph, page, node, propertySwapId(graph, intent) !== undefined);
   if (targetError) return targetError;
   if (kind === "componentPropertyExpose") {
     const owner = propertyExposureOwner(graph, node, field);
@@ -539,15 +564,24 @@ function propertyError(graph, page, intent) {
   resolveFigComponent(graph, node.componentId);
   if (variantProperty(graph, node, propertyId))
     return switchedVariant(graph, intent) ? null : "invalid";
-  const def = componentPropertyDefinitions(graph, node).find(item => item.id === propertyId && propertyTypes.has(item.type));
-  return def && (def.type !== "BOOLEAN" || value === "true" || value === "false") ? null : "invalid";
+  const def = componentPropertyDefinitions(graph, node).find(item => item.id === propertyId);
+  if (def?.type === "INSTANCE_SWAP" && node.parentId !== page)
+    return allowedSwap(graph, swapParents(graph, page, node, propertyId), graph.getNode(value)) ? null : "invalid";
+  return def && propertyTypes.has(def.type) && (def.type !== "BOOLEAN" || value === "true" || value === "false") ? null : "invalid";
 }
 
-function propertyTargetError(graph, page, node) {
+function propertyTargetError(graph, page, node, swap = false) {
   if (!node || node.id === page || node.internalOnly || graph.pageOf(node.id) !== page) return "unknown-layer";
   const capability = getNodeEditCapability(graph, node.id);
   if (!capability.editable) return capability.reason;
-  return graph.closest(node.id, layer => layer.locked || layer.internalOnly) ? "invalid" : null;
+  const blocked = graph.closest(node.id, layer => {
+    if (layer.internalOnly) return true;
+    if (!swap || !layer.locked) return layer.locked;
+    // Library copies inherit definition locks. The swap belongs to the occurrence.
+    const source = instanceLayerSource(graph, layer);
+    return !source?.locked || getNodeEditCapability(graph, source.id).editable;
+  });
+  return blocked ? "invalid" : null;
 }
 
 function propertyExposureOwner(graph, node, field) {
@@ -615,6 +649,25 @@ function variantControls(graph, page, node, definitions, access) {
   }) };
 }
 
+function swapControls(graph, page, instance, access, components) {
+  return componentPropertyDefinitions(graph, instance).filter(def => def.type === "INSTANCE_SWAP").map(def => {
+    const assigned = instance.componentPropertyAssignments[def.id];
+    const raw = assigned ?? def.defaultValue;
+    const current = resolveComponentPropertyValue(graph, raw);
+    const value = current?.id ?? raw;
+    const parents = swapParents(graph, page, instance, def.id);
+    const options = components().filter(component => allowedSwap(graph, parents, component)).map(component => {
+      const parent = graph.getNode(component.parentId);
+      const label = parent?.type === "COMPONENT_SET" ? parent.name + " / " + component.name : component.name;
+      return { id: component.id, label, preferred: isPreferredComponent(component, def.preferredValues) };
+    });
+    if (!options.some(option => option.id === value))
+      options.push({ id: value, label: current?.name ?? value, disabled: true });
+    return { id: def.id, name: def.name, value, options, overridden: assigned !== undefined,
+      disabled: access !== "edit" || !options.some(option => option.id !== value) };
+  });
+}
+
 function slotOptions(graph, instance) {
   // Only offer loaded components. Unresolved preferred keys stay on the definition.
   return [...graph.getAllNodes()].filter(item => item.type === "COMPONENT" && !item.internalOnly &&
@@ -679,14 +732,17 @@ export function projectPropertyControls(graph, page, node, projected) {
     return { id: nested.id, name: layerPath(graph, nested, id), exposed, disabled,
       empty: disabled && !exposed && instanceExposureIssue(graph, nested) === "nothing-to-expose" };
   });
+  let components;
+  const loadedComponents = () => components ??= [...graph.getAllNodes()].filter(node => node.type === "COMPONENT");
   const exposedGroups = (instance ? projected.exposedInstances ?? [] : []).map(nested => {
     const occurrence = graph.getNode(nested.id);
     return {
       id: nested.id, name: layerPath(graph, occurrence, id),
       properties: propertyValues(graph, page, kind, nested.id, nested),
+      swaps: swapControls(graph, page, occurrence, projected.access, loadedComponents),
       variants: variantControls(graph, page, occurrence, nested.componentPropertyDefinitions, projected.access),
     };
-  }).filter(group => group.properties.length || group.variants);
+  }).filter(group => group.properties.length || group.swaps.length || group.variants);
   const layers = definition ? componentBindingNodes(graph, id) : [node];
   const slots = instance ? instanceSlotControls(graph, page, node, projected) :
     (definition || type === "FRAME") && slotControls(graph, page, node, projected, layers);
@@ -859,7 +915,7 @@ export function editComponent(editor, page, intent) {
   }
 }
 
-export function remapComponent(intent, ids) {
+export function remapComponent(intent, ids, graph) {
   const next = { ...intent };
   for (const field of ["id", "componentId", "propertyId"]) {
     const id = next[field];
@@ -871,6 +927,8 @@ export function remapComponent(intent, ids) {
     }
   }
   if (next.ids) next.ids = next.ids.map(id => ids.get(id) ?? id);
+  if (ids.has(next.value) && propertySwapId(graph, next))
+    next.value = ids.get(next.value);
   if (next.kind === "slotUpdate" && next.patch.preferredValues)
     next.patch = { ...next.patch, preferredValues: next.patch.preferredValues.map(id => ids.get(id) ?? id) };
   return next;

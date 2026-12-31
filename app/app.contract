@@ -70,7 +70,11 @@ type EditorCommand = { id: string, group: string, label: string, keys: string, e
 type CommandMenu = { id: string, title: string, items: EditorCommand[], enabled: string[] }
 
 type DocumentTab = { id: string, label: string, status: string, query: string, picker: bool }
-type DiagnosticRow = { id: string, error: string, clock: string, fields: string }
+type DiagnosticRow = { id: string, clock: string, level: string, label: string, detail: string, fields: string }
+fn diagnosticPart(parts: string[], index: number) -> string = match parts.at(index) { case some(value) => value, case none => "" }
+fn diagnosticRow(parts: string[]) -> DiagnosticRow = DiagnosticRow(id=diagnosticPart(parts, 0), clock=diagnosticPart(parts, 1), level=diagnosticPart(parts, 2), label=diagnosticPart(parts, 3), detail=diagnosticPart(parts, 4), fields=diagnosticPart(parts, 5))
+type DiagnosticOption = { id: string, label: string }
+fn diagnosticOption(parts: string[]) -> DiagnosticOption = DiagnosticOption(id=diagnosticPart(parts, 0), label=diagnosticPart(parts, 1))
 
 routes nav:
   home "/":
@@ -200,7 +204,14 @@ component App:
     focus("settings-diagnostics-retention")
   state diagnosticsLog = "empty"
   state diagnosticsHeader = ""
-  derive diagnosticsStats = diagnosticsHeader.slice(0, 64)
+  derive diagnosticsStats = diagnosticsHeader.slice(0, 512)
+  derive diagnosticLevel = part(diagnosticsStats, 4)
+  derive diagnosticCategory = part(diagnosticsStats, 5)
+  derive diagnosticOptions = diagnosticsStats.split("|").slice(6, 15).map(item => diagnosticOption(item.split(":")))
+  action chooseDiagnosticLevel(value: string):
+    drawing-view.filterDiagnostics(target="board", level=value, category=diagnosticCategory)
+  action chooseDiagnosticCategory(value: string):
+    drawing-view.filterDiagnostics(target="board", level=diagnosticLevel, category=value)
   state diagnosticRows: DiagnosticRow[20000] = []
   state pendingDiagnostics: DiagnosticRow[20000] = []
   state pendingExpansion = false
@@ -211,13 +222,13 @@ component App:
     if diagnosticsLog != "busy":
       drawing-view.showMoreDiagnostics(target="board")
   action receiveDiagnosticsLog(value: string):
-    let lines = value.slice(0, 8192).split("\n")
-    let summary = match lines.at(0) { case some(line) => line.slice(0, 64), case none => "" }
+    let lines = value.slice(0, 9000).split("\n")
+    let summary = match lines.at(0) { case some(line) => line.slice(0, 512), case none => "" }
     if value == "failed" || value == "overflow":
       diagnosticsLog = value
     else:
-      let page = lines.slice(1, 21).map(line => line.slice(0, 256))
-      let rows = page.map(line => DiagnosticRow(id=part(line, 0), error=part(line, 1), clock=part(line, 2), fields=part(line, 3)))
+      let page = lines.slice(1, 21).map(line => line.slice(0, 384))
+      let rows = page.map(line => diagnosticRow(line.split("|")))
       let preserved = pendingExpansion || rows.map(entry => entry.id).includes(expandedDiagnostic)
       if summary == "partial":
         pendingDiagnostics = pendingDiagnostics.concat(rows)
@@ -229,8 +240,11 @@ component App:
           diagnosticRows = diagnosticRows.concat(rows)
           focus(match rows.at(0) { case some(entry) => `diagnostic-${entry.id}`, case none => "settings-clear-diagnostics" })
         else:
-          diagnosticsLog = part(summary, 0)
+          if part(summary, 0) != "filtered":
+            diagnosticsLog = part(summary, 0)
           diagnosticRows = pendingDiagnostics.concat(rows)
+          if part(summary, 0) == "filtered" && rows.length > 0:
+            scrollIntoView(match rows.at(0) { case some(entry) => `diagnostic-${entry.id}`, case none => "settings-clear-diagnostics" }, block="nearest")
           pendingDiagnostics = []
           pendingExpansion = false
           if !preserved:
@@ -1424,14 +1438,28 @@ component App:
                   if retention != "500":
                     button(tabindex=0, style=[Tool], justify-content="center", press=resetRetention, keydown=guardActivationRepeat, aria-label=`${part(themeLabels, 4)} · ${part(diagnosticsLabels, 7)}`, background-color="panel.field", color="surface", height=36):
                       text(part(themeLabels, 4))
+                  if diagnosticOptions.length > 0:
+                    row(flex-direction=(mirrored ? "row-reverse" : "row"), flex-wrap="wrap", align-items="center", gap=8):
+                      row(role="group", aria-label=part(diagnosticsLabels, 17), flex-direction=(mirrored ? "row-reverse" : "row"), flex-wrap="wrap", gap=4):
+                        button(tabindex=0, style=[Tool], aria-pressed=(diagnosticLevel == "all"), press=chooseDiagnosticLevel("all"), keydown=guardActivationRepeat, background-color=(diagnosticLevel == "all" ? "primary" : "panel.field"), color=(diagnosticLevel == "all" ? "on.primary" : "surface"), height=38):
+                          text(part(diagnosticsLabels, 18))
+                        button(tabindex=0, style=[Tool], aria-pressed=(diagnosticLevel == "problems"), press=chooseDiagnosticLevel("problems"), keydown=guardActivationRepeat, background-color=(diagnosticLevel == "problems" ? "primary" : "panel.field"), color=(diagnosticLevel == "problems" ? "on.primary" : "surface"), height=38):
+                          text(part(diagnosticsLabels, 19))
+                      select(tabindex=0, aria-label=part(diagnosticsLabels, 20), value=diagnosticCategory, change=chooseDiagnosticCategory, flex-grow=1, min-width=136, height=38, background-color="input", color="surface", border-radius=8, border-width=1, border-color="border", border-style="solid", padding-left=8, font-size=15):
+                        option (part(diagnosticsLabels, 21)) value="all"
+                        for item in diagnosticOptions key=item.id:
+                          option (item.label) value=(item.id)
+                    if diagnosticRows.length == 0:
+                      text(part(diagnosticsLabels, 22), role="status", color="muted", font-size=14, white-space="normal", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
                   if diagnosticRows.length > 0:
                     column(max-height=240, overflow="auto", gap=6):
                       for entry in diagnosticRows key=entry.id:
                         column(gap=6, flex-shrink=0):
                           button(tabindex=0, style=[Tool], flex-direction=(mirrored ? "row-reverse" : "row"), height="auto", padding-top=8, padding-bottom=8, gap=8, aria-expanded=(expandedDiagnostic == entry.id), press=inspectDiagnostic(entry.id), keydown=guardActivationRepeat, id=`diagnostic-${entry.id}`, testId="diagnostics-event"):
                             column(flex=1, min-width=0, gap=3):
-                              text(part(diagnosticsLabels, 14), white-space="normal", overflow-wrap="anywhere", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
-                              text(entry.error, color="error", white-space="normal", overflow-wrap="anywhere", text-align=(mirrored ? "right" : "left"), direction="ltr")
+                              text(entry.label, white-space="normal", overflow-wrap="anywhere", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
+                              if entry.detail != "":
+                                text(entry.detail, color=(entry.level == "error" ? "error" : "muted"), white-space="normal", overflow-wrap="anywhere", text-align=(mirrored ? "right" : "left"), direction="ltr")
                             text(entry.clock, color="muted", font-weight=400)
                             text(expandedDiagnostic == entry.id ? "−" : "+", aria-hidden=true, color="muted", font-size=16)
                           if expandedDiagnostic == entry.id:
