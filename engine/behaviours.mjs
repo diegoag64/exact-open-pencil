@@ -58,10 +58,7 @@ export function playbackControls(graph, rootId, { behaviourControls, openedContr
 function describe(control, state) {
   const parts = state.open && control.openParts ? control.openParts : control.parts;
   return { path: control.path, kind: control.kind, ...values(control, state),
-    ...(control.kind === "tooltip" && {
-      open: state.open, trigger: parts.trigger, content: parts.content,
-      openTrigger: control.openParts?.trigger,
-    }),
+    ...(control.kind === "tooltip" && { open: state.open, trigger: parts.trigger, content: parts.content }),
     ...(control.kind === "switch" && { checked: state.checked }) };
 }
 

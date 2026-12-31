@@ -10928,19 +10928,13 @@ class Workspace {
     layer.style.clipPath = bounds.clip ?? "";
   }
   bindBehaviourTooltip(run, control) {
-    const { path, trigger } = control;
-    const button = run.buttons.get(path);
+    const { path } = control;
     const content = document.createElement("div");
     content.id = `preview-tooltip-${run.runId}-${run.tooltips.size}`;
     content.style.position = "absolute";
     content.setAttribute("role", "tooltip");
     run.overlay.append(content);
-    // Bind once for both layouts. The Open trigger can move and introduce a Button.
-    const targets = [button];
-    for (const [childPath, child] of run.buttons) {
-      if (childPath.startsWith(trigger + "/") ||
-          (control.openTrigger && childPath.startsWith(control.openTrigger + "/"))) targets.push(child);
-    }
+    const listeners = new AbortController();
     let timer, hovered = false, focused = false;
     const setOpen = open => {
       clearTimeout(timer);
@@ -10948,42 +10942,44 @@ class Workspace {
       tooltip.open = open;
       this.triggerBehaviour(run, path, open ? "openTooltip" : "closeTooltip");
     };
-    const inside = node => targets.includes(node) || node === content;
+    const inside = node => tooltip.targets.includes(node) || node === content;
     const outside = event => {
       if (!event.composedPath().some(inside)) setOpen(false);
     };
     const tooltip = {
-      content, targets: targets.filter(target => target.localName === "button"), open: control.open,
+      content, targets: [], open: control.open,
       close: () => setOpen(false),
       dispose() {
         clearTimeout(timer);
-        window.removeEventListener("pointerdown", outside, true);
+        listeners.abort();
       },
     };
-    window.addEventListener("pointerdown", outside, true);
-    for (const target of [...targets, content]) {
-      target.addEventListener("pointerenter", event => {
-        if (inside(event.relatedTarget)) return;
-        hovered = true;
-        clearTimeout(timer);
-        if (target === content) setOpen(true);
-        else if (!tooltip.open) timer = setTimeout(() => setOpen(true), 300);
-      });
-      target.addEventListener("pointerleave", event => {
-        if (inside(event.relatedTarget)) return;
-        hovered = false;
-        if (!focused) setOpen(false);
-      });
-      target.addEventListener("focus", () => {
-        focused = true;
-        setOpen(true);
-      });
-      target.addEventListener("blur", event => {
-        if (inside(event.relatedTarget)) return;
-        focused = false;
-        if (!hovered) setOpen(false);
-      });
-    }
+    // A Button can move into or out of the trigger when the variant changes.
+    // Delegate to the active layout so the pointer and focus holds survive a redraw.
+    const capture = { capture: true, signal: listeners.signal };
+    window.addEventListener("pointerdown", outside, capture);
+    run.overlay.addEventListener("pointerenter", event => {
+      if (!inside(event.target) || inside(event.relatedTarget)) return;
+      hovered = true;
+      clearTimeout(timer);
+      if (event.target === content) setOpen(true);
+      else if (!tooltip.open) timer = setTimeout(() => setOpen(true), 300);
+    }, capture);
+    run.overlay.addEventListener("pointerleave", event => {
+      if (!inside(event.target) || inside(event.relatedTarget)) return;
+      hovered = false;
+      if (!focused) setOpen(false);
+    }, capture);
+    run.overlay.addEventListener("focus", event => {
+      if (!inside(event.target)) return;
+      focused = true;
+      setOpen(true);
+    }, capture);
+    run.overlay.addEventListener("blur", event => {
+      if (!inside(event.target) || inside(event.relatedTarget)) return;
+      focused = false;
+      if (!hovered) setOpen(false);
+    }, capture);
     run.tooltips.set(path, tooltip);
     return tooltip;
   }
@@ -11022,10 +11018,22 @@ class Workspace {
     }
     for (const control of controls) {
       if (control.kind !== "tooltip") continue;
-      const { targets, content } = run.tooltips.get(control.path) ?? this.bindBehaviourTooltip(run, control);
+      const tooltip = run.tooltips.get(control.path) ?? this.bindBehaviourTooltip(run, control);
+      const { content } = tooltip;
+      const targets = [buttons.get(control.path)];
+      for (const [path, child] of buttons) {
+        if (path.startsWith(control.trigger + "/")) targets.push(child);
+      }
+      for (const previous of tooltip.targets) {
+        if (targets.includes(previous)) continue;
+        previous.removeAttribute("aria-expanded");
+        previous.removeAttribute("aria-describedby");
+      }
+      tooltip.targets = targets;
       this.placeBehaviourLayer(viewport, content, control.contentBounds);
       content.setAttribute("aria-label", control.description || "");
       for (const target of targets) {
+        if (target.localName !== "button") continue;
         target.setAttribute("aria-expanded", String(control.open));
         if (control.open) target.setAttribute("aria-describedby", content.id);
         else target.removeAttribute("aria-describedby");

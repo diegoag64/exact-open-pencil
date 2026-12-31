@@ -64,6 +64,12 @@ function tooltipDocument(generateId, nested) {
     if (button && (nested !== "moved" || value === "On"))
       graph.createInstance(button.id, trigger.id, { name: "Share", x: 12 });
     else label(trigger, "Export");
+    if (nested === "moved" && value === "Off") {
+      const other = graph.createNode("FRAME", component.id, {
+        name: "Open trigger", y: 4, width: 120, height: 48,
+      });
+      graph.createInstance(button.id, other.id, { name: "Share", x: 12 });
+    }
     if (value === "On" || nested) {
       const content = graph.createNode("FRAME", component.id, {
         name: value === "On" ? "Content" : "Closed hint", y: 8, width: 176, height: 42, cornerRadius: 8,

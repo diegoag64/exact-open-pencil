@@ -344,16 +344,23 @@ async function check(browser, name) {
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
     await nestedPreview("moved");
+    const share = overlay.getByRole("button", { name: "Share" });
+    await share.focus();
+    await share.hover();
+    await page.clock.fastForward(300);
+    await color(await center(share), [40, 140, 220], "unrelated Button still responds to hover");
+    await expect(share).toHaveAccessibleDescription("");
+    await expect(tip).toHaveCount(0);
+    await overlay.focus();
     await trigger.hover({ position: { x: 3, y: 10 } });
     await page.clock.fastForward(300);
-    const share = overlay.getByRole("button", { name: "Share" });
-    await expect(share).toBeVisible();
     await expect(share).toHaveAccessibleDescription("Save a local copy");
     await share.hover();
     await color(await center(share), [40, 140, 220], "Open trigger Button retains hover");
     await expect(tip).toBeVisible();
     await page.mouse.move(0, 0);
     await expect(tip).toHaveCount(0);
+    await expect(share).toHaveAccessibleDescription("");
     assert.deepEqual(errors, [], name + " uncaught Tooltip errors");
     console.log("PASS", name, "Tooltip hover delay, focus hold, description, Escape, pixels and Save Copy");
   } finally {
