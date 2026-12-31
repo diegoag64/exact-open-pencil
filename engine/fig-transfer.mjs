@@ -715,11 +715,15 @@ function planVariables(graph, { variables, collections, radiusResources }, sameD
         if (originalMode) reuse.modes.set(mode.modeId, originalMode.modeId);
       }
     }
-    for (const [source, original] of reuseOriginals(variables, graph.variables, variableAssetKey)) {
-      // A reused alias would still point to a deleted driver instead of its new local copy.
-      if (radiusResources.has(source.id)) {
+    const originals = reuseOriginals(variables, graph.variables, variableAssetKey);
+    const deletedSinceCopy = new Set(originals
+      .filter(([source, original]) => !source.deleted && original.deleted)
+      .map(([, original]) => original.id));
+    for (const [source, original] of originals) {
+      // A reused alias would still point to a driver deleted since Copy instead of its new local copy.
+      if (deletedSinceCopy.size && radiusResources.has(source.id)) {
         const chain = variableDependencies(graph, [original.id]).variables;
-        if ([...chain].some(id => graph.variables.get(id).deleted)) continue;
+        if ([...chain].some(id => deletedSinceCopy.has(id))) continue;
       }
       reuse.variables.set(source.id, original.id);
     }

@@ -2525,6 +2525,15 @@ async function shadowRadiusBindings() {
       assert.equal(view.apply(view.request({ kind: "variableValue", id: aliasId, modeId, value: 16 })).reason, undefined);
       assert.equal(drop.effects[0].radius, 16);
     });
+    await withClipboard(source.graph, source.graph, async ({ copy, paste, view }) => {
+      const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
+      send({ kind: "variableRemove", variableId: base.id });
+      await paste(await copy([original.find(node => node.name === "Drop")]));
+      const modeId = source.graph.variableCollections.get(token.collectionId).defaultModeId;
+      send({ kind: "variableValue", id: token.id, modeId, value: 19 });
+      const drops = layers(source.graph).filter(node => node.name === "Drop");
+      assert.deepEqual(drops.map(node => node.effects[0].radius), [19, 19]);
+    });
   } finally {
     source.close();
     target.close();
