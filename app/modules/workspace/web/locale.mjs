@@ -2576,6 +2576,21 @@ export const slotLabels = {
   "zh-CN": ["插槽", "插槽名称", "描述", "最少图层数", "最多图层数", "首选", "仅限首选实例", "创建插槽", "移除插槽", "无限制"],
 };
 
+export const slotRemovalWarning = {
+  "en": "Remove this slot? All instances will lose their custom content for this slot when the file is reopened.",
+  "ar": "هل تريد إزالة هذه الفتحة؟ ستفقد كل النسخ محتواها المخصّص لهذه الفتحة عند إعادة فتح الملف.",
+  "de": "Slot entfernen? Beim erneuten Öffnen der Datei verlieren alle Instanzen ihre eigenen Inhalte für diesen Slot.",
+  "es": "¿Quitar este slot? Al volver a abrir el archivo, todas las instancias perderán su contenido personalizado para este slot.",
+  "fr": "Supprimer ce slot ? À la réouverture du fichier, toutes les instances perdront le contenu personnalisé de ce slot.",
+  "it": "Rimuovere questo slot? Alla riapertura del file tutte le istanze perderanno il contenuto personalizzato di questo slot.",
+  "ja": "このスロットを削除しますか？ファイルを再度開くと、すべてのインスタンスでこのスロットのカスタムコンテンツが失われます。",
+  "ko": "이 슬롯을 제거할까요? 파일을 다시 열면 모든 인스턴스에서 이 슬롯의 사용자 지정 콘텐츠가 사라집니다.",
+  "pl": "Usunąć ten slot? Po ponownym otwarciu pliku wszystkie instancje utracą własną zawartość tego slotu.",
+  "pt-BR": "Remover este slot? Ao reabrir o arquivo, todas as instâncias perderão o conteúdo personalizado deste slot.",
+  "ru": "Удалить этот слот? При повторном открытии файла все экземпляры потеряют своё содержимое этого слота.",
+  "zh-CN": "移除此插槽？重新打开文件时，所有实例都将丢失此插槽的自定义内容。",
+};
+
 export const variantLabels = {
   "en": ["Variants", "Variant", "Property name", "Initial value", "Add variant property", "Add value", "Rename value", "Remove value", "Replacement"],
   "ar": ["المتغيرات", "متغير", "اسم الخاصية", "القيمة الأولية", "إضافة خاصية متغير", "إضافة قيمة", "إعادة تسمية القيمة", "إزالة القيمة", "البديل"],

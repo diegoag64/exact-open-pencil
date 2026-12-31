@@ -110,7 +110,22 @@ export async function checkSlots(browser, engine, { origin, capture, expect, loc
     await expect(max).toHaveValue("4");
     await summary("Content").click();
     await summary("Accent").click();
-    await button("Remove slot").click();
+    const remove = async accept => {
+      const dialog = tab.waitForEvent("dialog");
+      const click = button("Remove slot").click();
+      const prompt = await dialog;
+      assert.equal(prompt.type(), "confirm");
+      assert.match(prompt.message(), /All instances will lose their custom content/);
+      if (accept) await prompt.accept();
+      else await prompt.dismiss();
+      await click;
+    };
+    await remove(false);
+    await ready(7);
+    const beforeRemoval = await state();
+    assert.deepEqual(beforeRemoval.accent, ["Owned accent"]);
+    assert.deepEqual(beforeRemoval.assigned, ["Accent"]);
+    await remove(true);
     await ready(8);
     // Pinned Core restores the default and retains the instance's own layer after it.
     const removed = {
@@ -119,7 +134,7 @@ export async function checkSlots(browser, engine, { origin, capture, expect, loc
     };
     assert.deepEqual(await state(), removed);
     await history("undo", 9);
-    assert.deepEqual(await state(), { ...wrapped, slots: [converted.slots[0], ...removed.slots] });
+    assert.deepEqual(await state(), beforeRemoval);
     await history("redo", 10);
     assert.deepEqual(await state(), removed);
     await tab.getByTestId("save").click();

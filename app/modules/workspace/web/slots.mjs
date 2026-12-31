@@ -1,4 +1,4 @@
-import { slotLabels, textPropertyLabels, visibilityPropertyLabels } from "./locale.mjs";
+import { slotLabels, slotRemovalWarning, textPropertyLabels, visibilityPropertyLabels } from "./locale.mjs";
 
 function field(parent, label, type, value) {
   const row = document.createElement("label");
@@ -93,7 +93,9 @@ function settings(slot, options, language, apply) {
   const discard = document.createElement("button");
   discard.type = "button";
   discard.textContent = remove;
-  discard.onclick = () => apply({ kind: "slotRemove" });
+  discard.onclick = () => {
+    if (window.confirm(slotRemovalWarning[language])) apply({ kind: "slotRemove" });
+  };
   actions.append(save, discard);
   form.append(actions);
 
