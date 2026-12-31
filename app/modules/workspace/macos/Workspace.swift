@@ -298,6 +298,7 @@ final class RoomControls: NSView, NSTextFieldDelegate {
     resolveThread.isEnabled = replyTarget.map { board.canPostRoomComment && resolutionRequests[$0] == nil } ?? false
     resolveThread.isHidden = selected == nil
     replyThread.isHidden = choices.isEmpty
+    replyThread.isEnabled = board.canPostRoomComment
     replyRow.isHidden = replyTarget == nil
     board.retainRoomPin(for: open ? replyTarget?.thread : nil)
     threadRow.isHidden = choices.isEmpty
@@ -334,7 +335,9 @@ final class RoomControls: NSView, NSTextFieldDelegate {
 
   @objc private func selectReplyThread() {
     let index = replyThread.indexOfSelectedItem - 1
-    selectThread(replyChoices.indices.contains(index) ? replyChoices[index] : nil)
+    let thread = replyChoices.indices.contains(index) ? replyChoices[index] : nil
+    selectThread(thread)
+    if let thread { board.centerRoomPin(thread) }
   }
 
   func openPinThread(_ thread: String?) {
