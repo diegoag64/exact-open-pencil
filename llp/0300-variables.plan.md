@@ -141,7 +141,7 @@ Step 53 adds **CSS name** for the opened variable in the web Design inspector. E
 
 Step 54 adds **Unit** to the opened FLOAT variable in the web Design inspector. Selecting a unit edits the token metadata. Auto restores the scope and name default. Literal fields on both the document and bound layer show 24 stored pixels as 1.5 rem. Entering 3.25 rem stores 52 pixels in a separate undo step. See [the comparison, controls and limits](../evidence/0300.md#edit-float-units-in-the-web-design-inspector).
 
-Step 55 adds **CSS expression** to each mode of an opened FLOAT variable in the web Design inspector. A responsive value such as `clamp(16px, 4vw, 64px)` overrides CSS output while the canvas keeps its stored value. Core converts compatible arithmetic to a formula that updates bound layers. See [the comparison, controls and limits](../evidence/0300.md#edit-per-mode-float-css-expressions-in-the-web-design-inspector).
+Step 55 adds **CSS expression** to each mode of an opened FLOAT variable in the web Design inspector. A responsive value such as `clamp(16px, 4vw, 64px)` overrides CSS output while the canvas keeps its stored value. Compatible arithmetic becomes a formula that updates bound layers. After a reorder, duplicate CSS names follow the pinned inspector and stylesheet's collection order even when Core assigns them differently. See [the comparison, controls and limits](../evidence/0300.md#edit-per-mode-float-css-expressions-in-the-web-design-inspector).
 
 Next, compare the pinned CSS reference picker and insertion at the caret with manual `var()` entry. LLP 0207 remains active.
 

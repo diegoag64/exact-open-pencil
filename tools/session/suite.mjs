@@ -14,7 +14,7 @@ import { isEqual } from "es-toolkit/predicate";
 import { bindDocument, decorationColor, figureProperties, faceProperties, lengthProperties, sizeBinding, movableNestedRectangle, openDocument, replay, selectionTranslation } from "../../engine/session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed } from "../../engine/online-fonts.mjs";
 import { receive } from "../../engine/projection.mjs";
-import { layerVariableValues } from "../../engine/variables.mjs";
+import { documentVariableValue, layerVariableValues } from "../../engine/variables.mjs";
 import { figTransferDocument } from "../../engine/fig-transfer.mjs";
 import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
@@ -3909,6 +3909,30 @@ test("a mode CSS edit keeps its literal or replaces it with a formula in one ste
   doc.close();
 });
 
+test("CSS arithmetic binds the token shown under a colliding name after reorder", () => {
+  const { graph, variable } = variables();
+  variable("other", "FLOAT", "primitives", { base: 32 }, { name: "space" });
+  const doc = bindDocument("CSS order", graph);
+  const view = doc.attach("writer");
+  send(view, { kind: "variableReorder", collectionId: "primitives", variableId: "other", index: 0 });
+  const references = new Map(documentVariableValue(graph, "size").cssReferences);
+  equal(references.get("--spacing-space"), "32px");
+  equal(references.get("--spacing-space-2"), "8px");
+  const edit = cssSource => setValue("size", "dark", { cssSource });
+  const responsive = "clamp(2px, 4vw, var(--spacing-space))";
+  send(view, edit(responsive));
+  equal(graph.variables.get("size").expressions.dark.css, responsive);
+  send(view, edit("calc(var(--spacing-space) + 4px)"));
+  equal(graph.resolveVariable("size", "dark"), 36);
+  equal(graph.variables.get("size").expressions, undefined);
+  send(view, undo);
+  equal(graph.variables.get("size").expressions.dark.css, responsive);
+  send(view, redo);
+  send(view, setValue("other", "base", 48));
+  equal(graph.resolveVariable("size", "dark"), 52);
+  doc.close();
+});
+
 test("CSS expressions require a writable FLOAT, live mode and storable text", () => {
   const { graph, variable } = variables();
   graph.variableCollections.get("theme").key = "library";
@@ -5952,7 +5976,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 161 : 160;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 162 : 161;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
@@ -5963,7 +5987,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 240 : 221;
+const expected = typeof WorkerGlobalScope === "undefined" ? 241 : 222;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");

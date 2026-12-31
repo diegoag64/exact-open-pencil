@@ -5,7 +5,7 @@ import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { extractExportGraph } from "@open-pencil/core/io";
 import { defaultTokenImportOptions, planTokenImport, readDesignTokens } from "@open-pencil/core/io/formats/design-tokens";
 import { collectNodeFontFaceRefs, fontManager } from "@open-pencil/core/text";
-import { collectionVariables, cssNameCodeSyntax, explicitCSSName, tokenNumberToCSS, variableCSSNames, variableUnit } from "@open-pencil/dom-css/export";
+import { collectionVariables, cssFormulaSource, cssNameCodeSyntax, explicitCSSName, tokenNumberToCSS, variableCSSNames, variableUnit } from "@open-pencil/dom-css/export";
 import { rangeBindingChanges } from "../node_modules/@open-pencil/core/dist/figma-api/text/bindings.js";
 import { rangePaintBindingRuns } from "../node_modules/@open-pencil/core/dist/text/character/bindings.js";
 import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
@@ -16,7 +16,7 @@ import {
   defaultVariableValue, easingSchema, effectBindableProperties, effectBindingTarget, everyVariableIdOf, formulaTypeOf,
   effectBindingVariableType, formatVariableFormula, formulaTokenName, formulaTokens, getNodeExplicitVariableModeId,
   isFormulaOperation, isNumericVariableBindingField, mapVariableValueReferences, paintBindingTarget,
-  parseVariableFormula,
+  parseVariableFormula, tokenExpressionForValue,
   resolveVariableInModes, TEXT_CONTENT_VARIABLE_TYPES, variableColorExpressionSchema,
   variableFormulaSchema, VariableFormulaError, variableValueReferences, VISIBILITY_VARIABLE_TYPES,
 } from "@open-pencil/scene-graph/variables";
@@ -161,10 +161,44 @@ export function variableDefinition(graph, { id, modeId, value }) {
   return literals[variable.type]?.(value) ?? { reason: "invalid" };
 }
 
+// The inspector and stylesheet assign duplicate CSS names in collection order.
+// Core's setVariableCSS assigns them in insertion order, which can differ after a move.
+function setReferencedCSS(editor, { id, modeId }, css) {
+  const { graph } = editor;
+  const variable = graph.variables.get(id);
+  const names = variableCSSNames(collectionVariables(graph));
+  const live = graph.getLiveVariables();
+  const coreNames = variableCSSNames(live);
+  if (live.every(other => names.get(other.id) === coreNames.get(other.id))) {
+    editor.setVariableCSS(id, modeId, css);
+    return;
+  }
+  const byName = new Map(live.map(other => [names.get(other.id), other]));
+  const source = cssFormulaSource(css, variableUnit(variable), name => byName.get(name));
+  let formula;
+  if (source) {
+    try {
+      formula = parseVariableFormula(graph, id, modeId, source).value;
+    } catch (error) {
+      // Like Core's tokenCSSValue, retain CSS when the formula cannot be evaluated.
+      if (!(error instanceof VariableFormulaError)) throw error;
+    }
+  }
+  editor.undo.runBatch("Update variable value", () => {
+    if (formula !== undefined) {
+      if (variable.expressions?.[modeId]) editor.setVariableCSS(id, modeId, "");
+      editor.updateVariableValue(id, modeId, formula);
+    } else {
+      const expression = tokenExpressionForValue({ css }, variable.valuesByMode[modeId]);
+      editor.updateVariableToken(id, { expressions: { ...variable.expressions, [modeId]: expression } });
+    }
+  });
+}
+
 export function setValue(editor, intent) {
   const { cssSource, value } = variableDefinition(editor.graph, intent);
-  // Core converts compatible arithmetic to a formula and keeps other CSS beside the value.
-  if (cssSource !== undefined) editor.setVariableCSS(intent.id, intent.modeId, cssSource);
+  if (cssSource?.includes("var(")) setReferencedCSS(editor, intent, cssSource);
+  else if (cssSource !== undefined) editor.setVariableCSS(intent.id, intent.modeId, cssSource);
   else editor.updateVariableValue(intent.id, intent.modeId, value);
 }
 
