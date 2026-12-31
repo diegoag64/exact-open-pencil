@@ -24,7 +24,8 @@ import { getAxisAlignedWorldBounds } from "@open-pencil/scene-graph/coordinate";
 import { computeImageHash, coverImageTransform, imageHeader } from "@open-pencil/scene-graph/images";
 import { instanceLayerId, overridePathKey, overrideTarget, parseInstanceLayerId, parseOverridePathKey,
   setLayerOverride } from "@open-pencil/scene-graph/instances";
-import { createDefaultNode } from "@open-pencil/scene-graph/node-defaults";
+import { createDefaultNode, createDefaultSourceMetadata } from "@open-pencil/scene-graph/node-defaults";
+import { internalCanvas, newSharedStyleId } from "@open-pencil/scene-graph/shared-styles";
 import { OPEN_PENCIL_PLUGIN_DATA, OPEN_PENCIL_PLUGIN_ID, readPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { POINT_COUNT_RANGE } from "@open-pencil/scene-graph/polygon";
 import { copyVariableTables, layerDependencies, libraryModeOf, matchLibraryResources,
@@ -366,19 +367,48 @@ function clipboardEffects(effects, wire = false) {
   return Array.from(effects, effect => clipboardEffect(effect, wire));
 }
 
-function validateEffectStyle(style) {
-  if (style?.guid ? !isUnsetGuid(style.guid) : style?.assetRef) throw unsupportedEffect();
+function effectReference(style) {
+  if (style?.assetRef) throw unsupportedEffect();
+  if (style?.guid && !isUnsetGuid(style.guid)) return guidToString(style.guid);
+}
+
+function validateSourceEffects(node) {
+  // FIG keeps unmodeled effects such as REPEAT even after the modeled effects are edited.
+  const raw = node.source.fig.rawNodeFields.effects;
+  if (raw !== undefined && (!Array.isArray(raw) ||
+      raw.some(effect => !modeledEffectType(effect?.type)))) throw unsupportedEffect();
+  const fields = effectiveFigmaRawNodeFields(node);
+  const reference = effectReference(fields.styleIdForEffect);
+  if (reference && reference !== node.effectStyleId) throw unsupportedEffect();
+  if (fields.effects !== undefined) clipboardEffects(fields.effects, true);
+}
+
+function localEffectStyle(node, id) {
+  if (node?.sharedStyleType !== "EFFECT" || node.type !== "RECTANGLE" || node.childIds.length ||
+      node.effectStyleId != null || effectiveFigmaRawNodeFields(node).key != null ||
+      bindingFields.some(field => Object.keys(node[field]).length)) throw unsupportedEffect();
+  validateSourceEffects(node);
+  return { name: node.name, internalOnly: true, sharedStyleType: "EFFECT",
+    effects: clipboardEffects(node.effects), source: { ...createDefaultSourceMetadata(), id } };
 }
 
 function validateWireEffects(nodeChanges) {
+  const definitions = new Set();
+  for (const change of nodeChanges) {
+    if (change.styleType !== "EFFECT") continue;
+    if (change.key != null || change.type !== "RECTANGLE") throw unsupportedEffect();
+    definitions.add(guidToString(change.guid));
+  }
   const pending = [...nodeChanges];
   while (pending.length) {
     const change = pending.pop();
-    validateEffectStyle(change.styleIdForEffect);
+    const reference = effectReference(change.styleIdForEffect);
+    if (reference && (!definitions.has(reference) || change.styleType || !change.guid)) throw unsupportedEffect();
     if (change.effects !== undefined) clipboardEffects(change.effects, true);
     for (const nested of change.symbolData?.symbolOverrides ?? []) pending.push(nested);
     for (const nested of change.derivedSymbolData ?? []) pending.push(nested);
   }
+  return [...definitions];
 }
 
 function vectorNetwork(network) {
@@ -474,7 +504,8 @@ function layer(node) {
     ...fields(node, ["boundVariables", "variableModes"], referenceRecord),
     ...fields(node, ["variableBindingScales"], recordOf(Number.isFinite)),
   };
-  if (node.effectStyleId != null || [result.boundVariables, result.variableBindingScales].some(record =>
+  if (node.effectStyleId != null) result.effectStyleId = node.effectStyleId;
+  if ([result.boundVariables, result.variableBindingScales].some(record =>
     Object.keys(record ?? {}).some(key => key.startsWith("effects/")))) throw unsupportedEffect();
   if (node.effects !== undefined) {
     const effects = clipboardEffects(node.effects);
@@ -551,15 +582,8 @@ function layer(node) {
 }
 
 function capture(node, graph) {
-  // FIG keeps unmodeled effects such as REPEAT even after the modeled effects are edited.
-  const rawEffects = node.source?.fig?.rawNodeFields.effects;
-  if (rawEffects !== undefined && (!Array.isArray(rawEffects) ||
-      rawEffects.some(effect => !modeledEffectType(effect?.type)))) throw unsupportedEffect();
-  if (rawEffects !== undefined || node.source?.fig?.rawNodeFields.styleIdForEffect !== undefined) {
-    const fields = effectiveFigmaRawNodeFields(node);
-    validateEffectStyle(fields.styleIdForEffect);
-    if (fields.effects !== undefined) clipboardEffects(fields.effects, true);
-  }
+  validateSourceEffects(node);
+  if (node.effectStyleId != null && !graph.getSharedStyleNode(node.effectStyleId, "EFFECT")) throw unsupportedEffect();
   const props = layer(node);
   if (node.type === "GROUP" && ![node.x, node.y].every(finiteFloat)) throw bad();
   if (node.type === "BOOLEAN_OPERATION" && graph.getChildren(node.id).some(child => !booleanOperand(child.type)))
@@ -675,13 +699,17 @@ function planVariables(graph, { variables, collections }, sameDocument, issued) 
   };
 }
 
-function copyTransferVariables(source, target, nodes) {
-  const { variables, collections } = layerDependencies(source, nodes);
+function copyTransferResources(source, target, nodes) {
+  const { variables, collections, styles } = layerDependencies(source, nodes);
+  for (const style of styles)
+    target.createNode("RECTANGLE", internalCanvas(target).id, localEffectStyle(style, style.source.id));
   copyVariableTables(target, variables, collections, () => [source]);
   for (const id of variables) {
     const variable = source.variables.get(id);
     if (variable.deleted) target.addVariable(structuredClone(variable));
   }
+  // Core emits definitions in graph order. Kiwi renumbers locally created S: IDs.
+  return styles.map(style => style.source.id);
 }
 
 function clipboardChunks(binary) {
@@ -792,7 +820,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
   if (!kiwi && meta.dataType !== "scene") throw unsupported();
   if (typeof meta.fileKey !== "string" || !meta.fileKey || !Number.isSafeInteger(meta.pasteID) ||
       meta.dataType !== "scene") throw bad();
-  let fragment;
+  let fragment, wireStyles;
   try {
     const [schema, data] = clipboardChunks(binary);
     await checkClipboardExpansion(binary, maxBytes, signal);
@@ -804,7 +832,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     if (buffer.offset !== buffer.length || message.type !== "NODE_CHANGES" ||
         !Array.isArray(message.nodeChanges)) throw bad();
     if (message.pasteAssetType != null && message.pasteAssetType !== "UNKNOWN") throw unsupported();
-    validateWireEffects(message.nodeChanges);
+    wireStyles = validateWireEffects(message.nodeChanges);
     const blobs = (message.blobs ?? []).map(blob => blob.bytes);
     for (const change of message.nodeChanges) {
       const type = change.type === "REGULAR_POLYGON" ? "POLYGON" : change.type;
@@ -836,6 +864,8 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     const { graph, sources } = fragment;
     for (const change of message.nodeChanges) {
       const node = graph.getNode(sources.get(guidToString(change.guid)));
+      const reference = effectReference(change.styleIdForEffect);
+      if (reference && node?.effectStyleId !== reference) throw unsupportedEffect();
       if (isWireGroup(change) && node?.type !== "GROUP") throw bad();
       if (!node || (!shapeTypes.has(node.type) &&
           !graph.closest(node.id, item => item.type === "BOOLEAN_OPERATION" || item.type === "GROUP"))) continue;
@@ -879,10 +909,22 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
       ? target : undefined;
     frameId = placeFragment(fragment, viewport, frame, sources, returningTo === targetId, pasteInPlace);
   }
+  const effectStyles = new Map();
+  for (const [index, id] of wireStyles.entries()) {
+    const style = graph.getSharedStyleNode(id, "EFFECT");
+    if (!style || !dependencyPageIds.includes(style.parentId)) throw unsupportedEffect();
+    const originalId = sameDocument && Array.isArray(source.effectStyles) && source.effectStyles[index];
+    const original = typeof originalId === "string" && destination.getSharedStyleNode(originalId, "EFFECT");
+    const props = localEffectStyle(style, newSharedStyleId());
+    props.effects = mapEffectColors(props.effects,
+      color => convertColor(color, graph.documentColorSpace, destination.documentColorSpace, "map"));
+    effectStyles.set(id, original ? { props: localEffectStyle(original, originalId), reuse: true } : { props });
+  }
   const nodes = [], seen = new Set();
   const pending = rootIds.map(id => [id, sourcePageId]).reverse();
   for (const id of [...dependencyPageIds].reverse()) {
-    const { name, childIds } = graph.getNode(id);
+    const { name, childIds: children } = graph.getNode(id);
+    const childIds = children.filter(child => graph.getNode(child).sharedStyleType !== "EFFECT");
     if (!childIds.length) continue;
     seen.add(id);
     nodes.push({ id, kind: "dependency-page", dependencyOnly: true, name, childIds, x: 0, y: 0 });
@@ -909,7 +951,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
   const variableResources = graph.variables.size || graph.variableCollections.size ? {
     collections: [...graph.variableCollections.values()], variables: [...graph.variables.values()],
   } : undefined;
-  return { sourcePageId, sourceDocId, nodes, variableResources,
+  return { sourcePageId, sourceDocId, nodes, variableResources, effectStyles,
     [placementApplied]: sameDocument, [destinationFrame]: frameId };
 }
 
@@ -1053,7 +1095,7 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
         }
         ensureActive();
       }
-      copyTransferVariables(graph, scene, scene.getAllNodes());
+      const effectStyles = copyTransferResources(graph, scene, scene.getAllNodes());
       const { sources, transforms } = clipboardPlacement(graph, roots.map(root => graph.getNode(root.id)));
       // Detached roots lose their ancestors. Bake the canvas transforms into
       // the Kiwi nodes so flipped and rotated sources match their source boxes.
@@ -1064,7 +1106,7 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       ensureActive();
       const { meta, binary } = decodeFigmaHtmlPayload(html, { maxBytes });
       const clipboard = wrapFigmaClipboardHtml({ meta: {
-        ...meta, fileKey: clipboardFileKey, portSource: { doc: id, page, sources },
+        ...meta, fileKey: clipboardFileKey, portSource: { doc: id, page, sources, effectStyles },
       }, binary });
       checkSize(clipboard.length, maxBytes);
       await checkClipboardExpansion(binary, maxBytes, signal);
@@ -1165,6 +1207,7 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
     },
     async commitBatch(label, inserted, payload) {
       const images = new Map(), created = new Map(), roots = [], handles = [], claims = new Map();
+      const styles = new Set();
       for (const node of inserted) {
         ensureActive();
         if (node.pageId !== page || !issued.has(node.id) || created.has(node.id) ||
@@ -1224,6 +1267,13 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
         if (node.kind === "layer") {
           type = node.type;
           props = layer({ ...node.props, type });
+          if (props.effectStyleId != null) {
+            const style = payload?.effectStyles?.get(props.effectStyleId);
+            if (!style) throw unsupportedEffect();
+            if (!style.reuse) styles.add(style.props);
+            props.effectStyleId = style.props.source.id;
+            props.effects = structuredClone(style.props.effects);
+          }
           if (!payload?.variableResources && bindingFields.some(field => Object.keys(props[field] ?? {}).length))
             throw bad();
           if (node.claims !== undefined) {
@@ -1267,6 +1317,7 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       const addedImages = [];
       try {
         const group = view.recordTransfer(state, label, () => {
+          for (const style of styles) graph.createNode("RECTANGLE", internalCanvas(graph).id, style);
           for (const collection of resources?.collections ?? []) graph.addCollection(collection);
           for (const variable of resources?.variables ?? []) graph.addVariable(variable);
           for (const [hash, { bytes }] of images) if (!graph.images.has(hash)) {
