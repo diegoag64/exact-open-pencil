@@ -11,6 +11,22 @@ const board = boardDriver(() => editor.page)
 
 test.use({ colorScheme: 'light' })
 
+async function reopenCopy(name: string) {
+  await editor.page.evaluate(async name => {
+    const store = window.openPencil?.getStore?.()
+    if (!store) throw new Error('Missing reference editor')
+    const original = store.graph
+    let saved: Uint8Array | undefined
+    await store.saveFigFileCopy(async bytes => { saved = bytes })
+    if (!saved?.length) throw new Error('No saved copy of ' + name)
+    await store.openFigFile(new File([new Uint8Array(saved)], name))
+    // A decode failure can leave the old graph visible and only show a toast.
+    if (store.graph === original || store.undo.undoLabel || store.undo.redoLabel) {
+      throw new Error('Expected a fresh document with empty history for ' + name)
+    }
+  }, name)
+}
+
 test('edit a Markdown paragraph, undo, redo and reopen its FIG', async () => {
   const { page, canvas } = editor
   const spec = specDriver(() => page)
@@ -71,14 +87,7 @@ test('edit a Markdown paragraph, undo, redo and reopen its FIG', async () => {
   await record('undo', source)
   await page.evaluate(() => window.openPencil?.getStore?.().redoAction())
   await record('redo', edited)
-  await page.evaluate(async () => {
-    const store = window.openPencil?.getStore?.()
-    if (!store) throw new Error('Missing reference editor')
-    let saved: Uint8Array | undefined
-    await store.saveFigFileCopy(async bytes => { saved = bytes })
-    if (!saved) throw new Error('No FIG copy')
-    await store.openFigFile(new File([new Uint8Array(saved)], 'Release.fig'))
-  })
+  await reopenCopy('Release.fig')
   await record('reopen', edited)
 })
 
@@ -127,7 +136,7 @@ test('R draws the mode-specific node from a host drag', async () => {
   }
 })
 
-test('a connected shape moves, deletes and comes back with its connector', async () => {
+test('a connected shape moves, survives delete and undo, and reroutes across JAM saves', async () => {
   const { page, canvas } = editor
   const origin = 100
   await canvas.clearCanvas()
@@ -234,6 +243,32 @@ test('a connected shape moves, deletes and comes back with its connector', async
   await page.keyboard.press('ControlOrMeta+z')
   const restored = await record('restored')
   expect({ ...restored, phase: 'moved' }).toEqual(moved)
+
+  async function reopenBoard(phase: string) {
+    await reopenCopy(phase + '.jam')
+    await page.evaluate(({ a, b, connector }) => {
+      const store = window.openPencil?.getStore?.()
+      if (store?.state.documentKind !== 'board') throw new Error('Expected a reopened board')
+      const shape = store.graph.getNode(a)
+      const sticky = store.graph.getNode(b)
+      const link = store.graph.getNode(connector)
+      if (shape?.type !== 'SHAPE_WITH_TEXT' || sticky?.type !== 'STICKY' ||
+          link?.type !== 'CONNECTOR' || link.connectorStart?.nodeId !== a || link.connectorEnd?.nodeId !== b) {
+        throw new Error('JAM lost the connected layers or their bindings')
+      }
+    }, { a: a.id, b: b.id, connector: connector.id })
+    await canvas.setView({ zoom: 1, panX: origin, panY: origin })
+    return record(phase)
+  }
+
+  const reopened = await reopenBoard('jam-reopen')
+  if (!reopened.a) throw new Error('Missing reopened shape')
+  const [x, y, width, height] = reopened.a
+  await drag(x + width / 2, y + height / 2, a.center[0], a.center[1])
+  const rerouted = await record('jam-moved')
+  expect(rerouted.a).toEqual(connected.a)
+  expect(rerouted.connector?.path).not.toBe(reopened.connector?.path)
+  await reopenBoard('jam-resaved')
 })
 
 test('post-draw typing, sticky drag sizing, and connector tool retention', async () => {
