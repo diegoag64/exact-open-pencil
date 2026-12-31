@@ -924,11 +924,12 @@ async function run(engine, origin) {
       await expect(button("Undo reply")).toBeEnabled();
       await shot(prefix + "-commit");
       const freshUndone = { state: "completed", calls: ["undone"] };
-      async function checkHistory(revision, expected, turns, suffix, { canUndoReply = false, redo = "Move" } = {}) {
+      async function checkHistory(revision, expected, turns, suffix,
+                                  { applied = false, canUndoReply = applied, redo = "Move" } = {}) {
         await checkRevision(revision);
         assert.deepEqual(await projection(ownerTab.id), { ...expected, revision, redo });
         await expect(byId("redo")).toBeEnabled({ enabled: redo !== null });
-        await expect.poll(() => settled(ownerTab.id, turns.length + 1)).toEqual([...turns, canUndoReply ? freshCommitted : freshUndone]);
+        await expect.poll(() => settled(ownerTab.id, turns.length + 1)).toEqual([...turns, applied ? freshCommitted : freshUndone]);
         const snapshot = await state(ownerTab.id);
         assert.deepEqual([snapshot.canUndo, snapshot.preview], [canUndoReply, null]);
         if (canUndoReply) await expect(button("Undo reply")).toBeEnabled();
@@ -956,7 +957,7 @@ async function run(engine, origin) {
         await byId("redo").click();
         await checkHistory(12, baseline, prior, "-redo-edit");
         await byId("redo").click();
-        await checkHistory(13, moved, prior, "-redo-fresh", { canUndoReply: true, redo: null });
+        await checkHistory(13, moved, prior, "-redo-fresh", { applied: true, redo: null });
         await button("Undo reply").click();
         await checkHistory(14, baseline, prior, "-redo-undo");
         const manual = { ...baseline, rows: [{ id: ownerTab.layer, x: 288, y: 80 }] };
@@ -1002,22 +1003,32 @@ async function run(engine, origin) {
         await regenerated.commit("two", nextMove);
         await regenerated.done();
         const committed = { ...moved, rows: [{ id: ownerTab.layer, x: 400, y: 160 }] };
-        await checkHistory(18, committed, earlier, "-branch-commit", { canUndoReply: true, redo: null });
+        const replies = chat.getByRole("article");
+        async function checkBranch(revision, expected, suffix, options = {}) {
+          await checkHistory(revision, expected, earlier, "-branch-" + suffix, options);
+          await expect(x).toHaveValue(String(expected.rows[0].x));
+          await expect(replies.nth(2)).toContainText("Move · Undone");
+          await expect(replies.nth(3)).toContainText(options.applied ? "Move · Committed" : "Move · Undone");
+        }
+        const onTop = { applied: true, redo: null };
+        await checkBranch(18, committed, "commit", onTop);
         await button("Undo reply").click();
-        await checkHistory(19, manual, earlier, "-branch-reverted");
-        await expect(x).toHaveValue("288");
+        await checkBranch(19, manual, "reverted");
+        await byId("redo").click();
+        await checkBranch(20, committed, "redone", onTop);
+        await button("Undo reply").click();
+        await checkBranch(21, manual, "redone-undo");
 
         await byId("redo").click();
-        await checkHistory(20, committed, earlier, "-branch-redone", { canUndoReply: true, redo: null });
-        await expect(x).toHaveValue("400");
-        const replies = chat.getByRole("article");
-        await expect(replies.nth(2)).toContainText("Move · Undone");
-        await expect(replies.nth(3)).toContainText("Move · Committed");
+        await checkBranch(22, committed, "before-edit", onTop);
+        const edited = { ...committed, rows: [{ id: ownerTab.layer, x: 448, y: 160 }] };
+        await x.fill("448");
+        await x.press("Enter");
+        await checkBranch(23, edited, "edited", { applied: true, canUndoReply: false, redo: null });
+        await byId("undo").click();
+        await checkBranch(24, committed, "edit-undo", { applied: true });
         await button("Undo reply").click();
-        await checkHistory(21, manual, earlier, "-branch-redone-undo");
-        await expect(x).toHaveValue("288");
-        await expect(replies.nth(2)).toContainText("Move · Undone");
-        await expect(replies.nth(3)).toContainText("Move · Undone");
+        await checkBranch(25, manual, "reply-undo");
         messages.push("credential", "open");
       }
       assert.deepEqual(await page.evaluate(key => window.providers[key].received.map(message => message.type), key), messages);

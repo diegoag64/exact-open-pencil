@@ -832,15 +832,44 @@ async function regenerateOnBranch(retry, previousId, manualStep, discardedStep) 
   }
 
   const committed = f.state.published;
+  async function restoreLatest(kind, expectedRevision, expectedChanges) {
+    f.canvas.apply(f.canvas.request({ kind }));
+    await f.host.control("snapshot");
+    const restored = f.canvas.sync(-1);
+    assert.deepEqual([restored.rows, restored.revision, restored.undo, restored.redo, f.canvas.undoStep()],
+      [moved.rows, expectedRevision, moved.undo, kind === "undo" ? "Move" : null, step]);
+    assert.deepEqual(f.state.published, committed);
+    assert.equal(f.state.changes, expectedChanges);
+  }
+
   await undoLatest(branch.revision + 2, changes + 2);
-  f.canvas.apply(f.canvas.request({ kind: "redo" }));
-  await f.host.control("snapshot");
-  const redone = f.canvas.sync(-1);
-  assert.deepEqual([redone.rows, redone.revision, redone.undo, redone.redo, f.canvas.undoStep()],
-    [moved.rows, branch.revision + 3, moved.undo, null, step]);
-  assert.deepEqual(f.state.published, committed);
-  assert.equal(f.state.changes, changes + 2);
+  await restoreLatest("redo", branch.revision + 3, changes + 2);
   await undoLatest(branch.revision + 4, changes + 3);
+
+  await restoreLatest("redo", branch.revision + 5, changes + 3);
+  f.canvas.apply(f.canvas.request(f.move(65)));
+  await f.host.control("snapshot");
+  const edited = f.canvas.sync(-1);
+  const editStep = f.canvas.undoStep();
+  assert.ok(editStep && ![manualStep, discardedStep, step].includes(editStep));
+  assert.deepEqual([f.x(), edited.revision, edited.undo, edited.redo], [65, branch.revision + 6, "Move", null]);
+  // The call is still committed. Even a stale Undo reply request must leave the new edit alone.
+  const blocked = { ...committed, canUndo: false };
+  assert.deepEqual(f.state.published, blocked);
+  await f.host.control("undo");
+  assert.deepEqual(f.canvas.sync(-1), edited);
+  assert.equal(f.canvas.undoStep(), editStep);
+  assert.deepEqual(f.state.published, blocked);
+  assert.equal(f.state.changes, changes + 3);
+  await restoreLatest("undo", branch.revision + 7, changes + 3);
+  await undoLatest(branch.revision + 8, changes + 4);
+
+  // Both redo entries say Move. Prove that the manual step survived behind the reply.
+  for (const expected of [step, editStep]) {
+    f.canvas.apply(f.canvas.request({ kind: "redo" }));
+    assert.equal(f.canvas.undoStep(), expected);
+  }
+  assert.deepEqual(f.canvas.sync(-1).rows, edited.rows);
   assert.deepEqual(retry.opened(), [...opened, lookup.id]);
 }
 
