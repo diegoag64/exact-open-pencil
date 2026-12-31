@@ -111,6 +111,9 @@ module:
     event diagnosticsLabels(value: string)
     event diagnosticsState(value: string)
     command setDiagnostics(enabled: bool) once
+    event diagnosticsLog(value: string)
+    command watchDiagnostics(shown: bool) once
+    command clearDiagnostics() once
     command setMirror(value: string) once
     event mirror(value: string)
     event footerError(value: bool)

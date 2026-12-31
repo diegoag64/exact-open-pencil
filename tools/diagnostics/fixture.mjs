@@ -47,6 +47,11 @@ export async function localLog() {
   return { log, scrubbed };
 }
 
+export async function clearLog() {
+  await diagnostics.clear();
+  return { recent: diagnostics.recent(), stored: await diagnostics.list(), enabled: diagnosticsEnabled.value };
+}
+
 export async function share({ consent, dailyPing, revoke, regrant }) {
   trackDocumentFormat("document_exported", "fig");
   if (dailyPing !== undefined) updateSharingPreferences({ dailyPing });
