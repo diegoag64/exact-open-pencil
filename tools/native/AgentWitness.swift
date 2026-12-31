@@ -852,6 +852,21 @@ extension Board {
     defer { retryBridge.close() }
     let retryTab = active
     guard let retryEngine = engine, let manual = state else { throw Failure("Missing retry document") }
+    func selectTab(_ id: String) async throws {
+      // Exact renders selection after Board switches. Only the inactive
+      // document has a dismiss button in the tab strip.
+      let previous = active
+      func hasDismiss(_ tab: String, in view: NSView) -> Bool {
+        guard !view.isHidden else { return false }
+        return view.accessibilityIdentifier() == "dismiss-" + tab ||
+          view.subviews.contains { hasDismiss(tab, in: $0) }
+      }
+      activate(id)
+      try await wait("render selected tab " + id) {
+        guard active == id, let content = window.contentView else { return false }
+        return hasDismiss(previous, in: content) && !hasDismiss(id, in: content)
+      }
+    }
     func checkOther() async throws {
       let snapshot: Snapshot = try await otherEngine.request(["op": "automationSnapshot"])
       for document in [state, snapshot] {
@@ -873,7 +888,7 @@ extension Board {
                    "Wrong retry card or history at revision \(revision)")
       }
     }
-    activate(otherTab)
+    try await selectTab(otherTab)
     try await checkOther()
     try expect(retryBridge.opens.isEmpty && children.count == childCount, "Retry opened before answer")
     try await request.reply(["type": "credential", "credential": current])
@@ -885,11 +900,11 @@ extension Board {
     try await checkRetry(2, 96, 40, undo: manual.undo, redo: manual.redo)
     try await checkOther()
     try capture("switch-other")
-    activate(retryTab)
+    try await selectTab(retryTab)
     try expect(chat === retryChat && retryChat.transcript.string.contains("Preview at X 340, Y 160"),
                "Missing owner preview")
     try capture("switch-preview", preview: true)
-    activate(otherTab)
+    try await selectTab(otherTab)
     try await checkOther()
     try Data().write(to: release)
     try await wait("background retry committed") {
@@ -898,7 +913,7 @@ extension Board {
     }
     try await checkRetry(3, 340, 160, undo: "Move", redo: nil)
     try await checkOther()
-    activate(retryTab)
+    try await selectTab(retryTab)
     try expect(chat === retryChat && !retryChat.undo.isHidden && retryChat.undo.isEnabled &&
                retryAgent.state?.conversation.last?.calls.map(\.state) == ["committed"] &&
                retryAgent.state?.preview == nil, "Missing Undo reply after tab switch")
@@ -912,11 +927,11 @@ extension Board {
                retryBridge.opens == [request.id] && retryBridge.aborts.isEmpty && children.count == childCount + 1,
                "Lost failed turn or repeated retry")
     try capture("switch-undo")
-    activate(otherTab)
+    try await selectTab(otherTab)
     try await checkOther()
     history("redo")
     try await wait("other manual redo") { state?.revision == 4 && state?.rows.first?.x == 96 }
-    activate(retryTab)
+    try await selectTab(retryTab)
     history("undo")
     try await wait("owner manual undo") { state?.revision == 5 && state?.rows.first?.x == 40 }
     try expect(tabs[otherTab]?.state.revision == 4 && tabs[otherTab]?.state.rows.first?.x == 96,

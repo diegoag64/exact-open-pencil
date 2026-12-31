@@ -592,6 +592,9 @@ async function run(engine, origin) {
     }
     await byId("tab-" + c.id).click();
     await checkOtherTab();
+    assert.deepEqual(await page.evaluate(() => window.providers.D.received.map(message => message.type)),
+      ["credential", "credential"]);
+    assert.deepEqual(await projection(d.id), ownerEdit);
     const background = await resolveLookup("D", pendingRetry.id);
     assert.equal(background.open.prompt, "Move the card");
     const destination = move(d, 340, 160);
