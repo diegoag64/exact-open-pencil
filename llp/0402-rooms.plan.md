@@ -380,6 +380,8 @@ the camera.
 shows the selected tip centered at 200% beside a 100% pane. Choosing
 a member of a 50% cluster selects it separately. The previous board
 left the first tip offscreen. Forcing 100% failed the zoom check.
+Share waits for a Properties edit before resolving the tip and keeps
+the Fit scale measured before Reply takes space from the canvas.
 The signed Exact build passed. Hostless verification still reports
 the baseline control and termination findings. The witness uses
 background AppKit menu actions on the current page. Next, qualify
