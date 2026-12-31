@@ -3384,7 +3384,8 @@ class Workspace {
       if (group == null || !variableIds.length) return;
       this.variableGroupName.value = "";
       this.activeCanvas().focus({ preventScroll: true });
-      this.apply({ kind: "variableMoveToGroup", variableIds, group });
+      const preserveGroupPath = group !== "" && this.variableGroupDestination.value.startsWith("path:");
+      this.apply({ kind: "variableMoveToGroup", variableIds, group, ...(preserveGroupPath ? { preserveGroupPath } : {}) });
     };
     this.variableSearch.oninput = ({ target }) => {
       const tab = this.tabs.get(this.active);

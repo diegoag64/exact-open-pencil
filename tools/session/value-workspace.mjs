@@ -1578,6 +1578,20 @@ try {
   await groupMove.click();
   await settled();
   assert.equal(await renameField.inputValue(), "Layout/Widths/Accent", "a single variable can join an existing group");
+  await browseForRename(widthId);
+  await renameField.fill("Layout / Widths/CardWidth");
+  await renameField.press("Enter");
+  await settled();
+  await browseForRename("910:5");
+  await destination.selectOption({ label: "Layout / Widths" });
+  await groupMove.click();
+  await settled();
+  assert.equal(await renameField.inputValue(), "Layout / Widths/Accent", "an existing path preserves spaces around slashes");
+  const afterSpacedMove = await tokenState();
+  await groupMove.click();
+  await settled();
+  assert.deepEqual(await tokenState(), afterSpacedMove, "moving to the same spaced path is a no-op");
+  console.log("Existing group paths preserve spaces around slashes; repeating the move records no history");
   await tab.evaluate(async () => {
     await workspace.ask(workspace.worker, { op: "widgetMode", mode: "read" });
     await workspace.apply({ kind: "select", ids: [] });
