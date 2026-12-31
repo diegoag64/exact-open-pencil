@@ -2,9 +2,9 @@
 
 **Type:** Plan
 **Status:** Active
-**Source:** `packages/embed/src`, `src/app/embed`, `src/app/document/io/embedder.ts`, `src/views/WorkspaceView.vue`, `src/views/embed/EmbedView.vue`, `src/views/widget`, `src/service-worker`, `vite/pwa.ts`, `src/app/shell/updater/web.ts`, `tests/integration/cloud/service-worker.test.ts`, `tests/app/shell/updater/web.test.ts`, `packages/feedback/src`, `src/app/telemetry`, `src/app/diagnostics`, `src/app/ai/chat/session.ts`, `src/app/shell/ui.ts`, `tests/app/diagnostics`, `src/app/usage`, `src/app/reports`, `src/app/metrics`, `src/app/campaigns`, `src/app/donation`, `src/app/shell/menu/help.ts`, `src/components/settings`, `desktop/src/system/env.rs`, `packages/embed/tests/port.test.ts`, `packages/feedback/tests`
+**Source:** `packages/embed/src`, `src/app/embed`, `src/app/document/io/embedder.ts`, `src/app/document/io/read.ts`, `src/views/WorkspaceView.vue`, `src/views/embed/EmbedView.vue`, `src/views/widget`, `src/service-worker`, `vite/pwa.ts`, `src/app/shell/updater/web.ts`, `tests/integration/cloud/service-worker.test.ts`, `tests/app/shell/updater/web.test.ts`, `packages/feedback/src`, `src/app/telemetry`, `src/app/diagnostics`, `src/app/ai/chat/session.ts`, `src/app/shell/ui.ts`, `tests/app/diagnostics`, `src/app/usage`, `src/app/reports`, `src/app/metrics`, `src/app/campaigns`, `src/app/donation`, `src/app/shell/menu/help.ts`, `src/components/settings`, `desktop/src/system/env.rs`, `packages/embed/tests/port.test.ts`, `packages/feedback/tests`
 **Related:** LLP 0202
-**Governs:** `engine/diagnostics-settings.mjs`, `engine/diagnostics-runtime.mjs`, `engine/embed-protocol.mjs`, `engine/embed-port.mjs`, `engine/widget/`, `engine/fig-worker.mjs`, `engine/fig-document.mjs`, `tools/widget.py`, `tools/embed.py`, `tools/embed/`, `app/app.contract`, `app/modules/workspace/module.contract`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/Workspace.swift`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/updates.mjs`, `tools/native.py`, `tools/native/Witness.swift`, `tools/file.py`, `tools/file/service-worker.js`, `tools/offline.py`, `tools/file/offline.mjs`, `tools/diagnostics.mjs`, `tools/diagnostics/`
+**Governs:** `engine/diagnostics-settings.mjs`, `engine/diagnostics-runtime.mjs`, `engine/embed-protocol.mjs`, `engine/embed-port.mjs`, `engine/widget/`, `engine/fig-worker.mjs`, `engine/fig-document.mjs`, `tools/widget.py`, `tools/embed.py`, `tools/embed/`, `app/app.contract`, `app/modules/workspace/module.contract`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/ScopedFiles.swift`, `app/modules/workspace/macos/Workspace.swift`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/updates.mjs`, `tools/native.py`, `tools/native/Witness.swift`, `tools/file.py`, `tools/file/service-worker.js`, `tools/offline.py`, `tools/file/offline.mjs`, `tools/diagnostics.mjs`, `tools/diagnostics/`
 
 ## Properties
 
@@ -31,6 +31,7 @@
 | `0404/chat-diagnostics` | A failed synthetic web chat turn records one classified error without private conversation or provider data. Opt-out works across windows and reload. Repeated snapshots, Stop and successful retry add no errors. The workspace request sink stays silent. (Step 17) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/chat-outcomes` | Stopping and completing synthetic web replies each record one local AI info event without private fields. Late messages, repeated snapshots and opt-out add no events. The workspace request sink stays silent. (Step 18) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/native-diagnostics-preference` | Native Settings defaults local diagnostics on, remembers opt-out and re-enable across background relaunches, reports a refused re-enable and sends no HTTP requests through the witness sink. (Step 19) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
+| `0404/native-fig-diagnostics` | A malformed local FIG records one classified native failure. Opt-out preserves it across relaunch, re-enable resumes recording and a valid retry leaves the log intact. The HTTP sink stays silent. (Step 20) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -237,7 +238,16 @@ passed the pinned default and reload comparison and the published
 workspace replay. Exact Contract, web, macOS and test passed.
 Hostless verify retained the Step 18 findings.
 
-Next open step: compare a failed synthetic FIG open with the pinned
-document failure event. Record only classified local fields on
-macOS and check that opting out across relaunch prevents a new
-event while preserving the first one. Keep sharing off (Step 20).
+Step 20, [Native FIG failure recording](../evidence/0404.md#step-20-native-fig-failure-recording),
+adds a local event for failed engine opens of FIG files. The old
+host reported the error without an event. The background replay
+now matches the pinned fields, preserves the first event through
+opt-out and relaunch, records again after re-enable and leaves
+the log intact on a failed FigJam open and a successful FIG retry.
+The HTTP sink stayed silent.
+Both headless browsers and Exact Contract, web, macOS and test
+passed. Hostless verify retained the Step 19 findings.
+
+Next open step: show the count and size of the local log in
+native Settings. Compare empty, recorded and opted-out states
+across relaunch with sharing off (Step 21).

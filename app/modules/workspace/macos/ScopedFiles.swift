@@ -106,6 +106,28 @@ actor ScopedFileRecords {
     catch CocoaError.fileNoSuchFile {}
   }
 
+  // Serialize the read and atomic replacement across windows. The engine's
+  // raw error can quote private data, so it never enters this API.
+  func recordFIGOpenFailure() throws {
+    let log = root.appendingPathComponent("diagnostics.json")
+    var events: [[String: Any]] = []
+    if let bytes = try read(log) {
+      guard let stored = try JSONSerialization.jsonObject(with: bytes) as? [[String: Any]] else { return }
+      events = stored
+    }
+    events.append([
+      "id": UUID().uuidString.lowercased(),
+      "timestamp": Int64(Date().timeIntervalSince1970 * 1000),
+      "category": "document", "level": "error", "name": "document.operation.failed",
+      "attributes": [
+        "operation": "open", "format": "fig", "errorName": "Error",
+        "errorCode": NSNull(), "retryable": NSNull()
+      ] as [String: Any]
+    ])
+    let retained = Array(events.suffix(500))
+    try write(JSONSerialization.data(withJSONObject: retained), to: log)
+  }
+
   func get(_ id: String) throws -> Data? {
     if let stored = try read(record(id, in: draftRoot)) {
       return try PropertyListDecoder().decode(Draft.self, from: stored).bytes

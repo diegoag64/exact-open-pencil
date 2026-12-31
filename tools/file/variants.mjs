@@ -413,7 +413,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       });
       const inherited = name => ({ name, state: "Dark", assignments: [], badges: ["Premium"] });
       const untouched = [inherited("Action"), inherited("Secondary")];
-      const current = override ? "Custom" : "Premium";
+      const current = override ?? "Premium";
       const edited = { name: "Action", state, assignments: override ? [[true, current]] : [],
         badges: { Dark: [current], Light: [current, current], Plain: [] }[state] };
       assert.deepEqual(pairs, [
@@ -428,34 +428,53 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     };
     await visit("next");
     await select("Editable pair");
-    await checkPairs("Dark", false);
+    await checkPairs("Dark");
     await badge("Action").selectOption({ label: "Custom" });
     await ready(1);
-    await checkPairs("Dark", true);
-    const switchAction = async (from, to, revision, file, capturePath) => {
+    await checkPairs("Dark", "Custom");
+    const reopenPair = async (revision, file, state, choice, capturePath) => {
+      await reopen(revision, file);
+      await visit("next");
+      await select("Editable pair");
+      await checkPairs(state, choice);
+      await nested.scrollIntoViewIfNeeded();
+      if (engine === "chromium" && capturePath) await tab.screenshot({ path: capturePath });
+    };
+    const switchAction = async (from, to, revision, file, capturePath, choice = "Custom") => {
       await action.selectOption(to);
       await ready(++revision);
-      await checkPairs(to, true);
+      await checkPairs(to, choice);
       for (const [command, state] of [["undo", from], ["redo", to]]) {
         await tab.getByTestId(command).click();
         await ready(++revision);
         // Core clears selection when reversing a variant switch.
         await select("Editable pair");
-        await checkPairs(state, true);
+        await checkPairs(state, choice);
       }
-      await reopen(revision, file);
-      await visit("next");
-      await select("Editable pair");
-      await checkPairs(to, true);
-      await nested.scrollIntoViewIfNeeded();
-      if (engine === "chromium" && capturePath) await tab.screenshot({ path: capturePath });
+      await reopenPair(revision, file, to, choice, capturePath);
     };
     await switchAction("Dark", "Light", 1, "nested-shared-swap", process.env.PENCIL_NESTED_SHARED_SWAP_PNG);
     console.log("Passed exposed shared swap, sibling isolation, history and FIG reopen", engine, browser.version());
     await switchAction("Light", "Plain", 0, "dormant-swap", process.env.PENCIL_DORMANT_SWAP_PNG);
     await switchAction("Plain", "Light", 0, "restored-swap", process.env.PENCIL_RESTORED_SWAP_PNG);
-    await tab.getByTestId("close").click();
     console.log("Passed dormant and restored exposed swaps, history and FIG reopen", engine, browser.version());
+
+    await switchAction("Light", "Plain", 0, "plain-before-edit");
+    await expect(badge("Action")).toBeEnabled();
+    await expect(badge("Action").locator("option")).toHaveText(["Basic", "Custom", "Premium"]);
+    await badge("Action").selectOption({ label: "Basic" });
+    await ready(1);
+    await checkPairs("Plain", "Basic");
+    await tab.getByTestId("undo").click();
+    await ready(2);
+    await checkPairs("Plain", "Custom");
+    await tab.getByTestId("redo").click();
+    await ready(3);
+    await checkPairs("Plain", "Basic");
+    await reopenPair(3, "edited-plain", "Plain", "Basic", process.env.PENCIL_EDITED_PLAIN_PNG);
+    await switchAction("Plain", "Light", 0, "edited-light", process.env.PENCIL_EDITED_LIGHT_PNG, "Basic");
+    await tab.getByTestId("close").click();
+    console.log("Passed editing a dormant swap, history and restored badges after FIG reopen", engine, browser.version());
 
     const checkCards = async state => {
       const cards = await tab.workers()[0].evaluate(() => {

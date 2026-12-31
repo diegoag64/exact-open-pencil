@@ -152,6 +152,7 @@ struct AgentState: Decodable {
   weak var web: WKWebView?
   var canEdit: (() -> Bool)?
   private var companion: AgentCompanion?
+  private var pendingLookup: Int?
   private(set) var state: AgentState?
   private(set) var chat: AgentChat?
   var changed: (() -> Void)?
@@ -195,8 +196,11 @@ struct AgentState: Decodable {
       changed?()
     case "agentRequest":
       guard let id = body["id"] as? Int else { return }
+      if body["type"] as? String == "credential" { pendingLookup = id }
+      if body["type"] as? String == "abort", pendingLookup == id { pendingLookup = nil }
       companion.receive(body) { [weak self] reply in
         guard let web = self?.web else { return }
+        if self?.pendingLookup == id { self?.pendingLookup = nil }
         _ = try await web.callAsyncJavaScript("window.agentReply(id, reply)",
                                              arguments: ["id": id, "reply": reply],
                                              in: nil, contentWorld: .page)
@@ -212,6 +216,11 @@ struct AgentState: Decodable {
     chat = nil
     state = nil
     acting = false
+    // WebKit's queued abort cannot reach the companion after teardown.
+    if let id = pendingLookup {
+      pendingLookup = nil
+      companion?.receive(["id": id, "type": "abort"]) { _ in }
+    }
     companion?.close()
     companion = nil
   }
