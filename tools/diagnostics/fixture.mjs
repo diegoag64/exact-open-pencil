@@ -6,6 +6,7 @@ import { diagnostics, recordDocumentFailure, recordModelStepCompleted, useDiagno
 import { diagnosticsEnvironment } from "@/app/diagnostics/environment";
 import { recordDiagnostic } from "@/app/diagnostics/recorder";
 import { useRecentDiagnostics } from "@/app/diagnostics/settings/recent";
+import { summarizeDiagnosticEvent } from "@/app/diagnostics/summary";
 import { scrubDiagnosticText } from "@/app/diagnostics/scrub";
 import { openReportDialog, REPORTS_ENABLED } from "@/app/reports/state";
 import { useReportDialog } from "@/app/reports/dialog";
@@ -78,6 +79,11 @@ export async function recentPages() {
   } finally {
     scope.stop();
   }
+}
+
+export function expandedEvent(event) {
+  const { fields, stack } = summarizeDiagnosticEvent(event, { runtimeError: ({ name }) => name });
+  return { fields, stack };
 }
 
 export async function filteredPages(entries) {
