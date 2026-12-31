@@ -1229,6 +1229,9 @@ try {
   assert.deepEqual(await range(dayCss), [true, to, to]);
   await dayCss.press("ArrowLeft");
   assert.deepEqual(await range(dayCss), [true, from, from]);
+  await dayCss.press("Alt+ArrowRight");
+  assert.deepEqual(await range(dayCss), [true, to, to], "word movement crosses a resolved name");
+  await dayCss.press("ArrowLeft");
   await dayCss.press("ArrowRight");
   assert.deepEqual(await range(dayCss), [true, to, to]);
   await dayCss.press("Shift+ArrowLeft");
@@ -1256,6 +1259,16 @@ try {
   await dayCss.press("ArrowLeft");
   await dayCss.press("Delete");
   assert.equal(await dayCss.inputValue(), "calc(var() - var(--computed-width))");
+  await dayCss.fill("var(--computed-width) + 2px");
+  await dayCss.evaluate(input => {
+    input.parentElement.style.width = "92px";
+    input.setSelectionRange(4, 4);
+  });
+  assert.ok(await pills.first().evaluate(pill => pill.getClientRects().length > 1));
+  await dayCss.press("ArrowDown");
+  const afterName = 4 + expectedPills[1].source.length;
+  assert.deepEqual(await range(dayCss), [true, afterName, afterName], "Down crosses a wrapped pill");
+  await dayCss.evaluate(input => input.parentElement.style.removeProperty("width"));
   await dayCss.fill("calc(var(--radius) +\n  var(--computed-width))");
   assert.deepEqual(await pills.allTextContents(), expectedPills.map(pill => pill.source));
   if (values["write-css-pill-visual"])

@@ -122,23 +122,36 @@ function referencePills(input, references, catalog) {
   }
   input.onscroll = syncScroll;
   input.onpointerup = snap;
+  input.onkeyup = () => {
+    if (movement) snap();
+  };
   input.onpointermove = ({ clientX, clientY }) => {
     const hit = ranges.find(({ pill }) => [...pill.getClientRects()].some(rect =>
       clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom));
     const title = hit?.pill.title ?? hint;
     if (input.title !== title) input.title = title;
   };
+  // Native line and word moves can land inside a wrapped reference.
+  // Snap in the direction of travel so repeated moves make progress.
+  let movement;
   function snap() {
+    const direction = movement;
+    movement = undefined;
     const { selectionStart: start, selectionEnd: end, selectionDirection } = input;
     const inside = offset => ranges.find(({ from, to }) => from < offset && offset < to);
     const first = inside(start);
     if (start === end) {
       if (!first) return;
-      const edge = start - first.from < first.to - start ? first.from : first.to;
+      const nearest = start - first.from < first.to - start ? "from" : "to";
+      const edge = first[direction ?? nearest];
       input.setSelectionRange(edge, edge);
     } else {
       const last = inside(end);
-      if (first || last) input.setSelectionRange(first?.from ?? start, last?.to ?? end, selectionDirection);
+      if (!first && !last) return;
+      const reverse = selectionDirection === "backward";
+      const left = first?.[reverse && direction ? direction : "from"] ?? start;
+      const right = last?.[!reverse && direction ? direction : "to"] ?? end;
+      input.setSelectionRange(left, right, selectionDirection);
     }
   }
   function selectAdjacent(backward) {
@@ -162,13 +175,15 @@ function referencePills(input, references, catalog) {
   };
   function keydown(event) {
     snap();
+    if (["ArrowUp", "ArrowLeft", "Home", "PageUp"].includes(event.key)) movement = "from";
+    if (["ArrowDown", "ArrowRight", "End", "PageDown"].includes(event.key)) movement = "to";
     if (event.key === "Backspace" || event.key === "Delete") {
       if (event.metaKey) return;
       selectAdjacent(event.key === "Backspace");
       return;
     }
     const backward = event.key === "ArrowLeft";
-    if ((!backward && event.key !== "ArrowRight") || event.metaKey || event.ctrlKey || event.altKey) return;
+    if ((!backward && event.key !== "ArrowRight") || event.metaKey) return;
     const { selectionStart: start, selectionEnd: end, selectionDirection } = input;
     if (!event.shiftKey && start !== end) return;
     const reverse = selectionDirection === "backward";
