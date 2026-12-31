@@ -50,6 +50,7 @@
 | `0402/native-room-pin-drag` | Dragging a pin at least 3 points previews it in the pressed pane. Release updates its anchor at that pane's zoom on both peers and in both FIG copies. Escape, window resignation and a peer edit cancel the drag. (Step 41) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-drag` | holds |
 | `0402/native-share-thread` | Choosing a current-page thread in native Share centers its tip at the active pane's zoom, stops following and focuses Reply with its draft. Other cameras and document history stay fixed. (Step 42) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-comment-search` | Native Share filters the current page's list and picker by text, author, live replies and stored page or layer name. Search respects Show resolved and preserves pins, drafts and search focus across incoming replies. (Step 43) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
+| `0402/native-my-threads` | Only my threads keeps threads the current guest started or replied to in native Share's list and picker. It follows renames and live replies, combines with search and Show resolved, and restores the local preference. Other peers, canvas pins and drafts stay independent. (Step 44) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 
 ## Implementation
 
@@ -394,4 +395,15 @@ Removing reply text from the filter failed the match check. The signed
 Exact build passed. Hostless verification still reports the baseline
 control and termination findings. The background probe switches active
 pages and uses the picker menu. Foreground keyboard and accessibility
-navigation remain open. Next, qualify native Share's Only my threads filter.
+navigation remain open.
+
+[Step 44 evidence](../evidence/0402.md#step-44-only-my-threads-in-native-share)
+shows one matching conversation beside two canvas pins and both drafts.
+The prior build lacked Only my threads and gave unnamed guests the same
+name. Native Share now uses the pinned guest generator and compares
+names exactly. Ignoring reply authors kept the conversation hidden.
+Dropping the outbound update left the peer without the reply. The
+signed Exact build passed. Hostless verification reproduced the baseline
+findings. The background witness restores the preference on a new board.
+Guests with identical names share matches. Next, qualify native Share
+thread sorting.
