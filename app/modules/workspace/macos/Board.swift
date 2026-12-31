@@ -683,6 +683,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   var roomsChanged: (() -> Void)?
   var room: RoomStatus? { engine?.room }
+  var openTabIds: Set<String> { Set(order) }
   var roomCommentTab: String { active }
   var roomCommentPage: String? { state?.page }
   var roomComments: [RoomComment] {
@@ -5421,6 +5422,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     removed?(id)
     if id == active { activate(order.isEmpty ? "" : order[min(index, order.count - 1)]) }
     tabs.removeValue(forKey: id)?.engine.close()
+    roomsChanged?()
   }
 
   func choose() {

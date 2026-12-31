@@ -249,8 +249,9 @@ final class RoomControls: NSView, NSTextFieldDelegate {
     commentScroll.isHidden = body.isEmpty
     refreshCommentSend()
     let tab = board.roomCommentTab
+    let openTabIds = board.openTabIds
     let page = room.flatMap { room in
-      room.hasDocument ? board.roomCommentPage.map { ReplyPage(tab: tab, room: room.id, page: $0) } : nil
+      room.hasDocument && openTabIds.contains(tab) ? board.roomCommentPage.map { ReplyPage(tab: tab, room: room.id, page: $0) } : nil
     }
     let choices = threads.map(\.id)
     if replyChoices != choices {
@@ -273,9 +274,12 @@ final class RoomControls: NSView, NSTextFieldDelegate {
     }
     replyThread.isHidden = choices.isEmpty
     replyRow.isHidden = replyTarget == nil
-    selectedThreads = selectedThreads.filter { $0.key.tab != tab || $0.key.room == room?.id }
-    replyDrafts = replyDrafts.filter { $0.key.page.tab != tab || $0.key.page.room == room?.id }
-    replyRequests = replyRequests.filter { $0.key.page.tab != tab || $0.key.page.room == room?.id }
+    func isOpen(_ page: ReplyPage) -> Bool {
+      openTabIds.contains(page.tab) && (page.tab != tab || page.room == room?.id)
+    }
+    selectedThreads = selectedThreads.filter { isOpen($0.key) }
+    replyDrafts = replyDrafts.filter { isOpen($0.key.page) }
+    replyRequests = replyRequests.filter { isOpen($0.key.page) }
   }
 
   private var replyDraft: String { replyInput.currentEditor()?.string ?? replyInput.stringValue }
