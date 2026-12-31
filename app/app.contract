@@ -1428,6 +1428,8 @@ component App:
                   text(part(diagnosticsLabels, 1), id="diagnostics-hint", color="muted", font-size=14, white-space="normal", overflow-wrap="anywhere", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
                   if diagnosticsState == "unavailable":
                     text(part(settingsLabels, 10), role="alert", testId="diagnostics-error", color="error", font-size=14, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
+              if part(diagnosticsLabels, 2) != "":
+                column(gap=6):
                   row(flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", flex-wrap="wrap", gap=8):
                     text(part(diagnosticsLabels, 7), flex=1, min-width=120, white-space="normal", overflow-wrap="anywhere", color="surface", font-size=16, font-weight=600, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
                     select(tabindex=0, id="settings-diagnostics-retention", testId="settings-diagnostics-retention", value=(customRetention ? "custom" : retention), change=chooseRetention, aria-label=part(diagnosticsLabels, 7), aria-describedby="retention-hint", width=136, height=38, background-color="input", color="surface", border-radius=8, border-width=1, border-color="border", border-style="solid", padding-left=8, font-size=15):

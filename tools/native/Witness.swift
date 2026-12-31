@@ -9,7 +9,19 @@ private final class TestRecents {
     key == "pencil.welcome.v1" ? marker : marker.deletingLastPathComponent().appendingPathComponent(key)
   }
   func bool(forKey key: String) -> Bool { FileManager.default.fileExists(atPath: flag(key).path) }
+  func object(forKey key: String) -> Any? {
+    precondition(key == "open-pencil:diagnostics-enabled")
+    guard let value = try? String(contentsOf: flag(key), encoding: .utf8) else { return nil }
+    if let enabled = Bool(value) { return enabled }
+    return value
+  }
   func set(_ value: Bool, forKey key: String) {
+    if key == "open-pencil:diagnostics-enabled" {
+      if ProcessInfo.processInfo.environment["TRIAL"] != "welcome-diagnostics-refused" {
+        try? Data(String(value).utf8).write(to: flag(key), options: .atomic)
+      }
+      return
+    }
     if value { try? Data(key.utf8).write(to: flag(key)) }
     else { try? FileManager.default.removeItem(at: flag(key)) }
   }
@@ -72,8 +84,26 @@ func testOnline(_ url: URL) -> URL {
 @MainActor private var requests: [String] = []
 @MainActor private var windowsClosed = 0
 
+// The diagnostics preference must never send even an anonymous ping.
+private final class DiagnosticsSink: URLProtocol, @unchecked Sendable {
+  static let registered = URLProtocol.registerClass(DiagnosticsSink.self)
+  override class func canInit(with request: URLRequest) -> Bool {
+    request.url?.scheme == "http" || request.url?.scheme == "https"
+  }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func startLoading() {
+    print("unexpected diagnostics request")
+    client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+  }
+  override func stopLoading() {}
+}
+
 extension Board {
   func testFieldTraversal() {
+    if trial.hasPrefix("welcome-diagnostics-") {
+      precondition(DiagnosticsSink.registered)
+      return
+    }
     guard trial.hasPrefix("welcome-rtl-home-event-"), let count = Int(trial.suffix(1)), (1...4).contains(count) else { return }
     Task { @MainActor [weak self] in
       try? await Task.sleep(for: .milliseconds(900))
