@@ -243,6 +243,96 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await tab.getByTestId("close").click();
     console.log("Passed swap default, inheritance, override, history and FIG reopen", engine, browser.version());
 
+    const shared = swaps.getByRole("combobox", { name: /^Badge / });
+    const link = swaps.getByRole("combobox", { name: "Link layer: Badge", exact: true });
+    const checkShared = async (linked, value, overrides = []) => {
+      const result = await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const roots = graph.getChildren(graph.getPages()[0].id);
+        const cards = roots.find(node => node.name === "Cards");
+        const def = cards.componentPropertyDefinitions.find(item => item.type === "INSTANCE_SWAP");
+        const name = id => graph.getNode(id).name;
+        return {
+          property: [def.name, name(def.defaultValue)],
+          rows: graph.getChildren(cards.id).map(member => {
+            const state = member.componentPropertyValues.State;
+            const [, badge] = graph.getChildren(member.id);
+            const instances = ["inherited", "explicit"].map(role =>
+              roots.find(node => node.name === state + " " + role));
+            return {
+              state, bindings: badge.componentPropertyReferences.map(ref => [ref.field, ref.propertyId === def.id]),
+              children: [member, ...instances].map(node => name(graph.getChildren(node.id)[1].componentId)),
+              assignments: instances.map(node => Object.entries(node.componentPropertyAssignments)
+                .map(([id, value]) => [id === def.id, name(value)])),
+            };
+          }),
+        };
+      });
+      assert.deepEqual(result, {
+        property: ["Badge", value],
+        rows: ["Light", "Dark"].map((state, index) => {
+          const bound = !index || linked;
+          const inherited = bound ? value : "Custom";
+          return {
+            state, bindings: bound ? [["INSTANCE_SWAP", true]] : [],
+            children: [inherited, inherited, overrides[index] ?? inherited],
+            assignments: [[], overrides[index] ? [[true, overrides[index]]] : []],
+          };
+        }),
+      });
+    };
+    await open("shared-swap.fig");
+    await select("Cards");
+    await checkShared(false, "Basic");
+    await expect(shared.locator("option")).toHaveText(["Basic", "Custom", "Premium"]);
+    await expect(link.locator("option")).toHaveText(["Choose a layer", "State=Dark / Badge"]);
+    await link.selectOption({ label: "State=Dark / Badge" });
+    await ready(1);
+    await checkShared(true, "Basic");
+    await expect(link).toHaveCount(0);
+    await tab.getByTestId("undo").click();
+    await ready(2);
+    await checkShared(false, "Basic");
+    await tab.getByTestId("redo").click();
+    await ready(3);
+    await checkShared(true, "Basic");
+    const overrides = ["Custom", "Custom"];
+    for (const [i, state] of ["Light", "Dark"].entries()) {
+      await select(state + " explicit");
+      await expect(shared).toHaveAccessibleName("Badge Inherited");
+      await shared.selectOption({ label: overrides[i] });
+      await ready(4 + i);
+      await checkShared(true, "Basic", overrides.slice(0, i + 1));
+    }
+    await select("Cards");
+    await expect(shared).toHaveAccessibleName("Badge Default");
+    await shared.selectOption({ label: "Premium" });
+    await ready(6);
+    await checkShared(true, "Premium", overrides);
+    await tab.getByTestId("undo").click();
+    await ready(7);
+    await checkShared(true, "Basic", overrides);
+    await tab.getByTestId("redo").click();
+    await ready(8);
+    await checkShared(true, "Premium", overrides);
+    await reopen(8, "shared-swap");
+    await checkShared(true, "Premium", overrides);
+    for (const state of ["Light", "Dark"]) {
+      await select(state + " inherited");
+      await expect(shared).toHaveAccessibleName("Badge Inherited");
+      await expect(shared.locator("option:checked")).toHaveText("Premium");
+      await select(state + " explicit");
+      await expect(shared).toHaveAccessibleName("Badge Override");
+      await expect(shared.locator("option:checked")).toHaveText("Custom");
+    }
+    await select("Cards");
+    await expect(shared.locator("option:checked")).toHaveText("Premium");
+    await swaps.scrollIntoViewIfNeeded();
+    if (engine === "chromium" && process.env.PENCIL_SHARED_SWAP_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_SHARED_SWAP_PNG });
+    await tab.getByTestId("close").click();
+    console.log("Passed shared swap binding, defaults, overrides, history and FIG reopen", engine, browser.version());
+
     const checkCards = async state => {
       const cards = await tab.workers()[0].evaluate(() => {
         const graph = self.viewportTestGraph();

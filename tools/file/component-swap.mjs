@@ -66,3 +66,46 @@ recordInstanceOverride(graph, mark.id, ["opacity"]);
 await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
 editor.dispose();
 editor.releaseGraphResources();
+
+if (process.argv[2]) {
+  const design = createDocumentGraph("design", "light");
+  const [sheet] = design.getPages();
+  const colors = [fill(0.15, 0.32, 0.82), fill(0.08, 0.52, 0.42), fill(0.69, 0.26, 0.1)];
+  const [basic, , custom] = ["Basic", "Premium", "Custom"].map((name, i) => {
+    const badge = design.createNode("COMPONENT", sheet.id, {
+      name, x: i * 206 + 16, y: 0, width: 154, height: 44, cornerRadius: 10, fills: colors[i],
+    });
+    design.createNode("TEXT", badge.id, {
+      name: "Label", x: 12, y: 10, width: 130, height: 24, text: name, textAlignHorizontal: "CENTER",
+      fontFamily: "Inter", fontSize: 18, textAutoResize: "NONE", fills: white,
+    });
+    return badge;
+  });
+  const cards = design.createNode("COMPONENT_SET", sheet.id, {
+    name: "Cards", y: 84, width: 186, height: 258, componentPropertyDefinitions: [
+      { id: "prop:state", name: "State", type: "VARIANT", defaultValue: "Light", variantOptions: ["Light", "Dark"] },
+    ],
+  });
+  const author = createEditor({ graph: design });
+  for (const [i, state] of ["Light", "Dark"].entries()) {
+    const variant = design.createNode("COMPONENT", cards.id, {
+      name: "State=" + state, y: i * 142, width: 186, height: 116, cornerRadius: 16,
+      componentPropertyValues: { State: state }, fills: i ? fill(0.13, 0.16, 0.25) : white,
+    });
+    design.createNode("TEXT", variant.id, {
+      name: "State", x: 16, y: 14, width: 154, height: 24, text: state, fontFamily: "Inter",
+      fontSize: 18, textAutoResize: "NONE", fills: i ? white : fill(0.13, 0.16, 0.25),
+    });
+    const layer = design.createInstance(i ? custom.id : basic.id, variant.id);
+    design.updateNode(layer.id, { name: "Badge", x: 16, y: 54 });
+    if (!i) author.exposeComponentProperty(layer.id, "INSTANCE_SWAP", "Badge");
+    for (const [column, role] of ["inherited", "explicit"].entries()) {
+      const instance = design.createInstance(variant.id, sheet.id);
+      design.updateNode(instance.id, { name: state + " " + role, x: 206 * (column + 1), y: 84 + i * 142 });
+    }
+  }
+  author.flushComponentSync();
+  await Bun.write(process.argv[2], (await figFormat.writeDocument(design)).data);
+  author.dispose();
+  author.releaseGraphResources();
+}

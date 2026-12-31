@@ -68,5 +68,27 @@ editor.setInstanceComponentProperty(instance.id, propertyId, medium.id);
 editor.flushComponentSync();
 if (instance.componentPropertyAssignments[propertyId] !== medium.id) throw Error("Missing width override");
 await Bun.write(process.argv[3], (await figFormat.writeDocument(swaps)).data);
+// Linking the second variant applies Large to the previously unbound layer.
+swaps.deleteNode(instance.id);
+const cards = swaps.createNode("COMPONENT_SET", page.id, {
+  name: "Cards", x: 600, width: 400, height: 80, componentPropertyDefinitions: [
+    { id: createComponentPropertyId(), name: "State", type: "VARIANT", defaultValue: "One", variantOptions: ["One", "Two"] },
+    { id: createComponentPropertyId(), name: "Badge", type: "INSTANCE_SWAP", defaultValue: large.id },
+  ],
+});
+for (const State of ["One", "Two"]) {
+  const first = State === "One";
+  const member = swaps.createNode("COMPONENT", cards.id, {
+    name: "State=" + State, componentPropertyValues: { State }, y: first ? 0 : 40,
+    width: 32, height: 32, clipsContent: false,
+  });
+  const badge = swaps.createInstance(first ? large.id : small.id, member.id);
+  if (first) swaps.updateNode(badge.id, { componentPropertyReferences: [
+    { propertyId: cards.componentPropertyDefinitions[1].id, field: "INSTANCE_SWAP" },
+  ] });
+  else swaps.createInstance(member.id, frame.id, { x: 8000 });
+}
+editor.flushComponentSync();
+await Bun.write(process.argv[4], (await figFormat.writeDocument(swaps)).data);
 editor.dispose();
 editor.releaseGraphResources();
