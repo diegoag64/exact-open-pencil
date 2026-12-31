@@ -1181,6 +1181,7 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
     assert "PASS native Share centered the moved pin at 150% and retained the local draft" in output, output
     assert "PASS native Share found the moved pin only by its new layer" in output, output
     assert "PASS native Only my threads matched the filtered pin after replying" in output, output
+    assert "PASS native Share and Reply kept independent start order through a live reply and filters" in output, output
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { figFormat } from "@open-pencil/core/io";
@@ -1330,6 +1331,38 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
         }
       }
       console.log("PASS four Only my threads FIGs preserved the moved pin and live participation");
+
+      const posted = await Bun.file(folder + "/sort-thread.json").json();
+      const liveID = await Bun.file(folder + "/sort-reply.txt").text();
+      async function sortPair(stage) {
+        const threads = await readThreads("native", stage);
+        assert.deepEqual(threads, await readThreads("browser", stage), stage);
+        assert.deepEqual(threads.map(t => t.id), [...deleted.map(t => t.id), replied.id, posted.id], stage);
+        assert.deepEqual(threads.slice(0, 2), deleted, stage);
+        for (const sort of ["newest", "oldest"]) {
+          const order = sort === "newest" ? [posted.id, replied.id] : [replied.id, posted.id];
+          const options = { pageId: replied.pageId, author: "Browser Indigo", onlyPage: false,
+            onlyMine: true, showResolved: false, sort };
+          const listed = query => listCommentThreads(threads, { ...options, query }).map(t => t.id);
+          assert.deepEqual(listed(""), order, stage);
+          assert.deepEqual(listed("margins"), [posted.id], stage);
+          assert.deepEqual(listed("browser pin"), stage === "sort-before" ? [] : [replied.id], stage);
+        }
+        return threads;
+      }
+      const beforeSort = await sortPair("sort-before");
+      const newer = beforeSort.at(-1);
+      assert.deepEqual(beforeSort.at(-2), replied);
+      assert.ok(newer.createdAt > replied.updatedAt && !newer.nodeId && !newer.deleted && !newer.resolved);
+      assert.deepEqual([newer.createdAt, newer.author, newer.text, newer.x, newer.y, newer.replies],
+        [posted.createdAt, "Browser Indigo", "Check margins", 140, 160, []]);
+      const afterSort = await sortPair("sort-replied");
+      const live = afterSort.at(-2).replies.at(-1);
+      assert.ok(liveID && liveID !== reply.id && live.createdAt > newer.createdAt && !live.deleted);
+      assert.deepEqual([live.id, live.author, live.text], [liveID, "Browser Indigo", "Browser pin draft"]);
+      assert.deepEqual(afterSort, [...deleted, { ...replied, replies: [reply, live], updatedAt: live.createdAt }, newer]);
+      assert.deepEqual(await sortPair("sort-swapped"), afterSort);
+      console.log("PASS six sorted Share FIGs preserved creation order, anchors and the later reply");
     """, folder], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
@@ -1363,7 +1396,7 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
             stages = ["native-resolved", "native-reopened", "both-replies", "native-deleted", "browser-deleted",
                       "native-cancel", "native-removed", "browser-cancel", "browser-removed",
                       "pin-start", "pin-canvas", "pin-layer", "share-moved", "search-old", "search-new",
-                      "mine-before", "mine-replied"]
+                      "mine-before", "mine-replied", "sort-before", "sort-replied", "sort-swapped"]
             if side == "browser":
                 stages.append("confirm")
             for stage in stages:
@@ -1381,6 +1414,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                     capture = visual_out / f"0402-step60-{side}-{stage}.png"
                 elif stage.startswith("mine-"):
                     capture = visual_out / f"0402-step61-{side}-{stage}.png"
+                elif stage.startswith("sort-"):
+                    capture = visual_out / f"0402-step62-{side}-{stage}.png"
                 else:
                     capture = visual_out / f"0402-step57-{side}-{stage}.png"
                 capture.write_bytes(png)
