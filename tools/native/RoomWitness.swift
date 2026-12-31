@@ -1255,8 +1255,13 @@ extension Board {
     func savePeers(_ suffix: String) async throws {
       Self.roomSaveName = "native-resolution-\(suffix).fig"
       let copy = folder.appendingPathComponent(Self.roomSaveName)
+      // Share can update before the canvas finishes refreshing. The file
+      // panel rejects Save Copy while the board is busy.
+      try await untilRoom("Native resolution save was not ready (\(suffix))") {
+        !busy && state?.dirty == true
+      }
       saveCopy()
-      try await untilRoom("Native resolution save was not acknowledged") {
+      try await untilRoom("Native resolution save was not acknowledged (\(suffix))") {
         !busy && state?.dirty == false && FileManager.default.fileExists(atPath: copy.path)
       }
       let snapshot: Snapshot = try await peer.request(["op": "automationSnapshot"])
