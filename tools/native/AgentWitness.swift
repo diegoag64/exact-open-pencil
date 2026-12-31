@@ -37,6 +37,29 @@
   }
 }
 
+// Retain an event already read from the child with its original turn callback.
+@MainActor private final class DelayedCompanion: AgentCompanion {
+  let process: ProcessCompanion
+  var holdCommit = false
+  var deliver: (@MainActor () async throws -> Void)?
+
+  init(_ process: ProcessCompanion) { self.process = process }
+
+  func receive(_ request: [String: Any], reply: @escaping ProcessCompanion.Reply) {
+    process.receive(request) { message in
+      if self.holdCommit, let event = message["event"] as? [String: Any],
+         event["type"] as? String == "commit" {
+        self.holdCommit = false
+        self.deliver = { try await reply(message) }
+      } else {
+        try await reply(message)
+      }
+    }
+  }
+
+  func close() { process.close() }
+}
+
 extension Board {
   private var trial: String { "agents" }
   func testFieldTraversal() {}
@@ -65,7 +88,7 @@ extension Board {
       }
       throw Failure("Timed out waiting for " + label)
     }
-    func capture(_ name: String, preview: Bool = false) throws {
+    func capture(_ name: String, preview: Bool = false, previewX: CGFloat = 340) throws {
       guard let content = window?.contentView,
             let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
         throw Failure("Missing native view")
@@ -76,7 +99,7 @@ extension Board {
       content.cacheDisplay(in: content.bounds, to: bitmap)
       // Count the dashed purple top edge in board coordinates. A transcript
       // with correct coordinates cannot satisfy the canvas check by itself.
-      let target = project(CGRect(x: 340, y: 160, width: 160, height: 100))
+      let target = project(CGRect(x: previewX, y: 160, width: 160, height: 100))
       guard let image = bitmapImageRepForCachingDisplay(in: bounds) else { throw Failure("Missing board") }
       cacheDisplay(in: bounds, to: image)
       let dx = CGFloat(image.pixelsWide) / bounds.width
@@ -267,7 +290,8 @@ extension Board {
       return child
     }
     defer { process.close() }
-    try await client.attach(process)
+    let delayed = DelayedCompanion(process)
+    try await client.attach(delayed)
     try await wait("process Chat") { chat?.status.stringValue == "Ready" }
     guard let controls = chat else { throw Failure("Missing process Chat") }
     func processCalls() -> [String]? { client.state?.conversation.last?.calls.map(\.state) }
@@ -536,5 +560,63 @@ extension Board {
                client.state?.canUndo == false && state?.redo != nil && active == owner && children.count == 9,
                "Undo lost the stale refusal or crossed the manual edit")
     try capture("fresh-undo")
+
+    try FileManager.default.removeItem(at: release)
+    delayed.holdCommit = true
+    mode = "delayed"
+    controls.again.performClick(nil)
+    try await wait("held commit during preview") {
+      delayed.deliver != nil && client.state?.preview?.intent.x == 240 &&
+        controls.stop.isEnabled && !client.acting
+    }
+    guard let deliver = delayed.deliver, children.count == 10, children[9].isRunning else {
+      throw Failure("Missing live child or queued commit")
+    }
+    try checkCard(24, 96, 80)
+    try capture("retry-preview", preview: true, previewX: 240)
+    controls.stop.performClick(nil)
+    try await wait("stopped retry") {
+      !children[9].isRunning && controls.status.stringValue == "Stopped" && controls.again.isEnabled
+    }
+    try checkCard(24, 96, 80)
+    try expect(processCalls() == ["discarded"] && client.state?.preview == nil && controls.undo.isHidden &&
+               !controls.again.isHidden && state?.redo != nil, "Stop changed the edit or kept the preview")
+    try capture("retry-stopped", previewX: 240)
+
+    mode = "resume"
+    controls.again.performClick(nil)
+    try await wait("same call on the next child") {
+      client.state?.preview?.intent.x == 300 && !client.acting
+    }
+    try expect(children.count == 11 && children[10].isRunning, "Missing subsequent retry")
+    try await deliver()
+    // A new preview on the same port fences the old commit before we release the live one.
+    try Data().write(to: URL(fileURLWithPath: "late.sent"))
+    try await wait("preview update after late delivery") {
+      (client.state?.preview?.intent.x == 340 || state?.revision != 24) && !client.acting
+    }
+    try checkCard(24, 96, 80)
+    try expect(client.state?.preview?.revision == 24 && processCalls() == ["preview"] &&
+               controls.status.stringValue == "Streaming" && controls.undo.isHidden &&
+               state?.redo != nil, "Late commit displaced the live preview")
+    try capture("retry-late", preview: true)
+    try Data().write(to: release)
+    try await wait("live retry committed") {
+      !children[10].isRunning && controls.status.stringValue == "Completed" && !client.acting &&
+        state?.revision == 25 && !controls.undo.isHidden && controls.undo.isEnabled
+    }
+    try checkCard(25, 340, 160)
+    try expect(processCalls() == ["committed"] && state?.redo == nil, "Expected one live move")
+    try capture("retry-committed")
+    controls.undo.performClick(nil)
+    try await wait("undo live retry") {
+      state?.revision == 26 && processCalls() == ["undone"] && controls.undo.isHidden
+    }
+    try checkCard(26, 96, 80)
+    let replies = client.state?.conversation.suffix(2)
+    try expect(replies?.map(\.state) == ["stopped", "completed"] &&
+               replies?.first?.calls.map(\.state) == ["discarded"] && state?.redo != nil &&
+               client.state?.canUndo == false, "Undo lost the stopped reply or crossed the manual edit")
+    try capture("retry-undone")
   }
 }

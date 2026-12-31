@@ -31,6 +31,8 @@
 
 **Step 14.** Regenerate after the stale refusal. Reuse the refused call ID, preview on the manual edit and deliver the fresh commit twice. Require one move, Undo reply back to X 96 and the earlier refusal still visible.
 
+**Step 15.** Stop a fresh retry at its preview. Regenerate with the same call ID and a different destination. Deliver the stopped commit while the new preview is visible. Require the same revision and manual edit until the live turn commits once. Undo reply must restore X 96 and leave the stopped call discarded.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -61,4 +63,6 @@
 
 [Step 14 evidence](../evidence/0401.md#step-14-regenerate-after-a-stale-refusal) covers the fresh turn in the engine, both browsers and background AppKit. The earlier probes stopped at document history after the refusal.
 
-Next, stop a fresh retry during preview and check that its late commit cannot affect a subsequent retry with the same call ID. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 15 evidence](../evidence/0401.md#step-15-stop-a-retry-during-preview) covers late delivery across two retries on one provider port. The host probe distinguishes the stopped X 30 move from the live X 50 move. The workspaces use X 240 for the stopped move.
+
+Next, revoke access during the subsequent preview and check late commits from both retries. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
