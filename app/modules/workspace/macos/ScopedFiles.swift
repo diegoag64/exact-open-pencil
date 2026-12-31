@@ -47,6 +47,61 @@ struct ScopedFile: Sendable {
   }
 }
 
+// Only this classification crosses into the local log. No document identity,
+// engine error or precise elapsed time is needed to describe a FIG open.
+struct FIGPreparation: Sendable {
+  enum Phase: String, Sendable {
+    case decoding
+    case populating = "populating-page"
+    case rendering = "preparing-render"
+
+    var failureCode: String {
+      switch self {
+      case .decoding: "decode-failed"
+      case .populating: "layout-failed"
+      case .rendering: "render-failed"
+      }
+    }
+  }
+
+  enum Outcome: String, Sendable { case completed, cancelled, failed }
+
+  enum Bucket: String, Sendable {
+    case short = "under-100ms"
+    case subsecond = "100ms-1s"
+    case seconds = "1s-5s"
+    case long = "5s-30s"
+    case longest = "over-30s"
+
+    init(_ elapsed: Duration) {
+      switch elapsed {
+      case ..<Duration.milliseconds(100): self = .short
+      case ..<Duration.seconds(1): self = .subsecond
+      case ..<Duration.seconds(5): self = .seconds
+      case ..<Duration.seconds(30): self = .long
+      default: self = .longest
+      }
+    }
+
+    var label: String {
+      switch self {
+      case .short: "< 100 ms"
+      case .subsecond: "0.1–1 s"
+      case .seconds: "1–5 s"
+      case .long: "5–30 s"
+      case .longest: "> 30 s"
+      }
+    }
+  }
+
+  let phase: Phase
+  let outcome: Outcome
+  let bucket: Bucket
+  var level: String { outcome == .failed ? "error" : "info" }
+  var failureCode: String? { outcome == .failed ? phase.failureCode : nil }
+  var cancellationReason: String? { outcome == .cancelled ? "tab-closed" : nil }
+}
+
 actor ScopedFileRecords {
   struct Draft: Codable, Sendable {
     let id: String
@@ -169,6 +224,7 @@ actor ScopedFileRecords {
   struct DiagnosticRow: Sendable {
     enum Summary: Sendable {
       case document(String)
+      case preparation(FIGPreparation)
       case runtime(String)
       case toolFailure(String, Int?)
       case chatCompleted(String)
@@ -227,6 +283,20 @@ actor ScopedFileRecords {
         return rounded
       }
       switch (category, level, event) {
+      case ("document", _, "editor.preparation.finished"):
+        guard attributes["kind"] as? String == "document-open",
+              let phase = FIGPreparation.Phase(rawValue: attributes["terminalPhase"] as? String ?? ""),
+              let outcome = FIGPreparation.Outcome(rawValue: attributes["outcome"] as? String ?? ""),
+              let bucket = FIGPreparation.Bucket(rawValue: attributes["durationBucket"] as? String ?? "")
+        else { return nil }
+        let result = FIGPreparation(phase: phase, outcome: outcome, bucket: bucket)
+        guard level == result.level, attributes["failureCode"] as? String == result.failureCode,
+              attributes["cancellationReason"] as? String == result.cancellationReason else { return nil }
+        var fields = "kind: document-open · outcome: \(outcome.rawValue)"
+        if let reason = result.cancellationReason { fields += " · cancellationReason: \(reason)" }
+        if let code = result.failureCode { fields += " · failureCode: \(code)" }
+        fields += " · terminalPhase: \(phase.rawValue) · durationBucket: \(bucket.rawValue)"
+        return row(.preparation(result), fields)
       case ("document", "error", "document.operation.failed"):
         guard attributes["format"] as? String == "fig",
               let operation = attributes["operation"] as? String, ["open", "save"].contains(operation)
@@ -286,6 +356,16 @@ actor ScopedFileRecords {
     try delete(diagnosticsLog)
   }
 
+  func recordFIGPreparation(_ result: FIGPreparation) async throws {
+    try await appendDiagnostic(category: "document", name: "editor.preparation.finished", level: result.level,
+                               attributes: [
+      "kind": "document-open", "outcome": result.outcome.rawValue,
+      "terminalPhase": result.phase.rawValue, "durationBucket": result.bucket.rawValue,
+      "failureCode": result.failureCode as Any? ?? NSNull(),
+      "cancellationReason": result.cancellationReason as Any? ?? NSNull()
+    ])
+  }
+
   func recordFIGOpenFailure() async throws {
     try await appendDiagnostic(category: "document", name: "document.operation.failed", attributes: [
       "operation": "open", "format": "fig", "errorName": "Error",
@@ -303,12 +383,13 @@ actor ScopedFileRecords {
   }
 
   // Serialize the read and atomic replacement across windows.
-  private func appendDiagnostic(category: String, name: String, attributes: [String: Any]) async throws {
+  private func appendDiagnostic(category: String, name: String, level: String = "error",
+                                attributes: [String: Any]) async throws {
     var events = try readDiagnostics()
     events.append([
       "id": UUID().uuidString.lowercased(),
       "timestamp": Int64(Date().timeIntervalSince1970 * 1000),
-      "category": category, "level": "error", "name": name, "attributes": attributes
+      "category": category, "level": level, "name": name, "attributes": attributes
     ])
     try writeDiagnostics(events, limit: diagnosticsRetention())
     await MainActor.run {

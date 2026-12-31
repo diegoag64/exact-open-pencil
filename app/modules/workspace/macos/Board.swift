@@ -284,7 +284,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       guard let value = recentStore.object(forKey: diagnosticsKey) else { return true }
       return value as? Bool == true
     }
-    set { recentStore.set(newValue, forKey: diagnosticsKey) }
+    set {
+      recentStore.set(newValue, forKey: diagnosticsKey)
+      if !newValue { figPreparation = nil }
+    }
   }
   // Off until asked for. The engine reads the choice with every request.
   var onlineFontsChanged: ((String) -> Void)?
@@ -514,6 +517,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   func reopen(_ token: String) {
     guard let item = recentFiles.first(where: { $0.token == token }) else { return }
     run(onSuccess: { [weak self] in self?.clearStorageNotice() }) { [self] in
+      beginFIGPreparation(URL(fileURLWithPath: item.path))
       let store = ScopedFileRecords.shared
       let grant: ScopedFile
       let data: Data
@@ -528,6 +532,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         data = bytes
       } catch {
         guard !closed else { return }
+        finishFIGPreparation(.failed)
         await forgetRecent(token)
         throw Failure((documentErrors["open"] ?? "Could not open FIG.") + " " + error.localizedDescription)
       }
@@ -535,6 +540,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       let url = grant.url
       let path = url.standardizedFileURL
       if let existing = paths.first(where: { $0.value == path }) {
+        figPreparation = nil
         switchTab(existing.key)
       } else {
         try await loadDocument(url, name: url.lastPathComponent, bytes: data, rememberFile: false)
@@ -5817,14 +5823,36 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     load(url, name: url.lastPathComponent)
   }
+  // run serializes opens. Consume the timer before queuing a write so
+  // teardown and a late engine reply cannot both finish the same open.
+  private var figPreparation: (start: ContinuousClock.Instant, phase: FIGPreparation.Phase)?
+
+  private func beginFIGPreparation(_ path: URL?) {
+    guard !closed, path?.pathExtension.lowercased() == "fig", diagnosticsEnabled else { return }
+    figPreparation = (.now, .decoding)
+  }
+
+  private func finishFIGPreparation(_ outcome: FIGPreparation.Outcome) {
+    guard let current = figPreparation else { return }
+    figPreparation = nil
+    guard diagnosticsEnabled else { return }
+    let result = FIGPreparation(phase: current.phase, outcome: outcome, bucket: .init(current.start.duration(to: .now)))
+    Task { try? await ScopedFileRecords.shared.recordFIGPreparation(result) }
+  }
+
   private func load(_ path: URL?, name: String, tour: Bool = false, board: Bool = false) {
     run { [self] in try await loadDocument(path, name: name, tour: tour, board: board) }
   }
   private func loadDocument(_ path: URL?, name: String, tour: Bool = false, bytes: Data? = nil,
                             draftId: String? = nil, rememberFile: Bool = true, board: Bool = false) async throws {
+    // Launch and drop batches call this directly. Recents already started
+    // timing before reading the supplied bytes through the bookmark.
+    if bytes == nil { beginFIGPreparation(path) }
     let next = documentEngine()
     pending = next
     defer {
+      next.onFIGPhase = nil
+      finishFIGPreparation(.failed)
       if next !== engine {
         next.close()
         if tour && !closed { welcome?("failed") }
@@ -5845,6 +5873,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if board { message["documentKind"] = "board" }
     if let data {
       message = ["op": "open", "name": name, "data": data.base64EncodedString()]
+      if figPreparation != nil {
+        message["preparationProgress"] = true
+        next.onFIGPhase = { [weak self] phase in self?.figPreparation?.phase = phase }
+      }
       if let draftId {
         message["recovered"] = true
         message["draftId"] = draftId
@@ -5854,6 +5886,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     do {
       snapshot = try await next.request(message)
     } catch let error as Failure {
+      finishFIGPreparation(.failed)
       // Recovered drafts and FigJam share this engine path with local FIG files.
       if !closed, path?.pathExtension.lowercased() == "fig", diagnosticsEnabled {
         try? await ScopedFileRecords.shared.recordFIGOpenFailure()
@@ -5861,6 +5894,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       throw error
     }
     guard !closed else { return }
+    figPreparation?.phase = .rendering
     park()
     let previous = filename
     filename = name
@@ -5868,6 +5902,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     catch { tabs.removeValue(forKey: active); filename = previous; throw error }
     engine = next
     bindEngine(next, tabId: active)
+    finishFIGPreparation(.completed)
     if let path {
       paths[active] = path.standardizedFileURL
       if rememberFile { await remember(path) }
@@ -9767,6 +9802,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     removeCaretObservers()
     NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
     cancelOperation(nil)
+    finishFIGPreparation(.cancelled)
     closed = true
     launches.dispose()
     if let id = pendingAutomationConsent?.tabId { dismissAutomationConsent(for: id) }

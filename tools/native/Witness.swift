@@ -55,6 +55,9 @@ private final class TestRecents {
     return marker.deletingLastPathComponent().appendingPathComponent("recent-paths.json")
   }
   func stringArray(forKey key: String) -> [String]? {
+    if ProcessInfo.processInfo.environment["TRIAL"] == "welcome-diagnostics-preparation-recent" {
+      return [marker.deletingLastPathComponent().appendingPathComponent("PRIVATE_NAME.fig").path]
+    }
     if let scopedPaths, let data = try? Data(contentsOf: scopedPaths) {
       return try? JSONDecoder().decode([String].self, from: data)
     }
@@ -269,6 +272,28 @@ extension Board {
     completion(trial == "close-panel-cancel" ? nil : folder.appendingPathComponent(name))
   }
 
+  func testFIGPreparation(_ next: Engine) async throws {
+    guard trial.hasPrefix("welcome-diagnostics-preparation-") else { return }
+    precondition((figPreparation != nil) == diagnosticsEnabled)
+    let boundaries = [99, 100, 999, 1000, 4999, 5000, 29999, 30000]
+    let buckets = boundaries.map { FIGPreparation.Bucket(.milliseconds($0)).rawValue }
+    precondition(buckets == ["under-100ms", "100ms-1s", "100ms-1s", "1s-5s",
+                             "1s-5s", "5s-30s", "5s-30s", "over-30s"])
+    if trial.hasSuffix("-timed") { try await Task.sleep(for: .seconds(1)) }
+    next.witnessNativeReply = { [weak self] request in
+      guard let self, request["op"] as? String == "open" else { return }
+      precondition((request["preparationProgress"] as? Bool == true) == diagnosticsEnabled)
+      print("held FIG reply")
+      if trial.hasSuffix("-cancel") { dispose() }
+      if trial.hasSuffix("-toggle") {
+        diagnosticsEnabled = false
+        diagnosticsEnabled = true
+      }
+      if trial.hasSuffix("-disable") { diagnosticsEnabled = false }
+      if trial.hasSuffix("-enable") { diagnosticsEnabled = true }
+    }
+  }
+
   func testOpen() {
     if trial.hasPrefix("welcome-diagnostics-runtime-") {
       run { [self] in
@@ -281,8 +306,17 @@ extension Board {
       return
     }
     if trial.hasPrefix("welcome-diagnostics-") {
+      if trial == "welcome-diagnostics-preparation-recent" {
+        if let recent = recentFiles.first { reopen(recent.token) }
+        return
+      }
       let name = trial == "welcome-diagnostics-jam" ? "PRIVATE_NAME.jam" : "PRIVATE_NAME.fig"
-      open(folder.appendingPathComponent(name))
+      let file = folder.appendingPathComponent(name)
+      if trial == "welcome-diagnostics-preparation-launch" {
+        openLaunch("1:" + file.absoluteString)
+      } else {
+        open(file)
+      }
       return
     }
     if trial.hasPrefix("commands-panel-"), state != nil {
