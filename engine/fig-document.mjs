@@ -498,12 +498,13 @@ const discoveredLibraries = new Map();
 let lastPublication, documentName;
 let browsedVariableId = null;
 
-async function open({ name, data, recovered, documentKind = "design" }, { widget = false } = {}) {
+async function open({ name, data, recovered, documentKind = "design" }, { widget = false, onProgress } = {}) {
   if (session || !/\.(fig|jam|deck)$/i.test(name)) throw Error("Choose a .fig, .jam or .deck document");
   discoveredLibraries.clear();
   lastPublication = null;
   archive = data === undefined ? null : await openArchive(data);
   graph = archive ? archive.graph : createDocumentGraph(documentKind, "light");
+  onProgress?.({ phase: "populating-page" });
   documentName = name.replace(/\.(fig|jam|deck)$/i, "");
   const [page] = graph.getPages();
   if (!supported(page, graph, { widget })) {
@@ -3416,10 +3417,14 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   }
   if (message.op === "open" || message.op === "new") {
     if (message.op === "open" && !message.data) throw Error("Missing FIG data");
+    const progress = message.preparationProgress ? onProgress : undefined;
     await open(message.op === "new"
       ? message.documentKind === "board" ? { name: "Untitled.jam", documentKind: "board" } : { name: "Untitled.fig" }
-      : message);
-    if (message.op === "open") await drawPageFrames(view.snapshot().page, rasterizer);
+      : message, { onProgress: progress });
+    if (message.op === "open") {
+      progress?.({ phase: "preparing-render" });
+      await drawPageFrames(view.snapshot().page, rasterizer);
+    }
     return projection();
   }
   if (message.op === "ack") {

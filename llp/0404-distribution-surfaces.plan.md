@@ -26,6 +26,7 @@
 | `0404/diagnostics-filters` | Web settings filters mixed local events by level and category. Either change starts at the newest 20 matches. Category choices, count and size reflect the full log. (Step 12) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/diagnostics-details` | Expanding a web diagnostic shows the complete recorded fields and any stack separately. Both wrap and scroll by keyboard in a 390 px viewport. Collapsing or choosing a stackless event removes the stack. (Step 13) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/runtime-diagnostics` | The web workspace scrubs window errors and unhandled rejections before local storage, suppresses duplicates for two seconds and respects opt-out across windows and reload. The request sink stays silent. (Step 14) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
+| `0404/preparation-diagnostics` | Local FIG open, draft recovery, page switching and font retry record only classified preparation outcomes, terminal phase and bucketed duration in web Settings. Supersession and teardown finish once. Opt-out works across windows and reload and the workspace request sink stays silent. (Step 15) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -179,6 +180,18 @@ writes and inspecting errors during opt-out each failed the replay.
 Exact Contract, web, macOS and test passed. Hostless verify retained
 the Step 13 findings. Native diagnostics remain open.
 
-Next open step: compare local web editor preparation outcomes with
-the pinned phase, duration bucket and cancellation rules, including
-opt-out and request silence (Step 15).
+Step 15, [Local editor preparations](../evidence/0404.md#step-15-local-editor-preparations),
+adds the missing outcomes to the web log. Chromium recorded zero on
+open before the change. Chromium and WebKit now record the open, page
+success and failure, retry, recovery and two cancellations. The capture
+shows the expanded open with its 1–5 s bucket. Wrong phases, raw fields,
+a shifted duration, late completion, ignored opt-out and a ping each
+failed the replay. Exact Contract, web, macOS and test passed. Hostless
+verify retained the Step 14 findings. Page navigation superseded a
+retry during a simulated font permission wait. Worker phase updates
+distinguish unsupported first pages from raster overflow after decode.
+Native diagnostics remain open.
+
+Next open step: compare local web import and export failures with the
+pinned document recorder, including private error fields, opt-out and
+request silence (Step 16).
