@@ -39,15 +39,15 @@ const variantEdits = new Set([
 const slotContentEdits = new Set(["slotAddInstance", "slotClear", "slotReset"]);
 const slotEdits = new Set(["slotCreate", "slotUpdate", "slotRemove", ...slotContentEdits]);
 
-export const componentEdits = new Set([
-  ...variantEdits, ...slotEdits,
-  "componentCreate", "componentSetCreate", "instanceCreate", "instanceDetach", "instanceReset", "instanceSwap",
-  "componentPropertyExpose", "componentSwapBind", "componentPropertyDefault", "componentPropertyRename", "componentPropertyDelete",
-  "instancePropertySet", "instanceExposureSet",
+const propertyEdits = new Set([
+  ...variantEdits, "componentPropertyExpose", "componentSwapBind", "componentVisibilityBind",
+  "componentPropertyDefault", "componentPropertyRename", "componentPropertyDelete", "instancePropertySet", "instanceExposureSet",
 ]);
 
-const propertyEdits = new Set([...variantEdits, "componentPropertyExpose", "componentSwapBind", "componentPropertyDefault", "componentPropertyRename",
-  "componentPropertyDelete", "instancePropertySet", "instanceExposureSet"]);
+export const componentEdits = new Set([
+  ...propertyEdits, ...slotEdits,
+  "componentCreate", "componentSetCreate", "instanceCreate", "instanceDetach", "instanceReset", "instanceSwap",
+]);
 const propertyTypes = new Set(["BOOLEAN", "TEXT"]);
 
 export const libraryEdits = new Set(["libraryUpdate", "libraryDisconnect", "libraryInsert"]);
@@ -567,10 +567,18 @@ function propertyError(graph, page, intent) {
   }
   if (variantEdits.has(kind)) return variantError(graph, node, intent);
   if (typeof propertyId !== "string") return "invalid";
-  if (kind === "componentSwapBind") {
+  if (kind === "componentSwapBind" || kind === "componentVisibilityBind") {
+    const visibility = kind === "componentVisibilityBind";
+    const binding = visibility ? "VISIBLE" : "INSTANCE_SWAP";
     const layer = typeof intent.layerId === "string" && graph.getNode(intent.layerId);
-    if (node.type !== "COMPONENT_SET" || !layer || propertyTargetError(graph, page, layer) ||
-        propertyExposureOwner(graph, layer, "INSTANCE_SWAP")?.id !== id) return "invalid";
+    if (!layer || propertyTargetError(graph, page, layer) ||
+        propertyExposureOwner(graph, layer, binding)?.id !== id) return "invalid";
+    if (visibility) {
+      const def = node.componentPropertyDefinitions.find(item => item.id === propertyId);
+      return def?.type === "BOOLEAN" && (def.defaultValue === "true" || def.defaultValue === "false") &&
+        !layer.componentPropertyReferences.some(ref => ref.field === binding) ? null : "invalid";
+    }
+    if (node.type !== "COMPONENT_SET") return "invalid";
     const target = propertySwapId(graph, intent);
     return target && allowedSwap(graph, [layer.parentId], graph.getNode(target)) ? null : "invalid";
   }
@@ -820,9 +828,12 @@ export function projectPropertyControls(graph, page, node, projected) {
     if (!fields.length) return [];
     return [{ id: source.id, name: layerPath(graph, source, owner.id), fields }];
   });
-  if (type === "COMPONENT_SET" && projected.access === "edit") {
+  if (definition && projected.access === "edit") {
+    const visibilitySources = sources.filter(source => source.fields.includes("VISIBLE"));
     for (const property of properties) {
-      if (property.type !== "INSTANCE_SWAP") continue;
+      if (property.type === "BOOLEAN" && (property.value === "true" || property.value === "false"))
+        property.linkable = visibilitySources;
+      if (type !== "COMPONENT_SET" || property.type !== "INSTANCE_SWAP") continue;
       property.linkable = sources.filter(source => source.fields.includes("INSTANCE_SWAP") &&
         !propertyError(graph, page, { kind: "componentSwapBind", id, propertyId: property.id, layerId: source.id }));
     }
@@ -937,6 +948,9 @@ export function editComponent(editor, page, intent) {
       return editor.exposeComponentProperty(id, intent.field ?? "VISIBLE", intent.name);
     case "componentSwapBind":
       bindSwapLayer(editor, intent);
+      break;
+    case "componentVisibilityBind":
+      editor.bindComponentProperty(intent.layerId, "VISIBLE", intent.propertyId);
       break;
     case "componentPropertyDefault":
       editor.setComponentPropertyDefault(id, intent.propertyId, intent.value);

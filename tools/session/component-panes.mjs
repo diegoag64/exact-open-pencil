@@ -92,3 +92,25 @@ editor.flushComponentSync();
 await Bun.write(process.argv[4], (await figFormat.writeDocument(swaps)).data);
 editor.dispose();
 editor.releaseGraphResources();
+
+// Only the instance has Show badge enabled. Linking the distant rectangle
+// would reveal it beyond the raster limit of the containing frame.
+const visibility = createDocumentGraph("design", "light");
+const button = visibility.createNode("COMPONENT", visibility.getPages()[0].id, {
+  name: "Button", width: 32, height: 32, clipsContent: false, fills,
+});
+const hidden = { width: 32, height: 32, visible: false, fills };
+const badge = visibility.createNode("RECTANGLE", button.id, { ...hidden, name: "Badge" });
+visibility.createNode("RECTANGLE", button.id, { ...hidden, name: "Far", x: 300 });
+visibility.createNode("RECTANGLE", button.id, { ...hidden, name: "Near", x: 32 });
+const strip = visibility.createNode("FRAME", visibility.addPage("Instances").id, {
+  width: 32, height: 32, clipsContent: false, fills,
+});
+const copy = visibility.createInstance(button.id, strip.id, { x: 8000 });
+const author = createEditor({ graph: visibility });
+const show = author.exposeComponentProperty(badge.id, "VISIBLE", "Show badge");
+author.setInstanceComponentProperty(copy.id, show, "true");
+author.flushComponentSync();
+await Bun.write(process.argv[5], (await figFormat.writeDocument(visibility)).data);
+author.dispose();
+author.releaseGraphResources();

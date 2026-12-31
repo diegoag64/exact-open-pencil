@@ -20,7 +20,8 @@ import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
 import {
   boundTextCase, componentArchiveCase, componentCases, libraryComponentArchiveCase, nestedComponentArchiveCase, variantArchiveCase,
-  nestedExposureCase, propertyRenameDeleteArchiveCase, sharedSwapSwitchArchiveCase, slotArchiveCase, textPropertyArchiveCase, visibilityArchiveCase,
+  linkedVisibilityArchiveCase, nestedExposureCase, propertyRenameDeleteArchiveCase, sharedSwapSwitchArchiveCase,
+  slotArchiveCase, textPropertyArchiveCase, visibilityArchiveCase,
 } from "./components.mjs";
 import { boardArchiveCase, boardCases } from "./boards.mjs";
 import { specArchiveCase, specExchangeCase, specParityCase, specRefusalCase } from "./specs.mjs";
@@ -5987,7 +5988,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 247 : 227;
+const expected = typeof WorkerGlobalScope === "undefined" ? 248 : 227;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");
@@ -6046,6 +6047,8 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("held presets and stroke trims survive FIG save and reopen");
   await visibilityArchiveCase(equal, ids, send);
   passed.push("Boolean visibility definitions, bindings and overrides survive FIG reopen");
+  await linkedVisibilityArchiveCase(equal, ids, send);
+  passed.push("Shared visibility and Undo match Core after FIG reopen");
   await textPropertyArchiveCase(equal, ids, send);
   passed.push("Text property definitions, bindings and overrides survive FIG reopen");
   await variantArchiveCase(equal, ids, send);

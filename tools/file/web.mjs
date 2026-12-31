@@ -27940,9 +27940,10 @@ async function editVisibilityProperty(browser, engine) {
     };
     const panel = tab.getByRole("region", { name: "Visibility properties" });
     const create = panel.getByRole("button", { name: "Create visibility property" });
-    const layer = panel.getByRole("combobox", { name: "Layer" });
+    const layer = panel.getByRole("combobox", { name: "Layer", exact: true });
     const propertyName = panel.getByRole("textbox", { name: "Property name" });
     const toggle = panel.getByRole("checkbox", { name: /^Show badge/ });
+    const link = panel.getByRole("combobox", { name: "Link layer: Show badge" });
     const snapshot = () => tab.workers()[0].evaluate(() => {
       const graph = self.viewportTestGraph();
       const roots = graph.getChildren(graph.getPages()[0].id);
@@ -27950,20 +27951,23 @@ async function editVisibilityProperty(browser, engine) {
       const set = byName("Badge variants");
       const [variant] = graph.getChildren(set.id);
       const instances = ["Inheriting instance", "Overridden instance"].map(byName);
-      const badge = node => graph.getChildren(node.id).find(child => child.name === "Badge");
+      const child = (node, name) => graph.getChildren(node.id).find(layer => layer.name === name);
       const property = set.componentPropertyDefinitions.find(def => def.name === "Show badge");
+      const linked = name => !!property && child(variant, name).componentPropertyReferences.some(ref =>
+        ref.field === "VISIBLE" && ref.propertyId === property.id);
+      const visible = name => [variant, ...instances].map(node => child(node, name).visible);
       return {
         definitions: set.componentPropertyDefinitions.filter(def => def.type === "BOOLEAN")
           .map(({ name, defaultValue }) => [name, defaultValue]),
-        linked: !!property && badge(variant).componentPropertyReferences.some(ref =>
-          ref.field === "VISIBLE" && ref.propertyId === property.id),
+        linked: [linked("Badge"), linked("Border"), linked("Accent")],
         assignments: instances.map(instance => instance.componentPropertyAssignments[property?.id] ?? null),
-        visible: [variant, ...instances].map(node => badge(node).visible),
+        visible: visible("Badge"), border: visible("Border"), accent: visible("Accent"),
       };
     });
-    const check = async (value, override, visible, phase) => assert.deepEqual(await snapshot(), {
-      definitions: value === null ? [] : [["Show badge", value]], linked: value !== null,
-      assignments: [null, override], visible,
+    const all = [true, true, true];
+    const check = async (value, override, visible, phase, shared = false) => assert.deepEqual(await snapshot(), {
+      definitions: value === null ? [] : [["Show badge", value]], linked: [value !== null, shared, false],
+      assignments: [null, override], visible, border: shared ? visible : all, accent: all,
     }, engine + " " + phase);
     await open("component-visibility.fig");
     await select("Unrelated layer");
@@ -28019,12 +28023,16 @@ async function editVisibilityProperty(browser, engine) {
     await expect(toggle).not.toBeChecked();
     if (engine === "chromium" && process.env.PENCIL_VISIBILITY_PROPERTIES_PNG)
       await tab.screenshot({ path: process.env.PENCIL_VISIBILITY_PROPERTIES_PNG });
-    await tab.getByTestId("save").click();
-    await tab.locator('[data-saved="8"][aria-busy="false"]').waitFor();
-    const download = tab.waitForEvent("download");
-    await tab.getByRole("link", { name: "Download FIG" }).click();
-    const copy = engine + "-visibility-copy.fig";
-    await (await download).saveAs(capture + "/" + copy);
+    const save = async revision => {
+      await tab.getByTestId("save").click();
+      await tab.locator(`[data-saved="${revision}"][aria-busy="false"]`).waitFor();
+      const download = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      const copy = engine + "-visibility-" + revision + ".fig";
+      await (await download).saveAs(capture + "/" + copy);
+      return copy;
+    };
+    const copy = await save(8);
     await tab.getByTestId("close").click();
     await open(copy);
     await check("true", "false", [true, true, false], "FIG reopen");
@@ -28037,7 +28045,44 @@ async function editVisibilityProperty(browser, engine) {
     await expect(toggle).not.toBeChecked();
     await expect(panel.getByText("Override", { exact: true })).toBeVisible();
     await check("true", "false", [true, true, false], "instance reset preserves the explicit property assignment");
-    console.log("Passed workspace Boolean visibility creation, default, override, undo/redo, FIG reopen and reset semantics",
+    await expect(link).toBeHidden();
+    await select("Badge variants");
+    await expect(link).toBeEnabled();
+    await expect(link.locator("option")).toHaveText(["Choose a layer", "Default / Border"]);
+    if (engine === "chromium" && process.env.PENCIL_VISIBILITY_LINK_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_VISIBILITY_LINK_PNG });
+    await link.selectOption({ label: "Default / Border" });
+    await ready(2);
+    await check("true", "false", [true, true, false], "shared visibility", true);
+    await expect(link).toBeHidden();
+    const linkedCopy = await save(2);
+    await tab.getByTestId("undo").click();
+    await ready(3);
+    await check("true", "false", [true, true, false], "undo link");
+    await expect(link).toBeEnabled();
+    const restoredCopy = await save(3);
+    await tab.getByTestId("close").click();
+    await open(restoredCopy);
+    await check("true", "false", [true, true, false], "unlinked FIG");
+    await select("Badge variants");
+    await expect(link).toBeEnabled();
+    await tab.getByTestId("close").click();
+    await open(linkedCopy);
+    await check("true", "false", [true, true, false], "linked FIG", true);
+    await select("Inheriting instance");
+    await expect(toggle).toBeChecked();
+    await expect(panel.getByText("Inherited", { exact: true })).toBeVisible();
+    await select("Overridden instance");
+    await expect(toggle).not.toBeChecked();
+    if (engine === "chromium" && process.env.PENCIL_VISIBILITY_LINKED_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_VISIBILITY_LINKED_PNG });
+    await toggle.press("Space");
+    await ready(1);
+    await check("true", "true", all, "one override shows both layers", true);
+    await tab.getByTestId("undo").click();
+    await ready(2);
+    await check("true", "false", [true, true, false], "undo shared override", true);
+    console.log("Passed workspace Boolean visibility creation, linking, default, override, undo/redo, FIG reopen and reset semantics",
       engine, browser.version());
   } finally {
     await profile.close();
