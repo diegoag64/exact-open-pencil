@@ -278,6 +278,13 @@ colors across document profiles. Undo, Redo and FIG reopen retain
 editable effects and their order. Bindings, shared styles, texture and
 custom effects still refuse the whole batch.
 
+[Step 39 texture clipboard](../evidence/0209.md#step-39)
+preserves ordinary unbound `TEXTURE` effects as Kiwi `GRAIN`.
+Strength, independent grain sizes, clipping, optional seed, visibility
+and effect order survive Copy, Cut, Paste, Undo, Redo and FIG reopen.
+Malformed fields, effect bindings, shared styles and custom effects still
+refuse the whole batch.
+
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
 keys are available.
