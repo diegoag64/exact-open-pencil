@@ -1398,6 +1398,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "instanceSwap":
       case "componentPropertyExpose":
       case "componentSwapBind":
+      case "componentVisibilityBind":
       case "componentPropertyDefault":
       case "componentPropertyRename":
       case "componentPropertyDelete":

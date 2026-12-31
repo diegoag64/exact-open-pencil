@@ -72,6 +72,32 @@ try {
     };
     const instance = async id => [layer(id).componentId, await painted(id)];
     try {
+      const visibilityBounds = [];
+      for (const visited of [true, false]) {
+        start();
+        await send("open", { name: "Visibility.fig", data: await (await fetch("/visibility-bind.fig")).arrayBuffer() });
+        if (visited) {
+          await send("nextPage");
+          await send("previousPage");
+        }
+        const id = state.rows[0].id;
+        await select(id);
+        const bind = name => {
+          const [property] = state.componentPropertyControls.properties;
+          const layerId = property.linkable.find(layer => layer.name === name).id;
+          return { kind: "componentVisibilityBind", id, propertyId: property.id, layerId };
+        };
+        const overflow = await ask("apply", { intent: bind("Far") });
+        if (overflow.result) throw Error("Accepted an oversized visibility link");
+        await send("refreshImages");
+        const near = bind("Near");
+        await send("nextPage");
+        const refused = [overflow.error, state.revision, await painted(state.rows[0].id)];
+        await send("previousPage");
+        await send("apply", { intent: near });
+        await send("nextPage");
+        visibilityBounds.push({ refused, revision: state.revision, size: await painted(state.rows[0].id) });
+      }
       const swapBounds = [];
       for (const file of ["swap-bounds", "swap-width", "swap-bind"]) for (const visited of [true, false]) {
         start();
@@ -510,7 +536,7 @@ try {
       const boundText = await probeBoundText();
       const variants = await probeVariants();
       const slots = await probeSlots();
-      return { swapBounds, empty, invalid, tooWide, noWrap, source, noOp, eligible, options, commands, created, combined, missing, unchanged,
+      return { visibilityBounds, swapBounds, empty, invalid, tooWide, noWrap, source, noOp, eligible, options, commands, created, combined, missing, unchanged,
         swapped, undone, redone, reset, detached, restored, reopened, reopenedDetached, short, wide, panes, libraryFlow, publishing,
         visibility, textProperty, mutation, nestedExposure, boundText, variants, slots };
     } finally {
@@ -849,6 +875,10 @@ try {
   });
   const { short, wide } = trace;
   assert.deepEqual(external, []);
+  for (const { refused, revision, size } of trace.visibilityBounds) {
+    assert.deepEqual(refused, ["Unsupported page contents", 0, [8032, 32]]);
+    assert.deepEqual([revision, size], [1, [8064, 32]]);
+  }
   for (const { file, refused, revision, size } of trace.swapBounds) {
     const initialWidth = file === "swap-width" ? 8064 : 8032;
     assert.deepEqual(refused, ["Unsupported page contents", 0, true, [initialWidth, 32]]);

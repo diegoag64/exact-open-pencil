@@ -55,7 +55,7 @@ export function instanceVariantPickers(axes, apply, disabled = false) {
     apply({ kind: "instancePropertySet", propertyId: axis.id, value }), disabled));
 }
 
-export function instanceSwapPicker(swap, language, kind, apply) {
+function instanceSwapPicker(swap, language, kind, apply) {
   const select = document.createElement("select");
   select.disabled = swap.disabled;
   const preferred = document.createElement("optgroup");
@@ -79,24 +79,29 @@ export function instanceSwapPicker(swap, language, kind, apply) {
   };
   const label = field(swap.name, select);
   const status = document.createElement("small");
-  const [, , choose, , , defaultLabel, inherited, overridden] = visibilityPropertyLabels[language];
+  const [, , , , , defaultLabel, inherited, overridden] = visibilityPropertyLabels[language];
   status.textContent = kind === "componentPropertyDefault" ? defaultLabel : swap.overridden ? overridden : inherited;
   label.firstElementChild.after(status);
-  if (!swap.linkable?.length) return label;
+  return label;
+}
 
+export function propertyPicker(property, language, kind, apply) {
+  const fields = document.createDocumentFragment();
+  const visibility = property.type === "BOOLEAN";
+  if (!visibility) fields.append(instanceSwapPicker(property, language, kind, apply));
+  if (!property.linkable?.length) return fields;
   const link = document.createElement("select");
-  const prompt = new Option(choose, "");
+  const prompt = new Option(visibilityPropertyLabels[language][2], "");
   prompt.disabled = true;
-  link.append(prompt, ...swap.linkable.map(layer => new Option(layer.name, layer.id)));
+  link.append(prompt, ...property.linkable.map(layer => new Option(layer.name, layer.id)));
   link.value = "";
   link.onchange = () => {
     const layerId = link.value;
     link.value = "";
-    if (swap.linkable.some(layer => layer.id === layerId))
-      apply({ kind: "componentSwapBind", propertyId: swap.id, layerId });
+    if (property.linkable.some(layer => layer.id === layerId))
+      apply({ kind: visibility ? "componentVisibilityBind" : "componentSwapBind", propertyId: property.id, layerId });
   };
-  const fields = document.createDocumentFragment();
-  fields.append(label, field(propertyManagementLabels[language][4] + ": " + swap.name, link));
+  fields.append(field(propertyManagementLabels[language][4] + ": " + property.name, link));
   return fields;
 }
 

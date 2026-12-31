@@ -19,7 +19,7 @@ import { diagnostics, diagnosticMessages, summarizeDiagnosticEvent, diagnosticsC
   retentionKey, getDiagnosticsRetention, setDiagnosticsRetention } from "./diagnostics.mjs";
 import { diagnosticsLabels } from "./locale.mjs";
 import { Statuses } from "./statuses.mjs";
-import { instanceSwapPicker, instanceVariantPickers, VariantInspector } from "./variants.mjs";
+import { instanceVariantPickers, propertyPicker, VariantInspector } from "./variants.mjs";
 import { SlotInspector } from "./slots.mjs";
 import { createPresenterLink, mountSpeakerWindow } from "./speaker-window.mjs";
 import { speakerWindowLabels } from "./locale.mjs";
@@ -15671,11 +15671,14 @@ class Workspace {
         const text = type === "TEXT";
         const row = document.createElement(text ? "form" : "label");
         (wrapper || row).dataset.propertyId = id;
-        if (wrapper && type === "INSTANCE_SWAP") {
-          const picker = document.createElement("fieldset");
-          picker.className = "property-create";
-          wrapper.append(picker, this.makeManagementForm("property-management"));
-          return wrapper;
+        if (wrapper) {
+          if (!text) {
+            const picker = document.createElement("fieldset");
+            picker.className = "property-create";
+            wrapper.append(picker);
+          }
+          wrapper.append(this.makeManagementForm("property-management"));
+          if (type === "INSTANCE_SWAP") return wrapper;
         }
         const label = text ? document.createElement("label") : row;
         const input = document.createElement(text ? "textarea" : "input");
@@ -15693,7 +15696,7 @@ class Workspace {
           row.append(label, button);
         }
         if (!wrapper) return row;
-        wrapper.append(row, this.makeManagementForm("property-management"));
+        wrapper.prepend(row);
         return wrapper;
       }));
     }
@@ -15706,6 +15709,8 @@ class Workspace {
         return;
       }
       const row = management ? entry.firstElementChild : entry;
+      if (management && type === "BOOLEAN")
+        this.renderPropertyPickers(row.nextElementSibling, target, kind, property.linkable?.length ? [property] : []);
       const input = row.querySelector("input,textarea");
       const description = row.querySelector("span");
       description.firstElementChild.textContent = name;
@@ -15876,10 +15881,10 @@ class Workspace {
       this.renderPropertyValues(values, view.kind, id, properties, changed);
     });
   }
-  renderPropertyPickers(fields, id, kind, swaps, variants) {
-    fields.hidden = !variants && !swaps.length;
+  renderPropertyPickers(fields, id, kind, properties, variants) {
+    fields.hidden = !variants && !properties.length;
     fields.disabled = this.busy;
-    const signature = JSON.stringify([this.active, id, kind, this.language, variants, swaps]);
+    const signature = JSON.stringify([this.active, id, kind, this.language, variants, properties]);
     if (fields.dataset.signature === signature) return;
     fields.dataset.signature = signature;
     const apply = intent => {
@@ -15887,7 +15892,7 @@ class Workspace {
         this.apply({ id, ...intent });
     };
     fields.replaceChildren(...instanceVariantPickers(variants?.axes ?? [], apply, variants?.disabled),
-      ...swaps.map(swap => instanceSwapPicker(swap, this.language, kind, apply)));
+      ...properties.map(property => propertyPicker(property, this.language, kind, apply)));
   }
   inspectLibrary() {
     const libraries = this.state?.libraries ?? [];
