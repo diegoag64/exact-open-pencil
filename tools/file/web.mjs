@@ -28245,7 +28245,9 @@ async function manageComponentProperties(browser, engine) {
     await expect(textPanel.getByRole("textbox", { name: "Caption Override" })).toHaveValue("Upgrade");
     await expect(action("Rename", "Caption")).toHaveCount(0);
     await expect(action("Delete", "Caption")).toHaveCount(0);
-    await expect(swapPanel).toBeHidden();
+    await expect(swapPanel.getByRole("combobox", { name: "Leading icon Override" }).locator("option:checked"))
+      .toHaveText("Alternate icon");
+    await expect(action("Delete", "Leading icon")).toHaveCount(0);
     await select("Button variants");
     await expect(nameField("Caption")).toHaveValue("Caption");
     await expect(action("Rename", "Caption")).toBeDisabled();
@@ -28295,7 +28297,8 @@ async function manageComponentProperties(browser, engine) {
     await ready(8);
     const swapDeleted = deleted(swapRenamed, swap.id);
     await check(swapDeleted, "swap delete removes the definition and binding");
-    await expect(swapPanel).toBeHidden();
+    await expect(swapPanel.getByRole("combobox", { name: "Layer", exact: true }).locator("option:checked"))
+      .toHaveText("Default / Icon");
     await history("undo", 9, swapRenamed, "undo swap delete");
     await history("undo", 10, textDeleted, "undo swap rename");
     await history("redo", 11, swapRenamed, "redo swap rename");
