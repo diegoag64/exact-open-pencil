@@ -8,6 +8,7 @@ import { SceneGraph } from "@open-pencil/scene-graph";
 import { componentPropertyDefinitions, createComponentPropertyId, exposedInstances } from "@open-pencil/scene-graph/components";
 import { instanceMainComponent, recordInstanceOverride } from "@open-pencil/scene-graph/instances";
 import { clearSlotContent, instanceSlotFrames, slotPropertyId, slotScope } from "@open-pencil/scene-graph/slots";
+import { projectPropertyControls } from "../../engine/components.mjs";
 import { receive } from "../../engine/projection.mjs";
 import { bindDocument, replay } from "../../engine/session.mjs";
 
@@ -1000,6 +1001,8 @@ function slotCase(equal, ids, send) {
       slotSettings: { minChildren: 1, maxChildren: 2, allowPreferredValuesOnly: true } };
     const update = { kind: "slotUpdate", id: port.owner.id, propertyId, patch };
     step(update, () => source.updateSlot(core.owner.id, coreId, patch));
+    step({ ...update, patch: { slotSettings: { maxChildren: null } } },
+      () => source.updateSlot(core.owner.id, coreId, { slotSettings: { maxChildren: undefined } }));
     const before = writer.snapshot().revision;
     for (const [intent, reason] of [
       [{ kind: "slotCreate", ids: [] }, "invalid"],
@@ -1014,6 +1017,7 @@ function slotCase(equal, ids, send) {
       [{ ...update, patch: { name: "bad\0name" } }, "invalid"],
       [{ ...update, patch: { description: "\ud800" } }, "invalid"],
       [{ ...update, patch: { preferredValues: ["bad\0key"] } }, "invalid"],
+      [{ ...update, patch: { name: " Slot " } }, "invalid"],
       [{ ...update, patch: { slotSettings: { maxChildren: 0 } } }, "invalid"],
       [{ ...update, patch: { slotSettings: { minChildren: 0.5 } } }, "invalid"],
       [{ ...update, id: port.protectedComponent.id, propertyId: "prop:protected" }, "library-definition"],
@@ -1051,6 +1055,24 @@ function slotCase(equal, ids, send) {
     equal(slotState(port).instances.map(([children]) => children[0][4][0][0]), ["Default", "Default"]);
     send(writer, undo);
     equal(slotState(port).instances.map(([children]) => children[0][4].map(child => child[0])), [["Owned"], []]);
+    // Imported variants can bind a local slot alongside the set's shared slots.
+    const local = { id: "prop:local", name: "Accent", type: "SLOT", defaultValue: "" };
+    port.graph.updateNode(port.component.id, { componentPropertyDefinitions: [local] });
+    port.graph.createNode("FRAME", port.component.id, {
+      name: local.name, componentPropertyReferences: [{ propertyId: local.id, field: "SLOT_CONTENT" }],
+    });
+    const shared = { ...update, patch: { name: local.name } };
+    const variant = { ...update, id: port.component.id, propertyId: local.id, patch: { name: "Content" } };
+    for (const intent of [shared, variant]) {
+      const node = port.graph.getNode(intent.id);
+      const controls = projectPropertyControls(port.graph, port.page.id, node, {
+        access: "edit", componentPropertyDefinitions: node.componentPropertyDefinitions,
+      });
+      const revision = writer.snapshot().revision;
+      equal(writer.apply(writer.request(intent)).reason, "invalid");
+      equal(controls.slots.names.includes(intent.patch.name), true);
+      equal(writer.snapshot().revision, revision);
+    }
     const [ownedFrame] = instanceSlotFrames(port.graph, port.instances[0]);
     const nestedDefinition = port.graph.createNode("COMPONENT", ownedFrame.id);
     const nestedFrame = port.graph.createNode("FRAME", nestedDefinition.id);

@@ -2,8 +2,8 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `app/modules/workspace/web/variants.mjs`, `engine/archive.mjs`, `engine/components.mjs`, `engine/fig-document.mjs`, `engine/session.mjs`, `tools/component-worker.py`, `tools/file/variants.mjs`, `tools/session/component-exposure.mjs`, `tools/session/component-library.mjs`, `tools/session/component-slot.mjs`, `tools/session/component-text.mjs`, `tools/session/component-variant.mjs`, `tools/session/component-worker.mjs`, `tools/session/components.mjs`, `tools/session/suite.mjs`
-**Source:** `packages/scene-graph/src/instances`, `packages/scene-graph/src/slots`, `packages/core/src/editor/components/variants`, `packages/core/src/library`, `src/app/libraries`, `tests/e2e/components/library`, `tests/e2e/components/property-authoring.spec.ts`, `tests/e2e/components/variant-authoring.spec.ts`, `tests/fixtures/slots.fig`
+**Governs:** `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/slots.mjs`, `app/modules/workspace/web/style.mjs`, `app/modules/workspace/web/variants.mjs`, `engine/archive.mjs`, `engine/components.mjs`, `engine/fig-document.mjs`, `engine/session.mjs`, `tools/component-worker.py`, `tools/file/slots.mjs`, `tools/file/variants.mjs`, `tools/session/component-exposure.mjs`, `tools/session/component-library.mjs`, `tools/session/component-slot.mjs`, `tools/session/component-text.mjs`, `tools/session/component-variant.mjs`, `tools/session/component-worker.mjs`, `tools/session/components.mjs`, `tools/session/suite.mjs`
+**Source:** `packages/scene-graph/src/instances`, `packages/scene-graph/src/slots`, `packages/core/src/editor/components/slots`, `packages/vue/src/controls/slots`, `src/components/properties/component-properties/slot`, `packages/core/src/editor/components/variants`, `packages/core/src/library`, `src/app/libraries`, `tests/e2e/components/library`, `tests/e2e/components/property-authoring.spec.ts`, `tests/e2e/components/variant-authoring.spec.ts`, `tests/fixtures/slots.fig`
 **Related:** LLP 0300, LLP 0209
 
 ## Properties
@@ -67,4 +67,6 @@ Before accepting components in the FIG worker, test propagation across panes. Du
 
 [Step 20 evidence](../evidence/0301.md#step-20-edit-variants-in-the-workspace) covers Step 13 in the component inspector. Edit axes and values on a set, choose the member to change, or switch an instance among available combinations. The browser check follows a text override through undo, redo and FIG reopen.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next, wire and verify the Step 14 slot controls in the workspace. Exposed instances still omit variant and instance swap properties. Native workspace parity remains unverified.
+[Step 21 evidence](../evidence/0301.md#step-21-author-slots-in-the-workspace) covers Step 14 in the web inspector. Convert a frame or wrap sibling layers, edit the slot and its limits and preferred components, and remove a slot. The browser probe checks bindings, assignments and content through history and FIG reopen.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next, verify editing slot content on an instance, including reset to inherited content. Exposed instances still omit variant and instance swap properties. Native workspace parity remains unverified.
