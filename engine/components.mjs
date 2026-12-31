@@ -866,7 +866,11 @@ export function projectPropertyControls(graph, page, node, projected) {
     for (const property of properties) {
       if (property.type === "TEXT" && typeof property.value === "string") {
         property.linkable = textSources;
-        property.detachable = detachable.TEXT.get(property.id) ?? [];
+        // Auto-named text layers can all take the same name when linked.
+        const linked = detachable.TEXT.get(property.id) ?? [];
+        const distinct = new Set(linked.map(layer => layer.name));
+        property.detachable = distinct.size === linked.length ? linked :
+          linked.map(({ id, name }, index) => ({ id, name: `${index + 1}. ${name}` }));
       }
       if (property.type === "BOOLEAN" && (property.value === "true" || property.value === "false")) {
         property.linkable = visibilitySources;

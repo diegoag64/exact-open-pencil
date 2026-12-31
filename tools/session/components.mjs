@@ -546,6 +546,12 @@ export async function linkTextArchiveCase(equal, ids, send) {
     }
     const linked = writer.snapshot();
     equal(controls("edit").detachable.map(layer => layer.id), [label.id, caption.id]);
+    // Layers named after their text can both take the property's default as their name.
+    port.graph.updateNode(label.id, { name: "Button" });
+    equal(controls("edit").detachable, [
+      { id: label.id, name: "1. Button" }, { id: caption.id, name: "2. Button" },
+    ]);
+    port.graph.updateNode(label.id, { name: "Label" });
     equal(controls("read").detachable, undefined);
     equal(reader.apply(reader.request(detach)).reason, "forbidden");
     for (const locked of [component, caption]) {

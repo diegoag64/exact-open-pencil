@@ -139,4 +139,6 @@ Review found that linking imported path lettering could drop the path and its gl
 
 Locked layers and imported path lettering stay protected. Negative controls caught a width change and missing instance bounds checks. Chromium and WebKit passed the keyboard and FIG workflow. The captures show the second line returning to Buy while the first keeps Upgrade. Packaged Exact checks passed with the existing hostless gaps. Native component editing and live Figma remain open. The full `0301/components` claim stays `unmeasured`.
 
+Review found identical detach labels when two text layers shared a name. The inspector now numbers colliding targets in layer order. With fresh folders, background AppKit passed the shape authoring checks after the reused folder stopped at polygon.
+
 Next, move a linked layer between two Text properties in one edit. Compare both defaults and instance assignments with Core before and after FIG import. Check stale moves, locks, path lettering, bounds, Undo and FIG reopen.
