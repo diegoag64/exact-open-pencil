@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Source:** `packages/embed/src`, `src/app/embed`, `src/app/document/io/embedder.ts`, `src/views/WorkspaceView.vue`, `src/views/embed/EmbedView.vue`, `src/views/widget`, `src/service-worker`, `vite/pwa.ts`, `src/app/shell/updater/web.ts`, `tests/integration/cloud/service-worker.test.ts`, `tests/app/shell/updater/web.test.ts`, `packages/feedback/src`, `src/app/telemetry`, `src/app/diagnostics`, `src/app/shell/ui.ts`, `tests/app/diagnostics`, `src/app/usage`, `src/app/reports`, `src/app/metrics`, `src/app/campaigns`, `src/app/donation`, `src/app/shell/menu/help.ts`, `src/components/settings`, `desktop/src/system/env.rs`, `packages/embed/tests/port.test.ts`, `packages/feedback/tests`
+**Source:** `packages/embed/src`, `src/app/embed`, `src/app/document/io/embedder.ts`, `src/views/WorkspaceView.vue`, `src/views/embed/EmbedView.vue`, `src/views/widget`, `src/service-worker`, `vite/pwa.ts`, `src/app/shell/updater/web.ts`, `tests/integration/cloud/service-worker.test.ts`, `tests/app/shell/updater/web.test.ts`, `packages/feedback/src`, `src/app/telemetry`, `src/app/diagnostics`, `src/app/ai/chat/session.ts`, `src/app/shell/ui.ts`, `tests/app/diagnostics`, `src/app/usage`, `src/app/reports`, `src/app/metrics`, `src/app/campaigns`, `src/app/donation`, `src/app/shell/menu/help.ts`, `src/components/settings`, `desktop/src/system/env.rs`, `packages/embed/tests/port.test.ts`, `packages/feedback/tests`
 **Related:** LLP 0202
 **Governs:** `engine/diagnostics-settings.mjs`, `engine/diagnostics-runtime.mjs`, `engine/embed-protocol.mjs`, `engine/embed-port.mjs`, `engine/widget/`, `engine/fig-worker.mjs`, `engine/fig-document.mjs`, `tools/widget.py`, `tools/embed.py`, `tools/embed/`, `app/app.contract`, `app/modules/workspace/module.contract`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/macos/Workspace.swift`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/updates.mjs`, `tools/file.py`, `tools/file/service-worker.js`, `tools/offline.py`, `tools/file/offline.mjs`, `tools/diagnostics.mjs`, `tools/diagnostics/`
 
@@ -28,6 +28,7 @@
 | `0404/runtime-diagnostics` | The web workspace scrubs window errors and unhandled rejections before local storage, suppresses duplicates for two seconds and respects opt-out across windows and reload. The request sink stays silent. (Step 14) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/preparation-diagnostics` | Local FIG open, draft recovery, page switching and font retry record only classified preparation outcomes, terminal phase and bucketed duration in web Settings. Supersession and teardown finish once. Opt-out works across windows and reload and the workspace request sink stays silent. (Step 15) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/document-diagnostics` | A failed canvas SVG drop and failed inspector exports show only classified document fields in web Settings. Opt-out survives reload, cancelled exports and successful retry add no failures, and the workspace request sink stays silent. (Step 16) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
+| `0404/chat-diagnostics` | A failed synthetic web chat turn records one classified error without private conversation or provider data. Opt-out works across windows and reload. Repeated snapshots, Stop and successful retry add nothing. The workspace request sink stays silent. (Step 17) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -204,6 +205,17 @@ each failed the replay. Exact Contract, web, macOS and test passed.
 Hostless verify retained the Step 15 findings. Browser failures after
 download handoff and native diagnostics remain unmeasured.
 
-Next open step: compare local web chat failures with the pinned AI
-recorder using a synthetic provider, including private prompts and
-responses, opt-out and request silence (Step 17).
+Step 17, [Local chat failures](../evidence/0404.md#step-17-local-chat-failures),
+records a streaming turn's transition to failure. Chromium showed the
+failed turn with an empty log on the baseline. Chromium and WebKit now
+persist only the classification, respect opt-out during a reply and
+after reload, and keep the sink silent. The expanded Settings row
+shows `AgentTurnError`. Leaking private fields, ignoring opt-out,
+counting snapshots, Stop or success, and sending pings each failed
+the replay. Exact Contract, web, macOS and test passed.
+Hostless verify retained the Step 16 findings. Native diagnostics
+remain open.
+
+Next open step: compare stopped and completed web chat turns with
+the pinned AI recorder using synthetic replies. Check late events,
+opt-out and request silence (Step 18).

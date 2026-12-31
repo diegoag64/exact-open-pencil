@@ -36,7 +36,8 @@ def bundle_diagnostics(destination):
     with tempfile.TemporaryDirectory(dir=WORK) as path:
         stage = Path(path)
         (stage / "events").mkdir()
-        for module in ("idb.ts", "events/document.ts", "events/runtime.ts", "events/preparation.ts", "summary.ts"):
+        for module in ("idb.ts", "events/ai.ts", "events/schema.ts", "events/document.ts",
+                       "events/runtime.ts", "events/preparation.ts", "summary.ts"):
             shutil.copyfile(source / module, stage / module)
         shutil.copyfile(ROOT / "engine/diagnostics-runtime.mjs", stage / "error.js")
         # Only the local event list needs messages. Keep reporting and sharing
@@ -82,6 +83,7 @@ function deleteFromStore(operation: () => Promise<void>) {
                        cwd=stage, check=True, env=dict(os.environ, NODE_PATH=str(SOURCE / "node_modules")),
                        input=(b'export { summarizeDiagnosticEvent } from "./summary.ts";'
                               b'export const diagnosticMessages = ' + json.dumps(labels).encode() + b';'
+                              b'export { recordChatFailed } from "./events/ai.ts";'
                               b'export { recordDocumentFailure } from "./events/document.ts";'
                               b'export { recordPreparationOutcome } from "./events/preparation.ts";'
                               b'export { recordRuntimeError } from "./events/runtime.ts";'
