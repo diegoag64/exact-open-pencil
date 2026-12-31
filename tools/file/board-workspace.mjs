@@ -185,19 +185,44 @@ try {
   });
   assert.equal(thin.type, "SHAPE_WITH_TEXT");
   assert.deepEqual(box(thin), [256, 416, 112, 0]);
-  const savedTab = await page.evaluate(() => workspace.active);
-  await reopen(".jam");
-  assert.notEqual(await page.evaluate(() => workspace.active), savedTab, "JAM must reopen in a new tab");
-  const board = await snapshot();
-  assert.equal(board.documentKind, "board");
+  const checkConnection = (state, shape, link) => {
+    const row = id => state.rows.find(layer => layer.id === id);
+    assert.equal(state.documentKind, "board");
+    assert.deepEqual(box(row(a.id)), box(shape));
+    assert.deepEqual(box(row(b.id)), box(b));
+    const actual = row(connector.id);
+    assert.equal(actual.type, "CONNECTOR");
+    assert.deepEqual(box(actual), box(link));
+    assert.deepEqual(actual.connector.start, connector.connector.start);
+    assert.deepEqual(actual.connector.end, connector.connector.end);
+    assert.equal(actual.connector.path, link.connector.path);
+  };
+  const reopenBoard = async (shape, link) => {
+    const savedTab = await page.evaluate(() => workspace.active);
+    await reopen(".jam");
+    assert.notEqual(await page.evaluate(() => workspace.active), savedTab, "JAM must reopen in a new tab");
+    const state = await snapshot();
+    checkConnection(state, shape, link);
+    return state;
+  };
+  assert.ok(rerouted.connector.path && connector.connector.path);
+  assert.notEqual(rerouted.connector.path, connector.connector.path);
+  const board = await reopenBoard(moved, rerouted);
   const reopenedThin = board.rows.find(row => row.id === thin.id);
   assert.equal(reopenedThin?.type, thin.type);
   assert.deepEqual(box(reopenedThin), box(thin));
   console.log("Web engine JAM reopen preserves thin shape bounds");
-  assert.ok(board.rows.some(row => row.type === "CONNECTOR" && row.connector.start.nodeId));
   assert.ok(board.rows.some(row => row.type === "TEXT" && row.name === "Board item"));
   if (process.env.BOARD_SCREENSHOT) await page.screenshot({ path: process.env.BOARD_SCREENSHOT });
-  const sticky = board.rows.find(row => row.type === "STICKY");
+  const movedCenter = await position(moved), originalCenter = await position(a);
+  // Suppress alignment guides so the return drag restores the exact initial route.
+  await page.keyboard.down("Control");
+  await draw(movedCenter.x, movedCenter.y, originalCenter.x, originalCenter.y);
+  await page.keyboard.up("Control");
+  checkConnection(await snapshot(), a, connector);
+  const resaved = await reopenBoard(a, connector);
+  console.log("Web JAM preserves both bindings and the rerouted path through a second reopen");
+  const sticky = resaved.rows.find(row => row.type === "STICKY");
   const center = { x: sticky.x + sticky.width / 2, y: sticky.y + sticky.height / 2 };
   await page.evaluate(({ x, y }) => workspace.apply({
     kind: "connectorCreate", lineType: "STRAIGHT",
@@ -229,7 +254,7 @@ try {
   assert.equal((await select()).id, labeled.id);
   console.log("Connector hits follow the routed stroke and label; empty bounding-box space selects the sticky behind it");
   const from = await position(labeled.connector.label);
-  const shapeBehind = board.rows.find(row => row.type === "SHAPE_WITH_TEXT");
+  const shapeBehind = resaved.rows.find(row => row.type === "SHAPE_WITH_TEXT");
   const to = await position(shapeBehind);
   await press("x");
   await draw(from.x, from.y, to.x, to.y);

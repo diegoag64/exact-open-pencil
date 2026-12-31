@@ -3880,6 +3880,49 @@ test("variable description matches Core history without text measurement", () =>
   doc.close();
 });
 
+test("FLOAT units are reversible token metadata and Auto removes the override", () => {
+  const { graph } = variables();
+  const doc = bindDocument("units", graph);
+  const view = doc.attach("writer");
+  const edit = { kind: "variableUnit", variableId: "size", unit: "rem" };
+  const before = structuredClone(graph.variables.get("size"));
+  const stale = view.request(edit);
+  send(view, edit);
+  equal(graph.variables.get("size"), { ...before, unit: "rem" });
+  equal(view.apply(stale).reason, "stale");
+  const journal = doc.log();
+  send(view, edit);
+  equal(doc.log(), journal);
+  send(view, { ...edit, unit: null });
+  equal(Object.hasOwn(graph.variables.get("size"), "unit"), false);
+  equal(graph.variables.get("size"), before);
+  send(view, undo);
+  equal(graph.variables.get("size"), { ...before, unit: "rem" });
+  send(view, redo);
+  equal(graph.variables.get("size"), before);
+  doc.close();
+});
+
+test("unit edits reject unavailable, non-FLOAT and unsupported inputs", () => {
+  const { graph, variable } = variables();
+  graph.variableCollections.get("theme").key = "library";
+  graph.variables.get("size").key = "library-size";
+  variable("deleted", "FLOAT", "primitives", { base: 0 }, { deleted: true });
+  const doc = bindDocument("unit refusals", graph);
+  const view = doc.attach("writer");
+  const edit = { kind: "variableUnit", variableId: "space", unit: "px" };
+  for (const access of ["read", "move"]) reject(doc.attach(access, access), edit, "forbidden");
+  const before = view.snapshot(), journal = doc.log();
+  for (const variableId of ["missing", "deleted"]) reject(view, { ...edit, variableId }, "unknown-variable");
+  reject(view, { ...edit, variableId: "size" }, "read-only");
+  for (const variableId of ["label", "flag", "curve", "red"]) reject(view, { ...edit, variableId }, "invalid");
+  for (const unit of [undefined, "auto", "em", "REM", "", 0, ["px"]]) reject(view, { ...edit, unit }, "invalid");
+  send(view, { ...edit, unit: null });
+  equal(view.snapshot(), before);
+  equal(doc.log(), journal);
+  doc.close();
+});
+
 test("CSS name edits preserve other code syntax and restore the original snippet on undo", () => {
   const { graph } = variables();
   const variable = graph.variables.get("space");
@@ -5860,7 +5903,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 157 : 156;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 159 : 158;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
@@ -5871,7 +5914,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 236 : 217;
+const expected = typeof WorkerGlobalScope === "undefined" ? 238 : 219;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");
