@@ -1179,9 +1179,17 @@ try {
     await unit.evaluate(menu => menu.scrollIntoView({ block: "center" }));
     await tab.screenshot({ path: values["write-variable-unit-visual"] });
   }
+  const widthFormula = formula("CardWidth", "Night");
+  await tab.getByRole("combobox", { name: "Edit formula", exact: true })
+    .selectOption({ label: "Theme / CardWidth / Night" });
+  assert.equal(await widthFormula.inputValue(), "3.25", "formula editor opens a literal in rem");
+  await typeFormula(widthFormula, "40 + 8");
+  assert.equal((await snapshot()).childWidth, 48, "formula operands stay in pixels");
+  await typeFormula(widthFormula, "3.25");
+  await checkUnit(units.wide, 2, valueEdit, null);
   await unit.selectOption("auto");
   await settled();
-  await checkUnit({ ...units.auto, values: [24, 52], text: ["24", "52"] }, 1, tokenEdit, null);
+  await checkUnit({ ...units.auto, values: [24, 52], text: ["24", "52"] }, 3, tokenEdit, null);
   await reopenFig("automatic units");
   await select("Child");
   await browseForRename(coreRename.id);

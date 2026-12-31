@@ -1455,6 +1455,11 @@ function variableInputText(type, value, unit) {
   return alpha === 255 ? hex : hex + alpha.toString(16).padStart(2, "0").toUpperCase();
 }
 
+function variableNumberValue(number, unit) {
+  const value = tokenNumberFromUnit(number, unit);
+  return Number.isFinite(value) ? value : undefined;
+}
+
 // The value an input holds, or nothing when it does not spell one.
 function variableInputValue(type, input) {
   if (type === "TIMING") {
@@ -1464,10 +1469,7 @@ function variableInputValue(type, input) {
   }
   if (type === "BOOLEAN") return input.checked;
   if (type === "STRING") return input.value;
-  if (type === "FLOAT") {
-    const number = tokenNumberFromUnit(input.valueAsNumber, input.dataset.unit);
-    return Number.isFinite(number) ? number : undefined;
-  }
+  if (type === "FLOAT") return variableNumberValue(input.valueAsNumber, input.dataset.unit);
   const text = input.value.trim().replace(/^#/, "");
   return /^([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(text) ? parseColor("#" + text) : undefined;
 }
@@ -3616,8 +3618,13 @@ class Workspace {
       if (target.disabled) return;
       if (target.closest(".variable-easing")) return this.editVariableValue(target, easingEdit(target));
       this.editVariableValue(target, (variable, mode) => {
-        if (target.matches(".variable-formula"))
-          return mode.formula === undefined ? undefined : { formulaSource: target.value };
+        if (target.matches(".variable-formula")) {
+          if (mode.formula === undefined) return;
+          // A bare number replaces a formula in the displayed unit. Operands use stored units.
+          if (variable.type === "FLOAT" && target.value.trim() && Number.isFinite(Number(target.value)))
+            return variableNumberValue(Number(target.value), target.dataset.unit);
+          return { formulaSource: target.value };
+        }
         if (!mode.alias && target.matches("input,textarea")) return variableInputValue(variable.type, target);
         const aliasId = target.value;
         if (mode.alias?.targets.some(option => option.id === aliasId)) return { aliasId };
@@ -10222,8 +10229,12 @@ class Workspace {
       formula.hidden = !activeFormula && (mode.formula === undefined || this.host.shadowRoot.activeElement !== formula);
       formula.disabled = disabled || mode.formula === undefined;
       formula.setAttribute("aria-label", `${formulaLabel}: ${title}`);
-      if (this.valueDraft !== formula)
-        formula.value = pendingValue?.formulaSource ?? mode.formula ?? "";
+      if (this.valueDraft !== formula) {
+        if (variable.type === "FLOAT") formula.dataset.unit = variable.effectiveUnit;
+        const source = variable.type === "FLOAT" && literal
+          ? variableInputText(variable.type, mode.value, variable.effectiveUnit) : mode.formula;
+        formula.value = pendingValue?.formulaSource ?? source ?? "";
+      }
       if (activeFormula || (!input.disabled && this.valueDraft === input)) return;
       const value = typeof pendingValue?.formulaSource === "string" ? mode.value : pendingValue ?? mode.value;
       if (variable.type === "BOOLEAN") {
