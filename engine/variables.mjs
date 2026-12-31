@@ -531,20 +531,25 @@ export function variableDuplicateError(graph, { variableId, name }) {
   return validName(name) ? null : "invalid";
 }
 
-export function variableReorderError(graph, { collectionId, variableId, index }) {
+export function variableReorderError(graph, { collectionId, variableId, index, swap = false }) {
   const collection = graph.variableCollections.get(collectionId);
   if (!collection || collection.deleted) return "unknown-collection";
   const variable = graph.variables.get(variableId);
   if (!variable || variable.deleted || variable.collectionId !== collectionId ||
       !collection.variableIds.includes(variableId)) return "unknown-variable";
   if (isLibraryCollection(collection)) return "read-only";
-  return Number.isSafeInteger(index) && index >= 0 ? null : "invalid";
+  return typeof swap === "boolean" && Number.isSafeInteger(index) && index >= 0 &&
+    (!swap || index < collection.variableIds.length) ? null : "invalid";
 }
 
-export function reorderVariable(editor, { collectionId, variableId, index }) {
+export function reorderVariable(editor, { collectionId, variableId, index, swap }) {
   const order = [...editor.graph.variableCollections.get(collectionId).variableIds];
-  order.splice(order.indexOf(variableId), 1);
-  order.splice(index, 0, variableId);
+  const from = order.indexOf(variableId);
+  if (swap) [order[from], order[index]] = [order[index], order[from]];
+  else {
+    order.splice(from, 1);
+    order.splice(index, 0, variableId);
+  }
   editor.setVariableOrder(collectionId, order);
 }
 
