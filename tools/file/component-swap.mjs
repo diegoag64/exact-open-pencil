@@ -128,16 +128,19 @@ if (process.argv[2]) {
   design.createInstance(pair.id, pairs.id, { name: "Peer", x: 240 });
   design.createInstance(pair.id, pairs.id, { name: "Editable pair", x: 480 });
   const choices = design.addPage("Choices");
+  const parts = design.addPage("Parts");
   createBadge(choices, "Violet", 16, fill(0.43, 0.19, 0.78));
-  const star = design.createNode("COMPONENT", choices.id, {
-    name: "Star", x: 426, width: 24, height: 24, fills: [],
+  const star = design.createNode("COMPONENT", parts.id, {
+    name: "Star", x: 16, width: 24, height: 24, fills: [],
   });
   design.createNode("STAR", star.id, { width: 24, height: 24, fills: fill(1, 0.8, 0.22) });
   const orbit = createBadge(choices, "Orbit", 222, fill(0.14, 0.24, 0.6));
   design.createInstance(star.id, orbit.id, { x: 12, y: 10 });
-  const cyclic = design.createNode("COMPONENT", choices.id, { name: "Contains Pair", x: 490 });
+  const cyclic = design.createNode("COMPONENT", parts.id, { name: "Contains Pair", x: 90 });
   design.createInstance(pair.id, cyclic.id);
-  design.createNode("RECTANGLE", choices.id, { name: "Unrelated", x: 730 });
+  const indirect = design.createNode("COMPONENT", choices.id, { name: "Indirect", x: 426 });
+  design.createInstance(cyclic.id, indirect.id);
+  for (const page of [choices, parts]) design.createNode("RECTANGLE", page.id, { name: "Unrelated", x: 730 });
   author.flushComponentSync();
   await Bun.write(process.argv[2], (await figFormat.writeDocument(design)).data);
   author.dispose();

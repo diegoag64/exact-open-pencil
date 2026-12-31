@@ -395,9 +395,12 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       await checkSwitches();
       const pairs = await tab.workers()[0].evaluate(() => {
         const graph = self.viewportTestGraph();
-        const [sheet, pairPage, choices] = graph.getPages();
-        if (graph.getChildren(choices.id).some(node => ["Unrelated", "Contains Pair"].includes(node.name)))
-          throw Error("The badge choice loaded unrelated layers");
+        const [sheet, pairPage, choices, parts] = graph.getPages();
+        for (const page of [choices, parts]) {
+          const unexpected = graph.getChildren(page.id).find(node =>
+            ["Unrelated", "Contains Pair", "Indirect"].includes(node.name));
+          if (unexpected) throw Error(`Loaded ${unexpected.name} on ${page.name}`);
+        }
         const cards = graph.getChildren(sheet.id).find(node => node.name === "Cards");
         const swap = cards.componentPropertyDefinitions.find(def => def.type === "INSTANCE_SWAP");
         const name = id => graph.getNode(id).name;
@@ -441,6 +444,12 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       await visit("next");
       await select("Editable pair");
       await checkPairs(state, choice);
+      const loaded = await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        return graph.getPages().slice(2).map(page => graph.getChildren(page.id).map(node => node.name));
+      });
+      const expected = { Violet: [["Violet"], []], Orbit: [["Orbit"], ["Star"]] };
+      assert.deepEqual(loaded, expected[choice] ?? [[], []]);
       await nested.scrollIntoViewIfNeeded();
       if (engine === "chromium" && capturePath) await tab.screenshot({ path: capturePath });
     };
@@ -483,7 +492,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await editPlain("Basic", "Violet", "third", process.env.PENCIL_THIRD_PLAIN_PNG, process.env.PENCIL_THIRD_LIGHT_PNG);
     await editPlain("Violet", "Orbit", "nested", process.env.PENCIL_ORBIT_PLAIN_PNG, process.env.PENCIL_ORBIT_LIGHT_PNG);
     await tab.getByTestId("close").click();
-    console.log("Passed dormant swaps from loaded and unopened pages, history and FIG reopen", engine, browser.version());
+    console.log("Passed dormant swaps across two unopened pages, history and FIG reopen", engine, browser.version());
 
     const checkCards = async state => {
       const cards = await tab.workers()[0].evaluate(() => {
