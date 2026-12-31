@@ -23,6 +23,16 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       await layer.click();
       await expect(layer).toHaveAttribute("aria-pressed", "true");
     };
+    const reopen = async (revision, name) => {
+      await tab.getByTestId("save").click();
+      await tab.locator(`[data-saved="${revision}"][aria-busy="false"]`).waitFor();
+      const download = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      const copy = engine + "-" + name + "-copy.fig";
+      await (await download).saveAs(capture + "/" + copy);
+      await tab.getByTestId("close").click();
+      await open(copy);
+    };
     const visit = async direction => {
       await tab.getByTestId("view-menu").click();
       await tab.getByTestId(direction + "-page").click();
@@ -49,6 +59,58 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       });
       assert.deepEqual(sizes, expected);
     };
+
+    const nested = tab.getByRole("region", { name: "Nested instances" });
+    const axis = (name, property) => nested.getByRole("group", { name, exact: true })
+      .getByRole("combobox", { name: property, exact: true });
+    const action = axis("Action", "State");
+    const checkCards = async state => {
+      const cards = await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const roots = graph.getChildren(graph.getPages()[0].id);
+        return ["Card", "Locked card", "Editable card"].map(name => {
+          const card = roots.find(layer => layer.name === name);
+          return graph.getChildren(card.id).map(child => [
+            graph.getNode(child.componentId).componentPropertyValues.State, graph.getChildren(child.id)[0].text,
+          ]);
+        });
+      });
+      const original = ["Default", "Button"];
+      const edited = state === "Hover" ? ["Hover", "Hovered"] : original;
+      assert.deepEqual(cards, [[original, original], [original, original], [edited, original]]);
+    };
+    await open("variants-nested.fig");
+    await select("Inheriting instance");
+    await expect(menu("State").locator('option[value="Loop"]')).toBeEnabled();
+    await select("Locked card");
+    await expect(action).toBeDisabled();
+    await select("Editable card");
+    await expect(panel).toBeHidden();
+    await expect(action).toHaveValue("Default");
+    await expect(axis("Action", "Size")).toHaveValue("Small");
+    await expect(axis("Action", "Size").locator('option[value="Large"]')).toBeDisabled();
+    await expect(action.locator('option[value="Pressed"]')).toBeDisabled();
+    await expect(action.locator('option[value="Loop"]')).toBeDisabled();
+    await checkCards("Default");
+    await action.selectOption("Hover");
+    await ready(1);
+    await checkCards("Hover");
+    await tab.getByTestId("undo").click();
+    await ready(2);
+    await checkCards("Default");
+    await tab.getByTestId("redo").click();
+    await ready(3);
+    await checkCards("Hover");
+    await reopen(3, "nested-variants");
+    await select("Editable card");
+    await expect(action).toHaveValue("Hover");
+    await expect(axis("Secondary", "State")).toHaveValue("Default");
+    await action.scrollIntoViewIfNeeded();
+    await checkCards("Hover");
+    if (engine === "chromium" && process.env.PENCIL_NESTED_VARIANTS_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_NESTED_VARIANTS_PNG });
+    await tab.getByTestId("close").click();
+    console.log("Passed isolated nested variant switch, history and FIG reopen", engine, browser.version());
 
     await open("variants-locked.fig");
     await visit("next");
@@ -130,14 +192,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await select("Overridden instance");
     await expect(menu("State").locator('option[value="Default"]')).toBeDisabled();
     await checkInstances("Hover");
-    await tab.getByTestId("save").click();
-    await tab.locator('[data-saved="12"][aria-busy="false"]').waitFor();
-    const download = tab.waitForEvent("download");
-    await tab.getByRole("link", { name: "Download FIG" }).click();
-    const copy = engine + "-variants-copy.fig";
-    await (await download).saveAs(capture + "/" + copy);
-    await tab.getByTestId("close").click();
-    await open(copy);
+    await reopen(12, "variants");
     await select("Overridden instance");
     await expect(menu("State")).toHaveValue("Hover");
     await expect(menu("Size")).toHaveValue("Small");
