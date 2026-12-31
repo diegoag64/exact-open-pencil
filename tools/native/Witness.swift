@@ -138,7 +138,7 @@ extension Board {
     Task {
       let records = ScopedFileRecords.shared
       guard await records.diagnosticsSnapshot().stats?.count == 0 else { return }
-      for _ in 0..<21 { try await records.recordFIGOpenFailure() }
+      for _ in 0..<21 { try await records.recordDocumentFailure(.openFIG) }
     }
   }
 
@@ -429,7 +429,93 @@ extension Board {
     print("font preparations settled")
   }
 
+  private func testDocumentFailures() async throws {
+    let resume = trial.hasSuffix("-resume")
+    guard diagnosticsEnabled == !resume else { throw Failure("Document recording preference") }
+    newDesign()
+    try await settle()
+    guard let engine, let web = engine.agent.web else { throw Failure("Missing document engine") }
+    func drop(_ names: [String], expecting message: String) async throws {
+      let drag = transferDrag(names)
+      defer { drag.draggingPasteboard.releaseGlobally() }
+      layoutSubtreeIfNeeded()
+      let pane = singlePane.bounds
+      drag.draggingLocation = convert(CGPoint(x: pane.midX, y: pane.midY), to: nil)
+      guard draggingEntered(drag) == .copy, performDragOperation(drag) else {
+        throw Failure("Rejected drop \(names) at \(pane)")
+      }
+      try await settle()
+      guard notice.stringValue.contains(message), state?.revision == 0, state?.dirty == false else {
+        throw Failure("Unexpected drop result: " + notice.stringValue)
+      }
+    }
+    try await drop(["PRIVATE_FILE.SVG"], expecting: "MALFORMED_PAYLOAD")
+    try await drop(["PRIVATE_FILE.SVG", "PRIVATE_DESIGN.pen"], expecting: "PRIVATE_DESIGN.pen")
+    try await drop(["PRIVATE_FILE.SVG", "PRIVATE_MISSING.png"], expecting: "Unable to read transfer file")
+    insert()
+    try await settle()
+    guard let before = state, before.dirty, before.revision == 1, svgExportButton.isEnabled,
+          !svgExportButton.isHidden else { throw Failure("Missing export selection") }
+    func export(_ destination: String?) async throws {
+      svgExportDestination = destination.map { folder.appendingPathComponent($0) }
+      defer { svgExportDestination = nil }
+      svgExportSuggestion = nil
+      guard svgExportButton.sendAction(svgExportButton.action, to: svgExportButton.target),
+            svgExportSuggestion != nil, busy == (destination != nil) else { throw Failure("Export panel") }
+      try await settle()
+      guard state?.revision == before.revision, state?.selection == before.selection,
+            state?.dirty == before.dirty, state?.undo == before.undo, state?.redo == before.redo else {
+        throw Failure("Export changed document history")
+      }
+    }
+    _ = try await web.callAsyncJavaScript("""
+      const exchange = window.exchange;
+      window.exchange = async message => {
+        if (message.op !== "export") return exchange(message);
+        window.exchange = exchange;
+        throw Object.assign(Error("PRIVATE_MESSAGE"), {name:"PRIVATE_NAME", code:"PRIVATE_CODE", stack:"PRIVATE_STACK"});
+      };
+      """, arguments: [:], in: nil, contentWorld: .page)
+    try await export("PRIVATE_ENGINE.svg")
+    guard notice.stringValue.contains("PRIVATE_MESSAGE") else { throw Failure("Expected export rejection") }
+    let records = ScopedFileRecords.shared
+    guard await records.diagnosticsSnapshot().stats?.count == 4 else {
+      throw Failure("Unexpected drop or engine failure count")
+    }
+    diagnosticsEnabled = resume
+    try await export(nil)
+    guard await records.diagnosticsSnapshot().stats?.count == 4 else { throw Failure("Recorded cancellation") }
+    try await export("PRIVATE_EXISTING.svg")
+    guard notice.stringValue == ScopedFileError.conflict.localizedDescription,
+          await records.diagnosticsSnapshot().stats?.count == (resume ? 5 : 4) else {
+      throw Failure("Expected conflict: " + notice.stringValue)
+    }
+    if resume {
+      try await export("retry.svg")
+      // A late undecodable export reply after teardown is not another failure.
+      _ = try await web.callAsyncJavaScript("""
+        const exchange = window.exchange;
+        window.exchange = message => message.op === "export" ? "{}" : exchange(message);
+        """, arguments: [:], in: nil, contentWorld: .page)
+      engine.witnessNativeReply = { [weak self] request in
+        if request["op"] as? String == "export" { self?.dispose() }
+      }
+      svgExportDestination = folder.appendingPathComponent("PRIVATE_LATE.svg")
+      svgExportButton.performClick(nil)
+      try await settle()
+      guard closed else { throw Failure("Expected teardown during export") }
+    }
+    print("document diagnostics settled")
+  }
+
   func testOpen() {
+    if trial.hasPrefix("welcome-diagnostics-documents-") {
+      Task {
+        do { try await testDocumentFailures() }
+        catch { print("document diagnostics failed", error) }
+      }
+      return
+    }
     if trial.hasPrefix("welcome-diagnostics-fonts-") {
       open(folder.appendingPathComponent("PRIVATE_NAME.fig"))
       Task {

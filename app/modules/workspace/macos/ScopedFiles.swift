@@ -310,10 +310,13 @@ actor ScopedFileRecords {
         fields += " · terminalPhase: \(phase.rawValue) · durationBucket: \(bucket.rawValue)"
         return row(.preparation(result), fields)
       case ("document", "error", "document.operation.failed"):
-        guard attributes["format"] as? String == "fig",
-              let operation = attributes["operation"] as? String, ["open", "save"].contains(operation)
-        else { return nil }
-        return row(.document(errorName), "operation: \(operation) · format: fig · " + errorFields())
+        guard let operation = attributes["operation"] as? String,
+              let format = attributes["format"] as? String else { return nil }
+        switch (operation, format) {
+        case ("open", "fig"), ("save", "fig"), ("import", "svg"), ("import", "unknown"), ("export", "svg"):
+          return row(.document(errorName), "operation: \(operation) · format: \(format) · " + errorFields())
+        default: return nil
+        }
       case ("runtime", "error", "runtime.error"):
         var fields = errorFields()
         if let source = attributes["source"] as? String, ["window", "rejection", "vue"].contains(source) {
@@ -378,9 +381,19 @@ actor ScopedFileRecords {
     ])
   }
 
-  func recordFIGOpenFailure() async throws {
+  enum DocumentFailure: Sendable {
+    case openFIG, drop(svg: Bool), exportSVG
+  }
+
+  func recordDocumentFailure(_ failure: DocumentFailure) async throws {
+    // The engine bridge provides error text, not a trusted name or code.
+    let (operation, format) = switch failure {
+    case .openFIG: ("open", "fig")
+    case .drop(let svg): ("import", svg ? "svg" : "unknown")
+    case .exportSVG: ("export", "svg")
+    }
     try await appendDiagnostic(category: "document", name: "document.operation.failed", attributes: [
-      "operation": "open", "format": "fig", "errorName": "Error",
+      "operation": operation, "format": format, "errorName": "Error",
       "errorCode": NSNull(), "retryable": NSNull()
     ])
   }

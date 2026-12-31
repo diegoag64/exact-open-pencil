@@ -44,6 +44,7 @@
 | `0404/native-recovery-diagnostics` | Each attempted AppKit draft restore records one classified outcome with its phase and duration bucket. Failed drafts survive and later drafts open. Teardown cancels once, opt-out suppresses recording and private draft data stays out of the log and Settings. (Step 30) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-page-switch-diagnostics` | AppKit Page Up and Page Down record a classified outcome, terminal phase and duration bucket. Page boundaries and opt-out add nothing. Teardown cancels once and private page data stays out of the log and Settings. (Step 31) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-font-retry-diagnostics` | AppKit times explicit font retries from the action. Settings shows classified outcomes and duration buckets. Lookup and render failures keep font-failed. Teardown cancels once. Opt-out suppresses queued and active retries and private details stay out of the log and Settings. (Step 32) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
+| `0404/native-document-diagnostics` | Failed canvas file drops and SVG inspector exports show only classified document fields in AppKit Settings. Opt-out survives relaunch. Cancellation, successful retry and a late export reply after teardown add no failures. The synthetic HTTP sink stays silent. (Step 33) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -380,6 +381,18 @@ and a late duplicate. Exact Contract, web, macOS and test passed.
 Hostless verify and governs retained Step 31's findings. Coverage
 ends at snapshot application in one background AppKit window.
 
-Next open step (Step 33) is native document failure diagnostics.
-Compare Step 16's SVG drop and inspector export with the pinned
-recorder, including cancellation, successful retry and opt-out.
+Step 33, [Native document failure diagnostics](../evidence/0404.md#step-33-native-document-failure-diagnostics),
+extends the FIG-only Settings projection to SVG and mixed drops
+and inspector SVG exports. The same failures previously left no
+local log. The Swift probe rejected invalid combinations and
+scrubbed private fields. A review control caught a queued design
+being ignored in a mixed drop. The background capture shows the
+export fields and five retained failures. Opt-out survived relaunch,
+and cancellation, retry and teardown added nothing. Step 16 and
+the pinned recorder passed in both browsers. Exact Contract, web,
+macOS and test passed. Hostless verify and governs retained Step
+32's findings. Coverage uses one window and synthetic destinations.
+
+Next open step (Step 34) is native chat failure diagnostics.
+Compare Step 17 and the pinned recorder using synthetic turns and
+local stores. Check privacy, Stop, opt-out, late replies and retry.
