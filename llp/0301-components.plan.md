@@ -127,4 +127,6 @@ The worker rejects a detach that would put a remote instance beyond the raster l
 
 The Chromium captures show the top line following the yellow mark after reopen. WebKit matched. Packaged Exact checks passed with the existing hostless gaps. Native component editing remains open and the full `0301/components` claim stays `unmeasured`.
 
+Review checked an inherited destination after FIG import. Core and the session preserve the individual layer override during the move. The next FIG reopen shows the destination default. The port also enforces local locks beyond Core’s library protections.
+
 Next, link a second text layer to an existing Text property. Check the default, an instance override, locks, Undo, bounds and FIG reopen against Core.
