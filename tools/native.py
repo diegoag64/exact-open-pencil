@@ -826,7 +826,7 @@ def verify_rooms_resolution(folder, bun, negative, visual_out, output):
         print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
 
 
-def verify_rooms_pins(product, folder, bun, negative, visual_out, *, threads=False, clusters=False):
+def verify_rooms_pins(product, folder, bun, negative, visual_out, *, threads=False, clusters=False, drag=False):
     (folder / "welcome.done").touch()
     subprocess.run([bun, "-e", """
       import { SceneGraph } from "@open-pencil/scene-graph";
@@ -847,6 +847,8 @@ def verify_rooms_pins(product, folder, bun, negative, visual_out, *, threads=Fal
         trial = "native-rooms-pin-threads" if threads else "native-rooms-pins"
         if clusters:
             trial = "native-rooms-pin-clusters"
+        if drag:
+            trial = "native-rooms-pin-drag"
         if negative:
             trial += "-negative"
         output = launch(product, folder, trial, "wait:45000", "light", timeout=65, environment=environment)
@@ -854,6 +856,41 @@ def verify_rooms_pins(product, folder, bun, negative, visual_out, *, threads=Fal
         relay.terminate()
         relay.wait(timeout=10)
     lines = output.splitlines()
+    if drag:
+        assert "PASS native pin preview stayed local and cancelled" in lines, output
+        assert "PASS native pin moved once at 200% in the inactive pane" in lines, output
+        if negative:
+            assert "FAIL native rooms: dropped move left the peer at the original tip" in lines, output
+            raise SystemExit("Negative control: dropped move left the peer at the original tip")
+        assert "PASS peer edit cancelled the drag and both copies saved" in lines, output
+        assert not any(line.startswith("FAIL native rooms:") for line in lines), output
+        subprocess.run([bun, "-e", """
+          import assert from "node:assert/strict";
+          import { figFormat } from "@open-pencil/core/io";
+          import { readComments } from "@open-pencil/scene-graph/comments";
+          async function read(path) {
+            const { graph } = await figFormat.readDocument({ name: "Pins.fig", data: await Bun.file(path).arrayBuffer() });
+            const threads = readComments(graph);
+            assert.equal(threads.length, 1);
+            const [thread] = threads;
+            assert.equal(thread.pageId, graph.getPages()[0].id);
+            assert.equal(graph.getNode(thread.nodeId).name, "Anchor layer");
+            assert.deepEqual([thread.x, thread.y, thread.offsetX, thread.offsetY], [216, 196, 136, 116]);
+            assert.equal(thread.text, "Check the anchor");
+            assert.deepEqual(thread.replies.map(reply => reply.text), ["During drag"]);
+            return thread;
+          }
+          assert.deepEqual(await read(process.argv[1]), await read(process.argv[2]));
+          console.log("PASS decoded scoped FIGs match at the new layer offset");
+        """, folder / "native-pin-drag.fig", folder / "peer-pin-drag.fig"], cwd=SOURCE, check=True)
+        png = (folder / "native-rooms-pin-drag.png").read_bytes()
+        assert png.startswith(b"\x89PNG\r\n\x1a\n")
+        if visual_out:
+            visual_out.mkdir(parents=True, exist_ok=True)
+            capture = visual_out / "0402-step41-native-room-pin-drag.png"
+            capture.write_bytes(png)
+            print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
+        return
     if threads:
         verify_rooms_pin_threads(folder, bun, negative, visual_out, lines)
         return
@@ -4328,6 +4365,8 @@ if __name__ == "__main__":
                       help="verify native room pin selection and Reply in background AppKit")
     mode.add_argument("--rooms-pin-clusters", action="store_true",
                       help="verify native room pin clustering in background AppKit")
+    mode.add_argument("--rooms-pin-drag", action="store_true",
+                      help="verify native room pin dragging and cancellation in background AppKit")
     mode.add_argument("--automation", action="store_true", help="verify background macOS automation")
     mode.add_argument("--agents", action="store_true", help="replay an offline companion in background AppKit")
     mode.add_argument("--launch-files", action="store_true",
@@ -4366,7 +4405,7 @@ if __name__ == "__main__":
     photo_picker = args.photo_picker or args.photo_picker_negative_control
     rooms = (args.rooms or args.rooms_interop or args.rooms_presence or args.rooms_comments
              or args.rooms_replies or args.rooms_resolution or args.rooms_pins or args.rooms_pin_threads
-             or args.rooms_pin_clusters)
+             or args.rooms_pin_clusters or args.rooms_pin_drag)
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
         raise SystemExit("Wrong SDK")
     os.environ["EXACT_ROOT"] = str(SDK)
@@ -4406,9 +4445,9 @@ if __name__ == "__main__":
                 verify_rooms_interop(product, folder, bun, args.negative_control, args.visual_out)
             elif args.rooms_presence:
                 verify_rooms_presence(product, folder, bun, args.negative_control, args.visual_out)
-            elif args.rooms_pins or args.rooms_pin_threads or args.rooms_pin_clusters:
+            elif args.rooms_pins or args.rooms_pin_threads or args.rooms_pin_clusters or args.rooms_pin_drag:
                 verify_rooms_pins(product, folder, bun, args.negative_control, args.visual_out,
-                                  threads=args.rooms_pin_threads, clusters=args.rooms_pin_clusters)
+                                  threads=args.rooms_pin_threads, clusters=args.rooms_pin_clusters, drag=args.rooms_pin_drag)
             elif args.rooms_comments or args.rooms_replies or args.rooms_resolution:
                 verify_rooms_comments(product, folder, bun, args.negative_control, args.visual_out,
                                       replies=args.rooms_replies, resolution=args.rooms_resolution)

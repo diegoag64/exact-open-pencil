@@ -14,7 +14,8 @@ extension Board {
     if !["native-room-copy.fig", "native-interop-copy.fig", "native-presence-copy.fig",
          "native-comments-copy.fig", "native-replies-copy.fig", "native-resolution-seed.fig",
          "native-resolution-resolved.fig", "native-resolution-copy.fig",
-         "native-pin-threads-copy.fig", "peer-pin-threads-copy.fig"].contains(Self.roomSaveName) {
+         "native-pin-threads-copy.fig", "peer-pin-threads-copy.fig",
+         "native-pin-drag.fig", "peer-pin-drag.fig"].contains(Self.roomSaveName) {
       Self.roomSavePanel = completion
     } else {
       completion(folder.appendingPathComponent(Self.roomSaveName))
@@ -33,6 +34,7 @@ extension Board {
         else if trial.hasPrefix("native-rooms-pins") { try await testRoomsPins() }
         else if trial.hasPrefix("native-rooms-pin-threads") { try await testRoomsPins(threads: true) }
         else if trial.hasPrefix("native-rooms-pin-clusters") { try await testRoomsPins(clusters: true) }
+        else if trial.hasPrefix("native-rooms-pin-drag") { try await testRoomsPins(drag: true) }
         else { try await testRooms() }
       } catch {
         print("FAIL native rooms:", error.localizedDescription)
@@ -114,17 +116,22 @@ extension Board {
       !light(color(1, 2)) && !light(color(16, -34)) && !light(color(34, -16))
   }
 
-  private func pressRoomCanvas(_ point: CGPoint) throws {
-    guard let window, let content = window.contentView, content.hitTest(convert(point, to: content.superview)) === self else {
+  private func roomMouse(_ type: NSEvent.EventType, at point: CGPoint) throws {
+    guard let window, let content = window.contentView,
+          type != .leftMouseDown || content.hitTest(convert(point, to: content.superview)) === self else {
       throw Failure("The native witness point was not on the canvas")
     }
-    for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
-      guard let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: [],
-        timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
-      else { throw Failure("Missing background pin click event") }
-      if type == .leftMouseDown { mouseDown(with: event) }
-      else { mouseUp(with: event) }
-    }
+    guard let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: [],
+      timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+    else { throw Failure("Missing background pin mouse event") }
+    if type == .leftMouseDown { mouseDown(with: event) }
+    else if type == .leftMouseDragged { mouseDragged(with: event) }
+    else { mouseUp(with: event) }
+  }
+
+  private func pressRoomCanvas(_ point: CGPoint) throws {
+    try roomMouse(.leftMouseDown, at: point)
+    try roomMouse(.leftMouseUp, at: point)
   }
 
   private func testRoomsPinClusters(peer: Board, thread: RoomComment, content: NSView,
@@ -208,27 +215,29 @@ extension Board {
       guard try hasPin(self, tip: tip(on: self, at: member)) else { throw Failure("Zoom failed to separate pins") }
     }
     let firstTip = tip(on: self, at: initial)
-    guard pressRoomPin(at: CGPoint(x: firstTip.x + 16, y: firstTip.y - 16)),
-          selectedRoomPin?.thread == thread.id else { throw Failure("Separated pin did not open") }
+    try pressRoomCanvas(CGPoint(x: firstTip.x + 16, y: firstTip.y - 16))
+    guard selectedRoomPin?.thread == thread.id else { throw Failure("Separated pin did not open") }
     try await zoom(self, 1)
     let activeTip = tip(on: self, at: initial)
-    guard selectedRoomPin?.thread == thread.id,
-          pressRoomPin(at: CGPoint(x: activeTip.x + 16, y: activeTip.y - 16)),
-          selectedRoomPin == nil, try bubble(self), try bubble(peer)
+    guard selectedRoomPin?.thread == thread.id else { throw Failure("Zoom lost the open pin") }
+    try pressRoomCanvas(CGPoint(x: activeTip.x + 16, y: activeTip.y - 16))
+    guard selectedRoomPin == nil, try bubble(self), try bubble(peer)
     else { throw Failure("Open pin joined the count or did not regroup on close") }
     // At 50% the two endpoints form a count centered on the open bridge.
     try await zoom(self, 2)
-    func pressBridge() -> Bool {
+    func pressBridge() throws {
       let point = tip(on: self, at: middle)
-      return pressRoomPin(at: CGPoint(x: point.x + 16, y: point.y - 16))
+      try pressRoomCanvas(CGPoint(x: point.x + 16, y: point.y - 16))
     }
-    guard pressBridge(), selectedRoomPin?.thread == bridge.id else { throw Failure("Bridge did not open") }
+    try pressBridge()
+    guard selectedRoomPin?.thread == bridge.id else { throw Failure("Bridge did not open") }
     try await zoom(self, 0.5)
     guard try bubble(self, numeralY: -24),
           let overlap = try capture(content, content.bounds).representation(using: .png, properties: [:])
     else { throw Failure("Open bridge obscured the count") }
     try overlap.write(to: folder.appendingPathComponent("native-rooms-pin-overlap.png"))
-    guard pressBridge(), selectedRoomPin == nil else { throw Failure("Open bridge lost its hit target") }
+    try pressBridge()
+    guard selectedRoomPin == nil else { throw Failure("Open bridge lost its hit target") }
     try await zoom(self, 1)
     split(down: false)
     try await untilRoom("Missing split for clusters") { !busy && state?.activePane == 1 }
@@ -292,7 +301,112 @@ extension Board {
     print("PASS both overlapping numerals fitted their own pins")
   }
 
-  private func testRoomsPins(threads: Bool = false, clusters: Bool = false) async throws {
+  private func testRoomsPinDrag(peer: Board, thread: RoomComment, content: NSView) async throws {
+    guard let engine, let remote = peer.engine, let roomId = room?.id, let window, let snapshot = state else {
+      throw Failure("Missing room for pin drag")
+    }
+    let initial = CGPoint(x: thread.x, y: thread.y)
+    let moved = CGPoint(x: initial.x + 20, y: initial.y + 20)
+    let zoomed: Snapshot = try await engine.request(["op": "zoomPane", "revision": snapshot.revision,
+      "visit": snapshot.visit, "index": 0, "camera": ["x": initial.x, "y": initial.y, "zoom": 2]])
+    anchors.removeValue(forKey: 0)
+    try show(zoomed)
+    split(down: false)
+    try await untilRoom("Missing split for pin drag") { !busy && state?.activePane == 1 }
+    let origin = tip(on: self, at: initial)
+    let target = tip(on: self, at: moved)
+    guard let before = state, let other = peer.state, target.x - origin.x == 40 else {
+      throw Failure("Expected a 200% left pane")
+    }
+    func mouse(_ type: NSEvent.EventType, _ delta: CGFloat) throws {
+      try roomMouse(type, at: CGPoint(x: origin.x + 8 + delta, y: origin.y - 8 + delta))
+    }
+    func preview() throws {
+      try mouse(.leftMouseDown, 0)
+      for delta in [10, 20, 30, 40] { try mouse(.leftMouseDragged, CGFloat(delta)) }
+      guard try hasPin(self, tip: target), try !hasPin(self, tip: origin),
+            try hasPin(self, tip: tip(on: self, at: initial, pane: 1)),
+            try hasPin(peer, tip: tip(on: peer, at: initial)), selectedRoomPin == nil,
+            state?.revision == before.revision, peer.state?.revision == other.revision,
+            window.firstResponder === self else { throw Failure("Missing pane-local 40 pt drag preview") }
+    }
+    for escape in [true, false] {
+      try preview()
+      if escape {
+        guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+          isARepeat: false, keyCode: 53) else { throw Failure("Missing Escape event") }
+        keyDown(with: key)
+      } else {
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+      }
+      try mouse(.leftMouseUp, 40)
+      guard !busy, try hasPin(self, tip: origin), try !hasPin(self, tip: target), selectedRoomPin == nil,
+            state?.revision == before.revision, state?.activePane == 1 else { throw Failure("Cancelled pin moved") }
+    }
+    print("PASS native pin preview stayed local and cancelled")
+    let negative = trial.hasSuffix("negative")
+    if negative { let _: Bool = try await engine.request(["op": "testDropRoomUpdates"]) }
+    try preview()
+    guard let png = try capture(content, content.bounds).representation(using: .png, properties: [:])
+    else { throw Failure("Missing pin drag capture") }
+    try png.write(to: folder.appendingPathComponent("native-rooms-pin-drag.png"))
+    try mouse(.leftMouseUp, 40)
+    try await untilRoom("Local drop did not move the pin") {
+      try !busy && state?.revision == before.revision + 1 && hasPin(self, tip: target)
+    }
+    guard state?.activePane == 1, state?.paneSelections == before.paneSelections,
+          state?.undo == before.undo, state?.redo == before.redo, selectedRoomPin == nil,
+          try hasPin(self, tip: tip(on: self, at: moved, pane: 1)) else { throw Failure("Drop changed view or history") }
+    print("PASS native pin moved once at 200% in the inactive pane")
+    if negative {
+      try await untilRoom("Move was not dropped") {
+        let drops: Int = try await engine.request(["op": "testDroppedRoomUpdates"])
+        return drops > 0
+      }
+    }
+    try await untilRoom(negative ? "dropped move left the peer at the original tip" : "Peer missed the pin move",
+                        timeout: negative ? .seconds(2) : .seconds(12)) {
+      try !peer.busy && peer.state?.revision == other.revision + 1 && hasPin(peer, tip: tip(on: peer, at: moved))
+    }
+    guard !negative else { throw Failure("Dropped move unexpectedly reached the peer") }
+
+    try mouse(.leftMouseDown, 40)
+    try mouse(.leftMouseDragged, 0)
+    guard try hasPin(self, tip: origin),
+          try await remote.addRoomReply(text: "During drag", roomId: roomId, pageId: thread.pageId,
+                                        visit: other.visit, threadId: thread.id, replyToResolved: false)
+    else { throw Failure("Could not reply during drag") }
+    try await untilRoom("Peer update did not discard the preview") {
+      try !busy && !peer.busy && state?.revision == before.revision + 2 && hasPin(self, tip: target)
+    }
+    try mouse(.leftMouseUp, 0)
+    guard !busy, selectedRoomPin == nil else { throw Failure("Stale release edited or opened the thread") }
+    for (board, name) in [(self, "native-pin-drag.fig"), (peer, "peer-pin-drag.fig")] {
+      Self.roomSaveName = name
+      board.saveCopy()
+      try await untilRoom("Pin drag save was not acknowledged") {
+        !board.busy && board.state?.dirty == false && FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path)
+      }
+    }
+    let down = CGPoint(x: target.x + 8, y: target.y - 8)
+    try roomMouse(.leftMouseDown, at: down)
+    try roomMouse(.leftMouseDragged, at: CGPoint(x: down.x + 3, y: down.y))
+    guard try hasPin(self, tip: CGPoint(x: target.x + 3, y: target.y)) else {
+      throw Failure("Exactly three points did not start a drag")
+    }
+    try roomMouse(.leftMouseUp, at: down)
+    guard selectedRoomPin == nil, !busy, state?.dirty == false else { throw Failure("Returning to origin opened or edited") }
+    try roomMouse(.leftMouseDown, at: down)
+    try roomMouse(.leftMouseDragged, at: CGPoint(x: down.x + 2, y: down.y))
+    try roomMouse(.leftMouseUp, at: CGPoint(x: down.x + 2, y: down.y))
+    try await untilRoom("Two points did not open the pin") {
+      !busy && selectedRoomPin?.thread == thread.id && state?.activePane == 0 && state?.dirty == false
+    }
+    print("PASS peer edit cancelled the drag and both copies saved")
+  }
+
+  private func testRoomsPins(threads: Bool = false, clusters: Bool = false, drag: Bool = false) async throws {
     try await untilRoom("Missing background workspace") { window != nil && superview is WorkspaceView }
     guard let window, let content = window.contentView, let host = superview as? WorkspaceView else {
       throw Failure("Missing background canvas")
@@ -351,6 +465,11 @@ extension Board {
       throw Failure("Missing 32 pt native canvas pin at the posted tip")
     }
     print("PASS both native canvases drew a 32 pt pin at the anchor")
+    if drag {
+      try click("room-panel")
+      try await testRoomsPinDrag(peer: peer, thread: thread, content: content)
+      return
+    }
     if threads {
       try await testRoomsPinThreads(peer: peer, first: thread, window: window, content: content, controls: host.rooms)
       return
