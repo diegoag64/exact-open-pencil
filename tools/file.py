@@ -592,6 +592,18 @@ def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_conte
     check_asset(SOURCE / demo, LEDGER["sha256"][demo])
     shutil.copyfile(SOURCE / demo, work / "engine/demo.fig")
     (work / "node_modules").symlink_to(SOURCE / "node_modules")
+    runtime_aliases = []
+    if entry == "mac-host.mjs":
+        # Keep the same scrubber and per-window repeat cache as web. Only
+        # the recorder behind runtime.ts differs on the private native page.
+        stage = work / "engine/runtime"
+        (stage / "events").mkdir(parents=True)
+        shutil.copyfile(SOURCE / "src/app/diagnostics/events/runtime.ts", stage / "events/runtime.ts")
+        shutil.copyfile(ROOT / "engine/diagnostics-runtime.mjs", stage / "error.js")
+        shutil.copyfile(ROOT / "engine/diagnostics-macos.mjs", stage / "recorder.js")
+        runtime_aliases = ["--alias:@/app/document/recovery/session=./engine/runtime/error.js",
+                           '--define:__OPENPENCIL_APP_VERSION__="Exact port"',
+                           "--alias:@=" + str(SOURCE / "src")]
     online = ["--alias:node:%s=%s" % (name, ROOT / "tools/file/node-stub.mjs") for name in ("path", "url", "process")]
     unifont = (SOURCE / "packages/core/node_modules/unifont").resolve()
     for package in ("unifont", "css-tree", "fnv1a-64", "std-env", "source-map-js"):
@@ -610,7 +622,7 @@ def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_conte
         "--alias:viewport-fit=" + str(SOURCE / "packages/core/src/editor/viewport/actions.ts"),
         "--alias:guest-name=" + str(SOURCE / "src/app/collab/guest-name.ts"),
         "--alias:local-fonts=" + str(SOURCE / "packages/core/src/text/font/local.ts"),
-        "--external:undici", *online,
+        "--external:undici", *online, *runtime_aliases,
         "--define:FIXED_TEST_IDS=" + str(fixed).lower(), "--minify-syntax",
         "--outfile=" + str(engine / output), "--log-level=error"
     ], cwd=work, check=True)

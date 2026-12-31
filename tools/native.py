@@ -4133,7 +4133,105 @@ def verify_resize_commands(product, folder):
         assert report["dialogs_open"] == 0 and report["focused_test_id"] == "commands", trial
 
 
+def verify_runtime_diagnostics(product, folder, visual_out=None):
+    work = folder / "runtime"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("en")
+    preference = work / "open-pencil:diagnostics-enabled"
+    burst = subprocess.check_output(["node", "--input-type=module", "-e", """
+      import { runtimeBurst } from "./tools/diagnostics/workspace.mjs";
+      console.log(runtimeBurst.toString());
+    """], cwd=ROOT, text=True)
+    (work / "burst.js").write_text(burst + """
+      let inspected = false, requests = 0;
+      const blocked = () => { requests++; throw new Error("unexpected request"); };
+      window.fetch = XMLHttpRequest.prototype.send = blocked;
+      navigator.sendBeacon = blocked;
+      let now = Date.now();
+      Date.now = () => now;
+      const settle = () => new Promise(resolve => setTimeout(resolve, 200));
+      await runtimeBurst(false, true);
+      await settle();
+      const report = error => dispatchEvent(new ErrorEvent("error", { error }));
+      now += 1999;
+      report("password=PRIVATE_CHANGED");
+      await settle();
+      now++;
+      report("password=PRIVATE_CHANGED");
+      const failure = Object.assign(new RangeError("PRIVATE_TEXT"), { stack: "PRIVATE_FRAME" });
+      Object.defineProperty(failure, "code", { get() { inspected = true; return 22; } });
+      report(failure);
+      report(Object.assign(new Error("PRIVATE_CONTENT"), {
+        name: "PRIVATE_NAME", code: "PRIVATE_CODE", stack: "PRIVATE_STACK"
+      }));
+      await settle();
+      return JSON.stringify({ inspected, requests });
+    """)
+    expected = [("TypeError", "window", None), ("UnknownError", "window", None),
+                ("Error", "rejection", None), ("UnknownError", "window", None),
+                ("RangeError", "window", "22"), ("Error", "window", None)]
+    events = []
+
+    def replay(name, enabled):
+        started = time.time_ns() // 1_000_000
+        trial = "welcome-diagnostics-runtime-" + name
+        output = launch(product, work, trial, "press:open;wait:4000")
+        assert "unexpected diagnostics request" not in output and "runtime burst " in output, trial
+        status = json.loads(output.split("runtime burst ", 1)[1].splitlines()[0])
+        logs = list(work.glob("*/storage-v1/diagnostics.json"))
+        assert len(logs) == 1, f"{trial}: expected one local diagnostics log"
+        assert status == {"inspected": enabled, "requests": 0}, (trial, status)
+        stored = json.loads(logs[0].read_bytes())
+        if enabled:
+            added = stored[len(events):]
+            assert len(added) == len(expected), (trial, len(added))
+            for entry, (error, source, code) in zip(added, expected):
+                assert re.fullmatch(r"[a-f0-9-]{36}", entry["id"])
+                assert all(event["id"] != entry["id"] for event in events)
+                assert started <= entry["timestamp"] <= time.time_ns() // 1_000_000
+                events.append({
+                    "id": entry["id"], "timestamp": entry["timestamp"],
+                    "category": "runtime", "name": "runtime.error", "level": "error",
+                    "attributes": {"source": source, "errorName": error, "errorCode": code},
+                })
+        assert stored == events, f"{trial}: unexpected runtime fields or count"
+        return logs[0]
+
+    log = replay("default", True)
+    previous = log.read_bytes()
+    sibling = log.parent / "sibling"
+    sibling.write_bytes(b"other storage record")
+    row = "diagnostic-" + events[-2]["id"]
+    show = "press:settings-open;wait:500"
+    toggle = ";press:settings-diagnostics;wait:400"
+    for name, action, value in [
+        ("expanded", f";focus:{row};press:{row};wait:400", None),
+        ("disabled", toggle, "false"), ("enabled", toggle, "true"),
+    ]:
+        trial = "welcome-diagnostics-runtime-" + name
+        output = launch(product, work, trial, show + action, "light", environment={"TZ": "UTC"})
+        assert "unexpected diagnostics request" not in output, trial
+        texts = json.loads((work / (trial + ".json")).read_text())["texts"]
+        assert not any("PRIVATE_" in text for text in texts), trial
+        assert texts.count("Error: UnknownError") == 2 and texts.count("Error: Error") == 2, trial
+        assert ("✓  Local diagnostics" in texts) == (value != "false"), trial
+        assert (preference.read_text() if preference.exists() else None) == value, trial
+        if name == "expanded":
+            assert "errorName: RangeError · errorCode: 22 · source: window" in texts, trial
+        if name == "disabled":
+            replay("optout", False)
+        assert log.read_bytes() == previous, trial
+    replay("resumed", True)
+    assert sibling.read_bytes() == b"other storage record" and preference.read_text() == "true"
+    if visual_out:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        shutil.copy(work / "welcome-diagnostics-runtime-expanded-host.png", visual_out / "0404-native-runtime.png")
+    print("Passed native runtime recording, repeat suppression, opt-out and re-enable")
+
+
 def verify_diagnostics(product, folder, visual_out=None):
+    verify_runtime_diagnostics(product, folder, visual_out)
     work = folder / "diagnostics"
     work.mkdir()
     (work / "welcome.done").touch()

@@ -107,6 +107,8 @@ actor ScopedFileRecords {
   }
 
   static let diagnosticsChanged = Notification.Name("pencil.diagnosticsChanged")
+  static let knownErrorNames = ["TypeError", "RangeError", "AbortError", "NotReadableError", "QuotaExceededError",
+                                "SecurityError", "InvalidStateError", "DataError", "UnknownError"]
   private var diagnosticsLog: URL { root.appendingPathComponent("diagnostics.json") }
   private var retentionFile: URL { root.appendingPathComponent("preferences/diagnostics-retention") }
   private static let retentionRange = 50...20_000
@@ -208,9 +210,7 @@ actor ScopedFileRecords {
                       category: category, level: level, summary: summary, fields: fields)
       }
       let name = attributes["errorName"] as? String ?? ""
-      let known = ["TypeError", "RangeError", "AbortError", "NotReadableError", "QuotaExceededError",
-                   "SecurityError", "InvalidStateError", "DataError", "UnknownError"]
-      let errorName = known.contains(name) ? name : "Error"
+      let errorName = Self.knownErrorNames.contains(name) ? name : "Error"
       func errorFields() -> String {
         var fields = "errorName: \(errorName)"
         if let code = attributes["errorCode"] as? String, let number = Int(code), (0...25).contains(number) {
@@ -286,18 +286,29 @@ actor ScopedFileRecords {
     try delete(diagnosticsLog)
   }
 
-  // Serialize the read and atomic replacement across windows. The engine's
-  // raw error can quote private data, so it never enters this API.
   func recordFIGOpenFailure() async throws {
+    try await appendDiagnostic(category: "document", name: "document.operation.failed", attributes: [
+      "operation": "open", "format": "fig", "errorName": "Error",
+      "errorCode": NSNull(), "retryable": NSNull()
+    ])
+  }
+
+  func recordRuntimeFailure(source: String, name: String, code: String?) async throws {
+    guard ["window", "rejection"].contains(source) else { return }
+    let number = code.flatMap(Int.init).flatMap { (0...25).contains($0) ? String($0) : nil }
+    try await appendDiagnostic(category: "runtime", name: "runtime.error", attributes: [
+      "source": source, "errorName": Self.knownErrorNames.contains(name) ? name : "Error",
+      "errorCode": number as Any? ?? NSNull()
+    ])
+  }
+
+  // Serialize the read and atomic replacement across windows.
+  private func appendDiagnostic(category: String, name: String, attributes: [String: Any]) async throws {
     var events = try readDiagnostics()
     events.append([
       "id": UUID().uuidString.lowercased(),
       "timestamp": Int64(Date().timeIntervalSince1970 * 1000),
-      "category": "document", "level": "error", "name": "document.operation.failed",
-      "attributes": [
-        "operation": "open", "format": "fig", "errorName": "Error",
-        "errorCode": NSNull(), "retryable": NSNull()
-      ] as [String: Any]
+      "category": category, "level": "error", "name": name, "attributes": attributes
     ])
     try writeDiagnostics(events, limit: diagnosticsRetention())
     await MainActor.run {

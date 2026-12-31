@@ -1008,7 +1008,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   func joinRoom(_ input: String, joined: @escaping () -> Void) {
     guard canJoinRoom else { return }
     run(keepingLabel: true) { [self] in
-      let next = Engine()
+      let next = documentEngine()
       pending = next
       defer {
         pending = nil
@@ -5822,7 +5822,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private func loadDocument(_ path: URL?, name: String, tour: Bool = false, bytes: Data? = nil,
                             draftId: String? = nil, rememberFile: Bool = true, board: Bool = false) async throws {
-    let next = Engine()
+    let next = documentEngine()
     pending = next
     defer {
       if next !== engine {
@@ -5918,6 +5918,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   private func awaitingAutomation(_ id: String) -> Bool {
     automationCalls.contains(id) || automationRefreshes.contains(id) || agent(in: id)?.acting == true
+  }
+
+  private func documentEngine() -> Engine {
+    let target = Engine()
+    target.diagnosticsEnabled = { [weak self] in
+      guard let self, !closed else { return false }
+      return diagnosticsEnabled
+    }
+    return target
   }
 
   private func bindEngine(_ target: Engine, tabId: String) {
