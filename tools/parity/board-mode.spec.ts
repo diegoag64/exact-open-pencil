@@ -91,6 +91,53 @@ test('edit a Markdown paragraph, undo, redo and reopen its FIG', async () => {
   await record('reopen', edited)
 })
 
+test('broken references and unsafe links stay unlinked across FIG reopen', async () => {
+  const { page, canvas } = editor
+  const spec = specDriver(() => page)
+  const markdown = process.env.SPEC_LINKS
+  if (!markdown) throw new Error('Missing spec link fixture')
+  const origin = new URL(page.url()).origin
+  await page.context().route('**/*', route =>
+    route.request().url().startsWith(origin + '/') ? route.continue() : route.abort()
+  )
+  await canvas.clearCanvas()
+  await canvas.setView({ zoom: 1, panX: -200, panY: -80 })
+  const id = await spec.place('# Draft\n', { x: 250, y: 165 })
+  await spec.setMarkdown(id, markdown)
+  for (const phase of ['edited', 'reopen']) {
+    if (phase === 'reopen') await reopenCopy('Links.fig')
+    await page.getByTestId('properties-tab-design').click()
+    await spec.select(id)
+    await page.getByTestId('spec-edit-markdown').click()
+    await expect(page.getByTestId('code-panel-source')).toHaveText('Markdown')
+    const lines = page.locator('[data-slot="code-editor"] .cm-content .cm-line')
+    await expect(lines.first()).toHaveText('# Release links')
+    const editorSource = (await lines.allTextContents()).join('\n')
+    await expect.poll(async () => (await spec.specs()).map(s => s.markdown)).toEqual([markdown])
+    await expect.poll(spec.fontsReady).toBe(true)
+    await waitForSettledScene(page)
+    const [current] = await spec.specs()
+    expect(current.id).toBe(id)
+    const blocks = await page.evaluate(id => {
+      const graph = window.openPencil?.getStore?.()?.graph
+      if (!graph) throw new Error('Missing spec graph')
+      return graph.getChildren(id).map(({ text, styleRuns }) => ({
+        text,
+        runs: styleRuns.flatMap(({ start, length, style }) => {
+          const token = style.boundVariables?.characters
+          const link = style.hyperlink
+          return token || link ? [{ start, length, token, link, decoration: style.textDecoration }] : []
+        })
+      }))
+    }, id)
+    console.log('0302 L ' + JSON.stringify({ phase, markdown: current.markdown, editorSource, blocks }))
+    const output = process.env.BOARD_MODE_VISUAL_OUT
+    if (output && phase === 'edited') {
+      await page.screenshot({ path: join(output, '0302-openpencil-links.png') })
+    }
+  }
+})
+
 test('R draws the mode-specific node from a host drag', async () => {
   const { page, canvas } = editor
   const origin = 100
