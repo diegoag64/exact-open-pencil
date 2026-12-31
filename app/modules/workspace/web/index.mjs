@@ -6330,11 +6330,15 @@ class Workspace {
       this.showFontIssues();
       // As in OpenPencil, trying again asks for the visitor's own fonts first.
       const worker = this.worker;
+      const preparation = this.beginPreparation("font-retry", "reading", worker);
       const asked = this.fontAccess && this.fontAccess.state !== "denied" ? this.listSystemFonts(false) : Promise.resolve();
       return void asked.then(() => {
         if (!this.closed && this.worker === worker && this.state)
           return this.apply(null, { op: "fonts", retry: true, revision: this.state.revision });
       }).finally(() => {
+        // The user may have switched tabs or started other work while
+        // permission was pending. An already settled handle ignores this.
+        preparation?.cancel("superseded");
         this.retryingFonts = false;
         if (this.closed) return;
         this.showFontIssues();
@@ -8543,7 +8547,7 @@ class Workspace {
     if (!pageSwitch && !fontRetry) return this.applyProjection(intent, request, options);
     const preparation = pageSwitch
       ? this.beginPreparation("page-switch", "populating-page", this.worker)
-      : this.beginPreparation("font-retry", "reading", this.worker);
+      : this.preparations.get(this.worker);
     try {
       const result = await this.applyProjection(intent, request, options, preparation);
       preparation?.complete();

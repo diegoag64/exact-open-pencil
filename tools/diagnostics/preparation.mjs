@@ -105,16 +105,58 @@ export async function exercisePreparations(context, origin, expect, archive, cap
   await toggle.click();
   await canvas.press("PageUp");
   await expect(ready).toHaveAttribute("data-page", first);
+  await page.addInitScript(() => {
+    const query = navigator.permissions.query.bind(navigator.permissions);
+    navigator.permissions.query = request => request.name === "local-fonts"
+      ? Promise.resolve({ state: "prompt" }) : query(request);
+    window.queryLocalFonts = () => new Promise(resolve => {
+      window.answerFonts = () => {
+        delete window.answerFonts;
+        resolve([]);
+      };
+    });
+  });
   await page.reload();
   await open();
   await ready.waitFor();
   assert.deepEqual(await read(page), log);
   await toggle.click();
   await page.getByTestId("font-status-toggle").click();
-  await page.getByTestId("font-status-retry").click();
+  const retryButton = page.getByTestId("font-status-retry");
+  const startRetry = async () => {
+    await retryButton.click();
+    await page.waitForFunction(() => !!window.answerFonts);
+  };
+  const finishRetry = async () => {
+    await page.evaluate(() => window.answerFonts());
+    await expect(retryButton).toHaveAttribute("aria-disabled", "false");
+  };
+  await page.evaluate(() => { performance.now = () => 1000; });
+  await startRetry();
+  await page.evaluate(() => { performance.now = () => 6000; });
+  await finishRetry();
+  await page.evaluate(() => { delete performance.now; });
   await expect.poll(() => read(page)).toHaveLength(4);
   const retry = (await read(page)).at(-1);
-  check(retry, "font-retry", "completed", "preparing-render", retry.attributes.durationBucket);
+  check(retry, "font-retry", "completed", "preparing-render", "5s-30s");
+
+  await startRetry();
+  await toggle.click();
+  await finishRetry();
+  assert.equal((await read(page)).length, 4);
+  await toggle.click();
+
+  // A page switch can supersede a retry while permission is pending.
+  await startRetry();
+  await canvas.press("PageDown");
+  await expect(ready).toHaveAttribute("data-page", second);
+  await finishRetry();
+  const overlap = (await read(page)).slice(4);
+  assert.equal(overlap.length, 2);
+  const stopped = overlap.find(event => event.attributes.kind === "font-retry");
+  check(stopped, "font-retry", "cancelled", "reading", stopped.attributes.durationBucket, null, "superseded");
+  const switched = overlap.find(event => event.attributes.kind === "page-switch");
+  check(switched, "page-switch", "completed", "preparing-render", switched.attributes.durationBucket);
 
   await page.getByRole("button", { name: /rectangle/i }).first().click();
   const dirty = '[data-dirty="true"]:not([aria-busy="true"])';
@@ -133,10 +175,9 @@ export async function exercisePreparations(context, origin, expect, archive, cap
   await page.close();
   page = await context.newPage();
   await page.goto(origin);
-  await expect.poll(() => read(page)).toHaveLength(5);
+  await expect.poll(() => read(page)).toHaveLength(7);
   const restored = await read(page);
-  assert.equal(restored.length, 5);
-  check(restored[4], "recovery-restore", "completed", "preparing-render", restored[4].attributes.durationBucket);
+  check(restored[6], "recovery-restore", "completed", "preparing-render", restored[6].attributes.durationBucket);
   await page.locator(dirty).waitFor();
 
   // Exercise the published view's teardown while a File read is still
@@ -150,12 +191,6 @@ export async function exercisePreparations(context, origin, expect, archive, cap
       let rejectRead;
       file.arrayBuffer = () => new Promise((resolve, reject) => { rejectRead = reject; });
       const opening = original.call(this, file);
-      // UI commands serialize. Drive the controller directly to overlap
-      // two preparations on the same worker while the new open is pending.
-      const first = this.beginPreparation("page-switch", "populating-page", this.worker);
-      const second = this.beginPreparation("font-retry", "reading", this.worker);
-      first.complete();
-      window.finishRetry = () => second.fail("font-failed");
       window.finishRead = async () => {
         this.destroy();
         rejectRead(Error("PRIVATE_LATE_FAILURE"));
@@ -166,17 +201,10 @@ export async function exercisePreparations(context, origin, expect, archive, cap
   }, (await module).url());
   await open();
   await page.waitForFunction(() => !!window.finishRead);
-  const superseded = await read(page);
-  assert.equal(superseded.length, 6);
-  check(superseded[5], "page-switch", "cancelled", "populating-page", superseded[5].attributes.durationBucket, null, "superseded");
-  await toggle.click();
-  await page.evaluate(() => window.finishRetry());
-  assert.deepEqual(await read(page), superseded);
-  await toggle.click();
   await page.evaluate(() => window.finishRead());
   const cancelled = await read(page);
-  assert.equal(cancelled.length, 7);
-  check(cancelled[6], "document-open", "cancelled", "decoding", cancelled[6].attributes.durationBucket, null, "tab-closed");
-  await expect(rows).toHaveCount(7);
+  assert.equal(cancelled.length, 8);
+  check(cancelled[7], "document-open", "cancelled", "decoding", cancelled[7].attributes.durationBucket, null, "tab-closed");
+  await expect(rows).toHaveCount(8);
   await expect(rows.first()).toContainText("Cancelled: tab-closed");
 }
