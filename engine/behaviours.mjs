@@ -25,9 +25,13 @@ function values(control, state) {
   return { disabled, invalid, interaction: shown, value: mapped?.[shown] ?? states?.rest };
 }
 
+function isOverlay(kind) {
+  return kind === "tooltip" || kind === "popover";
+}
+
 function playableControl({ kind, parts }) {
   return kind === "button" || kind === "switch" ||
-    (kind === "tooltip" && Boolean(parts.trigger && parts.content && parts.trigger !== parts.content));
+    (isOverlay(kind) && Boolean(parts?.trigger && parts.content && parts.trigger !== parts.content));
 }
 
 export function playbackControls(graph, rootId, { behaviourControls, openedControls, resolvePlayState }) {
@@ -36,7 +40,7 @@ export function playbackControls(graph, rootId, { behaviourControls, openedContr
   // on a private graph, retaining the values designed on the closed instance.
   const open = new Map();
   for (const [path, control] of designed) {
-    if (control.kind === "tooltip" && control.parts.trigger && control.booleans.open?.definition.type === "VARIANT")
+    if (isOverlay(control.kind) && control.parts?.trigger && control.booleans.open?.definition.type === "VARIANT")
       open.set(path, instanceState(control, { open: true }));
   }
   let controls = designed;
@@ -58,7 +62,7 @@ export function playbackControls(graph, rootId, { behaviourControls, openedContr
 function describe(control, state) {
   const parts = state.open && control.openParts ? control.openParts : control.parts;
   return { path: control.path, kind: control.kind, ...values(control, state),
-    ...(control.kind === "tooltip" && { open: state.open, trigger: parts.trigger, content: parts.content }),
+    ...(isOverlay(control.kind) && { open: state.open, trigger: parts.trigger, content: parts.content }),
     ...(control.kind === "switch" && { checked: state.checked }) };
 }
 
@@ -66,7 +70,7 @@ function instanceState(control, state) {
   const variants = {}, properties = {}, prefer = {};
   for (const [key, { designed, definition, on, off }] of Object.entries(control.booleans)) {
     const checked = key === "value" && control.kind === "switch" ? state.checked
-      : key === "open" && control.kind === "tooltip" ? state.open : designed;
+      : key === "open" && isOverlay(control.kind) ? state.open : designed;
     if (definition.type === "BOOLEAN") properties[definition.id] = String(checked);
     else if (definition.type === "VARIANT") {
       const value = checked ? on : off;
@@ -75,7 +79,7 @@ function instanceState(control, state) {
   }
   const { value } = values(control, state);
   if (value) prefer[control.states.name] = value;
-  const reveal = control.kind === "tooltip" && !state.open ? [] : [...control.reveal];
+  const reveal = isOverlay(control.kind) && !state.open ? [] : [...control.reveal];
   return { variants, properties, prefer, reveal };
 }
 
@@ -141,9 +145,9 @@ export function createBehaviourSession(graph, rootId, resolvers) {
     if (time !== undefined && !Number.isFinite(time)) return { reason: "invalid" };
     const current = overrides();
     const preview = project(graph, rootId, current);
-    // Unbound content may be visible in the design even when the tooltip is closed.
+    // Unbound content may be visible in the design even when the overlay is closed.
     for (const [path, control] of controls) {
-      if (control.kind !== "tooltip" || states.get(path).open) continue;
+      if (!isOverlay(control.kind) || states.get(path).open) continue;
       const content = findLayerByPath(preview, rootId, control.parts.content);
       if (content?.visible) preview.updateNodePreview(content.id, { visible: false });
     }
@@ -166,14 +170,15 @@ export function createBehaviourSession(graph, rootId, resolvers) {
     trigger(path, type, time, project = resolvePlayState) {
       const refusal = reason();
       if (refusal) return { reason: refusal };
-      const tooltip = type === "openTooltip" || type === "closeTooltip";
-      if (typeof path !== "string" || (!activation.has(type) && !interaction.has(type) && !tooltip)) return { reason: "invalid" };
+      const overlay = type === "openTooltip" || type === "closeTooltip" ? "tooltip"
+        : type === "closePopover" ? "popover" : null;
+      if (typeof path !== "string" || (!activation.has(type) && !interaction.has(type) && !overlay)) return { reason: "invalid" };
       const control = controls.get(path);
       if (!control) return { reason: "unknown-control" };
       const state = states.get(path);
-      if (tooltip) {
-        if (control.kind !== "tooltip") return { reason: "invalid" };
-        if (type === "closeTooltip" || !values(control, state).disabled) state.open = type === "openTooltip";
+      if (overlay) {
+        if (control.kind !== overlay) return { reason: "invalid" };
+        if (type !== "openTooltip" || !values(control, state).disabled) state.open = type === "openTooltip";
         return { ...describe(control, state), activated: false, restarted: false };
       }
       const nextState = { ...state };
@@ -181,9 +186,10 @@ export function createBehaviourSession(graph, rootId, resolvers) {
       let activated = activation.has(type);
       if (activated) {
         const { disabled, invalid } = values(control, state);
-        const blocked = disabled || invalid;
+        const blocked = disabled || (invalid && control.kind !== "popover");
         if (blocked) activated = false;
         if (activated && control.kind === "switch") nextState.checked = !state.checked;
+        if (activated && control.kind === "popover") nextState.open = !state.open;
       } else {
         Object.assign(nextState, interaction.get(type));
       }

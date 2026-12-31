@@ -10920,7 +10920,7 @@ class Workspace {
     const run = this.behaviourPreview = {
       runId, tab: this.active, worker: this.worker, rootId: behaviourTarget.rootId,
       page, visit, revision, activePane, viewport, overlay, canvas, canvasTab: canvas.tabIndex,
-      buttons: new Map(), tooltips: new Map(), triggers: [], pending: false, startedAt: null, time: 0, frame: null,
+      buttons: new Map(), overlays: new Map(), triggers: [], pending: false, startedAt: null, time: 0, frame: null,
     };
     canvas.tabIndex = -1;
     overlay.hidden = false;
@@ -10935,14 +10935,11 @@ class Workspace {
     if (event.target?.isContentEditable || event.target?.matches?.("input,textarea,select")) return;
     event.preventDefault();
     event.stopPropagation();
-    let dismissed = false;
-    for (const tooltip of this.behaviourPreview.tooltips.values()) {
-      if (tooltip.open) {
-        tooltip.close();
-        dismissed = true;
-      }
+    const open = [...this.behaviourPreview.overlays.values()].filter(layer => layer.open && layer.shown);
+    for (const layer of open) {
+      if (!open.some(other => layer.children.has(other.content))) layer.escape();
     }
-    if (dismissed) return;
+    if (open.length) return;
     this.endBehaviourPreview(true, true);
   }
   endBehaviourPreview(repaint = true, restoreFocus = false) {
@@ -10950,7 +10947,7 @@ class Workspace {
     if (!run) return;
     this.behaviourPreview = null;
     this.cancelBehaviourFrame(run);
-    for (const tooltip of run.tooltips.values()) tooltip.dispose();
+    for (const layer of run.overlays.values()) layer.dispose();
     run.bitmap?.close();
     run.canvas.tabIndex = run.canvasTab;
     run.overlay.hidden = true;
@@ -11025,45 +11022,68 @@ class Workspace {
     Object.assign(layer.style, { left: left + "px", top: top + "px", width: width + "px", height: height + "px" });
     layer.style.clipPath = bounds.clip ?? "";
   }
-  bindBehaviourTooltip(run, control) {
-    const { path } = control;
+  bindBehaviourOverlay(run, control) {
+    const { path, kind } = control;
+    const popover = kind === "popover";
     const content = document.createElement("div");
-    content.id = `preview-tooltip-${run.runId}-${run.tooltips.size}`;
+    content.id = `preview-${kind}-${run.runId}-${run.overlays.size}`;
     content.style.position = "absolute";
-    content.setAttribute("role", "tooltip");
-    run.overlay.append(content);
+    content.setAttribute("role", popover ? "group" : "tooltip");
+    // The content hit area sits below its interactive children in paint order.
+    run.buttons.get(path).after(content);
     const listeners = new AbortController();
     let timer, hovered, focused;
     const setOpen = open => {
       clearTimeout(timer);
-      if (open === tooltip.open || (open && control.disabled)) return;
-      tooltip.open = open;
-      this.triggerBehaviour(run, path, open ? "openTooltip" : "closeTooltip");
+      if (open === layer.open || (open && control.disabled)) return;
+      layer.open = open;
+      const type = popover ? (open ? "click" : "closePopover") : (open ? "openTooltip" : "closeTooltip");
+      this.triggerBehaviour(run, path, type);
     };
-    const inside = node => tooltip.targets.includes(node) || node === content;
+    const inside = node => layer.targets.includes(node) || node === content || layer.children.has(node);
     const outside = event => {
       if (!event.composedPath().some(inside)) setOpen(false);
     };
-    const tooltip = {
-      content, targets: [], open: control.open,
-      close: () => setOpen(false),
+    const layer = {
+      content, targets: [], children: new Set(), open: control.open,
+      escape() {
+        const active = run.overlay.getRootNode().activeElement;
+        // The closed variant can delegate focus to a different Button.
+        if (popover && inside(active)) layer.returnFrom = active;
+        setOpen(false);
+      },
       dispose() {
         clearTimeout(timer);
         listeners.abort();
       },
     };
+    run.overlays.set(path, layer);
+    const capture = { capture: true, signal: listeners.signal };
+    window.addEventListener("pointerdown", outside, capture);
+    if (popover) {
+      // Keep the padding of a delegated trigger clickable without giving
+      // the wrapper a second focus stop.
+      const wrapper = run.buttons.get(path);
+      wrapper.addEventListener("pointerdown", event => {
+        if (wrapper.tabIndex === -1) event.preventDefault();
+      }, capture);
+      // Native buttons synthesize one click for Enter or Space, including
+      // when a Button nested in the trigger owns its keyboard activation.
+      run.overlay.addEventListener("click", event => {
+        if (!control.disabled && layer.targets.includes(event.target)) setOpen(!layer.open);
+      }, capture);
+      return;
+    }
     // A Button can move into or out of the trigger when the variant changes.
     // Release the original target even after it moves. Check the other hold
     // against the live layout since a focused or hovered Button can join it.
-    const capture = { capture: true, signal: listeners.signal };
-    window.addEventListener("pointerdown", outside, capture);
     run.overlay.addEventListener("pointerenter", event => {
       if (!inside(event.target)) return;
       hovered = event.target;
       if (inside(event.relatedTarget)) return;
       clearTimeout(timer);
       if (event.target === content) setOpen(true);
-      else if (!tooltip.open) timer = setTimeout(() => setOpen(true), 300);
+      else if (!layer.open) timer = setTimeout(() => setOpen(true), 300);
     }, capture);
     run.overlay.addEventListener("pointerleave", event => {
       if (event.target !== hovered && !inside(event.target)) return;
@@ -11079,13 +11099,12 @@ class Workspace {
       if (event.target !== focused && !inside(event.target)) return;
       focused = null;
       if (!inside(event.relatedTarget) && !content.matches(":hover") &&
-          !tooltip.targets.some(target => target.matches(":hover"))) setOpen(false);
+          !layer.targets.some(target => target.matches(":hover"))) setOpen(false);
     }, capture);
-    run.tooltips.set(path, tooltip);
-    return tooltip;
   }
   placeBehaviourControls(run, controls) {
     const { overlay, buttons, viewport } = run;
+    const active = overlay.getRootNode?.().activeElement;
     for (const control of controls) {
       const { path, kind, name, disabled, invalid, checked, bounds } = control;
       let button = buttons.get(path);
@@ -11100,7 +11119,7 @@ class Workspace {
         button.onpointercancel = () => trigger("pointerCancel");
         button.onfocus = () => { if (button.matches(":focus-visible")) trigger("focusVisible"); };
         button.onblur = () => trigger("blur");
-        if (kind !== "tooltip") button.onclick = () => { if (!button.disabled) trigger("click"); };
+        if (kind === "button" || kind === "switch") button.onclick = () => { if (!button.disabled) trigger("click"); };
         if (kind === "switch") button.setAttribute("role", "switch");
         overlay.append(button);
         buttons.set(path, button);
@@ -11111,36 +11130,56 @@ class Workspace {
       if (invalid) button.setAttribute("aria-invalid", "true");
       else button.removeAttribute("aria-invalid");
       if (kind === "switch") button.setAttribute("aria-checked", String(checked));
+      if (control.trigger && !run.overlays.has(path)) this.bindBehaviourOverlay(run, control);
     }
     for (const control of controls) {
-      if (control.kind !== "tooltip") continue;
-      const tooltip = run.tooltips.get(control.path) ?? this.bindBehaviourTooltip(run, control);
-      const { content } = tooltip;
+      const layer = run.overlays.get(control.path);
+      if (!layer) continue;
+      const { content, children } = layer;
+      const popover = control.kind === "popover";
       const button = buttons.get(control.path);
       const targets = [button];
+      children.clear();
       for (const [path, child] of buttons) {
         if (path.startsWith(control.trigger + "/")) targets.push(child);
+        if (path.startsWith(control.content + "/")) {
+          children.add(child);
+          const nested = run.overlays.get(path);
+          if (nested) children.add(nested.content);
+        }
       }
       // Wait for viewport placement before delegating the tab stop. Keep
-      // focus on a wrapper that opened the Tooltip by keyboard.
+      // focus on a wrapper that opened the overlay by keyboard.
       const delegate = !button.matches(":focus") &&
         targets.some(child => child !== button && !child.hidden && !child.disabled);
+      if (popover) button.tabIndex = delegate ? -1 : 0;
       if (delegate) {
-        button.disabled = true;
+        if (!popover) button.disabled = true;
         button.setAttribute("aria-hidden", "true");
       } else button.removeAttribute("aria-hidden");
-      for (const previous of tooltip.targets) {
+      for (const previous of layer.targets) {
         if (targets.includes(previous)) continue;
         previous.removeAttribute("aria-expanded");
         previous.removeAttribute("aria-describedby");
+        previous.removeAttribute("aria-haspopup");
+        previous.removeAttribute("aria-controls");
       }
-      tooltip.targets = targets;
+      layer.targets = targets;
       this.placeBehaviourLayer(viewport, content, control.contentBounds);
+      layer.shown = !button.hidden || !content.hidden;
       content.setAttribute("aria-label", control.description || "");
       for (const target of targets) {
         target.setAttribute("aria-expanded", String(control.open));
-        if (control.open) target.setAttribute("aria-describedby", content.id);
+        if (popover) {
+          target.setAttribute("aria-haspopup", "dialog");
+          target.setAttribute("aria-controls", content.id);
+        } else if (control.open) target.setAttribute("aria-describedby", content.id);
         else target.removeAttribute("aria-describedby");
+      }
+      if (layer.returnFrom && !control.open) {
+        if (active === layer.returnFrom)
+          targets.find(target => !target.hidden && !target.disabled && target.tabIndex >= 0)?.focus({ preventScroll: true });
+        layer.returnFrom = null;
       }
     }
   }

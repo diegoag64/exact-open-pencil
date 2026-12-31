@@ -51,16 +51,16 @@ async function check(browser, name) {
       await page.getByTestId("open").click();
       await (await chooser).setFiles(capture + "/" + path + ".fig");
     }
-    async function saveCopy(suffix, openTooltip) {
+    async function saveCopy(suffix, openContent) {
       const link = page.getByRole("link", { name: "Download FIG" });
       const previous = await link.isVisible() ? await link.getAttribute("href") : null;
       const save = page.getByTestId("save");
-      // Activate Save Copy without moving focus or dismissing a held Tooltip on pointerdown.
-      if (openTooltip) await save.dispatchEvent("click");
+      // Activate Save Copy without moving focus or dismissing the overlay on pointerdown.
+      if (openContent) await save.dispatchEvent("click");
       else await save.click();
       await expect(page.getByText("Copy saved · revision 0", { exact: true })).toBeVisible();
       if (previous) await expect(link).not.toHaveAttribute("href", previous);
-      if (openTooltip) await expect(openTooltip).toBeVisible();
+      if (openContent) await expect(openContent).toBeVisible();
       const download = page.waitForEvent("download");
       await link.click();
       await (await download).saveAs(capture + "/" + name + "-" + suffix + ".fig");
@@ -386,6 +386,97 @@ async function check(browser, name) {
     await expect(nested).toHaveAccessibleDescription("Save a local copy");
     assert.deepEqual(errors, [], name + " uncaught Tooltip errors");
     console.log("PASS", name, "Tooltip hover delay, focus hold, description, Escape, pixels and Save Copy");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+
+    async function popoverPreview(file) {
+      await open(file);
+      await expect(page.getByTestId("document")).toContainText(file + ".fig");
+      await board.waitFor();
+      await page.locator(".layers button").filter({ hasText: "Popover stage" }).click();
+      await expect(preview, "Popover alone enables preview").toBeVisible();
+      const baseline = await state();
+      await preview.click();
+      await expect(overlay.getByRole("button")).toHaveCount(1);
+      return baseline;
+    }
+    const settings = overlay.getByRole("button", { name: "Settings" });
+    const wifi = overlay.getByRole("switch", { name: "Wi-Fi" });
+    const popoverState = await popoverPreview("popover");
+    await expect(settings).toHaveAttribute("aria-haspopup", "dialog");
+    await settings.hover();
+    await page.clock.fastForward(500);
+    await page.keyboard.press(tab);
+    await expect(settings).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(settings).toHaveAttribute("aria-expanded", "false");
+    await expect(wifi).toHaveCount(0);
+    const rect = await settings.boundingBox();
+    const scale = rect.width / 144;
+    const panel = { x: rect.x - 22 * scale, y: rect.y + 90 * scale };
+    await color(panel, closed, "Popover closed");
+    await page.keyboard.press("Enter");
+    await expect(settings).toHaveAttribute("aria-expanded", "true");
+    await expect(wifi).toHaveAttribute("aria-checked", "false");
+    await color(panel, [28, 35, 60], "Popover reveals content");
+    await page.keyboard.press(tab);
+    await expect(wifi).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(wifi).toHaveAttribute("aria-checked", "true");
+    const wifiBox = await wifi.boundingBox();
+    const indicator = { x: wifiBox.x + 12 * scale, y: wifiBox.y + 24 * scale };
+    await color(indicator, [30, 175, 112], "open-only Switch is on");
+    if (name === "chromium" && process.env.BEHAVIOUR_POPOVER_SCREENSHOT)
+      await page.screenshot({ path: process.env.BEHAVIOUR_POPOVER_SCREENSHOT });
+    await page.keyboard.press("Escape");
+    await expect(settings).toHaveAttribute("aria-expanded", "false");
+    await expect(settings, "Escape returns focus from open content").toBeFocused();
+    await expect(wifi).toHaveCount(0);
+    await color(panel, closed, "Escape dismisses only the Popover");
+    await page.keyboard.press("Space");
+    await expect(wifi).toHaveAttribute("aria-checked", "true");
+    await wifi.click();
+    await expect(wifi).toHaveAttribute("aria-checked", "false");
+    await page.mouse.click(panel.x, panel.y);
+    await color(indicator, [90, 100, 114], "inside press keeps content interactive");
+    await settings.click();
+    await expect(settings).toHaveAttribute("aria-expanded", "false");
+    await settings.click();
+    await expect(wifi).toBeVisible();
+    await page.mouse.click(rect.x - 90 * scale, rect.y + 24 * scale);
+    await expect(settings, "outside press dismisses Popover").toHaveAttribute("aria-expanded", "false");
+    await color(panel, closed, "outside dismissal clears the panel");
+    await settings.click();
+    await wifi.click();
+    await expect(wifi).toHaveAttribute("aria-checked", "true");
+    assert.deepEqual(await state(), popoverState, "Popover playback leaves editing state alone");
+    await saveCopy("popover", wifi);
+    await expect(wifi).toHaveCount(0);
+    await overlay.focus();
+    await page.keyboard.press("Escape");
+    await expect(preview).toBeFocused();
+    assert.deepEqual(await state(), popoverState);
+    await preview.click();
+    await settings.click();
+    await expect(wifi, "new playback resets the Switch").toHaveAttribute("aria-checked", "false");
+    await stop.click();
+    await popoverPreview("nested-popover");
+    await page.keyboard.press(tab);
+    await expect(settings).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(wifi).toBeVisible();
+    await page.keyboard.press(tab);
+    await expect(wifi).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(settings, "Escape returns to the nested Button").toBeFocused();
+    await expect(settings).toHaveAttribute("aria-expanded", "false");
+    await settings.click();
+    await expect(wifi).toBeVisible();
+    const nestedRect = await settings.boundingBox();
+    await page.mouse.click(nestedRect.x - nestedRect.width / 8, nestedRect.y + nestedRect.height / 2);
+    await expect(settings, "padding belongs to the trigger frame").toHaveAttribute("aria-expanded", "false");
+    assert.deepEqual(errors, [], name + " uncaught Popover errors");
+    console.log("PASS", name, "Popover trigger, nested Button, Switch, Escape, outside, reset, pixels and FIG copy");
   } finally {
     await context.close();
   }

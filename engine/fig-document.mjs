@@ -2995,7 +2995,7 @@ async function renderBehaviour(run, viewport, time, triggers) {
     releaseStaleBehaviour(view.snapshot());
     if (behaviourRun !== run) throw Error("Stale behaviour run");
     const controls = sample.controls.map(control => {
-      if (control.kind === "tooltip") {
+      if (control.kind === "tooltip" || control.kind === "popover") {
         const trigger = findLayerByPath(preview, rootId, control.trigger);
         const content = control.open && findLayerByPath(preview, rootId, control.content);
         return { ...control, name: behaviourText(preview, trigger) || trigger?.name,
