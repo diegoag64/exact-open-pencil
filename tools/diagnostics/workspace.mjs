@@ -529,8 +529,11 @@ async function expandedDetails(page, other, expect, capture) {
   await expect(first).toBeFocused();
   await expect(first).toHaveAttribute("aria-expanded", "true");
   const expected = `errorName: TypeError · message: ${longEvent.attributes.message} · retryable: false · durationMs: 0 · runId: trace-42`;
+  await expect(fields).toBeVisible();
   assert.equal(await fields.textContent(), expected);
+  await expect(stack).toBeVisible();
   assert.equal(await stack.textContent(), longEvent.attributes.stack);
+  await expect(stack.getByText("at drawLayer", { exact: false })).toHaveCSS("white-space", "pre-wrap");
   await expect(stack).toHaveAccessibleName(/TypeError.*stack/);
   await expect(rows(page)).toHaveCount(20);
   await expect(other.getByTestId("diagnostics-stack")).toHaveCount(0);
@@ -546,6 +549,9 @@ async function expandedDetails(page, other, expect, capture) {
     if (capture && region === stack) await page.screenshot({ path: capture });
     await page.keyboard.press("PageDown");
     await expect.poll(() => region.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+    await page.keyboard.press("End");
+    await expect.poll(() => region.evaluate(element =>
+      element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThan(2);
   }
   await page.keyboard.press("Shift+Tab");
   await expect(fields).toBeFocused();
