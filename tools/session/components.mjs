@@ -1000,6 +1000,8 @@ function slotCase(equal, ids, send) {
       slotSettings: { minChildren: 1, maxChildren: 2, allowPreferredValuesOnly: true } };
     const update = { kind: "slotUpdate", id: port.owner.id, propertyId, patch };
     step(update, () => source.updateSlot(core.owner.id, coreId, patch));
+    step({ ...update, patch: { slotSettings: { maxChildren: null } } },
+      () => source.updateSlot(core.owner.id, coreId, { slotSettings: { maxChildren: undefined } }));
     const before = writer.snapshot().revision;
     for (const [intent, reason] of [
       [{ kind: "slotCreate", ids: [] }, "invalid"],

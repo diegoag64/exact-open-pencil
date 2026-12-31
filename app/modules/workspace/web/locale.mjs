@@ -2561,6 +2561,21 @@ export const textPropertyLabels = {
   "zh-CN": ["文本属性", "创建文本属性", "应用"],
 };
 
+export const slotLabels = {
+  "en": ["Slots", "Slot name", "Description", "Minimum layers", "Maximum layers", "Preferred", "Preferred instances only", "Create slot", "Remove slot", "No limit"],
+  "ar": ["الفتحات", "اسم الفتحة", "الوصف", "الحد الأدنى للطبقات", "الحد الأقصى للطبقات", "المفضّلة", "النسخ المفضّلة فقط", "إنشاء فتحة", "إزالة الفتحة", "بلا حد"],
+  "de": ["Slots", "Slot-Name", "Beschreibung", "Mindestanzahl Ebenen", "Höchstanzahl Ebenen", "Bevorzugt", "Nur bevorzugte Instanzen", "Slot erstellen", "Slot entfernen", "Keine Grenze"],
+  "es": ["Slots", "Nombre del slot", "Descripción", "Mínimo de capas", "Máximo de capas", "Preferidos", "Solo instancias preferidas", "Crear slot", "Quitar slot", "Sin límite"],
+  "fr": ["Slots", "Nom du slot", "Description", "Calques minimum", "Calques maximum", "Préférés", "Instances préférées uniquement", "Créer un slot", "Supprimer le slot", "Sans limite"],
+  "it": ["Slot", "Nome dello slot", "Descrizione", "Livelli minimi", "Livelli massimi", "Preferiti", "Solo istanze preferite", "Crea slot", "Rimuovi slot", "Nessun limite"],
+  "ja": ["スロット", "スロット名", "説明", "最小レイヤー数", "最大レイヤー数", "優先", "優先インスタンスのみ", "スロットを作成", "スロットを削除", "制限なし"],
+  "ko": ["슬롯", "슬롯 이름", "설명", "최소 레이어 수", "최대 레이어 수", "선호", "선호 인스턴스만", "슬롯 만들기", "슬롯 제거", "제한 없음"],
+  "pl": ["Sloty", "Nazwa slotu", "Opis", "Minimalna liczba warstw", "Maksymalna liczba warstw", "Preferowane", "Tylko preferowane instancje", "Utwórz slot", "Usuń slot", "Bez limitu"],
+  "pt-BR": ["Slots", "Nome do slot", "Descrição", "Mínimo de camadas", "Máximo de camadas", "Preferidos", "Somente instâncias preferidas", "Criar slot", "Remover slot", "Sem limite"],
+  "ru": ["Слоты", "Название слота", "Описание", "Минимум слоёв", "Максимум слоёв", "Предпочтительные", "Только предпочтительные экземпляры", "Создать слот", "Удалить слот", "Без ограничения"],
+  "zh-CN": ["插槽", "插槽名称", "描述", "最少图层数", "最多图层数", "首选", "仅限首选实例", "创建插槽", "移除插槽", "无限制"],
+};
+
 export const variantLabels = {
   "en": ["Variants", "Variant", "Property name", "Initial value", "Add variant property", "Add value", "Rename value", "Remove value", "Replacement"],
   "ar": ["المتغيرات", "متغير", "اسم الخاصية", "القيمة الأولية", "إضافة خاصية متغير", "إضافة قيمة", "إعادة تسمية القيمة", "إزالة القيمة", "البديل"],

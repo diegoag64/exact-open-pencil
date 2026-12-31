@@ -613,7 +613,19 @@ a {display:inline-block;margin:10px 0;color:var(--primary)}
 }
 .compact.drawer-full[data-drawer="layer-panel"] output {margin:0}
 .component-properties,.library-panel {margin-top:12px}
-#variant-properties fieldset {border:0;padding:0;margin:0;min-width:0}
+#variant-properties fieldset,#slot-properties fieldset {border:0;padding:0;margin:0;min-width:0}
+#slot-properties fieldset,#slot-properties form {display:grid;gap:8px;min-width:0}
+#slot-properties summary {cursor:pointer;font-weight:600;overflow-wrap:anywhere}
+#slot-properties details {border-block-start:1px solid var(--border);padding-block:6px;min-width:0}
+#slot-properties form {margin-top:8px}
+#slot-properties label {display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
+#slot-properties input,#slot-properties textarea {inline-size:100%;min-width:0}
+#slot-properties textarea {resize:vertical;font:inherit;color:inherit;background:var(--field);border:1px solid var(--border);border-radius:4px;padding:4px}
+#slot-properties .slot-toggle {display:flex;align-items:center;gap:6px}
+#slot-properties input[type=checkbox] {inline-size:auto;flex:none}
+.slot-limits {display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.slot-choices {display:grid;gap:4px;max-height:128px;overflow:auto;padding:4px}
+.slot-actions {display:flex;flex-wrap:wrap;gap:6px}
 #variant-properties fieldset,#variant-properties details[open] > div {display:grid;gap:8px}
 #variant-properties summary {cursor:pointer;font-weight:600;overflow-wrap:anywhere}
 #variant-properties label {display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}

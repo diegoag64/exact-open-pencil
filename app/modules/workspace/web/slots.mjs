@@ -1,0 +1,179 @@
+import { slotLabels, textPropertyLabels, visibilityPropertyLabels } from "./locale.mjs";
+
+function field(parent, label, type, value) {
+  const row = document.createElement("label");
+  const text = document.createElement("bdi");
+  text.textContent = label;
+  const input = document.createElement(type === "textarea" ? "textarea" : "input");
+  if (type !== "textarea") input.type = type;
+  if (type === "checkbox") {
+    row.className = "slot-toggle";
+    input.checked = input.defaultChecked = value;
+    row.append(input, text);
+  } else {
+    input.dir = "auto";
+    input.value = input.defaultValue = value ?? "";
+    row.append(text, input);
+  }
+  parent.append(row);
+  return input;
+}
+
+function choices(parent, label) {
+  const list = document.createElement("div");
+  list.className = "slot-choices";
+  list.setAttribute("role", "group");
+  list.setAttribute("aria-label", label);
+  parent.append(list);
+  return list;
+}
+
+// Multiple variants can have identically named layers. Use their position in the
+// list to distinguish them without changing the names saved in the document.
+function labeled(items) {
+  const counts = new Map();
+  for (const { name } of items) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return items.map((item, index) => ({
+    ...item, label: counts.get(item.name) > 1 || !item.name ? `${item.name} (${index + 1})` : item.name,
+  }));
+}
+
+function creation(sources, language, create, apply) {
+  const form = document.createElement("form");
+  const list = choices(form, visibilityPropertyLabels[language][1]);
+  const layers = labeled(sources).map(source => ({
+    ...source, input: field(list, source.label, "checkbox", false),
+  }));
+  const submit = document.createElement("button");
+  submit.textContent = create;
+  submit.disabled = true;
+  form.append(submit);
+  form.onchange = () => {
+    const first = layers.find(layer => layer.input.checked);
+    for (const layer of layers) layer.input.disabled = !!first && first.parentId !== layer.parentId;
+    submit.disabled = !first;
+  };
+  form.onsubmit = event => {
+    event.preventDefault();
+    const ids = layers.filter(layer => layer.input.checked).map(layer => layer.id);
+    if (ids.length) apply({ kind: "slotCreate", ids });
+  };
+  return form;
+}
+
+function settings(slot, options, language, apply) {
+  const [, title, describe, minimum, maximum, preferred, only, , remove, unlimited] = slotLabels[language];
+  const form = document.createElement("form");
+  form.setAttribute("aria-label", slot.label);
+  const name = field(form, title, "text", slot.name);
+  const description = field(form, describe, "textarea", slot.description);
+  const limits = document.createElement("div");
+  limits.className = "slot-limits";
+  form.append(limits);
+  const min = field(limits, minimum, "number", slot.slotSettings?.minChildren);
+  const max = field(limits, maximum, "number", slot.slotSettings?.maxChildren);
+  for (const input of [min, max]) {
+    input.min = "0";
+    input.max = "4294967295";
+    input.placeholder = unlimited;
+  }
+  const heading = document.createElement("strong");
+  heading.textContent = preferred;
+  form.append(heading);
+  const list = choices(form, preferred);
+  const components = options.map(option => ({
+    ...option, input: field(list, option.label, "checkbox", option.keys.some(key => slot.preferredValues.includes(key))),
+  }));
+  const preferredOnly = field(form, only, "checkbox", !!slot.slotSettings?.allowPreferredValuesOnly);
+  const actions = document.createElement("div");
+  actions.className = "slot-actions";
+  const save = document.createElement("button");
+  save.textContent = textPropertyLabels[language][2];
+  save.disabled = true;
+  const discard = document.createElement("button");
+  discard.type = "button";
+  discard.textContent = remove;
+  discard.onclick = () => apply({ kind: "slotRemove" });
+  actions.append(save, discard);
+  form.append(actions);
+
+  // Send only edited fields. A FIG can reference preferred components on unopened pages.
+  function changes() {
+    const patch = {};
+    if (name.value !== name.defaultValue) patch.name = name.value.trim();
+    if (description.value !== description.defaultValue) patch.description = description.value.trim();
+    const slotSettings = {};
+    for (const [key, input] of [["minChildren", min], ["maxChildren", max]])
+      if (input.value !== input.defaultValue) slotSettings[key] = input.value === "" ? null : input.valueAsNumber;
+    if (preferredOnly.checked !== preferredOnly.defaultChecked)
+      slotSettings.allowPreferredValuesOnly = preferredOnly.checked;
+    if (Object.keys(slotSettings).length) patch.slotSettings = slotSettings;
+    for (const { input, keys, value } of components) {
+      if (input.checked === input.defaultChecked) continue;
+      patch.preferredValues = (patch.preferredValues ?? slot.preferredValues).filter(key => !keys.includes(key));
+      if (input.checked) patch.preferredValues.push(value);
+    }
+    return patch;
+  }
+  form.oninput = () => {
+    max.min = min.value || "0";
+    save.disabled = !name.value.trim() || !form.checkValidity() || !Object.keys(changes()).length;
+  };
+  form.onsubmit = event => {
+    event.preventDefault();
+    if (!save.disabled) apply({ kind: "slotUpdate", patch: changes() });
+  };
+  return form;
+}
+
+export class SlotInspector {
+  constructor(workspace, panel) {
+    this.workspace = workspace;
+    this.panel = panel;
+    this.fields = panel.querySelector("fieldset");
+  }
+
+  inspect() {
+    const { active, state, busy, language } = this.workspace;
+    const view = state?.componentPropertyControls;
+    const slots = view?.slots;
+    this.panel.hidden = !slots;
+    if (!slots) {
+      this.fields.replaceChildren();
+      this.selection = this.signature = null;
+      return;
+    }
+    this.fields.disabled = busy || slots.disabled;
+    if (busy) return;
+    const selection = JSON.stringify([active, view.id]);
+    const signature = JSON.stringify([selection, language, slots]);
+    if (signature === this.signature) return;
+    const open = new Set(selection === this.selection ?
+      Array.from(this.fields.querySelectorAll("details[open]"), row => row.dataset.id) : []);
+    this.selection = selection;
+    this.signature = signature;
+    const [title, , , , , , , create] = slotLabels[language];
+    this.panel.firstElementChild.textContent = title;
+    const apply = intent => {
+      if (!this.workspace.busy && !this.fields.disabled && this.signature === signature)
+        this.workspace.apply(intent);
+    };
+    this.fields.replaceChildren();
+    const options = labeled([...slots.options].sort((a, b) => a.name.localeCompare(b.name, language)));
+    for (const slot of labeled(slots.definitions)) {
+      const row = document.createElement("details");
+      row.dataset.id = slot.id;
+      const summary = document.createElement("summary");
+      summary.textContent = slot.label;
+      summary.dir = "auto";
+      row.append(summary);
+      row.ontoggle = () => {
+        if (row.open && row.childElementCount === 1)
+          row.append(settings(slot, options, language, intent => apply({ id: slots.owner, propertyId: slot.id, ...intent })));
+      };
+      row.open = open.has(slot.id);
+      this.fields.append(row);
+    }
+    if (slots.sources.length) this.fields.append(creation(slots.sources, language, create, apply));
+  }
+}

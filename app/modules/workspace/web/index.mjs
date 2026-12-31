@@ -18,6 +18,7 @@ import { diagnosticsKey, diagnosticsState, setDiagnostics, recordDocumentFailure
 import { diagnosticsLabels } from "./locale.mjs";
 import { Statuses } from "./statuses.mjs";
 import { VariantInspector } from "./variants.mjs";
+import { SlotInspector } from "./slots.mjs";
 import { createPresenterLink, mountSpeakerWindow } from "./speaker-window.mjs";
 import { speakerWindowLabels } from "./locale.mjs";
 import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, maxWidthLabels, minHeightLabels, maxHeightLabels, currentSizeLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAddLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableCollectionLabels, variableDuplicateLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
@@ -1781,6 +1782,10 @@ class Workspace {
             <h3 id="variants-heading"></h3>
             <fieldset></fieldset>
           </div>
+          <div class="component-properties" id="slot-properties" role="region" aria-labelledby="slots-heading" hidden>
+            <h3 id="slots-heading"></h3>
+            <fieldset></fieldset>
+          </div>
           <div class="component-properties" id="nested-instances" role="region" aria-labelledby="nested-instances-heading" hidden>
             <h3 id="nested-instances-heading"></h3>
             <div class="property-values"></div>
@@ -2263,6 +2268,7 @@ class Workspace {
     });
     this.nestedPanel = this.find("#nested-instances");
     this.variantInspector = new VariantInspector(this, this.find("#variant-properties"));
+    this.slotInspector = new SlotInspector(this, this.find("#slot-properties"));
     this.libraryPanel = this.find("#library-panel");
     this.libraryList = this.find(".library-list");
     this.libraryPublishButton = this.find("#library-publish");
@@ -14962,6 +14968,7 @@ class Workspace {
   inspectPropertyControls() {
     for (const panel of this.propertyPanels) this.inspectPropertyPanel(panel);
     this.variantInspector.inspect();
+    this.slotInspector.inspect();
     this.inspectNestedInstances();
   }
   inspectPropertyPanel(config) {
