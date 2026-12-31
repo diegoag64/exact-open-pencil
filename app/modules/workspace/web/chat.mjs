@@ -110,10 +110,14 @@ function reply(turn, move) {
   }
   add(turn.prompt, "question");
   if (turn.text) add(turn.text, "answer");
+  let committed = 0, undone = 0;
   for (const call of turn.calls) {
+    if (call.state === "committed") committed++;
+    if (call.state === "undone") undone++;
     const reason = call.reason ? " · " + label(call.reason) : "";
     add(label(call.tool) + " · " + label(call.state) + reason, "call");
   }
+  if (undone && committed) add(`${undone} of ${undone + committed} changes undone`, "call");
   if (move) add("Preview at X " + move.x + ", Y " + move.y, "preview");
   if (turn.state !== "completed" && turn.state !== "streaming") add(label(turn.state), "call");
   return item;
