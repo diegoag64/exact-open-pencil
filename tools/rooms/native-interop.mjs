@@ -227,11 +227,14 @@ async function checkConversation(page, panel) {
   console.error("PASS mixed room Cancel, Escape and whole-thread Delete in both directions");
 
   await page.evaluate(() => workspace.navigate(0, { x: 80, y: 110, zoom: 2 }));
-  await panel.getByRole("textbox", { name: "Add a comment" }).fill("Move this pin");
+  // The accessible name collapses spaces. Copy must keep the original body.
+  const pinBody = "Move  this pin → café";
+  const pinTitle = "Browser Indigo: Move this pin → café";
+  await panel.getByRole("textbox", { name: "Add a comment" }).fill(pinBody);
   await panel.getByRole("button", { name: "Post comment" }).click();
   await expect.poll(snapshot, { timeout }).toMatchObject({
     busy: false, dirty: true, revision: revision + 1,
-    comments: [{ text: "Move this pin", author: "Browser Indigo", x: 80, y: 110, nodeName: "Browser host layer" }],
+    comments: [{ text: pinBody, author: "Browser Indigo", x: 80, y: 110, nodeName: "Browser host layer" }],
   });
   const pageDraft = panel.getByRole("textbox", { name: "Add a comment" });
   await pageDraft.fill("Browser page draft");
@@ -305,7 +308,7 @@ async function checkConversation(page, panel) {
   const away = { x: 900, y: -500, zoom: 2 };
   await page.evaluate(camera => workspace.navigate(0, camera), away);
   await share.click();
-  const open = action("Browser Indigo: Move this pin");
+  const open = action(pinTitle);
   await expect(open).toBeEnabled();
   await writeMarker("browser-away.txt");
   await waitForMarker("native-opened.txt");
@@ -313,7 +316,7 @@ async function checkConversation(page, panel) {
   await expect(card).toHaveCount(0);
   await expect(inlineReply).toHaveValue("Browser pin draft");
   await open.press("Enter");
-  await expect(card).toHaveAccessibleName("Browser Indigo: Move this pin");
+  await expect(card).toHaveAccessibleName(pinTitle);
   await expect(draft).toBeFocused();
   await expect(draft).toHaveValue("Browser pin draft");
   await expect(pin).toHaveAttribute("aria-expanded", "true");
@@ -334,7 +337,7 @@ async function checkConversation(page, panel) {
     await expect(search).toBeFocused();
     await expect(search).toHaveValue(name);
     await expect(inlineReply).toHaveValue("Browser pin draft");
-    await expect(pin).toHaveAccessibleName("Browser Indigo: Move this pin");
+    await expect(pin).toHaveAccessibleName(pinTitle);
     await checkTip(0, 0);
     assert.deepEqual(await snapshot(), expected, "Search changed the browser view or document");
   }
@@ -450,7 +453,7 @@ async function checkConversation(page, panel) {
   await checkOrder("oldest", [older, newer], before);
   await search.fill("margins");
   await checkOrder("oldest", [newer], before);
-  await expect(inlineReply).toHaveAccessibleDescription("Browser Indigo · Move this pin");
+  await expect(inlineReply).toHaveAccessibleDescription("Browser Indigo · " + pinBody);
   await expect(inlineReply).toHaveValue("Browser pin draft");
   await search.fill("");
   await checkOrder("oldest", [older, newer], before);
@@ -540,7 +543,7 @@ async function checkConversation(page, panel) {
   await expect(pageDraft).toHaveValue("Keep browser draft");
   await checkOrder("newest", [folio, updated], { ...savedPair, page: after.page,
     visit: second.visit + 1, cameras: after.cameras });
-  await expect(pin).toHaveAccessibleName("Browser Indigo: Move this pin");
+  await expect(pin).toHaveAccessibleName(pinTitle);
   console.error("PASS browser Share kept document numbers across pages, native deletion and filters");
 
   // Remember different, off-center cameras and drafts before opening either result.
@@ -626,7 +629,7 @@ async function checkConversation(page, panel) {
   await expect(pageDraft).toBeFocused();
   await expect(pageDraft).toHaveValue("Keep browser draft");
   await expect(hide).not.toBeChecked();
-  await expect(pin).toHaveAccessibleName("Browser Indigo: Move this pin");
+  await expect(pin).toHaveAccessibleName(pinTitle);
   await hide.press("Space");
   await expect(hide).toBeChecked();
   await expect(pin).toHaveCount(0);
@@ -634,7 +637,7 @@ async function checkConversation(page, panel) {
   console.error("PASS hidden browser Share kept result focus and restored Reply independently");
 
   await show.check();
-  await action("Browser Indigo: Move this pin").press("Enter");
+  await action(pinTitle).press("Enter");
   await expect(draft).toBeFocused();
   await expect(draft).toHaveValue("Browser layer reply");
   const beforeMenu = { ...origin, page: updated.pageId, visit: origin.visit + 5,
@@ -656,7 +659,10 @@ async function checkConversation(page, panel) {
     else await expect(pin).not.toHaveAttribute("data-resolved", "");
     await expect(draft).toHaveValue("Browser layer reply");
     await expect(card.getByRole("button", { name: resolved ? "Reopen" : "Resolve", exact: true })).toBeVisible();
-    if (stage.startsWith("menu-native-")) {
+    if (stage === "menu-copy-resolved") {
+      await expect(item("Reopen")).toBeVisible();
+      await expect(item("Copy text")).toBeFocused();
+    } else if (stage.startsWith("menu-native-")) {
       await expect(item(resolved ? "Reopen" : "Resolve")).toBeFocused();
     } else {
       await expect(menu).toHaveCount(0);
@@ -685,11 +691,54 @@ async function checkConversation(page, panel) {
   await openMenu("Reopen");
   await item("Reopen").click();
   await checkMenu("menu-browser-reopened", false);
+  assert.deepEqual(await snapshot(), { ...beforeMenu, revision: beforeMenu.revision + 4 });
+  console.error("PASS browser pin menu followed native changes and cancelled a held Resolve");
+
+  // Keep Copy focused across native Resolve. On Reopen AppKit holds its menu instead.
+  const writes = () => page.evaluate(() => window.copyWrites);
+  await openMenu("Resolve");
+  await page.keyboard.press("ArrowDown");
+  await expect(item("Copy text")).toBeFocused();
+  await writeMarker("browser-holding-copy.txt");
+  for (const resolved of [true, false]) {
+    const stage = resolved ? "resolved" : "reopened";
+    if (!resolved) {
+      await waitForMarker("native-holding-copy.txt");
+      await openMenu("Reopen");
+      await item("Reopen").click();
+    }
+    await checkMenu("menu-copy-" + stage, resolved);
+    const clean = { ...beforeMenu, revision, comments: [{ ...updated, resolved }, folio] };
+    assert.deepEqual(await snapshot(), clean);
+    assert.deepEqual(await writes(), resolved ? [] : [pinBody]);
+    if (resolved) {
+      await expect(item("Copy text")).toBeFocused();
+      await page.keyboard.press("Enter");
+    } else {
+      await openMenu("Resolve");
+      await item("Copy text").click();
+    }
+    const expected = resolved ? [pinBody] : [pinBody, pinBody];
+    assert.deepEqual(await writes(), expected, "Copy must write only the exact pin body");
+    await expect(menu).toHaveCount(0);
+    await expect(pin).toBeFocused();
+    await writeMarker("browser-copied-" + stage + ".txt");
+    await waitForMarker("native-copied-" + stage + ".txt");
+    assert.deepEqual(await writes(), expected, "Native Copy changed browser clipboard");
+    await expect(pin).toBeFocused();
+    await expect(pin).toHaveAttribute("aria-expanded", "true");
+    await expect(card).toHaveAccessibleName(pinTitle);
+    await expect(draft).toHaveValue("Browser layer reply");
+    assert.equal(await page.evaluate(() => workspace.tabs.get(workspace.active).room.drafts.get(
+      workspace.roomDraftKey())), "Keep browser draft");
+    assert.deepEqual(await snapshot(), clean);
+    await save("menu-copied-" + stage, true);
+  }
   await share.click();
   await expect(pageDraft).toHaveValue("Keep browser draft");
   await expect(show).toBeChecked();
-  assert.deepEqual(await snapshot(), { ...beforeMenu, revision: beforeMenu.revision + 4 });
-  console.error("PASS browser pin menu followed native changes and cancelled a held Resolve");
+  assert.deepEqual(await snapshot(), { ...beforeMenu, revision: beforeMenu.revision + 6 });
+  console.error("PASS browser pin Copy text kept exact bodies, focus and drafts through peer changes");
 }
 
 const server = createServer(serveWorkspace);
@@ -722,6 +771,17 @@ try {
     ws.close({ code: 1008, reason: "blocked" });
   });
   await context.addInitScript(({ relayUrl, stunUrl }) => {
+    window.copyWrites = [];
+    Object.defineProperty(navigator, "clipboard", {
+      value: { async writeText(text) { window.copyWrites.push(text); } },
+    });
+    // A fallback must never reach the system clipboard.
+    const exec = document.execCommand.bind(document);
+    document.execCommand = (command, ...args) => {
+      if (command.toLowerCase() !== "copy") return exec(command, ...args);
+      window.copyWrites.push("unexpected fallback");
+      return false;
+    };
     window.roomTransportOptions = { relayUrls: [relayUrl], rtcConfig: { iceServers: [{ urls: stunUrl }] } };
     const links = window.roomLinks = new Map();
     window.RTCPeerConnection = class extends RTCPeerConnection {

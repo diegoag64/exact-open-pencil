@@ -3550,7 +3550,7 @@ extension Board {
     print("PASS mixed room Cancel and whole-thread Delete in both directions")
 
     try await untilRoom("Missing browser pin on host layer") {
-      !busy && state?.dirty == true && roomComments.first?.text == "Move this pin"
+      !busy && state?.dirty == true && roomComments.first?.text == "Move  this pin → café"
     }
     guard let engine, let window, let posted = state, let prior = revision, posted.revision == prior + 1,
           let pin = roomComments.first, pin.author == "Browser Indigo", pin.nodeName == "Browser host layer",
@@ -3936,12 +3936,7 @@ extension Board {
       guard let selector = item.action, NSApp.sendAction(selector, to: item.target, from: item)
       else { throw Failure("Could not dispatch native pin " + item.title) }
     }
-    func checkMenu(_ stage: String, resolved: Bool) async throws {
-      guard let previous = revision else { throw Failure("Missing saved revision before " + stage) }
-      try await untilRoom("Native pin did not converge: " + stage) {
-        !busy && state?.revision == previous + 1 && state?.dirty == true &&
-          roomComments.first?.resolved == resolved
-      }
+    func checkPin(_ stage: String, resolved: Bool) throws {
       let marks = roomPins(in: singlePane, index: 0, page: updated.pageId, pan: .zero)
       let title = resolved ? "Reopen" : "Resolve"
       guard showResolvedRoomComments, marks.pins.count == 1, let mark = marks.pins.first, mark.selected,
@@ -3954,6 +3949,14 @@ extension Board {
             state.paneCameras == [PaneCamera(x: layer.x, y: layer.y, zoom: 1.5)],
             state.undo == clean.undo, state.redo == clean.redo
       else { throw Failure("Native pin menu changed view or history: " + stage) }
+    }
+    func checkMenu(_ stage: String, resolved: Bool) async throws {
+      guard let previous = revision else { throw Failure("Missing saved revision before " + stage) }
+      try await untilRoom("Native pin did not converge: " + stage) {
+        !busy && state?.revision == previous + 1 && state?.dirty == true &&
+          roomComments.first?.resolved == resolved
+      }
+      try checkPin(stage, resolved: resolved)
       try await save(stage, capturePNG: true)
     }
     _ = try await waitForMarker("browser-holding-resolve.txt")
@@ -3975,6 +3978,44 @@ extension Board {
           room?.comments?.threads == [updated, folio], window.firstResponder === self
     else { throw Failure("Stale native Resolve survived the browser round trip") }
     print("PASS native pin menu followed browser changes and rejected stale Resolve")
+
+    let clipboard = roomWitnessPasteboard
+    defer { clipboard.releaseGlobally() }
+    for resolved in [true, false] {
+      let stage = resolved ? "resolved" : "reopened"
+      clipboard.clearContents()
+      guard clipboard.setString("Native sentinel", forType: .string) else { throw Failure("Missing sentinel") }
+      let change = clipboard.changeCount
+      if resolved {
+        _ = try await waitForMarker("browser-holding-copy.txt")
+        try dispatch(openMenu("Resolve"))
+        try await checkMenu("menu-copy-resolved", resolved: true)
+      }
+      _ = try openMenu("Reopen")
+      guard let copy = pinMenu?.item(withTitle: "Copy text"), copy.isEnabled
+      else { throw Failure("Missing native pin Copy text") }
+      if !resolved {
+        try writeMarker("native-holding-copy.txt")
+        try await checkMenu("menu-copy-reopened", resolved: false)
+      }
+      _ = try await waitForMarker("browser-copied-" + stage + ".txt")
+      guard clipboard.changeCount == change, clipboard.string(forType: .string) == "Native sentinel"
+      else { throw Failure("Browser Copy changed native pasteboard") }
+      guard let before = room?.comments?.threads, copy.menu === pinMenu, copy.isEnabled,
+            !busy, state?.dirty == false, state?.revision == revision
+      else { throw Failure("Native Copy lost its menu or clean revision") }
+      try dispatch(copy)
+      guard clipboard.changeCount != change, let items = clipboard.pasteboardItems, items.count == 1,
+            items[0].types == [.string], let body = items[0].string(forType: .string),
+            body.utf8.elementsEqual(updated.text.utf8)
+      else { throw Failure("Wrong native pin Copy text body: " + stage) }
+      try checkPin(stage, resolved: resolved)
+      guard !busy, state?.dirty == false, state?.revision == revision, room?.comments?.threads == before
+      else { throw Failure("Native Copy edited the document") }
+      try writeMarker("native-copied-" + stage + ".txt")
+      try await save("menu-copied-" + stage, capturePNG: true)
+    }
+    print("PASS native pin Copy text kept exact bodies, focus and drafts through peer changes")
     _ = try await waitForMarker("interop-done.txt")
     print("PASS native-to-browser room interop, reconnect convergence, and reverse join")
   }
