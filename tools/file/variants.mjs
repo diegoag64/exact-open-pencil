@@ -395,7 +395,9 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       await checkSwitches();
       const pairs = await tab.workers()[0].evaluate(() => {
         const graph = self.viewportTestGraph();
-        const [sheet, pairPage] = graph.getPages();
+        const [sheet, pairPage, choices] = graph.getPages();
+        if (graph.getChildren(choices.id).some(node => node.name === "Unrelated"))
+          throw Error("The badge choice loaded the whole third page");
         const cards = graph.getChildren(sheet.id).find(node => node.name === "Cards");
         const swap = cards.componentPropertyDefinitions.find(def => def.type === "INSTANCE_SWAP");
         const name = id => graph.getNode(id).name;
@@ -459,22 +461,26 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await switchAction("Plain", "Light", 0, "restored-swap", process.env.PENCIL_RESTORED_SWAP_PNG);
     console.log("Passed dormant and restored exposed swaps, history and FIG reopen", engine, browser.version());
 
-    await switchAction("Light", "Plain", 0, "plain-before-edit");
-    await expect(badge("Action")).toBeEnabled();
-    await expect(badge("Action").locator("option")).toHaveText(["Basic", "Custom", "Premium"]);
-    await badge("Action").selectOption({ label: "Basic" });
-    await ready(1);
-    await checkPairs("Plain", "Basic");
-    await tab.getByTestId("undo").click();
-    await ready(2);
-    await checkPairs("Plain", "Custom");
-    await tab.getByTestId("redo").click();
-    await ready(3);
-    await checkPairs("Plain", "Basic");
-    await reopenPair(3, "edited-plain", "Plain", "Basic", process.env.PENCIL_EDITED_PLAIN_PNG);
-    await switchAction("Plain", "Light", 0, "edited-light", process.env.PENCIL_EDITED_LIGHT_PNG, "Basic");
+    const editPlain = async (from, to, prefix, plainCapture, lightCapture) => {
+      await switchAction("Light", "Plain", 0, prefix + "-before-edit", undefined, from);
+      await expect(badge("Action")).toBeEnabled();
+      await expect(badge("Action").locator("option")).toHaveText(["Basic", "Custom", "Premium", "Violet"]);
+      await badge("Action").selectOption({ label: to });
+      await ready(1);
+      await checkPairs("Plain", to);
+      await tab.getByTestId("undo").click();
+      await ready(2);
+      await checkPairs("Plain", from);
+      await tab.getByTestId("redo").click();
+      await ready(3);
+      await checkPairs("Plain", to);
+      await reopenPair(3, prefix + "-plain", "Plain", to, plainCapture);
+      await switchAction("Plain", "Light", 0, prefix + "-light", lightCapture, to);
+    };
+    await editPlain("Custom", "Basic", "edited", process.env.PENCIL_EDITED_PLAIN_PNG, process.env.PENCIL_EDITED_LIGHT_PNG);
+    await editPlain("Basic", "Violet", "third", process.env.PENCIL_THIRD_PLAIN_PNG, process.env.PENCIL_THIRD_LIGHT_PNG);
     await tab.getByTestId("close").click();
-    console.log("Passed editing a dormant swap, history and restored badges after FIG reopen", engine, browser.version());
+    console.log("Passed dormant swaps from loaded and unopened pages, history and FIG reopen", engine, browser.version());
 
     const checkCards = async state => {
       const cards = await tab.workers()[0].evaluate(() => {

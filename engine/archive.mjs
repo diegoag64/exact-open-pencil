@@ -29,7 +29,45 @@ const MiB = 1024 * 1024;
 const componentReaders = new WeakMap();
 
 export function resolveFigComponent(graph, id) {
-  return graph.getNode(id) ?? componentReaders.get(graph)?.(id);
+  return graph.getNode(id) ?? componentReaders.get(graph)?.resolve(id);
+}
+
+export function pendingSwapChoices(graph) {
+  return componentReaders.get(graph)?.choices() ?? [];
+}
+
+// Index page-level symbols without importing them into the editable graph.
+// A symbol containing an instance needs the live cycle check before we can
+// offer it. Keep those choices on the loaded path.
+function componentIndex(bytes) {
+  const { nodeChanges } = parseFigBuffer(bytes.buffer, undefined, {
+    NodeChange: ["type", "guid", "phase", "parentIndex", "name", "internalOnly", "componentKey", "sourceLibraryKey"],
+  });
+  const parents = new Map();
+  const definitions = new Set();
+  const choices = [];
+  for (const record of nodeChanges) {
+    if (record.phase === "REMOVED" || !record.guid) continue;
+    const id = guidToString(record.guid);
+    const parentId = record.parentIndex?.guid && guidToString(record.parentIndex.guid);
+    if (parentId) parents.set(id, parentId);
+    if (record.type !== "SYMBOL") continue;
+    definitions.add(id);
+    if (!record.internalOnly && parentId) {
+      const { name, componentKey, sourceLibraryKey } = record;
+      choices.push({ id, parentId, name, componentKey, sourceLibraryKey });
+    }
+  }
+  const containsInstance = new Set();
+  for (const record of nodeChanges) {
+    if (record.type !== "INSTANCE" || !record.guid) continue;
+    let parent = parents.get(guidToString(record.guid));
+    while (parent && !containsInstance.has(parent)) {
+      containsInstance.add(parent);
+      parent = parents.get(parent);
+    }
+  }
+  return { definitions, choices: choices.filter(item => !containsInstance.has(item.id)) };
 }
 
 async function inflatedSize(bytes, limit, signal) {
@@ -436,14 +474,20 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
     populate: "first-page", signal, onPages: pages => { manifest = pages; },
   });
   const stopGrids = restoreFigGrids(graph, bytes);
-  let definitions;
-  componentReaders.set(graph, id => {
-    if (typeof id !== "string" || !graph.getPages(true).some(page => isFigPagePending(graph, page.id))) return;
-    definitions ??= new Set(parseFigBuffer(bytes.buffer, undefined, {
-      NodeChange: ["type", "guid", "phase"],
-    }).nodeChanges.flatMap(record =>
-      record.type === "SYMBOL" && record.phase !== "REMOVED" && record.guid ? [guidToString(record.guid)] : []));
-    if (definitions.has(id)) return graph.getNode(loadReaderVariant(graph, id));
+  let index;
+  componentReaders.set(graph, {
+    resolve(id) {
+      if (typeof id !== "string" || !graph.getPages(true).some(page => isFigPagePending(graph, page.id))) return;
+      index ??= componentIndex(bytes);
+      if (index.definitions.has(id)) return graph.getNode(loadReaderVariant(graph, id));
+    },
+    choices() {
+      const pages = new Set(graph.getPages().filter(page => isFigPagePending(graph, page.id))
+        .map(page => page.source.id || page.id));
+      if (!pages.size) return [];
+      index ??= componentIndex(bytes);
+      return index.choices.filter(item => pages.has(item.parentId) && !graph.getNode(item.id));
+    },
   });
   const written = new Set();
   interceptPatches(graph, written, bytes, schema);
