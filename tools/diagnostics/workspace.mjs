@@ -4,6 +4,15 @@ const preference = "open-pencil:diagnostics-enabled";
 const retentionKey = "open-pencil:diagnostics-retention";
 const toggle = page => page.getByRole("button", { name: "Local diagnostics", exact: true });
 
+async function checkStats(page, expect, count, size) {
+  const summary = `${count} events · ${size} KB`;
+  const stats = page.getByTestId("diagnostics-stats");
+  await expect(stats).toHaveText(summary);
+  await expect(stats).toBeVisible();
+  await expect(page.getByRole("button", { name: "Clear diagnostics", exact: true }))
+    .toHaveAccessibleDescription(summary);
+}
+
 async function failedOpen(page) {
   const chooser = page.waitForEvent("filechooser");
   await page.getByTestId("open").click();
@@ -104,8 +113,11 @@ async function retention(settings, writer, failure, expect, capture) {
   await expect(select(writer)).toHaveValue("500");
 
   // Seed the real schema with chronological events in reverse insertion order.
+  // Use non-ASCII text to distinguish JSON length from encoded bytes. Evicting
+  // event 53 changes the displayed size even when the count stays at 50.
   const initial = Array.from({ length: 102 }, (_, index) => ({
     ...failure, timestamp: index + 1, id: failure.id.slice(0, -3) + String(102 - index).padStart(3, "0"),
+    sessionId: "検".repeat(index === 52 ? 1024 : 20),
   }));
   await settings.evaluate(events => new Promise((resolve, reject) => {
     const request = indexedDB.open("open-pencil-diagnostics");
@@ -121,6 +133,8 @@ async function retention(settings, writer, failure, expect, capture) {
   }), initial);
   await select(settings).selectOption("100");
   await expect.poll(() => events(settings)).toEqual(initial.slice(-100));
+  await checkStats(settings, expect, 100, 28);
+  await checkStats(writer, expect, 100, 28);
   await select(settings).selectOption("custom");
   await expect(field).toBeFocused();
   await field.fill("50");
@@ -163,6 +177,7 @@ async function retention(settings, writer, failure, expect, capture) {
   await field.fill("50");
   await field.press("Enter");
   await settings.getByTestId("retention-prune-error").waitFor();
+  await checkStats(settings, expect, 100, 28);
   assert.equal(await stored(), "50");
   assert.deepEqual(await events(settings), initial.slice(-100));
   await settings.reload();
@@ -170,11 +185,14 @@ async function retention(settings, writer, failure, expect, capture) {
   await settings.getByTestId("retention-retry").click();
   await expect.poll(() => events(settings)).toEqual(initial.slice(-50));
   await expect(settings.getByTestId("retention-retry")).toBeHidden();
+  await checkStats(settings, expect, 50, 15);
   await settings.reload();
   await settings.getByTestId("settings-open").click();
   await expect(field).toHaveValue("50");
   await expect(toggle(settings)).toHaveAttribute("aria-pressed", "false");
   assert.deepEqual(await events(settings), initial.slice(-50));
+  await checkStats(settings, expect, 50, 15);
+  await settings.getByTestId("settings-clear-diagnostics").scrollIntoViewIfNeeded();
   if (capture) await settings.screenshot({ path: capture });
   await toggle(settings).click();
   await writer.keyboard.press("Escape");
@@ -184,6 +202,14 @@ async function retention(settings, writer, failure, expect, capture) {
   const after = await events(settings);
   assert.deepEqual(after.slice(0, -1), initial.slice(-49));
   checkFailure(after.at(-1), "open", "Error", null);
+  await checkStats(settings, expect, 50, 14);
+
+  await writer.getByTestId("settings-open").click();
+  await writer.getByTestId("settings-clear-diagnostics").click();
+  await writer.getByRole("button", { name: "Clear", exact: true }).click();
+  await checkStats(writer, expect, 0, 1);
+  await checkStats(settings, expect, 0, 1);
+  assert.deepEqual(await events(settings), []);
 }
 
 async function rejectPreference(page, preference) {
@@ -213,6 +239,10 @@ export async function exerciseWorkspace(context, origin, expect, capture, retent
   await expect(toggle(settings)).toHaveAccessibleDescription("Keep recent technical events on this device.");
   const clear = settings.getByRole("button", { name: "Clear diagnostics", exact: true });
   await expect(clear).toBeEnabled();
+  await checkStats(settings, expect, 1, 1);
+  await settings.getByTestId("settings-language").selectOption("fr");
+  await expect(settings.getByTestId("diagnostics-stats")).toHaveText("1 événements · 1 Ko");
+  await settings.getByTestId("settings-language").selectOption("en");
   await page.getByTestId("settings-open").click();
   await toggle(settings).click();
   await expect(toggle(page)).toHaveAttribute("aria-pressed", "false");
@@ -243,6 +273,7 @@ export async function exerciseWorkspace(context, origin, expect, capture, retent
   const resumed = await events(page);
   assert.deepEqual(resumed[0], first[0]);
   checkFailure(resumed[1], "save", "QuotaExceededError", "22");
+  await checkStats(settings, expect, 2, 1);
 
   await rejectPreference(settings, preference);
   await toggle(settings).press("Enter");
@@ -288,6 +319,7 @@ export async function exerciseWorkspace(context, origin, expect, capture, retent
   await clear.click();
   await confirm.click();
   await settings.getByTestId("diagnostics-clear-error").waitFor();
+  await checkStats(settings, expect, 2, 1);
   assert.deepEqual(await events(settings), resumed);
   await clear.press("Enter");
   await settings.keyboard.press("Tab");
@@ -295,6 +327,8 @@ export async function exerciseWorkspace(context, origin, expect, capture, retent
   await settings.keyboard.press("Enter");
   await expect(clear).toBeFocused();
   await expect(clear).toBeDisabled();
+  // The pinned panel measures the serialized list, including the empty brackets.
+  await checkStats(settings, expect, 0, 1);
   await settings.getByText("Diagnostics cleared.", { exact: true }).waitFor();
   assert.deepEqual(await events(settings), []);
   await clear.press("Enter");
@@ -306,6 +340,7 @@ export async function exerciseWorkspace(context, origin, expect, capture, retent
   await failedOpen(settings);
   assert.deepEqual(await events(settings), []);
   await settings.getByTestId("settings-open").click();
+  await checkStats(settings, expect, 0, 1);
   await expect(clear).toBeDisabled();
   await toggle(settings).click();
   await settings.keyboard.press("Escape");
@@ -316,6 +351,7 @@ export async function exerciseWorkspace(context, origin, expect, capture, retent
   await confirm.click();
   await settings.getByText("Diagnostics cleared.", { exact: true }).waitFor();
   assert.deepEqual(await events(page), []);
+  await checkStats(settings, expect, 0, 1);
   assert.equal(await page.evaluate(key => localStorage.getItem(key), preference), "true");
   assert.deepEqual(await savedCopy(page), copy);
 

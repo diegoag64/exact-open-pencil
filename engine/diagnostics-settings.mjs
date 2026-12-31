@@ -31,10 +31,20 @@ export function isDiagnosticsEnabled() {
   return diagnosticsState() === "on";
 }
 
+// Let other open settings panels re-read the log after a commit. Keep the
+// channel shared within this page so it doesn't receive its own notifications.
+export let diagnosticsChanges;
+try {
+  if (typeof window !== "undefined") diagnosticsChanges = new BroadcastChannel("pencil.diagnostics");
+} catch { /* Window focus still refreshes settings when messaging is unavailable. */ }
+
 // Reserve a turn as soon as the recorder accepts a write, before waiting
 // for this tab's queue. A clear in another tab must follow accepted writes.
 export function queueDiagnostics(previous, operation) {
-  const run = () => previous.then(operation);
+  const run = () => previous.then(operation).then(() => {
+    try { diagnosticsChanges?.postMessage(null); }
+    catch { /* Notification failure must not turn a committed write into a failed one. */ }
+  });
   const locks = globalThis.navigator?.locks;
   return locks ? locks.request("open-pencil-diagnostics", run) : run();
 }
