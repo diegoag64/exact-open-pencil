@@ -4235,6 +4235,14 @@ def verify_diagnostics(product, folder, visual_out=None):
     for index, value in enumerate(["49", "20001", "50.5", "0x32", ""]):
         retention(f"invalid-{index}", custom + edit + value + enter, "100", kept, error=invalid, draft=value)
     retention("tab", custom + edit + "50;tab", "100", kept, focus="retention-apply", draft="50")
+    # An unreadable log cannot supply a count. Keep Retry across launches
+    # without enabling Clear or overwriting the malformed bytes.
+    log.write_bytes(b"{")
+    for name, action in [("save", choose + "1000"), ("relaunch", try_empty), ("retry", ";press:retention-retry")]:
+        texts = settings("welcome-diagnostics-unreadable-" + name, show + action + ";wait:500", None)
+        assert overflow in texts and "Retry" in texts, name
+        assert limit.read_text() == "1000" and log.read_bytes() == b"{", name
+    log.write_text(json.dumps(kept))
     retention("maximum", custom + edit + "20000;press:retention-apply", "20000", kept)
     before = log.read_bytes()
     lower = ";focus:retention-input" + edit + "50" + enter

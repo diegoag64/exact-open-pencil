@@ -933,10 +933,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
 
   @objc private func refreshDiagnostics(_ change: Notification? = nil) {
     let cleared = change?.object as? Drawing === self
-    let pruneFailed = change?.object as? ScopedFileRecords.RetentionResult == .overflow
     diagnosticsUpdate?.cancel()
     diagnosticsUpdate = Task { [weak self] in
-      let (limit, stats) = await ScopedFileRecords.shared.diagnosticsSnapshot()
+      let (limit, stats, retryUnreadable) = await ScopedFileRecords.shared.diagnosticsSnapshot()
       guard !Task.isCancelled, let self else { return }
       // A new event or Clear must not discard an in-progress custom edit.
       if limit == nil || displayedRetention != limit {
@@ -944,7 +943,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
         try? emitDiagnosticsRetention(limit.map(String.init) ?? "unavailable")
       }
       guard let stats else {
-        try? emitDiagnosticsLog(pruneFailed ? "overflow|" : "")
+        try? emitDiagnosticsLog(retryUnreadable ? "unreadable" : "")
         return
       }
       let status: String
@@ -1354,7 +1353,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
         case .unavailable: try? self?.emitDiagnosticsRetention("unavailable")
         case .saved, .overflow:
           self?.displayedRetention = nil
-          NotificationCenter.default.post(name: ScopedFileRecords.diagnosticsChanged, object: result)
+          NotificationCenter.default.post(name: ScopedFileRecords.diagnosticsChanged, object: nil)
         }
       }
       return

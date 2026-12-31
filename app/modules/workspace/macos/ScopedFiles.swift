@@ -159,8 +159,12 @@ actor ScopedFileRecords {
     return events
   }
 
-  func diagnosticsSnapshot() -> (limit: Int?, stats: (count: Int, sizeKB: Int)?) {
-    (try? diagnosticsRetention(), try? diagnosticsStats())
+  func diagnosticsSnapshot() -> (limit: Int?, stats: (count: Int, sizeKB: Int)?, retryUnreadable: Bool) {
+    let limit = try? diagnosticsRetention()
+    let stats = try? diagnosticsStats()
+    // A saved bound still needs enforcement when we cannot even count the events.
+    let retry = stats == nil && limit != nil && FileManager.default.fileExists(atPath: retentionFile.path)
+    return (limit, stats, retry)
   }
 
   private func diagnosticsStats() throws -> (count: Int, sizeKB: Int) {
