@@ -18,7 +18,7 @@ import { diagnostics, diagnosticsChanges, diagnosticsKey, diagnosticsState, setD
   retentionKey, getDiagnosticsRetention, setDiagnosticsRetention } from "./diagnostics.mjs";
 import { diagnosticsLabels } from "./locale.mjs";
 import { Statuses } from "./statuses.mjs";
-import { instanceVariantPickers, VariantInspector } from "./variants.mjs";
+import { instanceSwapPicker, instanceVariantPickers, VariantInspector } from "./variants.mjs";
 import { SlotInspector } from "./slots.mjs";
 import { createPresenterLink, mountSpeakerWindow } from "./speaker-window.mjs";
 import { speakerWindowLabels } from "./locale.mjs";
@@ -15546,18 +15546,20 @@ class Workspace {
         return group;
       }));
     }
-    groups.forEach(({ id, name, variants, properties }, i) => {
+    groups.forEach(({ id, name, variants, swaps, properties }, i) => {
       const [label, axes, values] = exposed.children[i].children;
       label.firstElementChild.textContent = name;
-      axes.hidden = !variants;
-      axes.disabled = this.busy || !variants || variants.disabled;
-      const signature = JSON.stringify(variants?.axes ?? []);
+      axes.hidden = !variants && !swaps.length;
+      axes.disabled = this.busy || !!variants?.disabled;
+      const signature = JSON.stringify([this.language, variants?.axes, swaps]);
       if (axes.dataset.signature !== signature) {
         axes.dataset.signature = signature;
-        axes.replaceChildren(...instanceVariantPickers(variants?.axes ?? [], intent => {
+        const apply = intent => {
           if (!this.busy && !axes.disabled && axes.isConnected && axes.dataset.signature === signature)
             this.apply({ id, ...intent });
-        }));
+        };
+        axes.replaceChildren(...instanceVariantPickers(variants?.axes ?? [], apply),
+          ...swaps.map(swap => instanceSwapPicker(swap, this.language, apply)));
       }
       this.renderPropertyValues(values, view.kind, id, properties, changed);
     });

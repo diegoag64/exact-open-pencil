@@ -1,4 +1,6 @@
-import { propertyManagementLabels, variantLabels } from "./locale.mjs";
+import {
+  allComponentLabels, propertyManagementLabels, slotLabels, variantLabels, visibilityPropertyLabels,
+} from "./locale.mjs";
 
 function field(name, input) {
   const label = document.createElement("label");
@@ -50,6 +52,35 @@ function valuePicker(axis, current, commit) {
 export function instanceVariantPickers(axes, apply) {
   return axes.map(axis => valuePicker(axis, axis.value, value =>
     apply({ kind: "instancePropertySet", propertyId: axis.id, value })));
+}
+
+export function instanceSwapPicker(swap, language, apply) {
+  const select = document.createElement("select");
+  select.disabled = swap.disabled;
+  const preferred = document.createElement("optgroup");
+  preferred.label = slotLabels[language][5];
+  const others = document.createElement("optgroup");
+  others.label = allComponentLabels[language];
+  const choices = [...swap.options].sort((a, b) => a.label.localeCompare(b.label, language));
+  for (const choice of choices) {
+    const option = new Option(choice.label, choice.id);
+    option.disabled = !!choice.disabled;
+    (choice.preferred ? preferred : others).append(option);
+  }
+  if (preferred.childElementCount) select.append(preferred, others);
+  else select.append(...others.children);
+  select.value = swap.value;
+  select.onchange = () => {
+    const value = select.value;
+    select.value = swap.value;
+    if (!select.disabled && value !== swap.value && choices.some(choice => choice.id === value && !choice.disabled))
+      apply({ kind: "instancePropertySet", propertyId: swap.id, value });
+  };
+  const label = field(swap.name, select);
+  const status = document.createElement("small");
+  status.textContent = visibilityPropertyLabels[language][swap.overridden ? 7 : 6];
+  label.firstElementChild.after(status);
+  return label;
 }
 
 export class VariantInspector {

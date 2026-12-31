@@ -64,6 +64,63 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     const axis = (name, property) => nested.getByRole("group", { name, exact: true })
       .getByRole("combobox", { name: property, exact: true });
     const action = axis("Action", "State");
+    const badge = name => nested.getByRole("group", { name, exact: true })
+      .getByRole("combobox", { name: /^Badge/ });
+    const checkBadges = async swapped => {
+      const cards = await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const roots = graph.getChildren(graph.getPages()[0].id);
+        const theme = graph.getLiveCollections().find(collection => collection.name === "Theme");
+        const property = roots.find(node => node.name === "Button").componentPropertyDefinitions[0];
+        return ["Card", "Locked card", "Editable card"].map(name => {
+          const card = roots.find(node => node.name === name);
+          return graph.getChildren(card.id).map(button => {
+            const [badge] = graph.getChildren(button.id);
+            const [label, body] = graph.getChildren(badge.id);
+            const mode = theme.modes.find(item => item.modeId === badge.variableModes[theme.id]);
+            const assigned = button.componentPropertyAssignments[property.id];
+            return [graph.getNode(badge.componentId).name, assigned ? graph.getNode(assigned).name : null,
+              label.text, mode?.name ?? null, graph.getChildren(body.id).map(mark => [mark.name, mark.opacity])];
+          });
+        });
+      });
+      const original = ["Basic", null, "Basic", null, [["Mark", 1]]];
+      const custom = [swapped ? "Premium" : "Basic", swapped ? "Premium" : null, "Custom", "Dark", [["Mark", 0.5]]];
+      assert.deepEqual(cards, [[original, original], [original, original], [custom, original]]);
+    };
+    await open("component-swap.fig");
+    await visit("next");
+    await select("Premium");
+    await visit("previous");
+    await select("Locked card");
+    await expect(badge("Action")).toBeDisabled();
+    await select("Editable card");
+    const picker = badge("Action");
+    await expect(picker).toHaveAccessibleName("Badge Inherited");
+    await expect(picker.locator("option")).toHaveText(["Premium", "Basic"]);
+    await expect(picker.locator("option:checked")).toHaveText("Basic");
+    await checkBadges(false);
+    await picker.selectOption({ label: "Premium" });
+    await ready(1);
+    await expect(picker).toHaveAccessibleName("Badge Override");
+    await checkBadges(true);
+    await tab.getByTestId("undo").click();
+    await ready(2);
+    await checkBadges(false);
+    await tab.getByTestId("redo").click();
+    await ready(3);
+    await checkBadges(true);
+    await reopen(3, "nested-swap");
+    await select("Editable card");
+    await expect(picker.locator("option:checked")).toHaveText("Premium");
+    await expect(badge("Secondary").locator("option:checked")).toHaveText("Basic");
+    await checkBadges(true);
+    await nested.scrollIntoViewIfNeeded();
+    if (engine === "chromium" && process.env.PENCIL_NESTED_SWAP_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_NESTED_SWAP_PNG });
+    await tab.getByTestId("close").click();
+    console.log("Passed exposed badge swap, compatible overrides, history and FIG reopen", engine, browser.version());
+
     const checkCards = async state => {
       const cards = await tab.workers()[0].evaluate(() => {
         const graph = self.viewportTestGraph();

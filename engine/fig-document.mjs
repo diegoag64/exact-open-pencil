@@ -66,7 +66,8 @@ import { behaviourBounds, playbackControls } from "./behaviours.mjs";
 import { statusEdits } from "./statuses.mjs";
 import { asyncSpecEdits, readSpec } from "./specs.mjs";
 import {
-  componentEdits, componentError, inspectLibraryRevision, libraryEdits, planLibraryEdit, projectLibraries, projectPropertyControls, switchedVariant, unchangedComponent,
+  componentEdits, componentError, inspectLibraryRevision, libraryEdits, planLibraryEdit, projectLibraries,
+  projectPropertyControls, propertySwapId, switchedVariant, unchangedComponent,
 } from "./components.mjs";
 import { saveFigGrids } from "./fig-grid.mjs";
 import { drawableEffects } from "./layer-effects.mjs";
@@ -2723,7 +2724,8 @@ async function applyComponent(request, current, intent) {
   // Variant switches and values validate against the whole set.
   const variant = inserting ? undefined : switchedVariant(graph, intent);
   const set = intent.kind === "variantValueSet" ? graph.getNode(intent.id).parentId : variant?.parentId;
-  const componentId = definition?.id ?? set ?? intent.componentId;
+  // The chosen component can live on a different page with no instance here yet.
+  const componentId = definition?.id ?? set ?? propertySwapId(graph, intent) ?? intent.componentId;
   const ids = [page, ...targets, ...(owner ? [owner.id] : []), ...(componentId ? [componentId] : [])];
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: ids });
   const trial = bindDocument(crypto.randomUUID(), preview);

@@ -1166,6 +1166,59 @@ export function componentCases(test, equal, ids, send) {
   test("Component property rename and delete match Core through history and replay", () => propertyRenameDeleteCase(equal, ids, send));
   test("Component set property mutations match Core's types and name scope", () => propertySetMutationCase(equal, ids, send));
   test("Exposed nested instances match Core through history and replay", () => nestedExposureCase(equal, ids, send));
+  test("An exposed swap rejects cycles and replays a newly created choice by ID", () => {
+    const fixture = (generate = ids()) => {
+      const graph = new SceneGraph(generate), [page] = graph.getPages();
+      const star = graph.createNode("COMPONENT", page.id, { name: "Star" });
+      const button = graph.createNode("COMPONENT", page.id, { name: "Button", componentPropertyDefinitions: [
+        { id: "10:1", type: "INSTANCE_SWAP", name: "Icon", defaultValue: star.id },
+      ] });
+      const icon = graph.createInstance(star.id, button.id);
+      graph.updateNode(icon.id, { componentPropertyReferences: [{ propertyId: "10:1", field: "INSTANCE_SWAP" }] });
+      const card = graph.createNode("COMPONENT", page.id, { name: "Card" });
+      const action = graph.createInstance(button.id, card.id);
+      graph.updateNode(action.id, { isExposedInstance: true });
+      graph.createInstance(button.id, card.id);
+      const outer = graph.createInstance(card.id, page.id);
+      const locked = graph.createInstance(card.id, page.id);
+      graph.updateNode(locked.id, { locked: true });
+      const loop = graph.createNode("COMPONENT", page.id, { name: "Loop" });
+      graph.createInstance(card.id, loop.id);
+      return { graph, card, button, outer, locked, loop };
+    };
+    const { graph, card, button, outer, locked, loop } = fixture();
+    const session = bindDocument("swap", graph);
+    try {
+      const writer = session.attach("writer");
+      const layer = send(writer, make("New", "FRAME")).created;
+      const replacement = send(writer, { kind: "componentCreate", ids: [layer] }).created;
+      const [action, hidden] = graph.getChildren(outer.id);
+      const swap = { kind: "instancePropertySet", id: action.id, propertyId: "10:1", value: replacement };
+      const before = writer.snapshot();
+      for (const value of [button.id, card.id, loop.id, outer.id, "missing"])
+        equal(writer.apply(writer.request({ ...swap, value })).reason, "invalid");
+      for (const id of [hidden.id, locked.childIds[0]])
+        equal(writer.apply(writer.request({ ...swap, id })).reason, "invalid");
+      equal(writer.snapshot(), before);
+      send(writer, swap);
+      equal(graph.getChildren(action.id)[0].componentId, replacement);
+      let generate = ids();
+      const copy = fixture(() => generate());
+      generate = ids(5252);
+      const playback = replay("swap replay", session.log(), undefined, copy.graph);
+      try {
+        const [nested] = copy.graph.getChildren(copy.outer.id);
+        const target = copy.graph.getChildren(nested.id)[0].componentId;
+        equal(target !== replacement, true);
+        equal(copy.graph.getNode(target).name, "New");
+        equal(nested.componentPropertyAssignments["10:1"], target);
+      } finally {
+        playback.session.close();
+      }
+    } finally {
+      session.close();
+    }
+  });
   for (const acrossPages of [false, true]) {
     test(`component propagation ${acrossPages ? "across pages" : "on one page"}`, () => {
       const fixture = () => {
