@@ -287,8 +287,7 @@ final class RoomControls: NSView, NSTextFieldDelegate {
       setReplyTarget(ReplyTarget(page: page, thread: thread))
     } else {
       if let page, let selected = selectedThreads[page],
-         room?.comments?.pageId == page.page,
-         room?.comments?.threads.contains(where: { $0.id == selected && $0.resolved }) == true {
+         room?.comments?.threads.contains(where: { $0.pageId == page.page && $0.id == selected && $0.resolved }) == true {
         selectedThreads[page] = nil
       }
       replyThread.selectItem(at: 0)
