@@ -1,0 +1,235 @@
+import AppKit
+
+extension AgentState.Preview {
+  // The board already clips and pans this pane. Nested coordinates are
+  // parent-local, so use the absolute bounds supplied by the engine.
+  func draw(rows: [Layer], origin: CGPoint, scale: CGFloat) {
+    guard let context = NSGraphicsContext.current?.cgContext else { return }
+    context.saveGState()
+    defer { context.restoreGState() }
+    context.translateBy(x: origin.x, y: origin.y)
+    context.scaleBy(x: scale, y: scale)
+    let rect: CGRect
+    if let bounds {
+      rect = CGRect(x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height)
+    } else {
+      guard let row = rows.first(where: { $0.id == intent.id }) else { return }
+      context.concatenate(row.transform(at: CGPoint(x: intent.x, y: intent.y)))
+      rect = row.localBox
+    }
+    let purple = NSColor(srgbRed: 124 / 255, green: 58 / 255, blue: 237 / 255, alpha: 1)
+    context.setFillColor(purple.withAlphaComponent(0.125).cgColor)
+    context.fill(rect)
+    context.setStrokeColor(purple.cgColor)
+    context.setLineDash(phase: 0, lengths: [6 / scale, 4 / scale])
+    context.stroke(rect, width: 2 / scale)
+  }
+}
+
+// Kept with the engine while a tab is parked. Only the active inspector mounts it.
+final class AgentChat: NSView, NSTextViewDelegate {
+  final class Composer: NSTextView {
+    weak var chat: AgentChat?
+    private let edits = UndoManager()
+    override var undoManager: UndoManager? { edits }
+
+    override func keyDown(with event: NSEvent) {
+      if hasMarkedText() { return super.keyDown(with: event) }
+      if chat?.board?.traverseStops(event, from: self) == true { return }
+      switch event.keyCode {
+      case 36, 76:
+        if event.modifierFlags.contains(.shift) { insertNewline(nil) }
+        else if !event.isARepeat { chat?.submit() }
+      case 53 where chat?.stop.isHidden == false:
+        chat?.stop.performClick(nil)
+      default: super.keyDown(with: event)
+      }
+    }
+  }
+
+  final class Button: NSButton {
+    weak var chat: AgentChat?
+    override var acceptsFirstResponder: Bool { true }
+    override func keyDown(with event: NSEvent) {
+      if chat?.board?.traverseStops(event, from: self) != true { super.keyDown(with: event) }
+    }
+  }
+
+  weak var board: Board?
+  private weak var agent: NativeAgent?
+  private let heading = NSTextField(labelWithString: "Chat")
+  let status = NSTextField(labelWithString: "")
+  private let history = NSTextView.scrollableTextView()
+  lazy var transcript = history.documentView as! NSTextView
+  private let editor = NSScrollView()
+  let input = Composer()
+  let send = Button(title: "Send", target: nil, action: nil)
+  let stop = Button(title: "Stop", target: nil, action: nil)
+  let revoke = Button(title: "Revoke access", target: nil, action: nil)
+  let undo = Button(title: "Undo reply", target: nil, action: nil)
+  let again = Button(title: "Regenerate", target: nil, action: nil)
+  private var pending = false
+  private var failed = false
+  override var isFlipped: Bool { true }
+
+  var stops: [NSView] {
+    var views: [NSView] = input.isEditable ? [input] : []
+    for button in [send, stop, undo, again, revoke] where !button.isHidden && button.isEnabled {
+      views.append(button)
+    }
+    return views
+  }
+
+  init(agent: NativeAgent) {
+    self.agent = agent
+    super.init(frame: CGRect(x: 0, y: 0, width: 172, height: 250))
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    setAccessibilityLabel("Chat")
+    heading.font = .boldSystemFont(ofSize: 13)
+    status.font = .systemFont(ofSize: 11, weight: .medium)
+    status.textColor = .secondaryLabelColor
+    status.alignment = .right
+    heading.frame = CGRect(x: 0, y: 0, width: 42, height: 20)
+    status.frame = CGRect(x: 42, y: 2, width: 130, height: 18)
+    history.frame = CGRect(x: 0, y: 24, width: 172, height: 100)
+    history.drawsBackground = false
+    transcript.drawsBackground = false
+    transcript.isEditable = false
+    transcript.setAccessibilityLabel("Recent replies")
+    editor.frame = CGRect(x: 0, y: 158, width: 172, height: 52)
+    editor.borderType = .bezelBorder
+    editor.hasVerticalScroller = true
+    editor.autohidesScrollers = true
+    input.chat = self
+    input.isRichText = false
+    input.allowsUndo = true
+    input.font = .systemFont(ofSize: 13)
+    input.textContainerInset = NSSize(width: 2, height: 5)
+    input.autoresizingMask = [.width]
+    input.frame.size = editor.contentSize
+    input.delegate = self
+    input.setAccessibilityLabel("Message")
+    editor.documentView = input
+    for view in [heading, status, history, editor] as [NSView] { addSubview(view) }
+    for button in [send, stop, revoke, undo, again] {
+      button.chat = self
+      button.controlSize = .small
+      button.bezelStyle = .rounded
+      button.target = self
+      button.action = #selector(press)
+      addSubview(button)
+    }
+    revoke.toolTip = "End agent access for this document until it closes"
+    send.bezelColor = .controlAccentColor
+    undo.frame = CGRect(x: -3, y: 128, width: 88, height: 26)
+    again.frame = CGRect(x: 84, y: 128, width: 91, height: 26)
+    revoke.frame = CGRect(x: -3, y: 214, width: 110, height: 26)
+    send.frame = CGRect(x: 108, y: 214, width: 67, height: 26)
+    stop.frame = send.frame
+  }
+
+  required init?(coder: NSCoder) { fatalError() }
+
+  func textDidChange(_ notification: Notification) { syncSend() }
+
+  private var prompt: String { input.string.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+  private func syncSend() {
+    send.isEnabled = !pending && board?.busy == false && !send.isHidden &&
+      !prompt.isEmpty && input.string.utf16.count <= 65536
+  }
+
+  private func submit() {
+    guard send.isEnabled, !input.hasMarkedText() else { return }
+    perform("send", draft: input.string)
+  }
+
+  @objc private func press(_ sender: NSButton) {
+    guard sender.isEnabled, !sender.isHidden else { return }
+    switch sender {
+    case send: submit()
+    case stop: perform("stop")
+    case revoke: perform("revoke")
+    case undo: perform("undo")
+    case again: perform("regenerate")
+    default: break
+    }
+  }
+
+  private func perform(_ action: String, draft: String? = nil) {
+    guard let agent, let board, board.chat === self, !pending else { return }
+    let message = draft == nil ? "" : prompt
+    pending = true
+    failed = false
+    syncControls()
+    Task { @MainActor in
+      do {
+        try await agent.control(action, prompt: message)
+        if let draft, input.string == draft {
+          input.string = ""
+          input.undoManager?.removeAllActions()
+        }
+      } catch { failed = true }
+      pending = false
+      syncControls()
+      if board.chat === self && (window?.firstResponder as? Button)?.chat === self {
+        window?.makeFirstResponder(input.isEditable ? input : board)
+      }
+    }
+  }
+
+  private func label(_ value: String) -> String {
+    value.prefix(1).uppercased() + value.dropFirst().replacingOccurrences(of: "_", with: " ")
+  }
+
+  func syncControls() {
+    guard let snapshot = agent?.state, let document = board?.state else { return }
+    let last = snapshot.conversation.last
+    let streaming = last?.state == "streaming"
+    status.stringValue = failed ? "Action failed" : !snapshot.granted ? "Access revoked" :
+      last.map { label($0.state) } ?? "Ready"
+    input.isEditable = snapshot.granted
+    stop.isHidden = !streaming
+    revoke.isHidden = !snapshot.granted
+    stop.isEnabled = !pending
+    revoke.isEnabled = !pending
+    send.isHidden = streaming || !snapshot.granted
+    again.isHidden = !snapshot.granted || streaming || last == nil
+    undo.isHidden = again.isHidden || !snapshot.canUndo
+    again.isEnabled = !pending && board?.busy == false && last?.page == document.page
+    undo.isEnabled = again.isEnabled
+    syncSend()
+  }
+
+  func refresh() {
+    syncControls()
+    guard let snapshot = agent?.state, let document = board?.state else { return }
+    let text = NSMutableAttributedString()
+    func line(_ value: String, _ color: NSColor, weight: NSFont.Weight = .regular) {
+      text.append(NSAttributedString(string: value + "\n", attributes: [
+        .font: NSFont.systemFont(ofSize: 12, weight: weight), .foregroundColor: color
+      ]))
+    }
+    for turn in snapshot.conversation {
+      if text.length > 0 { line("", .labelColor) }
+      line(turn.prompt, .labelColor, weight: .semibold)
+      if !turn.text.isEmpty { line(turn.text, .labelColor) }
+      for call in turn.calls {
+        let reason = call.reason.map { " · " + label($0) } ?? ""
+        line(label(call.tool) + " · " + label(call.state) + reason, .secondaryLabelColor)
+      }
+      if turn.state != "streaming" && turn.state != "completed" {
+        line(label(turn.state), .secondaryLabelColor)
+      }
+    }
+    if let move = snapshot.move(on: document)?.intent {
+      line("Preview at X \(NSNumber(value: Double(move.x))), Y \(NSNumber(value: Double(move.y)))",
+           .systemPurple, weight: .medium)
+    }
+    guard transcript.string != text.string else { return }
+    let follow = transcript.visibleRect.maxY >= transcript.bounds.maxY - 2
+    transcript.textStorage?.setAttributedString(text)
+    if follow { transcript.scrollToEndOfDocument(nil) }
+  }
+}

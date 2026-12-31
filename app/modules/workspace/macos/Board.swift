@@ -680,6 +680,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   func retryFonts() { paneCommand("fonts", index: state?.activePane ?? 0) }
   private var engine: Engine? {
     didSet {
+      if oldValue !== engine { oldValue?.agent.chat?.removeFromSuperview() }
       roomPresenceChanged()
       roomsChanged?()
     }
@@ -916,6 +917,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var filename = ""
   private(set) var state: Snapshot? {
     didSet {
+      if let agent = engine?.agent, let chat = agent.chat, let state,
+         oldValue?.revision != state.revision || oldValue?.page != state.page ||
+         chat.superview == nil {
+        refreshChat()
+        // Manual edits and page changes can invalidate a preview or reply undo.
+        Task { try? await agent.control("snapshot") }
+      }
       if let resize = resizeDraft, state?.selection != [resize.layer.id] ||
          state?.revision != resize.revision || state?.visit != resize.visit ||
          state?.page != resize.page || (state?.activePane ?? 0) != resize.index {
@@ -942,6 +950,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private(set) var busy = false {
     didSet {
+      chat?.syncControls()
       roomsChanged?()
       if !busy { scheduleRoomPresence() }
     }
@@ -4243,6 +4252,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                                      height: max(0, bounds.height - inspectorTop - layersHeight))
       let left: CGFloat = 4
       var toolsBottom: CGFloat = 4
+      if let chat {
+        chat.setFrameOrigin(CGPoint(x: left, y: toolsBottom))
+        toolsBottom = chat.frame.maxY
+      }
       for button in boardTools.map({ $0.1 }) + [editSpecButton] where !button.isHidden {
         button.frame = CGRect(x: left, y: toolsBottom, width: 172, height: 28)
         toolsBottom += 30
@@ -5135,6 +5148,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         line(in: pane.bounds, dashed: area != nil)
       }
       let page = state.panePages?[index].page ?? state.page
+      if !state.tour, index == (state.activePane ?? 0), page == state.page,
+         let preview = engine?.agent.state?.move(on: state) {
+        preview.draw(rows: rows, origin: pane.origin, scale: pane.scale)
+      }
       if !state.tour { drawRoomPins(in: pane, index: index, page: page, pan: delta) }
       if rulersVisible {
         drawRulers(in: pane, delta: delta, selection: selectedBounds)
@@ -5680,6 +5697,19 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return reply
   }
 
+  var chat: AgentChat? { engine?.agent.chat }
+
+  private func refreshChat() {
+    guard let chat else { return }
+    if chat.superview == nil {
+      chat.board = self
+      inspectorContent.addSubview(chat)
+      needsLayout = true
+    }
+    chat.refresh()
+    needsDisplay = true
+  }
+
   func agent(in id: String) -> NativeAgent? {
     guard !closed, order.contains(id) else { return nil }
     return (active == id ? engine : tabs[id]?.engine)?.agent
@@ -5690,6 +5720,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   private func bindEngine(_ target: Engine, tabId: String) {
+    target.agent.changed = { [weak self, weak target] in
+      guard let self, let target, engine === target else { return }
+      refreshChat()
+    }
     target.agent.canEdit = { [weak self, weak target] in
       guard let self, let target else { return false }
       return self.agent(in: tabId) === target.agent && pendingClose?.id != tabId && finishingDocument != tabId
@@ -6908,7 +6942,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   func traverseStops(_ event: NSEvent, from view: NSView) -> Bool {
     let tools = inspectorScroll.isHidden ? [] : (boardTools.map { $0.1 } + [editSpecButton])
       .filter { !$0.isHidden && $0.isEnabled }
-    let stops: [NSView] = (noticeStops?() ?? []) + handles.prefix(dividers.count).map { $0 } + tools
+    let chatStops = inspectorScroll.isHidden ? [] : chat?.stops ?? []
+    let stops: [NSView] = (noticeStops?() ?? []) + handles.prefix(dividers.count).map { $0 } + chatStops + tools
     guard event.keyCode == 48, event.modifierFlags.isDisjoint(with: [.command, .option, .control]),
           let window, !stops.isEmpty else { return false }
     guard window.firstResponder === view ||
@@ -6917,7 +6952,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if view === self && backwards { return false }
     let next = (stops.firstIndex(where: { $0 === view }) ?? -1) + (backwards ? -1 : 1)
     if next < 0 { window.makeFirstResponder(self) }
-    else if next < stops.count { window.makeFirstResponder(stops[next]) }
+    else if next < stops.count {
+      window.makeFirstResponder(stops[next])
+      if chatStops.contains(stops[next]) { inspectorContent.revealInspectorControl(stops[next]) }
+    }
     else { focusToolbar?(active) }
     return true
   }
