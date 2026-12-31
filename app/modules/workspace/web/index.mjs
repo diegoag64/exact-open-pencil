@@ -15,7 +15,7 @@ import { tabPreviews } from "./previews.mjs";
 import { watchUpdates } from "./updates.mjs";
 import { Statuses } from "./statuses.mjs";
 import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, maxWidthLabels, minHeightLabels, maxHeightLabels, currentSizeLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAddLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableCollectionLabels, variableDuplicateLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
-import { styleBindingLabels } from "./locale.mjs";
+import { styleBindingLabels, variableOrderLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -1842,6 +1842,10 @@ class Workspace {
             <label class="variable-name" hidden><span></span><input dir="auto" autocomplete="off" disabled></label>
             <button type="button" class="variable-duplicate" hidden disabled></button>
             <button type="button" class="variable-remove" hidden disabled></button>
+            <div class="variable-order" hidden>
+              <span></span>
+              <ol></ol>
+            </div>
             <small role="status"></small>
           </div>
           <div class="fields variable-values" hidden></div>
@@ -3355,6 +3359,7 @@ class Workspace {
       this.inspectVector();
     };
     this.variableBrowser = this.find(".variable-browser");
+    this.variableOrder = this.find(".variable-order");
     this.variableSearch = this.variableBrowser.querySelector("input");
     this.variablePicker = this.variableBrowser.querySelector("select");
     this.variableSearch.oninput = ({ target }) => {
@@ -4932,6 +4937,7 @@ class Workspace {
       this.addVariableCollection.disabled = true;
       this.variableDuplicate.disabled = true;
       this.variableRemove.disabled = true;
+      for (const button of this.variableOrder.querySelectorAll("button")) button.disabled = true;
       for (const field of this.variableCollectionGroup.querySelectorAll("input, button, select")) field.disabled = true;
       this.paddingToggle.disabled = true;
       for (const button of this.flexAlignButtons) button.disabled = true;
@@ -7972,6 +7978,11 @@ class Workspace {
           if (variable) await this.applyOnce(this.duplicateVariableIntent(variable, copyName));
           continue;
         }
+        if (edit.variableReorder) {
+          const intent = this.variableReorderIntent(edit.variableReorder);
+          if (intent) await this.applyOnce(intent);
+          continue;
+        }
         if (browseVariable) {
           await this.applyOnce(null, { op: "browseVariable", id: browseVariable.id, revision: this.state.revision });
           continue;
@@ -8153,12 +8164,13 @@ class Workspace {
       tab.collapsedLayers?.delete(intent.parentId);
     if (intent?.kind === "variableCollectionRemove" || intent?.kind === "variableRemove") {
       const live = new Set(state.variableCatalog.map(variable => variable.id));
-      this.pendingEdits = this.pendingEdits.filter(({ collectionEdit, variableValue, variableRename, variableDuplicate, variableRemove, browseVariable }) =>
+      this.pendingEdits = this.pendingEdits.filter(({ collectionEdit, variableValue, variableRename, variableDuplicate, variableRemove, variableReorder, browseVariable }) =>
         (intent.kind !== "variableCollectionRemove" || collectionEdit?.collectionId !== intent.collectionId) &&
         (!variableValue || live.has(variableValue.id)) &&
         (!variableRename || live.has(variableRename.variableId)) &&
         (!variableDuplicate || live.has(variableDuplicate.variableId)) &&
         (!variableRemove || live.has(variableRemove.variableId)) &&
+        (!variableReorder || this.variableReorderIntent(variableReorder, state)) &&
         (browseVariable?.id == null || live.has(browseVariable.id)));
     } else if (intent?.kind === "variableCollectionModeRemove") {
       const { collectionId, modeId } = intent;
@@ -9538,6 +9550,59 @@ class Workspace {
   duplicateVariableIntent(variable, copyName) {
     return { kind: "variableDuplicate", variableId: variable.id, name: copyName.replace("{name}", () => variable.name) };
   }
+  variableReorderIntent({ collectionId, variableId, targetId, offset }, state = this.state) {
+    const collection = state?.variableCollections?.find(({ id }) => id === collectionId);
+    if (state?.access !== "edit" || !collection || collection.readOnly || (offset !== -1 && offset !== 1)) return;
+    const order = collection.variableIds;
+    const from = order.indexOf(variableId), index = from + offset;
+    if (from < 0 || !targetId || order[index] !== targetId) return;
+    return { kind: "variableReorder", collectionId, variableId, index };
+  }
+  inspectVariableOrder(catalog, browsed, disabled) {
+    const collection = browsed && this.state.variableCollections.find(({ variableIds }) => variableIds.includes(browsed.id));
+    const group = this.variableOrder, [heading, list] = group.children;
+    const ids = collection && !collection.readOnly ? collection.variableIds : [];
+    group.hidden = ids.length < 2;
+    const [title, up, down] = variableOrderLabels[this.language] ?? variableOrderLabels.en;
+    reconcileVariableRows(list, [...list.children], group.hidden ? [] : ids, row => row.dataset.variableId, index => {
+      const row = document.createElement("li"), name = document.createElement("span");
+      row.dataset.variableId = ids[index];
+      name.dir = "auto";
+      row.append(name);
+      for (const offset of [-1, 1]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.onclick = () => {
+          if (button.disabled) return;
+          const edit = { collectionId: row.dataset.collectionId, variableId: row.dataset.variableId,
+            targetId: button.dataset.targetId, offset };
+          const intent = this.variableReorderIntent(edit);
+          if (!intent) return;
+          this.activeCanvas().focus({ preventScroll: true });
+          if (this.editing) this.pendingEdits.push({ variableReorder: edit });
+          else if (!this.busy) this.apply(intent);
+        };
+        row.append(button);
+      }
+      return row;
+    }, () => this.cancelVariableRowFocus());
+    if (group.hidden) return;
+    heading.textContent = list.ariaLabel = `${title}: ${collection.name}`;
+    const names = new Map(catalog.map(({ id, name }) => [id, name]));
+    ids.forEach((id, index) => {
+      const row = list.children[index], [name, earlier, later] = row.children;
+      const label = names.get(id) ?? id;
+      row.dataset.collectionId = collection.id;
+      row.ariaCurrent = id === browsed.id ? "true" : null;
+      name.textContent = label;
+      for (const [button, direction, targetId] of [[earlier, up, ids[index - 1]], [later, down, ids[index + 1]]]) {
+        button.textContent = direction;
+        button.setAttribute("aria-label", `${direction}: ${label}`);
+        button.dataset.targetId = targetId ?? "";
+        button.disabled = disabled || !targetId;
+      }
+    });
+  }
   inspectVariableBrowser() {
     const [search, picker, layer, empty, name, remove] = variableBrowserLabels[this.language] ?? variableBrowserLabels.en;
     const catalog = this.state?.variableCatalog ?? [];
@@ -9562,6 +9627,7 @@ class Workspace {
     this.variableDuplicate.hidden = !browsed;
     this.variableDuplicate.disabled = this.variableRemove.disabled || !!browsed?.libraryCollection;
     this.variableDuplicate.textContent = (variableDuplicateLabels[this.language] ?? variableDuplicateLabels.en)[0];
+    this.inspectVariableOrder(catalog, browsed, this.variableRemove.disabled);
     if (!catalog.length) return;
     this.variableSearch.previousElementSibling.textContent = search;
     this.variablePicker.previousElementSibling.textContent = picker;

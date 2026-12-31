@@ -22,6 +22,7 @@ const { values } = parseArgs({ args, options: {
   "write-variable-rename-visual": { type: "string" },
   "write-variable-remove-visual": { type: "string" },
   "write-variable-duplicate-visual": { type: "string" },
+  "write-variable-reorder-visual": { type: "string" },
 } });
 const { chromium, webkit } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const useWebKit = process.env.PORT_VALUES_BROWSER === "webkit";
@@ -61,6 +62,7 @@ try {
     window.variableRenameRequests = [];
     window.variableRemoveRequests = [];
     window.variableDuplicateRequests = [];
+    window.variableReorderRequests = [];
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (message, ...rest) {
       if (message?.intent?.kind === "variableValue") window.effectRequests.push(message.effectInput === true);
@@ -83,6 +85,7 @@ try {
       if (message?.intent?.kind === "variableRemove")
         window.variableRemoveRequests.push({ intent: message.intent, effectInput: message.effectInput });
       if (message?.intent?.kind === "variableDuplicate") window.variableDuplicateRequests.push(message.intent);
+      if (message?.intent?.kind === "variableReorder") window.variableReorderRequests.push(message.intent);
       return post.call(this, message, ...rest);
     };
   });
@@ -1405,6 +1408,90 @@ try {
   await releaseRenameNeighbour();
   assert.deepEqual(await duplicateRequests(), existingDuplicates, "a deleted variable's queued duplication is not sent");
   console.log("Duplicate opened the new record with pinned Core mode values; layer, binding and pixels stayed unchanged through history and two FIG reopens; library, read-only, Arabic and queued deletion checked");
+
+  const { initialOrder, movedOrder } = JSON.parse(await readFile(join(work, "reorder-variables.json"), "utf8"));
+  const collectionOrder = tab.getByRole("list", { name: "Collection order: Theme", exact: true });
+  const allOrderControls = tab.locator(".variable-order");
+  const reorderRows = () => collectionOrder.getByRole("listitem").evaluateAll(rows =>
+    rows.map(row => [row.dataset.variableId, row.firstElementChild.textContent]));
+  const move = (direction, name) => collectionOrder.getByRole("button", { name: `Move ${direction}: ${name}`, exact: true });
+  const reorderRequests = () => tab.evaluate(() => window.variableReorderRequests);
+  await openAddFixture("reorder-variables.fig");
+  assert.equal(await allOrderControls.isVisible(), false, "no order controls without an opened variable");
+  await browseForRename("960:3");
+  assert.equal(await allOrderControls.isVisible(), false, "one variable cannot be reordered");
+  await browseForRename("920:3");
+  assert.equal(await allOrderControls.isVisible(), false, "library collection has no reorder controls");
+  const reorderOnWorker = intent => tab.evaluate(intent => workspace.ask(workspace.worker, {
+    op: "apply", visit: workspace.state.visit, revision: workspace.state.revision, requestId: crypto.randomUUID(),
+    intent: { kind: "variableReorder", ...intent },
+  }), intent);
+  await assert.rejects(reorderOnWorker({ collectionId: "920:1", variableId: "920:3", index: 1 }), /read-only/);
+  await select("Child");
+  await browseForRename(widthId);
+  assert.equal(await collectionOrder.count(), 1, "unfiltered local collection order is available");
+  const originalOrderState = await tokenState(), originalOrderPicture = await snapshot();
+  const last = initialOrder.at(-1)[1];
+  assert.deepEqual(await reorderRows(), initialOrder);
+  assert.ok(await move("up", "Brand").isDisabled());
+  assert.ok(await move("down", last).isDisabled());
+  await move("up", "Brand").evaluate(button => button.click());
+  await move("down", last).evaluate(button => button.click());
+  assert.equal((await reorderRequests()).length, 1, "boundary controls send no intent");
+  await assert.rejects(reorderOnWorker({ collectionId: "910:1", variableId: widthId, index: -1 }), /invalid/);
+  const unchanged = await reorderOnWorker({ collectionId: "910:1", variableId: widthId, index: 2 });
+  assert.equal(unchanged.revision, 0, "an unchanged position does not advance history");
+  assert.equal(unchanged.undo, null);
+  assert.deepEqual(await reorderRows(), initialOrder);
+  await filter.fill("CardWidth");
+  assert.equal(await documentPicker.locator('option[value="910:5"]').count(), 0, "search filters the picker only");
+  assert.deepEqual(await reorderRows(), initialOrder, "collection order remains unfiltered");
+  await move("up", "CardWidth").press("Enter");
+  await settled();
+  assert.deepEqual((await reorderRequests()).at(-1), {
+    kind: "variableReorder", collectionId: "910:1", variableId: widthId, index: 1,
+  });
+  const reorderStep = "Reorder variables";
+  const checkOrder = async (order, revision, undo, redo) => {
+    assert.deepEqual(await reorderRows(), order);
+    assert.deepEqual(await tokenState(), { ...originalOrderState, revision, undo, redo });
+    assert.deepEqual(await snapshot(), { ...originalOrderPicture, revision });
+    assert.equal(await widthBinding.getAttribute("value"), widthId);
+  };
+  await checkOrder(movedOrder, 1, reorderStep, null);
+  await tab.keyboard.press("Control+z");
+  await settled();
+  await checkOrder(initialOrder, 2, null, reorderStep);
+  await tab.keyboard.press("Control+Shift+z");
+  await settled();
+  await checkOrder(movedOrder, 3, reorderStep, null);
+  for (let copy = 1; copy <= 2; copy++) {
+    await reopenFig(copy);
+    await select("Child");
+    await browseForRename(widthId);
+    await checkOrder(movedOrder, 0, null, null);
+  }
+  if (values["write-variable-reorder-visual"]) {
+    await collectionOrder.evaluate(list => list.parentElement.scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-variable-reorder-visual"] });
+  }
+  await tab.evaluate(async () => {
+    await workspace.ask(workspace.worker, { op: "widgetMode", mode: "read" });
+    await workspace.apply({ kind: "select", ids: [] });
+  });
+  assert.ok(await move("down", "CardWidth").isDisabled(), "read-only view cannot reorder");
+  await openAddFixture("reorder-variables.fig");
+  await browseForRename(widthId);
+  const beforeStale = await reorderRequests();
+  await delayRenameNeighbour();
+  await tab.evaluate(() => { void workspace.apply({ kind: "variableRemove", variableId: "910:5" }); });
+  await move("up", "CardWidth").click();
+  assert.equal(await tab.evaluate(() => workspace.pendingEdits[0]?.variableReorder?.targetId), "910:5");
+  await releaseRenameNeighbour();
+  assert.deepEqual(await reorderRequests(), beforeStale, "a stale move is discarded instead of retargeted");
+  assert.deepEqual(await reorderRows(), initialOrder.filter(([id]) => id !== "910:5"));
+  assert.equal((await tokenState()).revision, 1, "only removal records an edit");
+  console.log("Collection order matched pinned Core through keyboard reorder, undo, redo and two FIG reopens; library, singleton, boundaries, read-only and stale moves checked");
 
   await openAddFixture("rename-variables.fig");
   await browseForRename(coreRename.id);
