@@ -100,10 +100,16 @@ def bundle_web_helpers(folder):
     for path in sorted(locales.glob("*/variables/panel.json")):
         messages = json.loads(path.read_text())
         css_labels[path.parent.parent.name] = {key: messages[key] for key in (
-            "cssName", "cssNameHint", "cssNameInvalid", "unit", "unitAuto")}
+            "cssName", "cssNameHint", "cssNameInvalid", "unit", "unitAuto",
+            "expression", "expressionHint", "addExpression", "removeExpression",
+            "cssExpressionUnclosed", "cssExpressionSyntax", "cssExpressionNegated",
+            "cssExpressionUnknownToken", "cssExpressionInvalid")}
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
-                    "--outfile=" + str(folder / "variable-css.mjs")], cwd=SOURCE, check=True, text=True,
+                    "--external:node:*", "--outfile=" + str(folder / "variable-css.mjs")], cwd=SOURCE, check=True, text=True,
                    input=('export { parseCSSName } from "./packages/dom-css/src/tokens/names.ts";'
+                          'export { cssExpressionProblem, cssTokenProperty, cssValueTokens } from "./packages/dom-css/src/tokens/expression.ts";'
+                          'export { tokenNumberToCSS } from "./packages/dom-css/src/tokens/values.ts";'
+                          'export { cssExpressionPreview } from "./src/app/editor/tokens/css-expression.ts";'
                           'export { TOKEN_UNITS } from "@open-pencil/scene-graph";'
                           'export { tokenNumberFromUnit, tokenNumberInUnit } from "@open-pencil/scene-graph/variables";'
                           'import { createTokenValidator, parseWithBrowser } from "./packages/dom-css/src/tokens/validate.ts";'

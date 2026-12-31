@@ -5,8 +5,8 @@ import { figFormat } from "@open-pencil/core/io";
 import { publishLibraryInDocument } from "@open-pencil/core/library";
 import { SceneGraph, TOKEN_UNITS } from "@open-pencil/scene-graph";
 import { createShaderEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
-import { defaultVariableValue } from "@open-pencil/scene-graph/variables";
-import { parseTokenValueText, reorderedVariableIds, tokenValueText } from "./src/app/editor/tokens/model.ts";
+import { defaultVariableValue, formatVariableFormula } from "@open-pencil/scene-graph/variables";
+import { cssReferenceCandidates, parseTokenValueText, reorderedVariableIds, tokenValueText } from "./src/app/editor/tokens/model.ts";
 import { SCOPES_BY_TYPE, scopeLabel } from "./src/app/editor/tokens/scopes.ts";
 import { variablesMessageDefaults } from "./packages/vue/src/i18n/messages/variables/panel.ts";
 
@@ -98,6 +98,23 @@ unitEditor.updateVariableValue(renamedId, night, parseTokenValueText(unitGraph.v
 const wide = unitState();
 assert.deepEqual(wide.values, [24, 52]);
 await Bun.write(join(work, "variable-units.json"), JSON.stringify({ options: TOKEN_UNITS, auto, rem, wide }));
+
+const { graph: cssGraph } = await figFormat.readDocument({ name: "Expressions.fig", data });
+const cssEditor = createEditor({ graph: cssGraph });
+const card = () => cssGraph.variables.get(renamedId);
+const radius = cssReferenceCandidates(cssGraph, card()).find(candidate => candidate.name === "Radius");
+const responsive = "clamp(16px, 4vw, 64px)";
+const arithmetic = `calc(var(--${radius.cssName}) + 3rem)`;
+assert.equal(cssEditor.setVariableCSS(renamedId, day, responsive), "expression");
+assert.equal(cssEditor.setVariableCSS(renamedId, night, "50vw"), "expression");
+assert.deepEqual(card().expressions[night], { css: "50vw", resolved: 32 });
+assert.equal(cssEditor.setVariableCSS(renamedId, night, arithmetic), "formula");
+assert.deepEqual(card().expressions, { [day]: { css: responsive, resolved: 24 } });
+const cssWidth = cssGraph.resolveVariable(renamedId, night);
+assert.equal(cssWidth, 48);
+const formulaText = formatVariableFormula(cssGraph, card().valuesByMode[night]);
+await Bun.write(join(work, "variable-css.json"), JSON.stringify({ responsive, arithmetic, width: cssWidth, formulaText }));
+cssEditor.dispose();
 
 const { graph: descriptionGraph } = await figFormat.readDocument({ name: "Description.fig", data });
 const descriptionEditor = createEditor({ graph: descriptionGraph });

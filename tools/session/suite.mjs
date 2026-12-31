@@ -14,7 +14,7 @@ import { isEqual } from "es-toolkit/predicate";
 import { bindDocument, decorationColor, figureProperties, faceProperties, lengthProperties, sizeBinding, movableNestedRectangle, openDocument, replay, selectionTranslation } from "../../engine/session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed } from "../../engine/online-fonts.mjs";
 import { receive } from "../../engine/projection.mjs";
-import { layerVariableValues } from "../../engine/variables.mjs";
+import { documentVariableValue, layerVariableValues } from "../../engine/variables.mjs";
 import { figTransferDocument } from "../../engine/fig-transfer.mjs";
 import { BrowserTransferProvider } from "../../engine/transfer-providers.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
@@ -3880,6 +3880,79 @@ test("variable description matches Core history without text measurement", () =>
   doc.close();
 });
 
+test("a mode CSS edit keeps its literal or replaces it with a formula in one step", () => {
+  const { graph } = variables();
+  const doc = bindDocument("mode CSS", graph);
+  const view = doc.attach("writer");
+  const edit = cssSource => setValue("size", "dark", { cssSource });
+  const size = () => graph.variables.get("size");
+  const before = structuredClone(size());
+  const stale = view.request(edit("20vw"));
+  send(view, edit(" 50vw "));
+  equal(size(), { ...before, expressions: { dark: { css: "50vw", resolved: 60 } } });
+  equal(view.apply(stale).reason, "stale");
+  const journal = doc.log();
+  send(view, edit("50vw"));
+  equal(doc.log(), journal);
+  send(view, setValue("size", "dark", 72));
+  equal(size().expressions.dark, { css: "50vw", resolved: 72 });
+  send(view, edit("calc(1rem + 8px)"));
+  equal(graph.resolveVariable("size", "dark"), 24);
+  equal(size().expressions, undefined);
+  equal(size().valuesByMode.light, 40);
+  send(view, undo);
+  equal(size().expressions.dark, { css: "50vw", resolved: 72 });
+  equal(size().valuesByMode.dark, 72);
+  send(view, edit(""));
+  equal(size().expressions, undefined);
+  equal(size().valuesByMode.dark, 72);
+  doc.close();
+});
+
+test("CSS arithmetic binds the token shown under a colliding name after reorder", () => {
+  const { graph, variable } = variables();
+  variable("other", "FLOAT", "primitives", { base: 32 }, { name: "space" });
+  const doc = bindDocument("CSS order", graph);
+  const view = doc.attach("writer");
+  send(view, { kind: "variableReorder", collectionId: "primitives", variableId: "other", index: 0 });
+  const references = new Map(documentVariableValue(graph, "size").cssReferences);
+  equal(references.get("--spacing-space"), "32px");
+  equal(references.get("--spacing-space-2"), "8px");
+  const edit = cssSource => setValue("size", "dark", { cssSource });
+  const responsive = "clamp(2px, 4vw, var(--spacing-space))";
+  send(view, edit(responsive));
+  equal(graph.variables.get("size").expressions.dark.css, responsive);
+  send(view, edit("calc(var(--spacing-space) + 4px)"));
+  equal(graph.resolveVariable("size", "dark"), 36);
+  equal(graph.variables.get("size").expressions, undefined);
+  send(view, undo);
+  equal(graph.variables.get("size").expressions.dark.css, responsive);
+  send(view, redo);
+  send(view, setValue("other", "base", 48));
+  equal(graph.resolveVariable("size", "dark"), 52);
+  doc.close();
+});
+
+test("CSS expressions require a writable FLOAT, live mode and storable text", () => {
+  const { graph, variable } = variables();
+  graph.variableCollections.get("theme").key = "library";
+  graph.variables.get("size").key = "library-size";
+  variable("deleted", "FLOAT", "primitives", { base: 0 }, { deleted: true });
+  const doc = bindDocument("mode CSS refusals", graph);
+  const view = doc.attach("writer");
+  const edit = setValue("space", "base", { cssSource: "25vw" });
+  for (const access of ["read", "move"]) reject(doc.attach(access, access), edit, "forbidden");
+  const before = view.snapshot(), journal = doc.log();
+  for (const id of ["missing", "deleted"]) reject(view, { ...edit, id }, "unknown-variable");
+  reject(view, { ...edit, modeId: "missing" }, "unknown-mode");
+  reject(view, { ...edit, id: "size", modeId: "dark" }, "read-only");
+  for (const id of ["label", "flag", "curve", "red"]) reject(view, { ...edit, id }, "invalid");
+  for (const cssSource of [false, null, "a\0b", "\ud800"]) reject(view, { ...edit, value: { cssSource } }, "invalid");
+  equal(view.snapshot(), before);
+  equal(doc.log(), journal);
+  doc.close();
+});
+
 test("FLOAT units are reversible token metadata and Auto removes the override", () => {
   const { graph } = variables();
   const doc = bindDocument("units", graph);
@@ -5903,7 +5976,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 159 : 158;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 162 : 161;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
@@ -5914,7 +5987,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 238 : 219;
+const expected = typeof WorkerGlobalScope === "undefined" ? 241 : 222;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");
