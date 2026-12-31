@@ -107,6 +107,13 @@ reorderEditor.undo.runBatch("Move variables to group", () => {
 const groupedOrder = reorderRows(reorderGraph);
 await Bun.write(join(work, "reorder-variables.json"), JSON.stringify({ initialOrder, movedOrder, groupedOrder }));
 
+reorderGraph.addVariable({ id: "920:7", name: "Brand/File-owned", type: "FLOAT", collectionId: "920:1",
+  description: "", hiddenFromPublishing: false, valuesByMode: { "920:2": 18 } });
+for (const [id, name] of [["910:4", "Brand/Base"], ["910:5", "Brand/Primary/Accent"],
+  ["910:6", "Brand/Primary/Spacing/CardWidth"], ["910:7", "Brand/Secondary/Shown"],
+  ["910:9", "Branding/Radius"]]) reorderEditor.renameVariable(id, name);
+await Bun.write(join(work, "filter-variable-groups.fig"), (await figFormat.writeDocument(reorderGraph)).data);
+
 const { graph: removalGraph } = await figFormat.readDocument({ name: "Remove.fig", data });
 const removalEditor = createEditor({ graph: removalGraph });
 const removeId = "910:6";

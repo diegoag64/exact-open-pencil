@@ -17,7 +17,7 @@ import { Statuses } from "./statuses.mjs";
 import { createPresenterLink, mountSpeakerWindow } from "./speaker-window.mjs";
 import { speakerWindowLabels } from "./locale.mjs";
 import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, maxWidthLabels, minHeightLabels, maxHeightLabels, currentSizeLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAddLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableCollectionLabels, variableDuplicateLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
-import { styleBindingLabels, variableGroupLabels, variableOrderLabels } from "./locale.mjs";
+import { styleBindingLabels, variableGroupFilterLabels, variableGroupLabels, variableOrderLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -1854,7 +1854,9 @@ class Workspace {
             </form>
             <div class="variable-order" hidden>
               <span></span>
+              <label class="variable-group-filter" hidden><span></span><select dir="auto"></select></label>
               <ol></ol>
+              <small class="variable-group-empty" role="status" hidden></small>
             </div>
             <small role="status"></small>
           </div>
@@ -3384,6 +3386,12 @@ class Workspace {
     };
     this.variableBrowser = this.find(".variable-browser");
     this.variableOrder = this.find(".variable-order");
+    this.variableGroupFilter = this.variableOrder.querySelector("select");
+    this.variableGroupFilterPath = null;
+    this.variableGroupFilter.onchange = ({ target }) => {
+      this.variableGroupFilterPath = target.value ? target.value.slice(5) : null;
+      this.inspectVariableBrowser();
+    };
     this.variableSearch = this.variableBrowser.querySelector("input");
     this.variablePicker = this.variableBrowser.querySelector("select");
     this.variableGroup = this.find(".variable-group");
@@ -4949,6 +4957,7 @@ class Workspace {
     let followUp, failure;
     this.busy = true;
     for (const control of this.variableGroup.elements) control.disabled = true;
+    this.variableGroupFilter.disabled = true;
     for (const check of this.variableOrder.querySelectorAll("input")) check.disabled = true;
     this.inspectVector();
     this.find(".asset-export").disabled = true;
@@ -8230,6 +8239,9 @@ class Workspace {
     delete state.findMark;
     const createdVariable = (intent?.kind === "variableAdd" || intent?.kind === "variableDuplicate") && state.browsedVariable;
     if (createdVariable) tab.variableQuery = "";
+    if (intent?.kind === "variableAdd" && createdVariable) this.variableGroupFilterPath = null;
+    if (intent?.kind === "variableMoveToGroup" && this.variableGroupFilterPath !== null)
+      this.variableGroupFilterPath = intent.group || null;
     if (request?.op === "fonts") {
       this.slideFilmstripPreviews = null;
       this.releaseSlideStageRaster();
@@ -9613,7 +9625,7 @@ class Workspace {
     const path = this.variableGroupName.value.split("/").map(segment => segment.trim()).filter(Boolean).join("/");
     return destination === "new" && path && path.isWellFormed() && !path.includes("\0") ? path : null;
   }
-  inspectVariableGroup(collection, browsed, names, disabled) {
+  inspectVariableGroup(collection, browsed, availableIds, disabled) {
     const form = this.variableGroup, select = this.variableGroupDestination, input = this.variableGroupName;
     form.hidden = !collection || browsed.readOnly;
     const context = form.hidden ? "" : JSON.stringify([this.active, collection.id, browsed.id]);
@@ -9621,7 +9633,7 @@ class Workspace {
     if (changed) {
       form.dataset.context = context;
       this.variableGroupIds.clear();
-      if (context) this.variableGroupIds.add(browsed.id);
+      if (context && availableIds.has(browsed.id)) this.variableGroupIds.add(browsed.id);
       input.value = "";
     }
     if (form.hidden) return;
@@ -9638,7 +9650,7 @@ class Workspace {
     }
     if (changed) select.value = "new";
     for (const id of this.variableGroupIds)
-      if (!collection.variableIds.includes(id) || !names.has(id)) this.variableGroupIds.delete(id);
+      if (!availableIds.has(id)) this.variableGroupIds.delete(id);
     select.previousElementSibling.textContent = destination;
     input.previousElementSibling.textContent = name;
     input.parentElement.hidden = select.value !== "new";
@@ -9647,10 +9659,47 @@ class Workspace {
     this.variableGroupMove.textContent = move;
     this.variableGroupMove.disabled = disabled || !this.variableGroupIds.size || this.variableGroupPath() == null;
   }
-  inspectVariableOrder(names, browsed, collection, disabled) {
-    const group = this.variableOrder, [heading, list] = group.children;
-    const ids = collection && !collection.readOnly ? collection.variableIds : [];
-    group.hidden = ids.length < 2;
+  filterVariableOrder(ids, names, collection) {
+    const select = this.variableGroupFilter;
+    const context = collection && !collection.readOnly ? JSON.stringify([this.active, collection.id]) : "";
+    if (select.dataset.context !== context) {
+      select.dataset.context = context;
+      this.variableGroupFilterPath = null;
+    }
+    const paths = new Map(), counts = new Map();
+    for (const id of ids) {
+      const name = names.get(id);
+      if (name === undefined) continue;
+      const path = name.slice(0, Math.max(0, name.lastIndexOf("/")));
+      paths.set(id, path);
+      if (!path) continue;
+      const segments = path.split("/");
+      for (let i = 1; i <= segments.length; i++) {
+        const prefix = segments.slice(0, i).join("/");
+        counts.set(prefix, (counts.get(prefix) ?? 0) + 1);
+      }
+    }
+    if (!counts.has(this.variableGroupFilterPath)) this.variableGroupFilterPath = null;
+    select.parentElement.hidden = !counts.size;
+    select.disabled = this.busy;
+    const [label, all] = variableGroupFilterLabels[this.language] ?? variableGroupFilterLabels.en;
+    select.previousElementSibling.textContent = label;
+    const key = JSON.stringify([this.language, paths.size, [...counts]]);
+    if (select.dataset.options !== key) {
+      const number = new Intl.NumberFormat(this.language);
+      select.dataset.options = key;
+      select.replaceChildren(new Option(`${all} (${number.format(paths.size)})`, ""),
+        ...[...counts].map(([path, count]) => new Option(`${path} (${number.format(count)})`, "path:" + path)));
+    }
+    const path = this.variableGroupFilterPath;
+    select.value = path === null ? "" : "path:" + path;
+    if (path === null) return ids;
+    return ids.filter(id => paths.get(id) === path || paths.get(id)?.startsWith(path + "/"));
+  }
+  inspectVariableOrder(names, browsed, collection, order, ids, disabled, empty) {
+    const group = this.variableOrder, [heading, , list, status] = group.children;
+    const filtered = this.variableGroupFilterPath !== null;
+    group.hidden = order.length < 2 && this.variableGroupFilter.parentElement.hidden;
     const [title, up, down] = variableOrderLabels[this.language] ?? variableOrderLabels.en;
     const [, , , , , include] = variableGroupLabels[this.language] ?? variableGroupLabels.en;
     reconcileVariableRows(list, [...list.children], group.hidden ? [] : ids, row => row.dataset.variableId, index => {
@@ -9684,6 +9733,9 @@ class Workspace {
       }
       return row;
     }, () => this.cancelVariableRowFocus());
+    const message = filtered && !ids.length ? empty : "";
+    status.hidden = !message;
+    if (status.textContent !== message) status.textContent = message;
     if (group.hidden) return;
     heading.textContent = list.ariaLabel = `${title}: ${collection.name}`;
     ids.forEach((id, index) => {
@@ -9701,7 +9753,8 @@ class Workspace {
         button.textContent = direction;
         button.setAttribute("aria-label", `${direction}: ${label}`);
         button.dataset.targetId = targetId ?? "";
-        button.disabled = disabled || !targetId;
+        button.hidden = filtered;
+        button.disabled = filtered || disabled || !targetId;
       }
     });
   }
@@ -9731,25 +9784,31 @@ class Workspace {
     this.variableDuplicate.textContent = (variableDuplicateLabels[this.language] ?? variableDuplicateLabels.en)[0];
     const collection = browsed && this.state.variableCollections.find(({ variableIds }) => variableIds.includes(browsed.id));
     const names = new Map(catalog.map(({ id, name }) => [id, name]));
-    this.inspectVariableGroup(collection, browsed, names, this.variableRemove.disabled || this.busy);
-    this.inspectVariableOrder(names, browsed, collection, this.variableRemove.disabled);
+    const query = this.tabs.get(this.active)?.variableQuery ?? "";
+    const normalize = text => text.normalize().toLocaleLowerCase(this.language);
+    const term = normalize(query.trim());
+    const matches = label => normalize(label).includes(term);
+    const order = collection && !collection.readOnly ? collection.variableIds : [];
+    let ids = this.filterVariableOrder(order, names, collection);
+    if (this.variableGroupFilterPath !== null && term)
+      ids = ids.filter(id => matches([collection.name, names.get(id)].join(" / ")));
+    const groupableIds = (collection?.readOnly ? collection.variableIds : ids).filter(id => names.has(id));
+    this.inspectVariableGroup(collection, browsed, new Set(groupableIds), this.variableRemove.disabled || this.busy);
+    this.inspectVariableOrder(names, browsed, collection, order, ids, this.variableRemove.disabled, empty);
     if (!catalog.length) return;
     this.variableSearch.previousElementSibling.textContent = search;
     this.variablePicker.previousElementSibling.textContent = picker;
-    const query = this.tabs.get(this.active)?.variableQuery ?? "";
     if (this.variableSearch.value !== query) this.variableSearch.value = query;
-    const normalize = text => text.normalize().toLocaleLowerCase(this.language);
-    const term = normalize(query.trim());
     const selected = (current ? current.id : this.state.browsedVariable?.id) ?? "";
     const options = [[layer, ""]];
     let found = false;
     for (const { id, name, collectionName } of catalog) {
       const label = [collectionName, name].join(" / ");
-      const match = normalize(label).includes(term);
+      const match = matches(label);
       if (match) found = true;
       if (match || id === selected) options.push([label, id]);
     }
-    const status = found ? "" : empty;
+    const status = found || this.variableGroupFilterPath !== null ? "" : empty;
     if (this.variableBrowser.lastElementChild.textContent !== status)
       this.variableBrowser.lastElementChild.textContent = status;
     const key = JSON.stringify(options);

@@ -675,6 +675,21 @@ export const variableOrderLabels = {
   "zh-CN": ["集合顺序", "上移", "下移"],
 };
 
+export const variableGroupFilterLabels = {
+  "en": ["Groups", "All"],
+  "ar": ["المجموعات الفرعية", "الكل"],
+  "de": ["Gruppen", "Alle"],
+  "es": ["Grupos", "Todas"],
+  "fr": ["Groupes", "Toutes"],
+  "it": ["Gruppi", "Tutte"],
+  "ja": ["グループ", "すべて"],
+  "ko": ["그룹", "전체"],
+  "pl": ["Grupy", "Wszystkie"],
+  "pt-BR": ["Grupos", "Todas"],
+  "ru": ["Группы", "Все"],
+  "zh-CN": ["分组", "全部"],
+};
+
 export const variableGroupLabels = {
   "en": ["Move to group", "No group", "New group…", "Group name", "Move", "Include in group move"],
   "ar": ["نقل إلى مجموعة", "بلا مجموعة", "مجموعة جديدة…", "اسم المجموعة", "نقل", "تضمين في النقل إلى المجموعة"],
