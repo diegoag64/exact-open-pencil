@@ -48,11 +48,12 @@ struct ScopedFile: Sendable {
 }
 
 // Only this classification crosses into the local log. No document identity,
-// engine error or precise elapsed time is needed to describe a FIG open.
+// engine error or precise elapsed time is needed to describe a preparation.
 struct FIGPreparation: Sendable {
   enum Kind: String, Sendable {
     case documentOpen = "document-open"
     case recoveryRestore = "recovery-restore"
+    case pageSwitch = "page-switch"
   }
 
   enum Phase: String, Sendable {

@@ -4089,17 +4089,27 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           message["camera"] = NSNull()
         }
       }
-      if ["previousPage", "nextPage", "zoomPane", "zoomSelection", "previousFrame", "nextFrame"].contains(op) {
+      let switchingPage = op == "previousPage" || op == "nextPage"
+      if switchingPage || ["zoomPane", "zoomSelection", "previousFrame", "nextFrame"].contains(op) {
         followRoomPeer(nil)
       }
       self.run { [self] in
+        guard !self.closed else { return }
+        if switchingPage && self.diagnosticsEnabled {
+          self.figPreparation = (.now, .pageSwitch, .populating)
+        }
         self.retryingFonts = op == "fonts"
-        defer { self.retryingFonts = false }
+        defer {
+          self.retryingFonts = false
+          if switchingPage { self.finishFIGPreparation(.failed) }
+        }
         let result: Snapshot = try await engine.request(message)
         guard !self.closed else { return }
+        if switchingPage { self.figPreparation?.phase = .rendering }
         if splitting || op == "closePane" { self.anchors.removeAll() }
         else if !["focusPane", "selectAll", "selectInverse", "selectFontIssues", "fonts"].contains(op) { self.anchors.removeValue(forKey: index) }
         try self.show(result)
+        if switchingPage { self.finishFIGPreparation(.completed) }
         // Leave focus with Retry fonts or the Reply field in Share.
         if op != "fonts", pin == nil { self.window?.makeFirstResponder(self) }
       }
@@ -5823,8 +5833,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     load(url, name: url.lastPathComponent)
   }
-  // run serializes opens. Consume the timer before queuing a write so
-  // teardown and a late engine reply cannot both finish the same open.
+  // run serializes opens and page switches. Consume the timer before
+  // queuing a write so teardown and a late reply cannot both finish it.
   private var figPreparation: (start: ContinuousClock.Instant, kind: FIGPreparation.Kind, phase: FIGPreparation.Phase)?
 
   private func beginFIGPreparation(_ path: URL?, recovered: Bool = false) {
