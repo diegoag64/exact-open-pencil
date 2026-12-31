@@ -2,6 +2,7 @@ import { createEditor, getNodeEditCapability } from "@open-pencil/core";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { figFormat } from "@open-pencil/core/io";
 import { parseFigFile } from "@open-pencil/core/io/formats/fig";
+import { parseFigBuffer, patchFigArchive, readStreamBytes } from "@open-pencil/fig";
 import {
   materializeLibraryAsset, publishLibraryInDocument, readPublishedLibraryRevision, serializeLibraryRevision,
 } from "@open-pencil/core/library";
@@ -1357,16 +1358,23 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
     plainCopy.createInstance(pair.id, frame.id);
     const indirect = plainCopy.createNode("COMPONENT", choices.id, { name: "Indirect" });
     plainCopy.createInstance(cyclic.id, indirect.id);
-    const slot = createComponentPropertyId();
-    const holder = plainCopy.createNode("COMPONENT", choices.id, {
-      name: "Holder", componentPropertyDefinitions: [{ id: slot, name: "Body", type: "SLOT", defaultValue: "" }],
-    });
-    plainCopy.createNode("FRAME", holder.id, {
-      name: "Body", componentPropertyReferences: [{ propertyId: slot, field: "SLOT_CONTENT" }],
-    });
-    const slotted = component => {
-      const badge = plainCopy.createNode("COMPONENT", choices.id, { name: "Slot with " + component.name });
-      const instance = plainCopy.createInstance(holder.id, badge.id);
+    const swapped = plainCopy.createNode("COMPONENT", choices.id, { name: "Override" });
+    const parent = plainCopy.createInstance(nested.id, swapped.id);
+    plainCopy.swapInstanceComponent(parent.childIds[0], pair.id);
+    const makeHolder = name => {
+      const slot = createComponentPropertyId();
+      const holder = plainCopy.createNode("COMPONENT", choices.id, {
+        name, componentPropertyDefinitions: [{ id: slot, name: "Body", type: "SLOT", defaultValue: "" }],
+      });
+      plainCopy.createNode("FRAME", holder.id, {
+        name: name + " Body", componentPropertyReferences: [{ propertyId: slot, field: "SLOT_CONTENT" }],
+      });
+      return holder;
+    };
+    const holder = makeHolder("Holder");
+    const slotted = (component, main = holder) => {
+      const badge = plainCopy.createNode("COMPONENT", choices.id, { name: main.name + " with " + component.name });
+      const instance = plainCopy.createInstance(main.id, badge.id);
       const [body] = instanceSlotFrames(plainCopy, instance);
       clearSlotContent(plainCopy, slotScope(plainCopy, body.id));
       plainCopy.createInstance(component.id, body.id);
@@ -1374,11 +1382,21 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
     };
     const safeSlot = slotted(violet);
     const slotCycle = slotted(pair);
-    const safe = [violet, nested, safeSlot];
-    const blocked = [cyclic, indirect, slotCycle];
+    const dormant = slotted(pair, makeHolder("Dormant"));
+    const safe = [violet, nested, safeSlot, dormant];
+    const blocked = [cyclic, indirect, swapped, slotCycle];
     const unrelated = plainCopy.createNode("RECTANGLE", choices.id, { name: "Unrelated" });
     const roots = plainCopy.getChildren(choices.id).map(node => node.id);
-    const initial = (await figFormat.writeDocument(plainCopy)).data;
+    // As in Core's slot-content patch test, keep the assignment but remove its frame binding.
+    const buffer = (await figFormat.writeDocument(plainCopy)).data.slice().buffer;
+    const { nodeChanges, thumbnailPNG, metaJSON } = parseFigBuffer(buffer);
+    const { guid, parameterConsumptionMap } = nodeChanges.find(record => record.name === "Dormant Body");
+    const bindSlot = (bytes, bound) => {
+      const fields = [{ guid, set: { parameterConsumptionMap: bound ? parameterConsumptionMap : { entries: [] } }, unset: [] }];
+      return readStreamBytes(patchFigArchive(bytes, { fields, records: [], blobs: [], removed: [], replaceVariables: false },
+        { thumbnailPNG, metaJSON, images: [] }));
+    };
+    const initial = await bindSlot(buffer, false);
     const step = async (reference, data, choice, property, value, member, count) => {
       const after = { member, assignments: [[true, choice.id]], badges: Array(count).fill(choice.id) };
       const file = await openArchive(data);
@@ -1438,7 +1456,7 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
           for (const { id } of safe) equal(live.getNode(id), undefined);
         }
         send(view, intent);
-        equal(live.getNode(violet.id)?.name, "Violet");
+        if (choice !== dormant) equal(live.getNode(violet.id)?.name, "Violet");
         if (choice === violet) equal(live.getNode(nested.id), undefined);
         for (const { id } of blocked) equal(live.getNode(id), undefined);
         equal(read(live), read(reference.graph));
@@ -1456,9 +1474,22 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
         const reopened = await parseFigFile(saved);
         equal(read(reopened), read(reference.graph));
         equal(reopened.getChildren(choices.id).map(node => node.id), roots);
+        if (choice === dormant) {
+          // Binding the frame again must reveal the original Pair after either save.
+          const rebound = await parseFigFile(await bindSlot(saved.slice().buffer, true));
+          const [instance] = rebound.getChildren(dormant.id);
+          const [body] = instanceSlotFrames(rebound, instance);
+          equal(rebound.getChildren(body.id)[0]?.componentId, pair.id);
+        }
         if (choice !== violet) for (const design of [live, reference.graph, reopened]) {
           const [action] = exposedInstances(design, design.getNode(editable.id));
           for (const badge of [design.getNode(choice.id), ...design.getChildren(action.id)]) {
+            if (choice === dormant) {
+              const [instance] = design.getChildren(badge.id);
+              equal(instanceSlotFrames(design, instance).length, 0);
+              equal(design.getChildren(design.getChildren(instance.id)[0].id).length, 0);
+              continue;
+            }
             const container = choice === safeSlot
               ? instanceSlotFrames(design, design.getChildren(badge.id)[0])[0] : badge;
             const [inner] = design.getChildren(container.id);

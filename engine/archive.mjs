@@ -14,7 +14,10 @@ import {
 // imported kept masters from instances derived from an edited component.
 import { readZipCentralDirectory, isZipEntryInPlace } from "../node_modules/@open-pencil/fig/src/zip/directory.ts";
 import { scanMessage } from "../node_modules/@open-pencil/fig/src/record-patch/scan.ts";
-import { componentDependencies, slotContentDependencies } from "../node_modules/@open-pencil/fig/src/document/component/dependencies.ts";
+import { normalizeComponentPropertyRecords } from "../node_modules/@open-pencil/fig/src/document/property-records.ts";
+import { assignmentValue } from "../node_modules/@open-pencil/fig/src/instance-overrides/bindings/properties.ts";
+import { createOccurrenceInterpreter } from "../node_modules/@open-pencil/fig/src/instance-overrides/interpret.ts";
+import { forEachOverrideRecord } from "../node_modules/@open-pencil/fig/src/instance-overrides/types.ts";
 import { recordOwner } from "../node_modules/@open-pencil/core/dist/io/formats/fig/export/patch/owner.js";
 import { guidToString } from "@open-pencil/kiwi/fig/guid";
 import { figArchive, registerFigArchive } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/archive/access.js";
@@ -43,24 +46,21 @@ export function pendingSwapChoices(graph, parents) {
 function componentIndex(bytes) {
   const { nodeChanges } = parseFigBuffer(bytes.buffer, undefined, {
     NodeChange: ["type", "guid", "phase", "parentIndex", "name", "internalOnly", "componentKey", "sourceLibraryKey",
-      "symbolData", "overriddenSymbolID", "componentPropAssignments"],
+      "symbolData", "overriddenSymbolID", "overrideKey", "guidPath", "componentPropAssignments",
+      "parameterConsumptionMap", "componentPropDefs"],
     SymbolData: ["symbolID", "symbolOverrides"],
-    ComponentPropAssignment: ["value", "varValue"],
+    ComponentPropAssignment: ["defID", "value", "varValue"],
     ComponentPropValue: ["guidValue", "slotContentIdValue"],
   });
   const parents = new Map();
   const definitions = new Map();
-  const slots = new Map();
+  let interpreter;
   const choices = [];
   for (const record of nodeChanges) {
     if (record.phase === "REMOVED" || !record.guid) continue;
     const id = guidToString(record.guid);
     const parentId = record.parentIndex?.guid && guidToString(record.parentIndex.guid);
     if (parentId) parents.set(id, parentId);
-    // Assigned slot frames sit on the internal canvas, outside their instance.
-    if (record.type === "INSTANCE") {
-      for (const content of slotContentDependencies(record)) slots.set(content, new Set());
-    }
     if (record.type !== "SYMBOL") continue;
     definitions.set(id, new Set());
     if (!record.internalOnly && parentId) {
@@ -68,44 +68,69 @@ function componentIndex(bytes) {
       choices.push({ id, parentId, name, componentKey, sourceLibraryKey });
     }
   }
-  for (const id of slots.keys()) {
-    if (!parents.has(id)) slots.delete(id);
-  }
   for (const record of nodeChanges) {
     if (record.phase === "REMOVED" || !record.guid || !["INSTANCE", "SYMBOL"].includes(record.type)) continue;
     let parent = parents.get(guidToString(record.guid));
     const seen = new Set();
-    while (parent && !definitions.has(parent) && !slots.has(parent) && !seen.has(parent)) {
+    while (parent && !definitions.has(parent) && !seen.has(parent)) {
       seen.add(parent);
       parent = parents.get(parent);
     }
-    const containers = slots.has(parent) ? slots : definitions;
-    const dependencies = containers.get(parent);
+    const dependencies = definitions.get(parent);
     if (!dependencies) continue;
     if (record.type === "SYMBOL") {
       dependencies.add(guidToString(record.guid));
     } else if (!record.symbolData?.symbolID) {
       // A missing main component leaves the cycle check unresolved.
-      containers.set(parent, null);
+      definitions.set(parent, null);
+    } else if (!hasSwapOrSlot(record)) {
+      dependencies.add(guidToString(record.symbolData.symbolID));
     } else {
-      // Include swaps on nested override paths as well as the main symbol.
-      for (const id of componentDependencies(record)) dependencies.add(id);
-      for (const id of slotContentDependencies(record)) dependencies.add(id);
+      // A saved assignment may be dormant on this variant. Follow only the
+      // instances FIG actually expands, including content on its internal canvas.
+      if (!interpreter) {
+        for (const source of nodeChanges) forEachOverrideRecord(source, normalizeComponentPropertyRecords);
+        interpreter = createOccurrenceInterpreter(nodeChanges);
+      }
+      try {
+        const occurrence = interpreter.instance(guidToString(record.guid));
+        collectInstanceComponents(occurrence, dependencies);
+      } catch {
+        // An unresolved override cannot prove this choice safe.
+        definitions.set(parent, null);
+      }
     }
   }
-  return { definitions, slots, choices };
+  return { definitions, choices };
+}
+
+function hasSwapOrSlot(record) {
+  let assigned = false;
+  forEachOverrideRecord(record, source => {
+    if (source.overriddenSymbolID) assigned = true;
+    for (const assignment of source.componentPropAssignments ?? []) {
+      const value = assignmentValue(assignment);
+      if (value?.guidValue || value?.slotContentIdValue) assigned = true;
+    }
+  });
+  return assigned;
+}
+
+function collectInstanceComponents(occurrence, dependencies) {
+  if (occurrence.mainComponentId) dependencies.add(occurrence.mainComponentId);
+  for (const child of occurrence.children) collectInstanceComponents(child, dependencies);
 }
 
 // Follow saved links only as far as the loaded graph. Core checks the live
 // definition (including edits) against every enclosing instance and variant.
-function canPlacePending(graph, { definitions, slots }, id, parents) {
+function canPlacePending(graph, { definitions }, id, parents) {
   const pending = new Set([id]);
   for (const target of pending) {
-    if (!slots.has(target) && graph.getNode(target)) {
+    if (graph.getNode(target)) {
       if (!parents.every(parent => canCreateInstance(graph, target, parent))) return false;
       continue;
     }
-    const dependencies = slots.get(target) ?? definitions.get(target);
+    const dependencies = definitions.get(target);
     if (!dependencies) return false;
     for (const dependency of dependencies) pending.add(dependency);
   }
