@@ -336,8 +336,10 @@ final class RoomControls: NSView, NSTextFieldDelegate {
   @objc private func selectReplyThread() {
     let index = replyThread.indexOfSelectedItem - 1
     let thread = replyChoices.indices.contains(index) ? replyChoices[index] : nil
+    // Showing Reply can reduce a height-fitted pane's scale.
+    let zoom = board.scale
     selectThread(thread)
-    if let thread { board.centerRoomPin(thread) }
+    if let thread { board.centerRoomPin(thread, zoom: zoom) }
   }
 
   func openPinThread(_ thread: String?) {

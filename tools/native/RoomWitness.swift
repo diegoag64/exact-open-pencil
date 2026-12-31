@@ -960,6 +960,25 @@ extension Board {
       throw Failure("Share missed the moved tip after the Properties commit")
     }
     print("PASS Share centered the moved tip after committing Properties")
+
+    // Fit a short pane by height, then let the Reply row take 29 points.
+    picker.menu?.performActionForItem(at: 0)
+    split(down: true)
+    try await untilRoom("Missing lower pane for Fit") { !busy && state?.activePane == 2 }
+    zoomActive(to: nil)
+    try await untilRoom("Fit did not settle") { !busy && state?.paneCameras?[2] == nil }
+    content.layoutSubtreeIfNeeded()
+    let fitted = panes[2]
+    guard fitted.scale < 1, input.isHiddenOrHasHiddenAncestor else { throw Failure("Expected height-limited Fit") }
+    try await chooseRoomThread(second.text, picker: picker)
+    content.layoutSubtreeIfNeeded()
+    guard panes[2].bounds.height < fitted.bounds.height, editor(second)?.string == "Keep spacing draft" else {
+      throw Failure("Reply did not shorten the fitted pane")
+    }
+    guard panes[2].scale == fitted.scale else {
+      throw Failure("Share shrank Fit from \(fitted.scale) to \(panes[2].scale)")
+    }
+    print("PASS Share preserved Fit zoom when Reply shortened the pane")
     try click("room-leave")
     try await untilRoom("Leaving did not clear the selected pin thread") {
       !busy && room == nil && picker.indexOfSelectedItem == 0 && input.isHiddenOrHasHiddenAncestor

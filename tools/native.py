@@ -966,6 +966,7 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
     assert "PASS both native pin thread peers saved scoped FIG copies" in lines, "\n".join(lines)
     assert "PASS Share centered offscreen and clustered tips at 200% and 50% with Reply focused" in lines, "\n".join(lines)
     assert "PASS Share centered the moved tip after committing Properties" in lines, "\n".join(lines)
+    assert "PASS Share preserved Fit zoom when Reply shortened the pane" in lines, "\n".join(lines)
     assert "PASS leaving the room cleared the selected pin thread" in lines, "\n".join(lines)
     assert not any(line.startswith("FAIL native rooms:") for line in lines), "\n".join(lines)
     subprocess.run([bun, "-e", """

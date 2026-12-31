@@ -723,14 +723,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
 
-  func centerRoomPin(_ thread: String) {
+  func centerRoomPin(_ thread: String, zoom: CGFloat) {
     // Focusing Reply can start a Properties commit. paneCommand queues
     // navigation behind that edit and resolves the updated anchor.
     guard let state, let room, room.hasDocument else { return }
     let pin = RoomPinSelection(tab: active, room: room.id, page: state.page,
                                thread: thread, pane: state.activePane ?? 0)
     selectedRoomPin = pin
-    paneCommand("zoomPane", index: pin.pane, pin: pin)
+    paneCommand("zoomPane", index: pin.pane, zoom: zoom, pin: pin)
   }
 
   var room: RoomStatus? { engine?.room }
@@ -3433,7 +3433,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   private var panes = [Pane]()
-  private var scale: CGFloat = 1
+  private(set) var scale: CGFloat = 1
   private var origin = CGPoint.zero
 
   override var isFlipped: Bool { true }
@@ -3939,11 +3939,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if op == "zoomPane" {
         self.layoutSubtreeIfNeeded()
         let pane = self.panes.isEmpty ? self.singlePane : self.panes[index]
-        if let pin {
+        if let pin, let zoom {
           // Resolve the live tip after any inspector commit. Closing Share
           // or switching panes while the edit settles clears the selection.
           guard selectedRoomPin == pin, let thread = roomComments.first(where: { $0.id == pin.thread }) else { return }
-          let scale = min(256, max(minZoom, pane.scale))
+          let scale = min(256, max(minZoom, zoom))
           guard (thread.x * scale).isFinite, (thread.y * scale).isFinite else { return }
           clearHover()
           message["camera"] = ["x": thread.x, "y": thread.y, "zoom": scale]
