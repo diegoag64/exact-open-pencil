@@ -351,7 +351,93 @@ extension Board {
     print("page preparations settled")
   }
 
+  private func testFontPreparations() async throws {
+    try await settle()
+    guard let engine, let web = engine.agent.web, let window,
+          let retry = noticeStops?().first(where: { $0.accessibilityIdentifier() == "font-status-retry" }) as? NSButton,
+          !retry.isHiddenOrHasHiddenAncestor, window.makeFirstResponder(retry) else {
+      throw Failure("Missing Retry fonts")
+    }
+    func pressRetry() async throws {
+      retry.performClick(nil)
+      try await settle()
+      guard !retryingFonts, figPreparation == nil else { throw Failure("Unsettled retry") }
+    }
+    if trial.hasSuffix("-resume") {
+      precondition(!diagnosticsEnabled)
+      engine.witnessNativeReply = { [weak self] request in
+        guard request["op"] as? String == "fonts" else { return }
+        precondition(self?.figPreparation == nil)
+        self?.diagnosticsEnabled = true
+      }
+      try await pressRetry()
+      guard diagnosticsEnabled else { throw Failure("Disabled retry") }
+      engine.witnessNativeReply = { [weak self] request in
+        if request["op"] as? String == "fonts" { self?.dispose() }
+      }
+      try await pressRetry()
+      guard closed else { throw Failure("Expected teardown during retry") }
+    } else {
+      // The same engine command also runs without a click on a preference change.
+      paneCommand("fonts", index: 0)
+      try await settle()
+      // Queue the real button action behind a synthetic inspector commit.
+      editingInspector = true
+      run { try await Task.sleep(for: .seconds(5)) }
+      try await pressRetry()
+      guard window.firstResponder === retry, !fontIssues.isEmpty else { throw Failure("Retry focus") }
+
+      // Reject one lookup, then return a decodable snapshot with a broken raster.
+      _ = try await web.callAsyncJavaScript("""
+        const exchange = window.exchange;
+        let failed = false;
+        window.exchange = async message => {
+          if (message.op !== "fonts" || !message.retry) return exchange(message);
+          if (!failed) {
+            failed = true;
+            throw Error("PRIVATE_FONT_ERROR");
+          }
+          window.exchange = exchange;
+          const result = JSON.parse(await exchange(message));
+          result.images.push({ id: "PRIVATE_LAYER", dx: 0, dy: 0, data: "AA==" });
+          return JSON.stringify(result);
+        };
+        """, arguments: [:], in: nil, contentWorld: .page)
+      try await pressRetry()
+      guard notice.stringValue.contains("PRIVATE_FONT_ERROR") else { throw Failure("Expected rejected lookup") }
+      try await pressRetry()
+      guard notice.stringValue == "Invalid raster" else { throw Failure("Expected raster failure") }
+      // Opting out while the action is queued must also discard its start time.
+      editingInspector = true
+      run { [self] in
+        diagnosticsEnabled = false
+        diagnosticsEnabled = true
+      }
+      try await pressRetry()
+      engine.witnessNativeReply = { [weak self] request in
+        guard request["op"] as? String == "fonts" else { return }
+        self?.diagnosticsEnabled = false
+        self?.diagnosticsEnabled = true
+      }
+      try await pressRetry()
+      engine.witnessNativeReply = { [weak self] request in
+        if request["op"] as? String == "fonts" { self?.diagnosticsEnabled = false }
+      }
+      try await pressRetry()
+      guard !diagnosticsEnabled, state?.revision == 0, state?.dirty == false else { throw Failure("Retry state") }
+    }
+    print("font preparations settled")
+  }
+
   func testOpen() {
+    if trial.hasPrefix("welcome-diagnostics-fonts-") {
+      open(folder.appendingPathComponent("PRIVATE_NAME.fig"))
+      Task {
+        do { try await testFontPreparations() }
+        catch { print("font preparation failed", error) }
+      }
+      return
+    }
     if trial.hasPrefix("welcome-diagnostics-pages-") {
       open(folder.appendingPathComponent("PRIVATE_NAME.fig"))
       Task {

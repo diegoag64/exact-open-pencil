@@ -279,6 +279,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   // Only an absent local preference defaults on. Sharing has separate consent.
   private let diagnosticsKey = "open-pencil:diagnostics-enabled"
+  private var diagnosticsSince = ContinuousClock.now
   var diagnosticsEnabled: Bool {
     get {
       guard let value = recentStore.object(forKey: diagnosticsKey) else { return true }
@@ -286,7 +287,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     set {
       recentStore.set(newValue, forKey: diagnosticsKey)
-      if !newValue { figPreparation = nil }
+      if !newValue {
+        diagnosticsSince = .now
+        figPreparation = nil
+      }
     }
   }
   // Off until asked for. The engine reads the choice with every request.
@@ -694,7 +698,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     fontsChanged?()
   }
   func selectFontLayers() { paneCommand("selectFontIssues", index: state?.activePane ?? 0) }
-  func retryFonts() { paneCommand("fonts", index: state?.activePane ?? 0) }
+  func retryFonts() {
+    // Include time waiting for an inspector edit. Enabling online fonts also
+    // redraws the page, but only the notice's Retry starts a preparation.
+    paneCommand("fonts", index: state?.activePane ?? 0, retryStart: diagnosticsEnabled ? .now : nil)
+  }
   private var engine: Engine? {
     didSet {
       if oldValue !== engine { oldValue?.agent.chat?.removeFromSuperview() }
@@ -4038,7 +4046,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   private func paneCommand(_ op: String, index: Int, ids: [String]? = nil, zoom: CGFloat? = nil,
-                           cluster: RoomCount? = nil, pin: RoomPinSelection? = nil) {
+                           cluster: RoomCount? = nil, pin: RoomPinSelection? = nil,
+                           retryStart: ContinuousClock.Instant? = nil) {
     guard start == nil, resizing == nil else { return }
     let splitting = op == "splitRight" || op == "splitDown"
     afterInspector { [weak self, tab = active, roomID = room?.id] in
@@ -4093,23 +4102,26 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if switchingPage || ["zoomPane", "zoomSelection", "previousFrame", "nextFrame"].contains(op) {
         followRoomPeer(nil)
       }
+      let preparing = switchingPage || retryStart != nil
       self.run { [self] in
         guard !self.closed else { return }
         if switchingPage && self.diagnosticsEnabled {
           self.figPreparation = (.now, .pageSwitch, .populating)
+        } else if let retryStart, retryStart >= self.diagnosticsSince, self.diagnosticsEnabled {
+          self.figPreparation = (retryStart, .fontRetry, .reading)
         }
         self.retryingFonts = op == "fonts"
         defer {
           self.retryingFonts = false
-          if switchingPage { self.finishFIGPreparation(.failed) }
+          if preparing { self.finishFIGPreparation(.failed) }
         }
         let result: Snapshot = try await engine.request(message)
         guard !self.closed else { return }
-        if switchingPage { self.figPreparation?.phase = .rendering }
+        if preparing { self.figPreparation?.phase = .rendering }
         if splitting || op == "closePane" { self.anchors.removeAll() }
         else if !["focusPane", "selectAll", "selectInverse", "selectFontIssues", "fonts"].contains(op) { self.anchors.removeValue(forKey: index) }
         try self.show(result)
-        if switchingPage { self.finishFIGPreparation(.completed) }
+        if preparing { self.finishFIGPreparation(.completed) }
         // Leave focus with Retry fonts or the Reply field in Share.
         if op != "fonts", pin == nil { self.window?.makeFirstResponder(self) }
       }

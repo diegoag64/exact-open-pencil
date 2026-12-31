@@ -54,20 +54,14 @@ struct FIGPreparation: Sendable {
     case documentOpen = "document-open"
     case recoveryRestore = "recovery-restore"
     case pageSwitch = "page-switch"
+    case fontRetry = "font-retry"
   }
 
   enum Phase: String, Sendable {
+    case reading
     case decoding
     case populating = "populating-page"
     case rendering = "preparing-render"
-
-    var failureCode: String {
-      switch self {
-      case .decoding: "decode-failed"
-      case .populating: "layout-failed"
-      case .rendering: "render-failed"
-      }
-    }
   }
 
   enum Outcome: String, Sendable { case completed, cancelled, failed }
@@ -105,7 +99,17 @@ struct FIGPreparation: Sendable {
   let outcome: Outcome
   let bucket: Bucket
   var level: String { outcome == .failed ? "error" : "info" }
-  var failureCode: String? { outcome == .failed ? phase.failureCode : nil }
+  var failure: String {
+    // A font retry keeps its failure code even during render preparation.
+    if kind == .fontRetry { return "font-failed" }
+    return switch phase {
+    case .reading: "read-failed"
+    case .decoding: "decode-failed"
+    case .populating: "layout-failed"
+    case .rendering: "render-failed"
+    }
+  }
+  var failureCode: String? { outcome == .failed ? failure : nil }
   var cancellationReason: String? { outcome == .cancelled ? "tab-closed" : nil }
 }
 
@@ -293,6 +297,7 @@ actor ScopedFileRecords {
       case ("document", _, "editor.preparation.finished"):
         guard let kind = FIGPreparation.Kind(rawValue: attributes["kind"] as? String ?? ""),
               let phase = FIGPreparation.Phase(rawValue: attributes["terminalPhase"] as? String ?? ""),
+              kind == .fontRetry ? (phase == .reading || phase == .rendering) : phase != .reading,
               let outcome = FIGPreparation.Outcome(rawValue: attributes["outcome"] as? String ?? ""),
               let bucket = FIGPreparation.Bucket(rawValue: attributes["durationBucket"] as? String ?? "")
         else { return nil }
