@@ -3,7 +3,7 @@ import { createAgentEdits } from "./agent-edits.mjs";
 // Binds scoped-edit replay to one document. The provider, and the credential it
 // resolves, sit on the far side of a MessagePort. `enqueue` serializes session
 // access with the document's other requests and `ready` is false during a save.
-export function createAgentHost({ view, visible, enqueue, ready, publish, changed }) {
+export function createAgentHost({ view, visible, enqueue, ready, publish, changed, toolCompleted }) {
   const streams = new Map();
   let port, turn = 0, closed = false;
 
@@ -85,6 +85,7 @@ export function createAgentHost({ view, visible, enqueue, ready, publish, change
   let pending;
   const owner = createAgentEdits({
     historyLimit: 8,
+    toolCompleted,
     view: {
       ...view,
       apply: message => ready() ? view.apply(message) : { reason: "busy" },

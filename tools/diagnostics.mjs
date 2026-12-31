@@ -51,7 +51,8 @@ async function bundle(prod, flag) {
   const result = await build({
     stdin: { contents: await readFile("tools/diagnostics/fixture.mjs", "utf8"), resolveDir: source },
     absWorkingDir: source, bundle: true, write: false, globalName: "fixture",
-    alias: { "@": "./src" },
+    alias: { "@": "./src", "diagnostic-error": "./src/app/diagnostics/error.ts",
+      "diagnostics-tool": resolve("engine/diagnostics-tool.mjs") },
     define: {
       "import.meta.env.PROD": String(prod),
       "import.meta.env.VITE_OPENPENCIL_FEEDBACK": JSON.stringify(flag),
@@ -351,7 +352,7 @@ for (const engine of [chromium, webkit]) {
     assert.deepEqual(reference.requests, []);
     assert.deepEqual(reference.errors, []);
     await reference.page.close();
-    console.log("PASS reference runtime, preparation, document and chat recording and scrubbing");
+    console.log("PASS reference runtime, preparation, document, chat and tool recording and scrubbing");
     const rows = [
       await exercise(browser, dev, { name: "development", official: false, consent: true }),
       await exercise(browser, fork, { name: "unofficial", official: false, consent: true }),
@@ -372,9 +373,10 @@ for (const engine of [chromium, webkit]) {
       const chat = await browser.newContext({ serviceWorkers: "block", locale: "en-US" });
       try {
         const sink = await installSink(chat, publication);
-        await exerciseChat(chat, origin, expect, engine === chromium && process.env.PENCIL_CHAT_PNG);
+        await exerciseChat(chat, origin, expect, engine === chromium && process.env.PENCIL_CHAT_PNG,
+          engine === chromium && process.env.PENCIL_TOOL_PNG);
         assert.deepEqual(sink, { requests: [], errors: [] });
-        console.log("PASS local chat failure, Stop, completion, late events, privacy, opt-out and silent sink");
+        console.log("PASS local chat and tool outcomes, late events, privacy, opt-out and silent sink");
       } finally {
         await chat.close();
       }

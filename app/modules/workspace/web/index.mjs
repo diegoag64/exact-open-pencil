@@ -15,7 +15,7 @@ import { tabPreviews } from "./previews.mjs";
 import { createChatPanel, drawAgentPreview } from "./chat.mjs";
 import { watchUpdates } from "./updates.mjs";
 import { diagnostics, diagnosticMessages, summarizeDiagnosticEvent, diagnosticsChanges, diagnosticsKey, diagnosticsState, setDiagnostics, recordDocumentFailure,
-  recordChatCompleted, recordChatFailed, recordChatStopped, recordPreparationOutcome, recordRuntimeError,
+  recordChatCompleted, recordChatFailed, recordChatStopped, recordDiagnostic, recordPreparationOutcome, recordRuntimeError,
   retentionKey, getDiagnosticsRetention, setDiagnosticsRetention } from "./diagnostics.mjs";
 import { diagnosticsLabels } from "./locale.mjs";
 import { Statuses } from "./statuses.mjs";
@@ -6973,7 +6973,7 @@ class Workspace {
       worker.onmessage = ({ data, ports }) => {
         if (data.automationConsent || data.automationConsentCancelled || data.automationChanged || data.automationClosed ||
             data.roomState || data.roomChanged || data.roomViewport || data.roomClosed) return;
-        if (data.agentState || data.agentChanged || data.agentClosed) return;
+        if (data.agentState || data.agentChanged || data.agentClosed || data.agentTool) return;
         if (data.progress) {
           if (preparation && ["populating-page", "preparing-render"].includes(data.progress.phase))
             preparation.phase = data.progress.phase;
@@ -8165,6 +8165,10 @@ class Workspace {
         // Automation shares the worker and disposes of it after both have closed.
         if (data.agentClosed && !tab.automationListener) return this.disposeAutomationWorker(tab);
         if (this.closed || this.tabs.get(tabId) !== tab) return;
+        if (data.agentTool && crypto.randomUUID) {
+          const { level, attributes } = data.agentTool;
+          recordDiagnostic({ name: "tool.completed", category: "ai", level, attributes });
+        }
         if (data.agentState) {
           // Snapshots repeat. Only record the transition out of streaming.
           if (crypto.randomUUID && diagnosticsState() === "on" &&
