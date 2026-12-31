@@ -477,7 +477,10 @@ async function exchange(message, signal) {
         delete message.photo;
         Object.assign(message, { bytes, mimeType, name: "Stock photo" });
       }
-      result = await dispatch(message, undefined, undefined, nativeTransfer);
+      const progress = message.op === "open" && message.preparationProgress
+        ? ({ phase }) => window.webkit.messageHandlers.figPreparationPhase.postMessage(phase)
+        : undefined;
+      result = await dispatch(message, undefined, progress, nativeTransfer);
       if (message.op === "open" || message.op === "new")
         storage.opened(message.name, message.recovered ? message.draftId : undefined);
     }
