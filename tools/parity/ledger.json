@@ -3,6 +3,17 @@
   "bun": "1.5.0",
   "tests": [
     {
+      "id": "workspace.recovery-preparation.macos",
+      "host": "macos",
+      "mode": "native",
+      "selector": "tests/app/diagnostics/events/preparation.test.ts::records a finished recovery-restore preparation",
+      "owner": "0404",
+      "expected": "Each attempted recovery records one classified outcome with its terminal phase and duration bucket. Opt-out suppresses recording and a failed draft stays available.",
+      "evidence": "evidence/0404.md#step-30-native-recovery-preparation-diagnostics",
+      "target": "python3 tools/native.py --diagnostics",
+      "result": "matched"
+    },
+    {
       "id": "workspace.chat-outcomes",
       "host": "web",
       "mode": "browser",

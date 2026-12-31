@@ -4479,7 +4479,7 @@ def verify_recovery_preparations(product, work, log_path, valid, layout, overflo
     drafts.rename(work / "saved-drafts")
     row = "diagnostic-" + decode["id"]
     trial = prefix + "expanded"
-    script = f"press:settings-open;wait:500;focus:{row};press:{row};wait:400"
+    script = f"press:settings-open;wait:500;focus:{row};press:{row};wait:400;scroll:settings-scroll:500;wait:250"
     output = launch(product, work, trial, script, "light")
     assert "unexpected diagnostics request" not in output
     texts = json.loads((work / (trial + ".json")).read_text())["texts"]
