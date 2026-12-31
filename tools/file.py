@@ -71,14 +71,17 @@ def bundle_web_helpers(folder):
                    cwd=SOURCE, check=True)
     bundle_palette(folder / "palette.mjs")
     locales = SOURCE / "packages/vue/src/i18n/locales"
-    # TokenInspector's paste parser, browser validator and translated field messages.
+    # TokenInspector's paste parser, browser validator, number units and translated fields.
     css_labels = {}
     for path in sorted(locales.glob("*/variables/panel.json")):
         messages = json.loads(path.read_text())
-        css_labels[path.parent.parent.name] = {key: messages[key] for key in ("cssName", "cssNameHint", "cssNameInvalid")}
+        css_labels[path.parent.parent.name] = {key: messages[key] for key in (
+            "cssName", "cssNameHint", "cssNameInvalid", "unit", "unitAuto")}
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "--outfile=" + str(folder / "variable-css.mjs")], cwd=SOURCE, check=True, text=True,
                    input=('export { parseCSSName } from "./packages/dom-css/src/tokens/names.ts";'
+                          'export { TOKEN_UNITS } from "@open-pencil/scene-graph";'
+                          'export { tokenNumberFromUnit, tokenNumberInUnit } from "@open-pencil/scene-graph/variables";'
                           'import { createTokenValidator, parseWithBrowser } from "./packages/dom-css/src/tokens/validate.ts";'
                           'import { variablesMessageDefaults } from "./packages/vue/src/i18n/messages/variables/panel.ts";'
                           'export const validator = createTokenValidator(parseWithBrowser);'

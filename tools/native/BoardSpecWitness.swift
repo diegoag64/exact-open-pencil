@@ -333,6 +333,27 @@ extension Board {
     try expect(restored?.start?.nodeId == a.id && restored?.end?.nodeId == b.id && restored?.path == path,
                "Undo did not restore the connector's bindings and route")
     try await recordConnector("restored", a, b, connector)
+
+    func reopenBoard(_ phase: String, expectedPath: String) async throws {
+      try await reopen("jam")
+      guard let state, state.boardMode, !state.dirty, state.undo == nil, state.redo == nil,
+            let shape = state.rows.layer(a.id), let sticky = state.rows.layer(b.id),
+            let link = state.rows.layer(connector.id)?.connector,
+            link.start?.nodeId == a.id, link.end?.nodeId == b.id, link.path == expectedPath,
+            try await node(shape).type == "SHAPE_WITH_TEXT", try await node(sticky).type == "STICKY" else {
+        throw Failure("Expected a clean board with the original layers, bindings and route at " + phase)
+      }
+      try await recordConnector(phase, a, b, connector)
+    }
+    try await reopenBoard("jam-reopen", expectedPath: path)
+    try await draw(center(moved), center(a))
+    guard let rerouted = state?.rows.layer(connector.id)?.connector?.path, rerouted != path,
+          rerouted == connector.connector?.path else {
+      throw Failure("Moving the reopened shape back did not restore the original route")
+    }
+    try await recordConnector("jam-moved", a, b, connector)
+    try await reopenBoard("jam-resaved", expectedPath: rerouted)
+
     key(1, "S", .shift)
     try expect(drawTool == .section, "Board Shift+S must arm Section")
     try await draw(CGPoint(x: 65, y: 320), CGPoint(x: 235, y: 445))
@@ -386,7 +407,7 @@ extension Board {
     print("JAM reopen preserves thin shape bounds")
     let reopened = state?.rows.layer(connector.id)?.connector
     try expect(state?.boardMode == true && reopened?.start?.nodeId == a.id && reopened?.end?.nodeId == b.id &&
-               reopened?.path == path, "JAM lost document kind, connector bindings or route")
+               reopened?.path == rerouted, "JAM lost document kind, connector bindings or route")
     for (id, before) in lists {
       guard let row = state?.rows.layer(id) else { throw Failure("JAM lost a text node") }
       let after = try await node(row)

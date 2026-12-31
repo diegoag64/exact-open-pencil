@@ -1246,6 +1246,10 @@ struct CanvasTransferReply: Decodable {
       replyHandler(["approved": false], nil)
       return
     }
+    if message.name == "agentBegin" {
+      replyHandler(engine.agent.begin(), nil)
+      return
+    }
     engine.automationConsent(body) { replyHandler($0, nil) }
   }
 
@@ -1261,8 +1265,10 @@ struct CanvasTransferReply: Decodable {
         if status.hasDocument && status.comments == nil { status.comments = engine.room?.comments }
         engine.room = status
       }
-    } else {
+    } else if message.name == "automationChanged" {
       engine.onAutomationChanged?()
+    } else {
+      engine.agent.receive(message)
     }
   }
 }
@@ -1312,6 +1318,7 @@ struct RoomStatus: Decodable, Equatable {
 
 @MainActor final class Engine: NSObject, WKNavigationDelegate {
   private let web: WKWebView
+  let agent = NativeAgent()
   private let assets = Assets()
   let scopedFiles = ScopedFileBridge()
   private let transferClipboard = CanvasPasteboard()
@@ -1334,6 +1341,10 @@ struct RoomStatus: Decodable, Equatable {
     config.userContentController.addScriptMessageHandler(automation, contentWorld: .page, name: "automationConsent")
     config.userContentController.add(automation, name: "automationChanged")
     config.userContentController.add(automation, name: "roomChanged")
+    config.userContentController.addScriptMessageHandler(automation, contentWorld: .page, name: "agentBegin")
+    for name in ["agentRequest", "agentState", "agentEnd"] {
+      config.userContentController.add(automation, name: name)
+    }
     config.userContentController.addScriptMessageHandler(FontStore(), contentWorld: .page, name: "fontStore")
     config.userContentController.addScriptMessageHandler(scopedFiles, contentWorld: .page, name: "scopedFiles")
     config.userContentController.addScriptMessageHandler(transferClipboard, contentWorld: .page, name: "transferClipboard")
@@ -1342,6 +1353,7 @@ struct RoomStatus: Decodable, Equatable {
     web = WKWebView(frame: .zero, configuration: config)
     super.init()
     automation.engine = self
+    agent.web = web
     web.navigationDelegate = self
   }
 
@@ -1369,6 +1381,7 @@ struct RoomStatus: Decodable, Equatable {
     self.webView(webView, didFail: navigation, withError: error)
   }
   func close() {
+    agent.close()
     closeAutomation()
     onRoomChanged = nil
     onRoomDocumentChanged = nil

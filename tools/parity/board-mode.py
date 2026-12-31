@@ -15,7 +15,7 @@ from run import ROOT, SOURCE, WORK, runtime
 PREFIX = "0302 R "
 GESTURES = [("design", False), ("board", False), ("board", True)]
 CONNECTOR_PREFIX = "0302 C "
-PHASES = ["connected", "moved", "deleted", "restored"]
+PHASES = ["connected", "moved", "deleted", "restored", "jam-reopen", "jam-moved", "jam-resaved"]
 POST_DRAW_PREFIX = "0302 P "
 POST_DRAW_STEPS = ["shape", "stickyClick", "stickyDrag", "connector"]
 MARKDOWN_PHASES = ["before", "edited", "undo", "redo", "reopen"]
@@ -58,8 +58,8 @@ def read_trace(path):
 def read_connector_trace(path):
     entries = read_entries(path, CONNECTOR_PREFIX)
     if [entry["phase"] for entry in entries] != PHASES:
-        raise ValueError(f"{path.name}: expected connected, moved, deleted, and restored observations")
-    return entries
+        raise ValueError(f"{path.name}: expected connector phases {PHASES}")
+    return {entry["phase"]: entry for entry in entries}
 
 
 def read_post_draw_trace(path):
@@ -97,7 +97,8 @@ def same(a, b):
 
 
 def compare_connector(source, native):
-    for expected, actual in zip(source, native):
+    for phase in PHASES:
+        expected, actual = source[phase], native[phase]
         for field in ("a", "b", "connector"):
             a, b = expected.get(field), actual.get(field)
             if a and b and field == "connector":
@@ -107,6 +108,14 @@ def compare_connector(source, native):
                                          f"OpenPencil {a.get(part)!r}, AppKit {b.get(part)!r}")
             elif not same(a, b):
                 raise ValueError(f"{expected['phase']} {field}: OpenPencil {a!r}, AppKit {b!r}")
+
+    # A shared serialization loss would also match across hosts.
+    for host, trace in (("OpenPencil", source), ("AppKit", native)):
+        for before, after in (("restored", "jam-reopen"), ("connected", "jam-moved"),
+                              ("jam-moved", "jam-resaved")):
+            for field in ("a", "b", "connector"):
+                if not trace[before].get(field) or not same(trace[before][field], trace[after].get(field)):
+                    raise ValueError(f"{host} {after} {field} differs from {before}")
 
 
 def compare(source, native):
@@ -162,7 +171,8 @@ if __name__ == "__main__":
     comparison.add_argument("reference", type=Path)
     comparison.add_argument("native", type=Path)
     comparison.add_argument("--negative-control", nargs="?", const="width",
-                            choices=("width", "binding", "route", "post-draw-text", "post-draw-tool", "sticky-drag",
+                            choices=("width", "binding", "route", "jam-binding", "jam-route", "jam-shared",
+                                     "post-draw-text", "post-draw-tool", "sticky-drag",
                                      "markdown-source", "markdown-tree", "markdown-bounds", "markdown-history"))
     args = parser.parse_args()
     if args.action == "reference":
@@ -179,11 +189,19 @@ if __name__ == "__main__":
             if args.negative_control == "width":
                 native[1]["box"][2] += 1
             elif args.negative_control == "binding":
-                native_connector[3]["connector"]["end"]["node"] = "a"
+                native_connector["restored"]["connector"]["end"]["node"] = "a"
             elif args.negative_control == "route":
-                path = native_connector[3]["connector"]["path"]
-                native_connector[3]["connector"]["path"] = re.sub(
-                    r"M(-?[\d.]+)", lambda m: f"M{float(m[1]) + 1}", path, count=1)
+                restored = native_connector["restored"]["connector"]
+                restored["path"] = re.sub(
+                    r"M(-?[\d.]+)", lambda m: f"M{float(m[1]) + 1}", restored["path"], count=1)
+            elif args.negative_control == "jam-binding":
+                native_connector["jam-reopen"]["connector"]["start"]["node"] = "b"
+            elif args.negative_control == "jam-route":
+                stale = native_connector["jam-reopen"]["connector"]["path"]
+                native_connector["jam-resaved"]["connector"]["path"] = stale
+            elif args.negative_control == "jam-shared":
+                for trace in (source_connector, native_connector):
+                    trace["jam-resaved"]["connector"]["end"]["magnet"] = "CENTER"
             elif args.negative_control == "post-draw-text":
                 native_post[0]["text"] = ""
             elif args.negative_control == "post-draw-tool":
@@ -206,5 +224,6 @@ if __name__ == "__main__":
             sys.exit(str(error))
         print("Design and board R: AppKit matches OpenPencil tool, node kind and bounds")
         print("Connected shape move, delete and undo: AppKit matches OpenPencil bounds, bindings and route")
+        print("JAM reopen, move back and second reopen: both hosts preserve bounds, bindings and route")
         print("Post-draw typing, sticky drag sizing, and connector tool retention: AppKit matches OpenPencil")
         print("Markdown edit, undo, redo and FIG reopen: AppKit matches OpenPencil source, tree, bounds and history")

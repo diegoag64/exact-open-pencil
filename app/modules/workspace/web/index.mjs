@@ -23,7 +23,9 @@ import { createPresenterLink, mountSpeakerWindow } from "./speaker-window.mjs";
 import { speakerWindowLabels } from "./locale.mjs";
 import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, maxWidthLabels, minHeightLabels, maxHeightLabels, currentSizeLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAddLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableCollectionLabels, variableDuplicateLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
 import { variableScopeLabels } from "./locale.mjs";
-import { cssLabels, parseCSSName, validator as cssValidator } from "./variable-css.mjs";
+import {
+  cssLabels, parseCSSName, TOKEN_UNITS, tokenNumberFromUnit, tokenNumberInUnit, validator as cssValidator,
+} from "./variable-css.mjs";
 import { styleBindingLabels, variableGroupFilterLabels, variableGroupLabels, variableOrderLabels, variableTypeFilterLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
@@ -1445,13 +1447,18 @@ function reconcileVariableRows(parent, rows, keys, keyFor, create, cancelFocus) 
   focused.after(...ordered.slice(index + 1));
 }
 
-function variableInputText(type, value) {
+function variableInputText(type, value, unit) {
   if (type === "TIMING") return String(Number((value * 1000).toFixed(2)));
-  if (type === "FLOAT") return String(Number(value.toPrecision(7)));
+  if (type === "FLOAT") return String(Number(tokenNumberInUnit(value, unit).toFixed(6)));
   if (type !== "COLOR") return value;
   const hex = "#" + colorToHexRaw(value).toUpperCase();
   const alpha = Math.round(value.a * 255);
   return alpha === 255 ? hex : hex + alpha.toString(16).padStart(2, "0").toUpperCase();
+}
+
+function variableNumberValue(number, unit) {
+  const value = tokenNumberFromUnit(number, unit);
+  return Number.isFinite(value) ? value : undefined;
 }
 
 // The value an input holds, or nothing when it does not spell one.
@@ -1463,7 +1470,7 @@ function variableInputValue(type, input) {
   }
   if (type === "BOOLEAN") return input.checked;
   if (type === "STRING") return input.value;
-  if (type === "FLOAT") return input.value.trim() === "" ? undefined : Number(input.value);
+  if (type === "FLOAT") return variableNumberValue(input.valueAsNumber, input.dataset.unit);
   const text = input.value.trim().replace(/^#/, "");
   return /^([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(text) ? parseColor("#" + text) : undefined;
 }
@@ -1901,6 +1908,7 @@ class Workspace {
               <ol></ol>
               <small class="variable-group-empty" role="status" hidden></small>
             </div>
+            <label class="variable-unit" hidden><span></span><select disabled></select></label>
             <small role="status"></small>
           </div>
           <div class="fields variable-values" hidden></div>
@@ -3515,6 +3523,20 @@ class Workspace {
       if (this.validateVariableCssName() !== null || event.key === "Escape")
         this.activeCanvas().focus({ preventScroll: true });
     };
+    this.variableUnit = this.find(".variable-unit select");
+    this.variableUnit.onchange = ({ target }) => {
+      const { tab, variableId } = target.dataset;
+      const variable = this.state?.browsedVariable;
+      if (tab !== this.active || variable?.type !== "FLOAT" || variable.id !== variableId) return;
+      const unit = target.value === "auto" ? null : target.value;
+      target.value = variable.unit ?? "auto";
+      const browse = this.pendingEdits.findLast(edit => edit.browseVariable)?.browseVariable;
+      if (target.disabled || variable.readOnly || this.state.access !== "edit" ||
+          (browse && browse.id !== variableId) || unit === variable.unit) return;
+      const intent = { kind: "variableUnit", variableId, unit };
+      if (this.editing) this.pendingEdits.push({ variableMetadata: intent, tab });
+      else if (!this.busy) this.apply(intent);
+    };
     this.variableScopes = this.find(".variable-scopes");
     this.variableScopes.onchange = ({ target }) => {
       const variable = this.state?.browsedVariable;
@@ -3587,12 +3609,12 @@ class Workspace {
     };
     this.variableValueGroup.onkeydown = event => {
       if (event.isComposing) return;
-      const motion = event.target.matches(".variable-timing, .variable-easing input");
-      if (event.key === "Escape" && motion) {
+      const number = event.target.matches("input[type=number], .variable-easing input");
+      if (event.key === "Escape" && number) {
         event.preventDefault();
         this.valueDraft = null;
         this.inspectVariableValues();
-      } else if (event.key === "Enter" && !event.shiftKey && (motion || event.target.matches(".variable-formula"))) {
+      } else if (event.key === "Enter" && !event.shiftKey && (number || event.target.matches(".variable-formula"))) {
         event.preventDefault();
         this.activeCanvas().focus({ preventScroll: true });
       }
@@ -3602,8 +3624,13 @@ class Workspace {
       if (target.disabled) return;
       if (target.closest(".variable-easing")) return this.editVariableValue(target, easingEdit(target));
       this.editVariableValue(target, (variable, mode) => {
-        if (target.matches(".variable-formula"))
-          return mode.formula === undefined ? undefined : { formulaSource: target.value };
+        if (target.matches(".variable-formula")) {
+          if (mode.formula === undefined) return;
+          // A bare number replaces a formula in the displayed unit. Operands use stored units.
+          if (variable.type === "FLOAT" && target.value.trim() && Number.isFinite(Number(target.value)))
+            return variableNumberValue(Number(target.value), target.dataset.unit);
+          return { formulaSource: target.value };
+        }
         if (!mode.alias && target.matches("input,textarea")) return variableInputValue(variable.type, target);
         const aliasId = target.value;
         if (mode.alias?.targets.some(option => option.id === aliasId)) return { aliasId };
@@ -5113,6 +5140,7 @@ class Workspace {
       this.variableDuplicate.disabled = true;
       this.variableRemove.disabled = true;
       this.variablePublishingVisibility.disabled = true;
+      this.variableUnit.disabled = true;
       this.variableScopes.disabled = true;
       for (const input of [this.variableDescription, this.variableCssName])
         if (!navigating || !input.matches(":focus")) input.disabled = true;
@@ -10010,6 +10038,17 @@ class Workspace {
     const disabled = readOnly || (this.busy && !this.editing);
     this.inspectVariableScopes(browsed, disabled);
     const css = cssLabels[this.language.toLowerCase()] ?? cssLabels.en;
+    const unit = this.variableUnit;
+    unit.parentElement.hidden = browsed?.type !== "FLOAT";
+    unit.disabled = disabled || unit.parentElement.hidden;
+    unit.dataset.tab = this.active;
+    unit.dataset.variableId = variableId;
+    if (unit.dataset.language !== this.language) {
+      unit.dataset.language = this.language;
+      unit.previousElementSibling.textContent = css.unit;
+      unit.replaceChildren(new Option(css.unitAuto, "auto"), ...TOKEN_UNITS.map(value => new Option(value, value)));
+    }
+    unit.value = browsed?.unit ?? "auto";
     for (const [input, value, label] of [[this.variableName, browsed?.name ?? "", name],
       [this.variableCssName, browsed?.cssName ?? "", css.cssName],
       [this.variableDescription, browsed?.description?.replace(/\r\n?/g, "\n") ?? "", description]]) {
@@ -10180,9 +10219,12 @@ class Workspace {
       }
       const [label, formula] = controls;
       const [name, input] = label.children;
-      name.textContent = variable.type === "TIMING" ? title + " (ms)" : title;
       const literal = mode.value !== null;
       const activeFormula = !literal && mode.formula !== undefined;
+      // A draft keeps the unit it was typed in even if a worker reply changes the token.
+      if (variable.type === "FLOAT" && this.valueDraft !== input) input.dataset.unit = variable.effectiveUnit;
+      const unit = variable.type === "TIMING" ? "ms" : input.dataset.unit;
+      name.textContent = !activeFormula && unit && unit !== "none" ? title + " (" + unit + ")" : title;
       input.hidden = activeFormula;
       input.disabled = disabled || (!literal && !mode.unset);
       if (literal && mode.formula !== undefined) {
@@ -10193,8 +10235,12 @@ class Workspace {
       formula.hidden = !activeFormula && (mode.formula === undefined || this.host.shadowRoot.activeElement !== formula);
       formula.disabled = disabled || mode.formula === undefined;
       formula.setAttribute("aria-label", `${formulaLabel}: ${title}`);
-      if (this.valueDraft !== formula)
-        formula.value = pendingValue?.formulaSource ?? mode.formula ?? "";
+      if (this.valueDraft !== formula) {
+        if (variable.type === "FLOAT") formula.dataset.unit = variable.effectiveUnit;
+        const source = variable.type === "FLOAT" && literal
+          ? variableInputText(variable.type, mode.value, variable.effectiveUnit) : mode.formula;
+        formula.value = pendingValue?.formulaSource ?? source ?? "";
+      }
       if (activeFormula || (!input.disabled && this.valueDraft === input)) return;
       const value = typeof pendingValue?.formulaSource === "string" ? mode.value : pendingValue ?? mode.value;
       if (variable.type === "BOOLEAN") {
@@ -10202,7 +10248,7 @@ class Workspace {
         input.indeterminate = !literal;
       } else {
         input.placeholder = literal || mode.unset ? "" : "= " + mode.references.join(", ");
-        input.value = value === null ? "" : variableInputText(variable.type, value);
+        input.value = value === null ? "" : variableInputText(variable.type, value, unit);
       }
     });
     const menu = this.variableFormulaMenu;
