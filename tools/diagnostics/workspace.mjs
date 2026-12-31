@@ -91,7 +91,7 @@ async function delayRecorder(page) {
 
 // Read the public database shape independently of the recorder. Don't create
 // an empty database before the workspace has had a chance to install its schema.
-async function events(page) {
+export async function events(page) {
   return page.evaluate(async () => {
     const name = "open-pencil-diagnostics";
     if (!(await indexedDB.databases()).some(db => db.name === name)) return [];
@@ -401,13 +401,13 @@ async function retention(settings, writer, failure, expect, capture, pagingCaptu
   await toggle(settings).click();
   await writer.keyboard.press("Escape");
   await failedOpen(writer);
-  await expect.poll(async () => (await events(settings)).at(-1)?.timestamp).toBeGreaterThan(102000);
+  await expect.poll(async () => (await events(settings)).at(-2)?.timestamp).toBeGreaterThan(102000);
   await expect.poll(() => events(settings)).toHaveLength(50);
   const after = await events(settings);
-  assert.deepEqual(after.slice(0, -1), initial.slice(-49));
-  checkFailure(after.at(-1), "open", "Error", null);
+  assert.deepEqual(after.slice(0, -2), initial.slice(-48));
+  checkFailedOpen(after.slice(-2));
   await checkStats(settings, expect, 50, 14, 40);
-  await expect(rows(settings).nth(1)).toHaveAttribute("aria-expanded", "true");
+  await expect(rows(settings).nth(2)).toHaveAttribute("aria-expanded", "true");
   await expect(details(settings)).toContainText("operation: save");
 
   await writer.getByTestId("settings-open").click();
@@ -463,14 +463,24 @@ async function rejectPreference(page, preference) {
   }, preference);
 }
 
+// The pair can share a timestamp, in which case IndexedDB orders it by UUID.
+function checkFailedOpen(pair) {
+  const failure = pair.find(event => event.name === "document.operation.failed");
+  checkFailure(failure, "open", "Error", null);
+  const preparation = pair.find(event => event.name === "editor.preparation.finished");
+  assert.equal(preparation.attributes.failureCode, "decode-failed");
+  assert.doesNotMatch(JSON.stringify(pair), /PRIVATE_/);
+  return failure;
+}
+
 export async function exerciseWorkspace(context, origin, expect, capture, retentionCapture, eventsCapture, pagingCapture, filtersCapture, stackCapture) {
   const page = await context.newPage();
   await page.goto(origin);
   await page.getByTestId("welcome-skip").click();
   await failedOpen(page);
-  await expect.poll(() => events(page)).toHaveLength(1);
+  await expect.poll(() => events(page)).toHaveLength(2);
   const first = await events(page);
-  checkFailure(first[0], "open", "Error", null);
+  const failure = checkFailedOpen(first);
 
   const settings = await context.newPage();
   await settings.goto(origin);
@@ -479,18 +489,18 @@ export async function exerciseWorkspace(context, origin, expect, capture, retent
   await expect(toggle(settings)).toHaveAccessibleDescription("Keep recent technical events on this device.");
   const clear = settings.getByRole("button", { name: "Clear diagnostics", exact: true });
   await expect(clear).toBeEnabled();
-  await checkStats(settings, expect, 1, 1);
-  const open = rows(settings).first();
+  await checkStats(settings, expect, 2, 1);
+  const open = settings.locator("#diagnostic-" + failure.id);
   await expect(open).toHaveAccessibleName(/Document operation failed.*Error/);
   await open.press("Enter");
   await expect(open).toHaveAttribute("aria-expanded", "true");
   await expect(open).toBeFocused();
   await expect(details(settings)).toHaveText("operation: open · format: fig · errorName: Error");
   await settings.getByTestId("settings-language").selectOption("fr");
-  await expect(settings.getByTestId("diagnostics-stats")).toHaveText("1 événements · 1 Ko");
+  await expect(settings.getByTestId("diagnostics-stats")).toHaveText("2 événements · 1 Ko");
   await expect(open).toContainText("Échec de l’opération sur le document");
   const clock = await settings.evaluate(time =>
-    new Intl.DateTimeFormat("fr", { timeStyle: "medium" }).format(time), first[0].timestamp);
+    new Intl.DateTimeFormat("fr", { timeStyle: "medium" }).format(time), failure.timestamp);
   await expect(open).toContainText(clock);
   await settings.getByTestId("settings-language").selectOption("en");
   await page.getByTestId("settings-open").click();
@@ -519,15 +529,15 @@ export async function exerciseWorkspace(context, origin, expect, capture, retent
   });
   await page.getByTestId("save").click();
   await page.locator("output.error").filter({ hasText: "PRIVATE_WRITE" }).waitFor();
-  await expect.poll(() => events(page)).toHaveLength(2);
+  await expect.poll(() => events(page)).toHaveLength(3);
   const resumed = await events(page);
-  assert.deepEqual(resumed[0], first[0]);
-  checkFailure(resumed[1], "save", "QuotaExceededError", "22");
-  await checkStats(settings, expect, 2, 1);
+  assert.deepEqual(resumed.slice(0, 2), first);
+  checkFailure(resumed[2], "save", "QuotaExceededError", "22");
+  await checkStats(settings, expect, 3, 1);
   await expect(rows(settings).first()).toContainText("QuotaExceededError");
-  await expect(rows(settings).last()).toHaveAttribute("aria-expanded", "true");
+  await expect(open).toHaveAttribute("aria-expanded", "true");
   await expect(details(settings)).toContainText("operation: open");
-  await rows(settings).last().press("Space");
+  await open.press("Space");
   await expect(details(settings)).toHaveCount(0);
 
   await rejectPreference(settings, preference);
@@ -575,7 +585,7 @@ export async function exerciseWorkspace(context, origin, expect, capture, retent
   await clear.click();
   await confirm.click();
   await settings.getByTestId("diagnostics-clear-error").waitFor();
-  await checkStats(settings, expect, 2, 1);
+  await checkStats(settings, expect, 3, 1);
   await expect(details(settings)).toHaveText(saveFields);
   assert.deepEqual(await events(settings), resumed);
   await clear.press("Enter");
@@ -602,7 +612,7 @@ export async function exerciseWorkspace(context, origin, expect, capture, retent
   await toggle(settings).click();
   await settings.keyboard.press("Escape");
   await failedOpen(settings);
-  await expect.poll(() => events(settings)).toHaveLength(1);
+  await expect.poll(() => events(settings)).toHaveLength(2);
   await settings.getByTestId("settings-open").click();
   await clear.click();
   await confirm.click();
@@ -614,7 +624,7 @@ export async function exerciseWorkspace(context, origin, expect, capture, retent
 
   await settings.keyboard.press("Escape");
   await failedOpen(settings);
-  await expect.poll(() => events(settings)).toHaveLength(1);
+  await expect.poll(() => events(settings)).toHaveLength(2);
   const writer = await context.newPage();
   await writer.goto(origin);
   await delayRecorder(writer);
@@ -634,7 +644,7 @@ export async function exerciseWorkspace(context, origin, expect, capture, retent
   await settings.getByText("Diagnostics cleared.", { exact: true }).waitFor();
   assert.deepEqual(await events(settings), []);
   assert.equal(await writer.evaluate(key => localStorage.getItem(key), preference), "false");
-  await retention(settings, writer, first[0], expect, retentionCapture, pagingCapture);
+  await retention(settings, writer, failure, expect, retentionCapture, pagingCapture);
   await filters(settings, writer, expect, filtersCapture);
   await expandedDetails(settings, writer, expect, stackCapture);
   assert.deepEqual(await savedCopy(settings), copy);

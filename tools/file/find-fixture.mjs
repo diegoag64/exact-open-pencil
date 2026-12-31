@@ -8,7 +8,7 @@ const second = graph.createNode("CANVAS", graph.rootId, { name: "Find Destinatio
 const solid = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
 for (const [page, name, text] of [[first, "Repeats", "Pencil and pencil"], [second, "Locked label", "A PENCIL"]]) {
   graph.createNode("TEXT", page.id, { name, text, x: 1600, y: 900, width: 360, height: 64,
-    fontFamily: "Inter", fontSize: 36, fills: solid(0, 0, 0), locked: page === second });
+    fontFamily: process.argv[2] ?? "Inter", fontSize: 36, fills: solid(0, 0, 0), locked: page === second });
   graph.createNode("RECTANGLE", page.id, { name: "Anchor", x: 20, y: 20, width: 100, height: 100,
     fills: solid(0.5, 0.5, 0.5) });
 }

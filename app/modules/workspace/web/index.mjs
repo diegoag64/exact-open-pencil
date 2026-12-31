@@ -15,7 +15,7 @@ import { tabPreviews } from "./previews.mjs";
 import { createChatPanel, drawAgentPreview } from "./chat.mjs";
 import { watchUpdates } from "./updates.mjs";
 import { diagnostics, diagnosticMessages, summarizeDiagnosticEvent, diagnosticsChanges, diagnosticsKey, diagnosticsState, setDiagnostics, recordDocumentFailure,
-  recordRuntimeError, retentionKey, getDiagnosticsRetention, setDiagnosticsRetention } from "./diagnostics.mjs";
+  recordPreparationOutcome, recordRuntimeError, retentionKey, getDiagnosticsRetention, setDiagnosticsRetention } from "./diagnostics.mjs";
 import { diagnosticsLabels } from "./locale.mjs";
 import { Statuses } from "./statuses.mjs";
 import { instanceSwapPicker, instanceVariantPickers, VariantInspector } from "./variants.mjs";
@@ -1516,6 +1516,34 @@ function variableInputValue(type, input) {
 }
 
 class Workspace {
+  preparations = new Map();
+
+  // Each open creates a new editor. Page switches and retries belong to
+  // the existing editor, even when another tab becomes active.
+  beginPreparation(kind, phase, owner = {}) {
+    this.preparations.get(owner)?.cancel("superseded");
+    if (!crypto.randomUUID || diagnosticsState() !== "on") return;
+    const startedAt = performance.now();
+    const finish = (outcome, cancellationReason, failureCode) => {
+      if (this.preparations.get(owner) !== preparation) return;
+      this.preparations.delete(owner);
+      // The pinned recorder rechecks consent and retains only enum fields
+      // and a duration bucket. Never pass a file, page, progress or error.
+      recordPreparationOutcome({
+        kind, outcome, cancellationReason, failureCode,
+        terminalPhase: preparation.phase, durationMs: performance.now() - startedAt,
+      });
+    };
+    const preparation = {
+      phase,
+      complete: () => finish("completed", null, null),
+      cancel: reason => finish("cancelled", reason, null),
+      fail: code => finish("failed", null, code),
+    };
+    this.preparations.set(owner, preparation);
+    return preparation;
+  }
+
   constructor({ element, events, roomTransport }) {
     this.events = events;
     this.roomTransport = roomTransport;
@@ -6943,7 +6971,11 @@ class Workspace {
             data.roomState || data.roomChanged || data.roomViewport || data.roomClosed) return;
         if (data.agentState || data.agentChanged || data.agentClosed) return;
         if (data.progress) {
-          if (pageSwitch && data.progress.phase === "drawing-shaders") this.host.dataset.phase = data.progress.phase;
+          if (pageSwitch && data.progress.phase === "drawing-shaders") {
+            this.host.dataset.phase = data.progress.phase;
+            const preparation = this.preparations.get(worker);
+            if (preparation) preparation.phase = "drawing-shaders";
+          }
           return;
         }
         if (data.procedural) {
@@ -6973,6 +7005,7 @@ class Workspace {
   async open(file, sourceKey, tour = false, documentKind = "design") {
     if (file && !workspaceFile.test(file.name))
       throw new DocumentFailure("unsupported");
+    const preparation = file && this.beginPreparation("document-open", "decoding");
     let next;
     this.openingTour = tour;
     try {
@@ -6992,6 +7025,7 @@ class Workspace {
         name: file.name,
         data,
       } : { op: "new", documentKind });
+      if (preparation) preparation.phase = "preparing-render";
       const images = await this.decode(state);
       if (this.closed) {
         for (const { bitmap } of images.values()) bitmap.close();
@@ -7002,9 +7036,11 @@ class Workspace {
       const id = replace ? this.active : crypto.randomUUID();
       this.tabs.set(id, { worker: next, filename, sourceKey, images, state, edited: file?.lastModified });
       this.activate(id);
+      preparation?.complete();
       return id;
     } catch (error) {
       next?.terminate();
+      preparation?.fail(preparation.phase === "preparing-render" ? "render-failed" : "decode-failed");
       if (!this.closed && file && /\.fig$/i.test(file.name)) recordFigFailure("open", error);
       if (tour && !this.closed) {
         this.events.emit("welcome", "failed");
@@ -8230,8 +8266,10 @@ class Workspace {
       this.updates?.requireCurrentEngine();
       const worker = new Worker(new URL("engine/worker.js", document.baseURI), { type: "module" });
       worker.transferAbort = new AbortController();
+      const preparation = this.beginPreparation("recovery-restore", "decoding", worker);
       try {
         const state = await this.ask(worker, { op: "open", name, data: bytes.buffer, recovered: true });
+        if (preparation) preparation.phase = "preparing-render";
         const images = await this.decode(state);
         // Like a person's tab switch, this waits for the work on the active document.
         while (!this.closed && (this.busy || this.drag || this.resizing))
@@ -8245,7 +8283,9 @@ class Workspace {
         this.tabs.set(id, { worker, filename: name, images, state });
         this.activate(id);
         this.trackDraft(id);
+        preparation?.complete();
       } catch (error) {
+        preparation?.fail(preparation.phase === "preparing-render" ? "render-failed" : "decode-failed");
         // Keep an unreadable draft for a later build.
         worker.terminate();
         this.drafts.release(id);
@@ -8496,7 +8536,25 @@ class Workspace {
     // Nobody asked for the redraw after fonts arrive. Keep commands given meanwhile.
     }, !request || (request.op === "fonts" && !request.retry));
   }
-  async applyOnce(intent, request, { keepGuide = false, visibility = this.tabs.get(this.active)?.guideVisibility ?? 0 } = {}) {
+  async applyOnce(intent, request, options) {
+    const pageSwitch = request?.op === "nextPage" || request?.op === "previousPage" ||
+      (request?.op === "revealFind" && request.match.pageId !== this.state.page);
+    const fontRetry = request?.op === "fonts" && request.retry;
+    if (!pageSwitch && !fontRetry) return this.applyProjection(intent, request, options);
+    const preparation = pageSwitch
+      ? this.beginPreparation("page-switch", "populating-page", this.worker)
+      : this.beginPreparation("font-retry", "reading", this.worker);
+    try {
+      const result = await this.applyProjection(intent, request, options, preparation);
+      preparation?.complete();
+      return result;
+    } catch (error) {
+      const code = preparation?.phase === "preparing-render" ? "render-failed" : "layout-failed";
+      preparation?.fail(fontRetry ? "font-failed" : code);
+      throw error;
+    }
+  }
+  async applyProjection(intent, request, { keepGuide = false, visibility = this.tabs.get(this.active)?.guideVisibility ?? 0 } = {}, preparation) {
     if (intent?.kind === "paneCheck") {
       const { index, page, tab, tick } = intent;
       const current = () => !this.closed && this.active === tab &&
@@ -8545,6 +8603,7 @@ class Workspace {
     if (request?.op === "transfer" && reply.deferredDocuments?.length) this.drops.push(...reply.deferredDocuments);
     const state = request?.op === "transfer" ? reply.state : reply;
     if (!state) return;
+    if (preparation) preparation.phase = "preparing-render";
     const preview = this.styleCommitPreview?.intent === intent ? this.styleCommitPreview : null;
     delete tab.missingImages;
     let images, decodeError;
@@ -15413,6 +15472,7 @@ class Workspace {
   }
   release(tab) {
     if (tab.picker) return;
+    this.preparations.get(tab.worker)?.cancel("tab-closed");
     const closeRoom = Boolean(tab.room?.listener);
     if (tab.room) this.disposeRoom(tab);
     clearTimeout(tab.automationRefresh);
@@ -15874,6 +15934,7 @@ class Workspace {
     this.keptFonts?.close();
     this.cancelMove();
     this.closed = true;
+    for (const preparation of this.preparations.values()) preparation.cancel("tab-closed");
     this.releaseSlideStageRaster();
     this.syncSlideFilmstrip([]);
     this.closePhotoPicker();

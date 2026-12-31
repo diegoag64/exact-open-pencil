@@ -68,6 +68,7 @@ const stubs = new Map();
 for (const [path, names] of imports) {
   const exports = [...names].map(name => name.endsWith("_PRESETS") ? `export const ${name} = [];` :
     name === "exactTileLevel" ? "export const exactTileLevel = () => 0;" :
+    name === "diagnosticsState" ? 'export const diagnosticsState = () => "off";' :
     name === "tileWorldSize" ? "export const tileWorldSize = () => 512;" :
     name === "hasTransformHandles" ? "export const hasTransformHandles = () => false;" :
     name === "LAYER_HIT_PAD" ? "export const LAYER_HIT_PAD = 4;" :
@@ -178,6 +179,7 @@ const initial = projection();
 const before = structuredClone(initial);
 const notices = [];
 const ws = Object.assign(Object.create(roster["drawing-view"].view.prototype), {
+  preparations: new Map(),
   find, active: "one", worker: firstWorker, state: projection([]), language: "en",
   variableDescription: { disabled: true },
   variableCssName: { disabled: true },
@@ -466,6 +468,7 @@ assert.deepEqual(dropped.inserted, []);
 transfer.dispose();
 const openRequests = [];
 const deckWorkspace = Object.assign(Object.create(Object.getPrototypeOf(ws)), {
+  preparations: new Map(),
   tabs: new Map(), decode: async () => new Map(), activate() {},
   async ask(target, message) {
     assert.equal(target, deckWorker);
