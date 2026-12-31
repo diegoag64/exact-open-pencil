@@ -4020,6 +4020,17 @@ def verify_diagnostics(product, folder, visual_out=None):
     fixture.write_bytes(b"PRIVATE_BODY")
     events = []
     previous = None
+
+    def settings(trial, script, expected):
+        output = launch(product, work, trial, script, "light")
+        assert "unexpected diagnostics request" not in output, trial
+        report = json.loads((work / (trial + ".json")).read_text())
+        assert report["dialogs_open"] == 1, trial
+        texts = report["texts"]
+        summaries = [text for text in texts if "events ·" in text or "événements ·" in text]
+        assert summaries == ([expected] if expected else []), (trial, summaries)
+        return texts
+
     for name, change, enabled, saved in [
         ("default", False, True, None),
         ("disable", True, False, "false"),
@@ -4027,16 +4038,14 @@ def verify_diagnostics(product, folder, visual_out=None):
         ("refused", True, False, "false"),
         ("enable", True, True, "true"),
         ("restored", False, True, "true"),
+        ("recorded", False, True, "true"),
     ]:
         trial = "welcome-diagnostics-" + name
         script = "press:settings-open;wait:500"
         if change:
             script += ";press:settings-diagnostics;wait:400"
-        output = launch(product, work, trial, script, "light")
-        assert "unexpected diagnostics request" not in output, trial
-        report = json.loads((work / (trial + ".json")).read_text())
-        texts = report["texts"]
-        assert report["dialogs_open"] == 1 and "Keep recent technical events on this device." in texts, trial
+        texts = settings(trial, script, f"{len(events)} events · 1 KB")
+        assert "Keep recent technical events on this device." in texts, trial
         assert [text for text in texts if "Local diagnostics" in text] == [
             "✓  Local diagnostics" if enabled else "Local diagnostics"
         ], trial
@@ -4086,11 +4095,30 @@ def verify_diagnostics(product, folder, visual_out=None):
     output = launch(product, work, "welcome-diagnostics-success", "press:open;wait:3000")
     assert "unexpected diagnostics request" not in output
     assert "editor-status Retry page" in output and logs[0].read_bytes() == previous
+
+    # The two events use 497 UTF-16 units, the sessionId field adds 15
+    # and its value adds 512. Cross the 1024 boundary by one unit.
+    events[0]["sessionId"] = "/𐐀" * 170 + "ab"
+    for name, expected in [
+        ("boundary", "2 events · 1 KB"),
+        ("larger", "2 événements · 2 Ko"),
+        ("malformed", None),
+    ]:
+        script = "press:settings-open;wait:500"
+        if name == "larger":
+            events[0]["sessionId"] += "x"
+            script += ";select:settings-language:fr;wait:500"
+        data = b"{" if name == "malformed" else json.dumps(events, indent=2).encode()
+        logs[0].write_bytes(data)
+        trial = "welcome-diagnostics-" + name
+        settings(trial, script, expected)
+        assert logs[0].read_bytes() == data, trial
     if visual_out:
         visual_out.mkdir(parents=True, exist_ok=True)
         shutil.copy(work / "welcome-diagnostics-relaunch-host.png", visual_out / "0404-native-diagnostics.png")
+        shutil.copy(work / "welcome-diagnostics-recorded-host.png", visual_out / "0404-native-stats.png")
         shutil.copy(work / "welcome-diagnostics-relaunch-open-host.png", visual_out / "0404-native-open.png")
-    print("Passed native diagnostics default, opt-out, relaunch, refused write, re-enable, FIG failures and retry")
+    print("Passed native diagnostics preference, FIG failures and retry, relaunch counts and localized log sizes")
 
 
 def verify_settings(product, folder):
