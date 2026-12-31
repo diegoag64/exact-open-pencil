@@ -1298,6 +1298,7 @@ struct RoomComment: Decodable, Equatable {
     let id, author, text: String
   }
   let id, pageId, author, text: String
+  let pageName, nodeName: String?
   let x, y: CGFloat
   let fill: DecorationColor
   let resolved: Bool
