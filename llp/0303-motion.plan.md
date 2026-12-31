@@ -116,6 +116,8 @@ The Step 46 recheck covers renamed triggers, reused slot paths and a trigger bou
 
 Step 47 fixes two stacked Popover cases from #573. Opening Account now exposes Wi-Fi under a frame that replaced a triggerless child at the same path. The opening press also preserves a hidden child's authored open state. Restoring each old file separately reproduced the missing Switch and premature dismissal. Chromium and WebKit turned Wi-Fi from grey to green and preserved the authored FIG. The [Step 47 proof](../evidence/0303.md#step-47-stacked-popovers) records the Exact checks and matching hostless failures. Rounded-corner hit testing remains a follow-up.
 
+The Step 47 recheck covers a visible Switch overflowing an offscreen panel. Outside dismissal follows the resolved layer's visibility. The unrelated background AppKit viewport probe stopped at “Split pan settle” on base and change. The proof records the focused replay and next diagnostic.
+
 Next: add read-only Dialog playback with backdrop and focus containment. Lottie and native preview remain open. Native presenter keyboard parity awaits a native presenter route.
 
 ## Verification
