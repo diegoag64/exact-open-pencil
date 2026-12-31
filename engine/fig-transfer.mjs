@@ -29,7 +29,7 @@ import { internalCanvas, newSharedStyleId } from "@open-pencil/scene-graph/share
 import { OPEN_PENCIL_PLUGIN_DATA, OPEN_PENCIL_PLUGIN_ID, readPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { POINT_COUNT_RANGE } from "@open-pencil/scene-graph/polygon";
 import { copyVariableTables, layerDependencies, libraryModeOf, matchLibraryResources,
-  withoutLibraryKey } from "@open-pencil/scene-graph/transfer";
+  variableDependencies, withoutLibraryKey } from "@open-pencil/scene-graph/transfer";
 import { effectBindingField, effectBindingTarget, mapVariableValueReferences, resolvedEffectBindings,
   variableValueReferences } from "@open-pencil/scene-graph/variables";
 import { bytesToHex } from "@noble/hashes/utils.js";
@@ -620,7 +620,13 @@ function layer(node) {
   return result;
 }
 
-function capture(node, graph, radiusResources) {
+function localRadiusVariable(variable, collection) {
+  return variable && collection &&
+    (!variable.key || variable.key === variableAssetKey({ id: variable.id })) &&
+    (!collection.key || collection.key === collectionAssetKey({ id: collection.id }));
+}
+
+function capture(node, graph, radiusVariables) {
   validateSourceEffects(node, graph);
   if (node.effectStyleId != null && !graph.getSharedStyleNode(node.effectStyleId, "EFFECT")) throw unsupportedEffect();
   const props = layer(node);
@@ -629,12 +635,9 @@ function capture(node, graph, radiusResources) {
     const variable = graph.variables.get(id);
     const collection = graph.variableCollections.get(variable?.collectionId);
     const value = graph.resolveNumberVariableForNode(node.id, id);
-    if (variable?.type !== "FLOAT" || variable.deleted || !collection || collection.deleted ||
-        !finiteFloat(value) || value < 0 ||
-        (variable.key && variable.key !== variableAssetKey({ id })) ||
-        (collection.key && collection.key !== collectionAssetKey({ id: collection.id }))) throw unsupportedEffect();
-    radiusResources?.add(id);
-    radiusResources?.add(collection.id);
+    if (!localRadiusVariable(variable, collection) || variable.type !== "FLOAT" || variable.deleted ||
+        collection.deleted || !finiteFloat(value) || value < 0) throw unsupportedEffect();
+    radiusVariables?.add(id);
   }
   if (node.type === "GROUP" && ![node.x, node.y].every(finiteFloat)) throw bad();
   if (node.type === "BOOLEAN_OPERATION" && graph.getChildren(node.id).some(child => !booleanOperand(child.type)))
@@ -978,7 +981,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     effectStyles.set(id, original ? { props: localEffectStyle(original, originalId), reuse: true } : { props });
   }
   const nodes = [], seen = new Set();
-  const radiusResources = new Set();
+  const radiusVariables = new Set();
   const pending = rootIds.map(id => [id, sourcePageId]).reverse();
   for (const id of [...dependencyPageIds].reverse()) {
     const { name, childIds: children } = graph.getNode(id);
@@ -995,7 +998,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     const node = graph.getNode(id);
     if (!node) throw bad();
     const { x, y, childIds, name, text } = node;
-    const captured = capture(node, graph, radiusResources);
+    const captured = capture(node, graph, radiusVariables);
     convertPaintColors(captured.props.fills, graph.documentColorSpace, destination.documentColorSpace);
     convertPaintColors(captured.props.strokes, graph.documentColorSpace, destination.documentColorSpace);
     if (captured.props.effects) captured.props.effects = mapEffectColors(captured.props.effects,
@@ -1005,6 +1008,13 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     const dependencyIds = node.componentId ? [node.componentId] : undefined;
     nodes.push({ id, parentId, x, y, childIds, name, text, dependencyIds, ...captured });
     for (let i = childIds.length - 1; i >= 0; i--) pending.push([childIds[i], id]);
+  }
+  const radiusResources = new Set();
+  for (const id of variableDependencies(graph, radiusVariables).variables) {
+    const variable = graph.variables.get(id);
+    if (!localRadiusVariable(variable, graph.variableCollections.get(variable.collectionId))) continue;
+    radiusResources.add(id);
+    radiusResources.add(variable.collectionId);
   }
   const variableResources = graph.variables.size || graph.variableCollections.size ? {
     collections: [...graph.variableCollections.values()], variables: [...graph.variables.values()], radiusResources,

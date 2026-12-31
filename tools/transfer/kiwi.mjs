@@ -2483,6 +2483,18 @@ async function shadowRadiusBindings() {
       assert.deepEqual(check(doc, 24), binding);
     });
     await reopen(target, graph => check(graph, 24));
+    const primitives = source.graph.createCollection("Primitives");
+    const base = source.graph.createVariable("Base radius", "FLOAT", primitives.id, 6);
+    const [token] = source.graph.variables.values();
+    token.valuesByMode[source.graph.variableCollections.get(token.collectionId).defaultModeId] = { aliasId: base.id };
+    const aliased = new SceneGraph();
+    await withClipboard(source.graph, aliased, async ({ copy, paste, view }) => {
+      await paste(await copy([original.find(node => node.name === "Drop")]));
+      const driver = [...aliased.variables.values()].find(variable => variable.name === base.name);
+      const modeId = aliased.variableCollections.get(driver.collectionId).defaultModeId;
+      assert.equal(view.apply(view.request({ kind: "variableValue", id: driver.id, modeId, value: 15 })).reason, undefined);
+      assert.equal(layers(aliased)[0].effects[0].radius, 15);
+    });
   } finally {
     source.close();
     target.close();
