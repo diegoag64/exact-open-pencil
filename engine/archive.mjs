@@ -14,7 +14,7 @@ import {
 // imported kept masters from instances derived from an edited component.
 import { readZipCentralDirectory, isZipEntryInPlace } from "../node_modules/@open-pencil/fig/src/zip/directory.ts";
 import { scanMessage } from "../node_modules/@open-pencil/fig/src/record-patch/scan.ts";
-import { componentDependencies } from "../node_modules/@open-pencil/fig/src/document/component/dependencies.ts";
+import { componentDependencies, slotContentDependencies } from "../node_modules/@open-pencil/fig/src/document/component/dependencies.ts";
 import { recordOwner } from "../node_modules/@open-pencil/core/dist/io/formats/fig/export/patch/owner.js";
 import { guidToString } from "@open-pencil/kiwi/fig/guid";
 import { figArchive, registerFigArchive } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/archive/access.js";
@@ -46,16 +46,21 @@ function componentIndex(bytes) {
       "symbolData", "overriddenSymbolID", "componentPropAssignments"],
     SymbolData: ["symbolID", "symbolOverrides"],
     ComponentPropAssignment: ["value", "varValue"],
-    ComponentPropValue: ["guidValue"],
+    ComponentPropValue: ["guidValue", "slotContentIdValue"],
   });
   const parents = new Map();
   const definitions = new Map();
+  const slots = new Map();
   const choices = [];
   for (const record of nodeChanges) {
     if (record.phase === "REMOVED" || !record.guid) continue;
     const id = guidToString(record.guid);
     const parentId = record.parentIndex?.guid && guidToString(record.parentIndex.guid);
     if (parentId) parents.set(id, parentId);
+    // Assigned slot frames sit on the internal canvas, outside their instance.
+    if (record.type === "INSTANCE") {
+      for (const content of slotContentDependencies(record)) slots.set(content, new Set());
+    }
     if (record.type !== "SYMBOL") continue;
     definitions.set(id, new Set());
     if (!record.internalOnly && parentId) {
@@ -63,39 +68,44 @@ function componentIndex(bytes) {
       choices.push({ id, parentId, name, componentKey, sourceLibraryKey });
     }
   }
+  for (const id of slots.keys()) {
+    if (!parents.has(id)) slots.delete(id);
+  }
   for (const record of nodeChanges) {
     if (record.phase === "REMOVED" || !record.guid || !["INSTANCE", "SYMBOL"].includes(record.type)) continue;
     let parent = parents.get(guidToString(record.guid));
     const seen = new Set();
-    while (parent && !definitions.has(parent) && !seen.has(parent)) {
+    while (parent && !definitions.has(parent) && !slots.has(parent) && !seen.has(parent)) {
       seen.add(parent);
       parent = parents.get(parent);
     }
-    const dependencies = definitions.get(parent);
+    const containers = slots.has(parent) ? slots : definitions;
+    const dependencies = containers.get(parent);
     if (!dependencies) continue;
     if (record.type === "SYMBOL") {
       dependencies.add(guidToString(record.guid));
     } else if (!record.symbolData?.symbolID) {
       // A missing main component leaves the cycle check unresolved.
-      definitions.set(parent, null);
+      containers.set(parent, null);
     } else {
       // Include swaps on nested override paths as well as the main symbol.
       for (const id of componentDependencies(record)) dependencies.add(id);
+      for (const id of slotContentDependencies(record)) dependencies.add(id);
     }
   }
-  return { definitions, choices };
+  return { definitions, slots, choices };
 }
 
 // Follow saved links only as far as the loaded graph. Core checks the live
 // definition (including edits) against every enclosing instance and variant.
-function canPlacePending(graph, definitions, id, parents) {
+function canPlacePending(graph, { definitions, slots }, id, parents) {
   const pending = new Set([id]);
   for (const target of pending) {
-    if (graph.getNode(target)) {
+    if (!slots.has(target) && graph.getNode(target)) {
       if (!parents.every(parent => canCreateInstance(graph, target, parent))) return false;
       continue;
     }
-    const dependencies = definitions.get(target);
+    const dependencies = slots.get(target) ?? definitions.get(target);
     if (!dependencies) return false;
     for (const dependency of dependencies) pending.add(dependency);
   }
@@ -511,7 +521,7 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
     resolve(id, swapParents) {
       if (typeof id !== "string" || !graph.getPages(true).some(page => isFigPagePending(graph, page.id))) return;
       index ??= componentIndex(bytes);
-      if (swapParents && !canPlacePending(graph, index.definitions, id, swapParents)) return;
+      if (swapParents && !canPlacePending(graph, index, id, swapParents)) return;
       if (index.definitions.has(id)) return graph.getNode(loadReaderVariant(graph, id));
     },
     choices(parents) {
@@ -520,7 +530,7 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
       if (!pages.size) return [];
       index ??= componentIndex(bytes);
       return index.choices.filter(item => pages.has(item.parentId) && !graph.getNode(item.id) &&
-        canPlacePending(graph, index.definitions, item.id, parents));
+        canPlacePending(graph, index, item.id, parents));
     },
   });
   const written = new Set();

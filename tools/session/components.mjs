@@ -1357,7 +1357,27 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
     plainCopy.createInstance(pair.id, frame.id);
     const indirect = plainCopy.createNode("COMPONENT", choices.id, { name: "Indirect" });
     plainCopy.createInstance(cyclic.id, indirect.id);
+    const slot = createComponentPropertyId();
+    const holder = plainCopy.createNode("COMPONENT", choices.id, {
+      name: "Holder", componentPropertyDefinitions: [{ id: slot, name: "Body", type: "SLOT", defaultValue: "" }],
+    });
+    plainCopy.createNode("FRAME", holder.id, {
+      name: "Body", componentPropertyReferences: [{ propertyId: slot, field: "SLOT_CONTENT" }],
+    });
+    const slotted = component => {
+      const badge = plainCopy.createNode("COMPONENT", choices.id, { name: "Slot with " + component.name });
+      const instance = plainCopy.createInstance(holder.id, badge.id);
+      const [body] = instanceSlotFrames(plainCopy, instance);
+      clearSlotContent(plainCopy, slotScope(plainCopy, body.id));
+      plainCopy.createInstance(component.id, body.id);
+      return badge;
+    };
+    const safeSlot = slotted(violet);
+    const slotCycle = slotted(pair);
+    const safe = [violet, nested, safeSlot];
+    const blocked = [cyclic, indirect, slotCycle];
     const unrelated = plainCopy.createNode("RECTANGLE", choices.id, { name: "Unrelated" });
+    const roots = plainCopy.getChildren(choices.id).map(node => node.id);
     const initial = (await figFormat.writeDocument(plainCopy)).data;
     const step = async (reference, data, choice, property, value, member, count) => {
       const after = { member, assignments: [[true, choice.id]], badges: Array(count).fill(choice.id) };
@@ -1379,19 +1399,19 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
         const before = read(live);
         equal(before, read(reference.graph));
         const [original] = exposedInstances(reference.graph, reference.graph.getNode(editable.id));
-        for (const candidate of [violet, nested, cyclic, indirect])
-          equal(canCreateInstance(reference.graph, candidate.id, original.id), candidate === violet || candidate === nested);
+        for (const candidate of [...safe, ...blocked])
+          equal(canCreateInstance(reference.graph, candidate.id, original.id), safe.includes(candidate));
         const key = componentPropertyDefinitions(reference.graph, original).find(def => def.name === property).id;
         reference.setInstanceComponentProperty(original.id, key, value);
         reference.flushComponentSync();
         equal(read(reference.graph).pairs[2].children[0][1], after);
         if (property === "Badge") {
-          // Pair contains Dark. Neither path to Pair cycles under a standalone Light.
+          // Pair contains Dark. All paths to Pair are safe under a standalone Light.
           const standalone = live.getNode(dark.inherited.id);
           const standalonePicker = projectPropertyControls(live, standalone.parentId, standalone, {
             access: "edit", componentPropertyDefinitions: componentPropertyDefinitions(live, standalone),
           }).swaps[0];
-          for (const { id } of [cyclic, indirect]) {
+          for (const { id } of blocked) {
             equal(canCreateInstance(reference.graph, id, standalone.id), true);
             equal(standalonePicker.options.some(option => option.id === id), true);
           }
@@ -1406,23 +1426,21 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
           equal(view.snapshot(), unchanged);
           const { options, disabled } = picker();
           equal(disabled, false);
-          for (const { id, name } of [violet, nested])
+          for (const { id, name } of safe)
             equal(options.filter(option => option.id === id), [{ id, label: name, preferred: false }]);
-          for (const { id } of [cyclic, indirect]) {
+          for (const { id } of blocked) {
             equal(options.some(option => option.id === id), false);
             equal(view.apply(view.request({ ...intent, value: id })).reason, "invalid");
             equal(live.getNode(id), undefined);
           }
           equal(view.snapshot(), unchanged);
           equal(file.pending(choices.id), true);
-          equal(live.getNode(nested.id), undefined);
-          equal(live.getNode(violet.id), undefined);
+          for (const { id } of safe) equal(live.getNode(id), undefined);
         }
         send(view, intent);
         equal(live.getNode(violet.id)?.name, "Violet");
         if (choice === violet) equal(live.getNode(nested.id), undefined);
-        equal(live.getNode(cyclic.id), undefined);
-        equal(live.getNode(indirect.id), undefined);
+        for (const { id } of blocked) equal(live.getNode(id), undefined);
         equal(read(live), read(reference.graph));
         send(view, undo);
         reference.undo.undo();
@@ -1437,11 +1455,13 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
         equal(live.getNode(unrelated.id), undefined);
         const reopened = await parseFigFile(saved);
         equal(read(reopened), read(reference.graph));
-        equal(reopened.getChildren(choices.id).map(node => node.id), [violet.id, nested.id, cyclic.id, indirect.id, unrelated.id]);
-        if (choice === nested) for (const design of [live, reference.graph, reopened]) {
+        equal(reopened.getChildren(choices.id).map(node => node.id), roots);
+        if (choice !== violet) for (const design of [live, reference.graph, reopened]) {
           const [action] = exposedInstances(design, design.getNode(editable.id));
-          for (const badge of [design.getNode(nested.id), ...design.getChildren(action.id)]) {
-            const [inner] = design.getChildren(badge.id);
+          for (const badge of [design.getNode(choice.id), ...design.getChildren(action.id)]) {
+            const container = choice === safeSlot
+              ? instanceSlotFrames(design, design.getChildren(badge.id)[0])[0] : badge;
+            const [inner] = design.getChildren(container.id);
             equal(instanceMainComponent(design, inner)?.id, violet.id);
             equal(design.getChildren(inner.id).map(layer => layer.name), ["Mark"]);
           }
@@ -1452,7 +1472,7 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
         file.close();
       }
     };
-    for (const choice of [nested, violet]) {
+    for (const choice of safe) {
       const reference = createEditor({ graph: await parseFigFile(initial) });
       try {
         const edited = await step(reference, initial, choice, "Badge", choice.id, port.plain.id, 0);
