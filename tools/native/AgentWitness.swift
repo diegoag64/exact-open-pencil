@@ -1381,7 +1381,8 @@ extension Board {
       let before = children.count
       panel.again.performClick(nil)
       try await wait("lookup after replacing the second move") {
-        pairBridge.lookup?.id != lookup.id && state?.revision == 8 && panel.stop.isEnabled && !pair.acting
+        pairBridge.lookup?.id != lookup.id && state?.revision == 8 && !pair.acting &&
+          panel.status.stringValue == "Streaming" && !panel.stop.isHidden && panel.stop.isEnabled
       }
       guard let fresh = pairBridge.lookup, fresh.id > lookup.id else { throw Failure("Missing fresh lookup") }
       try expect(pairBridge.opens == [lookup.id] && children.count == before && pair.state?.preview == nil &&
