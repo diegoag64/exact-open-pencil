@@ -117,7 +117,7 @@ const nativeShareLink = id => `https://app.openpencil.dev/rooms/${id}`;
 const peerColors = [0x1764c0, 0x8338a6, 0x007a65, 0xb13755, 0x975209];
 
 function roomComments() {
-  return room?.getComments({ includeResolved: true });
+  return room?.getComments({ includeResolved: true, numbered: true });
 }
 
 function roomStatus(threads) {
@@ -128,6 +128,7 @@ function roomStatus(threads) {
   if (threads && status.hasDocument) {
     status.comments = { threads: threads.map(thread => ({ id: thread.id, pageId: thread.pageId, author: thread.author,
         text: thread.text, createdAt: thread.createdAt, resolved: thread.resolved,
+        number: thread.number, displayPageName: thread.displayPageName,
         pageName: thread.pageName, nodeName: thread.nodeName,
         ...room.commentPosition(thread), fill: pinFill(thread.authorColor),
         replies: liveReplies(thread).map(({ id, author, text }) => ({ id, author, text })) })) };
