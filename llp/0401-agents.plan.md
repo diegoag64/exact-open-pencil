@@ -51,6 +51,8 @@
 
 **Step 24.** Cancel close during a replacement preview, then discard its owner. Abort the open request before companion close. Deliver its held commit while another document previews a move with the same local request and call IDs. Commit the live move twice, undo the reply once and check the surviving tab's Redo and the new document's Undo independently.
 
+**Step 25.** Commit the replacement's first move and cancel close while its second call previews. Discard the owner, check the stream abort and deliver the second commit while another tab previews a move with the same request and call IDs. Check the live move through duplicate delivery, Undo reply and document Undo. Redo the stopped tab's manual move independently.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -101,4 +103,6 @@
 
 [Step 24 evidence](../evidence/0401.md#step-24-discard-during-the-replacement-preview) records how AppKit lost the request number on credential resolution. It now aborts an open stream before companion close. Misrouting the held commit or aborting the wrong request fails the new probes. Chromium, WebKit and background AppKit show X 340 still previewing after late delivery, a single commit and Undo reply to X 96. The stopped tab's Redo and the live tab's Undo remain independent. Exact host checks passed with the same hostless and ownership findings as the base.
 
-Next, discard after a replacement's first committed move while its second call previews. Deliver that second commit during another tab's retry and check both histories. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 25 evidence](../evidence/0401.md#step-25-discard-during-the-second-preview) extends the discard trial past a committed move to X 180. The host catches a misnumbered abort and a misrouted second commit that escaped Step 24. The live retry keeps its X 340 preview, commits once and undoes to X 96.
+
+Next, stop the replacement during its second preview with the tab still open. Deliver the held second commit and check Undo reply reverses only the first move before document Undo reverses the manual edit. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
