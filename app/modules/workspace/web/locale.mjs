@@ -1815,18 +1815,18 @@ export const themeLabels = Object.fromEntries(Object.entries(themeOptions).map((
   [code, options + "|" + scaleLabels[code][1]]));
 
 export const diagnosticsLabels = {
-  "en": "Local diagnostics|Keep recent technical events on this device.",
-  "ar": "التشخيصات المحلية|الاحتفاظ بالأحداث التقنية الأخيرة على هذا الجهاز.",
-  "de": "Lokale Diagnose|Letzte technische Ereignisse auf diesem Gerät speichern.",
-  "es": "Diagnóstico local|Conserva eventos técnicos recientes en este dispositivo.",
-  "fr": "Diagnostics locaux|Conserver les événements techniques récents sur cet appareil.",
-  "it": "Diagnostica locale|Conserva gli eventi tecnici recenti su questo dispositivo.",
-  "ja": "ローカル診断|最近の技術イベントをこの端末に保存します。",
-  "ko": "로컬 진단|최근 기술 이벤트를 이 기기에 보관합니다.",
-  "pl": "Diagnostyka lokalna|Zachowuj ostatnie zdarzenia techniczne na tym urządzeniu.",
-  "pt-BR": "Diagnóstico local|Mantenha eventos técnicos recentes neste dispositivo.",
-  "ru": "Локальная диагностика|Сохранять последние технические события на этом устройстве.",
-  "zh-CN": "本地诊断|在此设备上保留最近的技术事件。",
+  "en": "Local diagnostics|Keep recent technical events on this device.|Clear diagnostics|This removes locally stored diagnostic events from this device.|Clear|Diagnostics cleared.|Could not clear diagnostics. Try again.",
+  "ar": "التشخيصات المحلية|الاحتفاظ بالأحداث التقنية الأخيرة على هذا الجهاز.|مسح التشخيصات|يؤدي هذا إلى إزالة أحداث التشخيص المخزّنة محليًا من هذا الجهاز.|مسح|تم مسح التشخيصات.|تعذّر مسح التشخيصات. أعد المحاولة.",
+  "de": "Lokale Diagnose|Letzte technische Ereignisse auf diesem Gerät speichern.|Diagnosedaten löschen|Dadurch werden lokal gespeicherte Diagnosedaten von diesem Gerät entfernt.|Löschen|Diagnosedaten gelöscht.|Diagnosedaten konnten nicht gelöscht werden. Versuche es erneut.",
+  "es": "Diagnóstico local|Conserva eventos técnicos recientes en este dispositivo.|Borrar diagnóstico|Esto elimina del dispositivo los eventos de diagnóstico almacenados localmente.|Borrar|Diagnóstico borrado.|No se pudo borrar el diagnóstico. Inténtalo de nuevo.",
+  "fr": "Diagnostics locaux|Conserver les événements techniques récents sur cet appareil.|Effacer les diagnostics|Cette action supprime de cet appareil les événements de diagnostic stockés localement.|Effacer|Diagnostics effacés.|Impossible d’effacer les diagnostics. Réessayez.",
+  "it": "Diagnostica locale|Conserva gli eventi tecnici recenti su questo dispositivo.|Cancella diagnostica|Questa operazione rimuove da questo dispositivo gli eventi diagnostici archiviati localmente.|Cancella|Diagnostica cancellata.|Impossibile cancellare la diagnostica. Riprova.",
+  "ja": "ローカル診断|最近の技術イベントをこの端末に保存します。|診断データを消去|このデバイスに保存されている診断イベントを削除します。|消去|診断データを消去しました。|診断データを消去できませんでした。もう一度お試しください。",
+  "ko": "로컬 진단|최근 기술 이벤트를 이 기기에 보관합니다.|진단 데이터 지우기|이 기기에 로컬로 저장된 진단 이벤트를 삭제합니다.|지우기|진단 데이터를 지웠습니다.|진단 데이터를 지우지 못했습니다. 다시 시도하세요.",
+  "pl": "Diagnostyka lokalna|Zachowuj ostatnie zdarzenia techniczne na tym urządzeniu.|Wyczyść dane diagnostyczne|Spowoduje to usunięcie lokalnie zapisanych zdarzeń diagnostycznych z tego urządzenia.|Wyczyść|Wyczyszczono dane diagnostyczne.|Nie udało się wyczyścić danych diagnostycznych. Spróbuj ponownie.",
+  "pt-BR": "Diagnóstico local|Mantenha eventos técnicos recentes neste dispositivo.|Limpar diagnóstico|Isso remove deste dispositivo os eventos de diagnóstico armazenados localmente.|Limpar|Diagnóstico limpo.|Não foi possível limpar o diagnóstico. Tente novamente.",
+  "ru": "Локальная диагностика|Сохранять последние технические события на этом устройстве.|Очистить диагностику|Локально сохранённые диагностические события будут удалены с этого устройства.|Очистить|Диагностические данные очищены.|Не удалось очистить диагностику. Повторите попытку.",
+  "zh-CN": "本地诊断|在此设备上保留最近的技术事件。|清除诊断数据|这会从此设备中删除本地保存的诊断事件。|清除|诊断数据已清除。|无法清除诊断数据。请重试。",
 };
 
 export const onlineFontLabels = {

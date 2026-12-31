@@ -30,19 +30,34 @@ def bundle_palette(destination, native=False):
 
 
 def bundle_diagnostics(destination):
-    # Keep the pinned recorder, schema and IndexedDB queue. Only its settings
-    # dependency needs a browser adapter in place of the Vue preference store.
+    # Keep the pinned recorder, schema and IndexedDB queue. Background writes
+    # may fall back to memory, but an explicit deletion must report failure.
     source = SOURCE / "src/app/diagnostics"
     with tempfile.TemporaryDirectory(dir=WORK) as path:
         stage = Path(path)
         (stage / "events").mkdir()
-        for module in ("recorder.ts", "idb.ts", "events/document.ts"):
+        for module in ("idb.ts", "events/document.ts"):
             shutil.copyfile(source / module, stage / module)
+        recorder = (source / "recorder.ts").read_text()
+        queued_write = "pendingWrites.then(operation)"
+        queued_clear = "enqueue(() => getStore().clear())\n    await pendingWrites"
+        if recorder.count(queued_write) != 1 or recorder.count(queued_clear) != 1:
+            raise ValueError("Review updated diagnostics write queue")
+        recorder = recorder.replace(queued_write, "queueDiagnostics(pendingWrites, operation)")
+        recorder = recorder.replace(queued_clear, """const clearing = queueDiagnostics(pendingWrites, () => {
+      if (getStore() === memoryStore && typeof indexedDB !== 'undefined')
+        store = createIDBDiagnosticsStore()
+      return getStore().clear()
+    })
+    pendingWrites = clearing.catch(() => {})
+    await clearing""")
+        (stage / "recorder.ts").write_text("import { queueDiagnostics } from './settings.js'\n" + recorder)
         shutil.copyfile(ROOT / "engine/diagnostics-settings.mjs", stage / "settings.js")
         subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                         "--alias:@=" + str(SOURCE / "src"), "--outfile=" + str(destination)],
                        cwd=stage, check=True, env=dict(os.environ, NODE_PATH=str(SOURCE / "node_modules")),
                        input=(b'export { recordDocumentFailure } from "./events/document.ts";'
+                              b'export { diagnostics } from "./recorder.ts";'
                               b'export { diagnosticsKey, diagnosticsState, setDiagnostics } from "./settings.js";'))
 
 

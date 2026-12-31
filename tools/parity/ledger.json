@@ -3,6 +3,17 @@
   "bun": "1.5.0",
   "tests": [
     {
+      "id": "workspace.clear-diagnostics",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/app/diagnostics/recorder.test.ts::clears recorded events",
+      "owner": "0404",
+      "expected": "Confirming Clear removes local diagnostics and preserves the recording preference and saved FIG copies.",
+      "evidence": "evidence/0404.md#step-7-clear-local-diagnostics",
+      "target": "node tools/diagnostics.mjs --workspace",
+      "result": "matched"
+    },
+    {
       "id": "workspace.background-update",
       "host": "web",
       "mode": "browser",
