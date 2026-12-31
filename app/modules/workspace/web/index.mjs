@@ -1419,6 +1419,22 @@ function recordFigFailure(operation, error) {
   });
 }
 
+// Match the pinned first page and summary fields for the local FIG recorder.
+// Keep the Contract projection bounded, even at the 20,000-event limit.
+function recentDiagnostics(events, language) {
+  const clock = new Intl.DateTimeFormat(language, { timeStyle: "medium" });
+  const rows = [];
+  for (const { id, timestamp, name, attributes } of events.slice(0, 20)) {
+    if (name !== "document.operation.failed" || !attributes) continue;
+    const fields = ["operation", "format", "errorName", "errorCode", "retryable"]
+      .filter(key => attributes[key] != null && attributes[key] !== "")
+      .map(key => `${key}: ${attributes[key]}`);
+    rows.push([id, attributes.errorName, clock.format(timestamp), fields.join(" · ")]
+      .map(value => String(value).replace(/[|\r\n]/g, " ")).join("|"));
+  }
+  return rows;
+}
+
 class DocumentFailure extends Error {
   constructor(kind, cause) {
     super(cause?.message ?? String(cause ?? ""));
@@ -5809,6 +5825,7 @@ class Workspace {
     this.events.emit("zoomSpeedLabels", zoomSpeedLabels(code));
     this.events.emit("motionLabels", motionLabels[code]);
     this.events.emit("diagnosticsLabels", diagnosticsLabels[code]);
+    this.refreshDiagnostics();
     this.events.emit("onlineFontLabels", onlineFontLabels[code]);
     this.events.emit("systemFontLabels", systemFontLabels[code]);
     this.events.emit("fontCacheLabels", window.indexedDB ? fontCacheLabels[code] + "|" + keepLabels[code] : "");
@@ -6436,7 +6453,7 @@ class Workspace {
       const status = count > getDiagnosticsRetention() ? "overflow" : count ? "ready" : empty;
       // Match DiagnosticsSettingsPanel's compact JSON length, including [].
       const size = Math.ceil(JSON.stringify(events).length / 1024);
-      summary = [status, count, size].join("|");
+      summary = [[status, count, size].join("|"), ...recentDiagnostics(events, this.language)].join("\n");
     } catch {
       // Let the user try clearing even when the log cannot be read.
       summary = "ready";
