@@ -607,9 +607,9 @@ await check(() => checkDiscard("lookup"));
 await check(() => checkDiscard("first preview"));
 await check(() => checkDiscard("second preview"));
 
-await check(async () => {
+async function stopSecondPreview() {
   const retry = await pendingLookupRetry("failed", "during retry");
-  const { f, agent, replacement, original, revision } = retry;
+  const { f, agent, replacement, original } = retry;
   const manual = f.canvas.sync(-1);
   const turn = await previewRetry(retry, "two", 40, true);
   const committed = f.canvas.sync(-1);
@@ -620,7 +620,10 @@ await check(async () => {
   assert.equal(stopped.preview, null);
   assert.equal(stopped.canUndo, true);
   assert.deepEqual(f.canvas.sync(-1), committed);
+  return { ...retry, manual, turn, committed, stopped };
+}
 
+async function deliverSecond({ f, agent, replacement, turn }) {
   // Wait for the real port to dispatch the held event before reading back the host.
   let received;
   agent.host.addEventListener("message", ({ data }) => { received = data; }, { once: true });
@@ -630,6 +633,12 @@ await check(async () => {
     id: replacement.id, type: "event", event: { type: "commit", callId: "two", intent: f.move(40) },
   });
   await f.host.control("snapshot");
+}
+
+await check(async () => {
+  const retry = await stopSecondPreview();
+  const { f, agent, original, revision, manual, committed, stopped } = retry;
+  await deliverSecond(retry);
   assert.deepEqual(f.state.published, stopped);
   assert.deepEqual(f.canvas.sync(-1), committed);
 
@@ -645,6 +654,50 @@ await check(async () => {
   const undone = f.canvas.sync(-1);
   assert.deepEqual([f.x(), undone.revision, undone.redo, f.state.changes], [0, revision + 3, manual.undo, 2]);
   assert.deepEqual(agent.received.map(message => message.type), ["credential", "credential", "observed", "open", "abort"]);
+});
+
+await check(async () => {
+  const retry = await stopSecondPreview();
+  const { f, agent, original, replacement, manual, committed, revision } = retry;
+  await f.host.control("regenerate");
+  const lookup = await agent.next("credential");
+  assert.ok(lookup.id > replacement.id);
+  const prior = [original, { state: "stopped", calls: ["undone", "discarded"] }];
+  assert.deepEqual(f.turns(), [...prior, { state: "streaming", calls: [] }]);
+  const rolledBack = f.canvas.sync(-1);
+  assert.deepEqual([f.x(), rolledBack.revision, rolledBack.undo, rolledBack.redo, f.state.changes],
+    [20, revision + 2, manual.undo, committed.undo, 2]);
+
+  const fresh = await agent.resolveLookup(lookup.id, "fresh fixture");
+  assert.equal(fresh.open.prompt, retry.prompt);
+  fresh.preview("two", f.move(50));
+  await until(() => f.state.published.preview, "fresh preview after Stop");
+  const preview = f.state.published;
+  assert.deepEqual(f.turns(), [...prior, { state: "streaming", calls: ["preview"] }]);
+  assert.deepEqual([preview.preview.intent, preview.preview.revision, preview.canUndo], [f.move(50), revision + 2, false]);
+  await deliverSecond(retry);
+  assert.deepEqual(f.state.published, preview);
+  assert.deepEqual(f.canvas.sync(-1), rolledBack);
+
+  fresh.commit("two", f.move(50));
+  fresh.commit("two", f.move(50));
+  fresh.done();
+  await f.settled(3, "fresh commit after Stop");
+  assert.deepEqual(f.turns(), [...prior, { state: "completed", calls: ["committed"] }]);
+  const moved = f.canvas.sync(-1);
+  assert.deepEqual([f.x(), moved.revision, moved.redo, f.state.changes, f.state.published.canUndo],
+    [50, revision + 3, null, 3, true]);
+  await f.host.control("undo");
+  assert.deepEqual(f.turns(), [...prior, { state: "completed", calls: ["undone"] }]);
+  assert.equal(f.state.published.canUndo, false);
+  const restored = f.canvas.sync(-1);
+  assert.deepEqual([f.x(), restored.revision, restored.undo, restored.redo], [20, revision + 4, manual.undo, moved.undo]);
+  await f.host.control("undo");
+  assert.deepEqual(f.canvas.sync(-1), restored);
+  f.canvas.apply(f.canvas.request({ kind: "undo" }));
+  const undone = f.canvas.sync(-1);
+  assert.deepEqual([f.x(), undone.revision, undone.redo, f.state.changes], [0, revision + 5, manual.undo, 4]);
+  assert.deepEqual(retry.opened(), [replacement.id, lookup.id]);
 });
 
 for (const port of open) port.close();
