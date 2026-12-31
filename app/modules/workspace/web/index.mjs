@@ -14,6 +14,8 @@ import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterP
 import { tabPreviews } from "./previews.mjs";
 import { watchUpdates } from "./updates.mjs";
 import { Statuses } from "./statuses.mjs";
+import { createPresenterLink, mountSpeakerWindow } from "./speaker-window.mjs";
+import { speakerWindowLabels } from "./locale.mjs";
 import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, maxWidthLabels, minHeightLabels, maxHeightLabels, currentSizeLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAddLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableCollectionLabels, variableDuplicateLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
 import { styleBindingLabels, variableOrderLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
@@ -1678,6 +1680,7 @@ class Workspace {
               <span class="presentation-slide" role="status"></span>
               <button type="button" class="presentation-next"></button>
               <button type="button" class="presentation-play"></button>
+              <button type="button" class="presentation-speaker"></button>
               <label><span></span><input type="range" min="0" step="0.01" dir="ltr"></label>
               <p class="presentation-notes" role="group" dir="auto" hidden></p>
             </div>
@@ -10480,6 +10483,7 @@ class Workspace {
     this.presentationNext = this.presentationBar.querySelector(".presentation-next");
     this.presentationSlide = this.presentationBar.querySelector(".presentation-slide");
     this.presentationPlay = this.presentationBar.querySelector(".presentation-play");
+    this.presentationSpeaker = this.presentationBar.querySelector(".presentation-speaker");
     this.presentationRange = this.presentationBar.querySelector("input");
     this.presentationNotes = this.presentationBar.querySelector(".presentation-notes");
     this.slideFilmstrip = this.find(".slide-filmstrip");
@@ -10609,6 +10613,7 @@ class Workspace {
     };
     this.presentationPrev.onclick = () => this.stepPresentation(-1);
     this.presentationNext.onclick = () => this.stepPresentation(1);
+    this.presentationSpeaker.onclick = () => this.openSpeakerWindow();
     this.presentationPlay.onclick = () => {
       const pres = this.presentation;
       if (pres?.transition) {
@@ -11190,6 +11195,8 @@ class Workspace {
     this.presentationBar.querySelector("label span").textContent = time;
     this.presentationPrev.textContent = prev;
     this.presentationNext.textContent = next;
+    this.presentationSpeaker.textContent = speakerWindowLabels(language).open;
+    this.presentationSpeaker.disabled = !pres?.presenterLink;
     this.presentationPrev.setAttribute("aria-disabled", String(!pres || (!pres.transition && pres.buildStartedAt === null &&
       pres.slideIndex === 0 && !pres.buildClicks)));
     this.presentationNext.setAttribute("aria-disabled", String(!pres || (pres.buildStartedAt === null && pres.slideIndex === slides.length - 1 &&
@@ -11207,6 +11214,7 @@ class Workspace {
     this.presentationNotes.setAttribute("aria-label", speakerNotes);
     this.presentationNotes.hidden = !notes;
     if (this.presentationNotes.textContent !== notes) this.presentationNotes.textContent = notes;
+    pres?.presenterLink?.publish();
     this.syncSlideNotesEditor();
   }
   currentPresentation(pres) {
@@ -11223,13 +11231,80 @@ class Workspace {
     if (![viewport.x, viewport.y, viewport.scale].every(Number.isFinite) ||
         !viewport.width || !viewport.height) return;
     this.endMotionScrub(false);
-    this.presentation = {
+    const pres = this.presentation = {
+      id: crypto.randomUUID(), speakerStartedAt: Date.now(), speakerThumbnails: new Map(),
       tab: this.active, worker: this.worker, page, visit, revision, activePane, viewport,
       slideIndex: -1, time: 0, seek: 0, startedAt: null, frame: null,
       buildClicks: 0, buildTime: 0, buildStartedAt: null,
     };
+    pres.presenterLink = createPresenterLink({
+      id: pres.id,
+      getStatus: () => this.speakerStatus(pres),
+      onCommand: command => {
+        if (!this.currentPresentation(pres)) return;
+        if (command.type === "next") this.stepPresentation(1);
+        else if (command.type === "previous") this.stepPresentation(-1);
+        else if (command.type === "slide") this.goToPresentationSlide(command.index);
+        else this.endPresentation();
+      },
+    });
+    if (pres.presenterLink) {
+      pres.speakerPageHide = event => this.endPresentation(event.persisted);
+      window.addEventListener("pagehide", pres.speakerPageHide);
+    }
     this.goToPresentationSlide(0);
     this.presentationBar.focus();
+  }
+  speakerStatus(pres) {
+    if (!this.currentPresentation(pres)) return null;
+    const { slides } = this.state.presentationSlides;
+    const index = pres.transition?.slideIndex ?? pres.slideIndex;
+    return {
+      type: "status", title: this.tabs.get(pres.tab)?.filename ?? speakerWindowLabels(this.language).open,
+      slides: slides.map(({ id, notes }, index) => ({ id, number: index + 1,
+        thumbnail: pres.speakerThumbnails.get(id) ?? null, notes: typeof notes === "string" ? notes : "" })),
+      index, played: pres.transition ? 0 : pres.buildClicks,
+      steps: Math.max(0, (slides[index]?.buildDurations?.length ?? 1) - 1), startedAt: pres.speakerStartedAt,
+    };
+  }
+  openSpeakerWindow() {
+    const pres = this.presentation;
+    if (!pres?.presenterLink || !this.currentPresentation(pres)) return;
+    if (pres.speakerWindow && !pres.speakerWindow.closed) {
+      pres.speakerWindow.focus();
+      return;
+    }
+    const popup = window.open("", "openpencil-presenter-" + pres.id, "popup,width=1100,height=720");
+    const language = this.language ?? "en";
+    const labels = speakerWindowLabels(language);
+    if (!popup) {
+      this.notice(labels.blocked, true);
+      return;
+    }
+    pres.speakerWindow = popup;
+    mountSpeakerWindow({ popup, id: pres.id, labels, language });
+    if (!pres.speakerThumbnailsRequested) {
+      pres.speakerThumbnailsRequested = true;
+      void this.loadSpeakerThumbnails(pres);
+    }
+  }
+  async loadSpeakerThumbnails(pres) {
+    const { slides } = this.state.presentationSlides;
+    const { worker, revision, visit, activePane } = pres;
+    for (const [slideIndex, { id }] of slides.entries()) {
+      if (!this.currentPresentation(pres)) return;
+      try {
+        const result = await this.ask(worker, { op: "samplePresentation", slideIndex,
+          revision, visit, activePane, time: 0, viewport: { x: 0, y: 0, scale: 1, width: 320, height: 180 } });
+        if (!this.currentPresentation(pres)) return;
+        if (result.revision !== revision || result.visit !== visit || result.slideIndex !== slideIndex || result.slideId !== id)
+          continue;
+        pres.speakerThumbnails.set(id, URL.createObjectURL(new Blob([result.data], { type: "image/png" })));
+        pres.presenterLink.publish();
+      } catch {
+        // Missing previews do not block navigation or speaker notes.
+      }
+    }
   }
   goToPresentationSlide(index, completeBuild = false, keepBitmap = false) {
     const pres = this.presentation;
@@ -11427,6 +11502,11 @@ class Workspace {
     const pres = this.presentation;
     if (!pres) return;
     this.presentation = null;
+    pres.presenterLink?.close();
+    pres.speakerWindow = null;
+    if (pres.speakerPageHide) window.removeEventListener("pagehide", pres.speakerPageHide);
+    for (const url of pres.speakerThumbnails.values()) URL.revokeObjectURL(url);
+    pres.speakerThumbnails.clear();
     this.clearPresentationDeadline(pres);
     pres.transition = null;
     pres.buildStartedAt = null;

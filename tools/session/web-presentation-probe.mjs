@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
-import { copyLabels, documentErrors, motionScrubLabels, presentationLabels } from "../../app/modules/workspace/web/locale.mjs";
+import { copyLabels, documentErrors, motionScrubLabels, presentationLabels, speakerWindowLabels } from "../../app/modules/workspace/web/locale.mjs";
 import { presentationSlides } from "../../engine/presentation.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
 
@@ -20,6 +20,9 @@ const mutations = {
   notes: ["this.presentationNotes.hidden = !notes;", "this.presentationNotes.hidden = true;"],
   "transition-display": ["const displayedIndex = pres?.transition?.slideIndex ?? pres?.slideIndex;",
     "const displayedIndex = pres?.slideIndex;"],
+  "speaker-command": ['if (command.type === "next") this.stepPresentation(1);',
+    'if (command.type === "next") return;'],
+  "speaker-ended": ["pres.presenterLink?.close();", "void pres.presenterLink;"],
   "notes-edit": ['this.apply({ kind: "slideNotes", id, notes })', 'this.apply({ kind: "slideNotes", id, notes: "" })'],
   "notes-reload": ["working || notesDraft ||", "working ||"],
   "skip-edit": ["skipped: !target.skipped", "skipped: target.skipped"],
@@ -48,6 +51,7 @@ const mutations = {
 assert([undefined, "--negative-control=mutation", ...Object.keys(mutations).map(name => "--negative-control=" + name)].includes(negative));
 const workspaceURL = new URL("../../app/modules/workspace/web/index.mjs", import.meta.url);
 const source = readFileSync(workspaceURL, "utf8");
+assert(source.includes('class="presentation-speaker"'), "missing Speaker window button");
 assert(source.includes('class="slide-resize"'), "missing Resize slide button");
 assert(source.includes('class="slide-size-preset"'), "missing slide size preset select");
 assert(source.includes('class="slide-filmstrip"'), "missing DECK filmstrip");
@@ -92,6 +96,9 @@ const hooks = registerHooks({
 });
 const { roster } = await import(workspaceURL);
 hooks.deregister();
+const { createPresenterLink, mountSpeakerWindow, presenterChannelName } =
+  await import(new URL("./speaker-window.mjs", workspaceURL));
+globalThis.BroadcastChannel = undefined;
 
 const noOp = () => {};
 let now = 0, frameId = 0, focused;
@@ -130,7 +137,7 @@ globalThis.Option = class {
 };
 const els = new Map([".presentation-control", "#presentation-bar", ".shell", ".restore-panels bdi", ".inspector",
   "#page", ".layers", "toggle", ".presentation-prev", ".presentation-next", ".presentation-slide",
-  ".presentation-play", ".presentation-notes", "label span", "input", ".mode-tools", ".spec-source", ".spec-source form",
+  ".presentation-play", ".presentation-speaker", ".presentation-notes", "label span", "input", ".mode-tools", ".spec-source", ".spec-source form",
   ".slide-filmstrip", ".slide-filmstrip-header", ".slide-stage-toggle", ".slide-notes-editor", ".slide-notes-editor select", ".slide-notes-editor textarea",
   ".slide-notes-editor label:first-child", ".slide-notes-editor label:first-child span",
   ".slide-notes-editor label:nth-child(2) span", ".slide-skip", ".slide-moves", ".slide-earlier", ".slide-later",
@@ -1788,3 +1795,247 @@ await settle();
 assert.equal(bitmaps.length, bitmapCount, "a late stage reply after switching pages is not decoded");
 assert.equal(ws.slideStageRaster, null);
 console.log("PASS DECK stage fits and clips the picked slide, scopes hit and selection, follows navigation and history, and survives presenter and tab round trips without editing");
+
+class SpeakerChannel extends EventTarget {
+  static channels = new Set();
+  static messages = [];
+  constructor(name) {
+    super();
+    this.name = name;
+    SpeakerChannel.channels.add(this);
+  }
+  postMessage(data) {
+    assert(SpeakerChannel.channels.has(this), "must not post on a closed channel");
+    SpeakerChannel.messages.push(data);
+    for (const other of SpeakerChannel.channels) {
+      if (other !== this && other.name === this.name) queueMicrotask(() => {
+        if (SpeakerChannel.channels.has(other))
+          other.dispatchEvent(new MessageEvent("message", { data: structuredClone(data) }));
+      });
+    }
+  }
+  close() { assert(SpeakerChannel.channels.delete(this), "channel closes once"); }
+}
+function speakerPopup() {
+  function createElement(tag) {
+    return Object.assign(element(), { tag, style: {}, getAttribute(name) { return this.attrs[name]; },
+      removeAttribute(name) { delete this.attrs[name]; }, closest: selector => selector === tag ? true : null });
+  }
+  const popup = new EventTarget();
+  popup.document = Object.fromEntries(["html", "head", "body"].map(tag => [tag, createElement(tag)]));
+  popup.document.documentElement = popup.document.html;
+  popup.document.createElement = createElement;
+  popup.focusCount = 0;
+  popup.focus = () => popup.focusCount++;
+  return popup;
+}
+function speakerParts(popup) {
+  const [header, message, main, strip] = popup.document.body.children;
+  const [title, counter, build, timer, restart, exit] = header.children;
+  const [stage, side] = main.children;
+  const [current, currentPreview, controls] = stage.children;
+  const [, nextPreview, noteControls, notes] = side.children;
+  const [previous, next] = controls.children;
+  const [, smaller, larger] = noteControls.children;
+  return { title, counter, build, timer, restart, exit, message, main, strip, current, currentPreview,
+    nextPreview, notes, previous, next, smaller, larger };
+}
+function speakerKey(popup, key, target) {
+  const event = Object.assign(new Event("keydown", { cancelable: true }), { key });
+  Object.defineProperty(event, "target", { value: target });
+  popup.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+const speakerIntervals = new Set();
+const setSpeakerInterval = fn => { speakerIntervals.add(fn); return fn; };
+const clearSpeakerInterval = fn => assert(speakerIntervals.delete(fn), "speaker timer clears once");
+const tickSpeaker = () => { for (const run of speakerIntervals) run(); };
+const labels = speakerWindowLabels("en");
+assert.equal(speakerWindowLabels("es").open, "Ventana del presentador");
+assert.deepEqual(speakerWindowLabels("unknown"), labels);
+assert.equal(createPresenterLink({ id: "missing", getStatus: noOp, onCommand: noOp }), undefined);
+const waiting = speakerPopup();
+const waitingUI = () => speakerParts(waiting);
+const waitingOptions = { popup: waiting, id: "waiting", labels, language: "en", Channel: SpeakerChannel,
+  setIntervalFn: setSpeakerInterval, clearIntervalFn: clearSpeakerInterval };
+const disposeWaiting = mountSpeakerWindow(waitingOptions);
+assert.equal(waitingUI().message.textContent, "Waiting for presentation");
+assert(waitingUI().exit.disabled);
+const wrongChannel = new SpeakerChannel(presenterChannelName("wrong"));
+wrongChannel.postMessage({ type: "ended" });
+await settle();
+assert.equal(waitingUI().message.textContent, "Waiting for presentation");
+wrongChannel.close();
+const waitingChannel = new SpeakerChannel(presenterChannelName("waiting"));
+const status = { type: "status", title: "Empty", index: 0, played: 0, steps: 0, startedAt: 0, slides: [] };
+for (const bad of [null, [], { type: 0 }, { ...status, slides: [{ id: "bad" }] }, { ...status, index: -1 },
+  { ...status, steps: NaN }, { ...status, startedAt: "0" }]) waitingChannel.postMessage(bad);
+await settle();
+assert.equal(waitingUI().message.textContent, "Waiting for presentation");
+let hellos = 0;
+waitingChannel.addEventListener("message", event => { if (event.data.type === "hello") hellos++; });
+tickSpeaker();
+await settle();
+assert.equal(hellos, 1, "retry hello while waiting");
+waitingChannel.postMessage(status);
+await settle();
+assert.equal(waitingUI().counter.textContent, "0 / 0");
+assert.equal(waitingUI().message.textContent, "End of presentation");
+assert(waitingUI().exit.disabled);
+tickSpeaker();
+await settle();
+assert.equal(hellos, 1, "stop sending hello after the first status");
+waiting.dispatchEvent(new Event("beforeunload"));
+disposeWaiting();
+waitingChannel.close();
+assert.equal(speakerIntervals.size, 0);
+
+globalThis.BroadcastChannel = SpeakerChannel;
+globalThis.setInterval = setSpeakerInterval;
+globalThis.clearInterval = clearSpeakerInterval;
+let elapsed = 1_000;
+Date.now = () => elapsed;
+let popup, openCount = 0, blockPopup = false;
+globalThis.window = new EventTarget();
+window.open = (url, name, features) => {
+  openCount++;
+  assert.deepEqual([url, name, features], ["", "openpencil-presenter-" + ws.presentation.id, "popup,width=1100,height=720"]);
+  if (blockPopup) return null;
+  return popup = speakerPopup();
+};
+const speakerSlides = [
+  { id: "blue", duration: 0, notes: "Blue cue\nSecond line", buildDurations: [0, 0],
+    transition: { type: "DISSOLVE", duration: 1 } },
+  { id: "green", duration: 0, notes: "<em>Green cue</em>" },
+  { id: "red", duration: 0 },
+];
+const speakerState = stageProjection(stageRows(), { presentationSlides: { slides: speakerSlides } });
+ws.tabs.get(ws.active).filename = "Roadmap.DECK";
+ws.update(speakerState);
+const beforeSpeaker = structuredClone(ws.state);
+const speakerRequests = [];
+ws.ask = (worker, message) => {
+  speakerRequests.push(message);
+  if (message.op === "samplePresentation" && message.viewport.width === 320 && message.slideIndex === 1)
+    return Promise.reject(Error("Cannot render test thumbnail"));
+  if (message.op === "samplePresentation" && message.viewport.width === 320)
+    return Promise.resolve({ ...message, slideId: speakerSlides[message.slideIndex].id, data: new Uint8Array([1]) });
+  return new Promise(noOp);
+};
+const speaker = ws.presentationSpeaker;
+await toggle.onclick();
+const firstPresentation = ws.presentation.id;
+assert.equal(speaker.textContent, "Speaker window");
+assert(!speaker.disabled);
+blockPopup = true;
+speaker.onclick();
+assert.deepEqual(notices.at(-1), { message: labels.blocked, error: true });
+blockPopup = false;
+speaker.onclick();
+await settle();
+const ui = speakerParts(popup);
+assert.equal(ui.title.textContent, "Roadmap.DECK");
+assert.equal(ui.counter.textContent, "1 / 3");
+assert.equal(ui.build.textContent, "Step 0 of 1");
+assert.equal(ui.notes.textContent, "Blue cue\nSecond line");
+assert.equal(ui.notes.style.fontSize, "1.125rem");
+assert.match(ui.currentPreview.children[0].attrs.src, /^blob:/);
+assert.equal(ui.nextPreview.children[1].textContent, "Slide 2", "next slide fallback survives failed raster");
+assert.equal(ui.strip.children.length, 3);
+assert.equal(ui.strip.children[0].attrs["aria-current"], "true");
+speaker.onclick();
+assert.equal(openCount, 2);
+assert.equal(popup.focusCount, 1);
+const peer = new SpeakerChannel(presenterChannelName(firstPresentation));
+for (const bad of [null, "next", {}, { type: "slide", index: 1.5 }, { type: "slide", index: "2" },
+  { type: "slide", index: Infinity }]) peer.postMessage(bad);
+await settle();
+assert.equal(ws.presentation.buildClicks, 0);
+assert.equal(ws.presentation.slideIndex, 0);
+ui.next.onclick();
+await settle();
+assert.equal(ui.build.textContent, "Step 1 of 1", "speaker Next advances a build");
+assert.equal(speakerKey(popup, " ", ui.next), false);
+assert.equal(speakerKey(popup, "Enter", ui.next), false);
+assert.equal(speakerKey(popup, "n"), true);
+await settle();
+assert.equal(ws.presentation.transition.slideIndex, 1);
+assert.equal(ui.counter.textContent, "2 / 3", "preview shows the incoming slide during a transition");
+assert.equal(ui.notes.textContent, "<em>Green cue</em>");
+assert.equal(ui.strip.children[1].attrs["aria-current"], "true");
+assert.equal(ui.strip.children[0].attrs["aria-current"], undefined);
+assert.equal(speakerKey(popup, "ArrowRight"), true);
+await settle();
+assert.equal(ws.presentation.slide.id, "green");
+assert.equal(speakerKey(popup, "p"), true);
+await settle();
+assert.equal(ui.build.textContent, "Step 1 of 1");
+ui.previous.onclick();
+await settle();
+assert.equal(ui.build.textContent, "Step 0 of 1");
+ui.strip.children[2].onclick();
+await settle();
+assert.equal(ui.counter.textContent, "3 / 3");
+assert.equal(ui.notes.textContent, "No notes for this slide");
+assert.equal(ui.nextPreview.children[1].textContent, "End of presentation");
+assert.equal(speakerKey(popup, "Home"), true);
+await settle();
+assert.equal(ui.counter.textContent, "1 / 3");
+assert.equal(speakerKey(popup, "End"), true);
+await settle();
+assert.equal(ui.counter.textContent, "3 / 3");
+for (let i = 0; i < 8; i++) ui.smaller.onclick();
+assert.equal(ui.notes.style.fontSize, "0.875rem");
+assert(ui.smaller.disabled);
+for (let i = 0; i < 8; i++) ui.larger.onclick();
+assert.equal(ui.notes.style.fontSize, "2rem");
+assert(ui.larger.disabled);
+elapsed += 62_000;
+tickSpeaker();
+assert.equal(ui.timer.textContent, "1:02");
+elapsed += 3_600_000;
+tickSpeaker();
+assert.equal(ui.timer.textContent, "1:01:02");
+ui.restart.onclick();
+assert.equal(ui.timer.textContent, "0:00");
+assert.equal(speakerKey(popup, "Escape"), true);
+await settle();
+assert.equal(ws.presentation, null);
+assert.equal(ui.message.textContent, "Presentation ended", "speaker learns when presentation ends");
+assert(ui.exit.disabled);
+assert.equal(speakerIntervals.size, 0);
+peer.close();
+assert.equal(SpeakerChannel.channels.size, 0);
+assert.deepEqual(ws.state, beforeSpeaker, "speaker commands leave revision, history, selection and dirty state untouched");
+assert(speakerRequests.length > 0);
+assert(speakerRequests.every(({ op }) => ["samplePresentation", "samplePresentationTransition", "slideThumbnail", "slideStage"].includes(op)),
+  `unexpected worker requests: ${speakerRequests.map(({ op }) => op).join(", ")}`);
+
+await toggle.onclick();
+assert.notEqual(ws.presentation.id, firstPresentation);
+speaker.onclick();
+const closed = popup;
+closed.closed = true;
+closed.dispatchEvent(new Event("beforeunload"));
+assert.equal(speakerIntervals.size, 0);
+speaker.onclick();
+assert.notEqual(popup, closed);
+await settle();
+assert.equal(speakerParts(popup).counter.textContent, "1 / 3");
+const outgoingSpeaker = popup;
+ws.active = ws.active === "one" ? "two" : "one";
+ws.worker = ws.tabs.get(ws.active).worker;
+ws.update(projection());
+await settle();
+assert.equal(speakerParts(outgoingSpeaker).message.textContent, "Presentation ended");
+assert.equal(SpeakerChannel.channels.size, 0);
+assert.equal(speakerIntervals.size, 0);
+await toggle.onclick();
+speaker.onclick();
+await settle();
+window.dispatchEvent(new Event("pagehide"));
+await settle();
+assert.equal(speakerParts(popup).message.textContent, "Presentation ended", "workspace navigation retires the presenter link");
+assert.equal(SpeakerChannel.channels.size, 0);
+assert.equal(speakerIntervals.size, 0);
+console.log("PASS speaker window retries hello, follows builds, transitions, notes and thumbnails, drives navigation and timer, ignores malformed traffic, and ends on exit and tab switch without editing");
