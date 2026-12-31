@@ -186,12 +186,15 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     return call.undoState?.() === "undone" ? "undone" : call.state;
   }
 
-  function undo() {
-    if (!granted || current) return false;
+  function replySteps(live) {
     const turn = conversation.at(-1);
-    if (!turn || !sameTarget(turn.target, view.sync(-1))) return false;
-    const calls = turn.edits.filter(call => callState(call) === "committed");
-    return calls.length > 0 && view.undoSteps(calls.map(call => call.step));
+    if (!granted || current || !turn || !sameTarget(turn.target, live)) return [];
+    return turn.edits.filter(call => callState(call) === "committed").map(call => call.step);
+  }
+
+  function undo() {
+    const steps = replySteps(view.sync(-1));
+    return steps.length > 0 && view.undoSteps(steps);
   }
 
   return {
@@ -220,6 +223,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
         : null;
       return {
         granted,
+        canUndo: view.ownsUndoSuffix(replySteps(live)),
         preview: preview ? structuredClone(preview) : null,
         conversation: conversation.map(turn => ({
           page: turn.target.page,

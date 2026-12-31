@@ -245,6 +245,14 @@ async function run(engine, origin) {
     assert.deepEqual(await settled(nested.id, 1), [{ state: "completed", calls: ["refused", "committed"] }]);
     await expect(chat).toContainText("Refused");
     await checkRevision(1);
+    await expect(button("Undo reply")).toBeVisible();
+    await page.evaluate(() => window.testCreate({ kind: "create", name: "Manual edit",
+      x: 320, y: 40, width: 120, height: 80 }));
+    await checkRevision(2);
+    await expect(button("Undo reply")).toHaveCount(0);
+    await byId("undo").click();
+    await checkRevision(3);
+    await expect(button("Undo reply")).toBeEnabled();
 
     for (let i = 1; i <= 8; i++) {
       await prompt.fill("Turn " + i);

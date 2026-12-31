@@ -84,7 +84,7 @@ export function createChatPanel(control) {
     stop.hidden = !streaming;
     send.hidden = streaming || !granted;
     again.hidden = !granted || !last || streaming;
-    undo.hidden = again.hidden || !last.calls.some(call => call.state === "committed");
+    undo.hidden = again.hidden || !snapshot.canUndo;
     again.disabled = undo.disabled = busy || !samePage;
     blocked = busy;
     syncSend();
