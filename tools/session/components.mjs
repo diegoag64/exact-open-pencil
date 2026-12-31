@@ -197,6 +197,25 @@ export async function linkedVisibilityArchiveCase(equal, ids, send) {
     try {
       equal(read(reference), expected);
       equal(read(copy.graph), expected);
+      if (linked) {
+        // FIG import also records the assigned visibility on the instance layer.
+        const editor = createEditor({ graph: reference });
+        const reopened = bindDocument("reopened visibility", copy.graph);
+        try {
+          const [property] = copy.graph.getNode(component.id).componentPropertyDefinitions;
+          equal(editor.bindComponentProperty(icon.id, "VISIBLE", null), true);
+          editor.flushComponentSync();
+          send(reopened.attach("writer"), {
+            kind: "componentVisibilityUnbind", id: component.id, propertyId: property.id, layerId: icon.id,
+          });
+          equal(read(reference), { ...expected, bindings: [[["VISIBLE", true]], []] });
+          equal(read(copy.graph), read(reference));
+        } finally {
+          reopened.close();
+          editor.dispose();
+          editor.releaseGraphResources();
+        }
+      }
     } finally {
       copy.close();
     }
@@ -233,6 +252,36 @@ export async function linkedVisibilityArchiveCase(equal, ids, send) {
     source.undo.redo();
     source.flushComponentSync();
     equal(read(port.graph), read(core.graph));
+    const detach = { ...bind, kind: "componentVisibilityUnbind" };
+    const linked = writer.snapshot();
+    equal(source.bindComponentProperty(core.icon.id, "VISIBLE", null), true);
+    source.flushComponentSync();
+    equal(read(core.graph).icons, [true, true, true]);
+    equal(send(writer, detach).revision, linked.revision + 1);
+    await compare(false);
+    equal(controls("edit").linkable.map(layer => layer.id), [icon.id]);
+    equal(controls("edit").detachable.map(layer => layer.id), [badge.id]);
+    equal(writer.apply(writer.request(detach)).reason, "invalid");
+    send(writer, undo);
+    source.undo.undo();
+    await compare(true);
+    equal(controls("edit").detachable.map(layer => layer.id), [badge.id, icon.id]);
+    equal(controls("read").detachable, undefined);
+    equal(reader.apply(reader.request(detach)).reason, "forbidden");
+    const restored = writer.snapshot();
+    for (const layer of [icon, component]) {
+      port.graph.updateNode(layer.id, { locked: true });
+      equal(controls("edit").detachable.some(candidate => candidate.id === icon.id), false);
+      equal(writer.apply(writer.request(detach)).reason, "invalid");
+      port.graph.updateNode(layer.id, { locked: false });
+    }
+    equal(writer.apply(writer.request({ ...detach, propertyId: "missing" })).reason, "invalid");
+    equal(writer.apply(writer.request({ ...detach, id: port.protectedComponent.id })).reason, "library-definition");
+    equal(writer.snapshot(), restored);
+    send(writer, redo);
+    source.undo.redo();
+    await compare(false);
+    equal(component.componentPropertyDefinitions[0].id, propertyId);
     const copy = visibilityFixture(ids);
     const playback = replay("linked replay", session.log(), undefined, copy.graph);
     try {
@@ -240,6 +289,12 @@ export async function linkedVisibilityArchiveCase(equal, ids, send) {
     } finally {
       playback.session.close();
     }
+    // A stale row must not detach Icon after it starts following a different Boolean.
+    const other = send(writer, { kind: "componentPropertyExpose", id: icon.id, name: "Show icon" });
+    const rebound = writer.snapshot();
+    equal(writer.apply(writer.request(detach)).reason, "invalid");
+    equal(writer.snapshot(), rebound);
+    equal(icon.componentPropertyReferences, [{ propertyId: other.propertyId, field: "VISIBLE" }]);
   } finally {
     session.close();
     source.dispose();
@@ -319,6 +374,7 @@ function textPropertyCase(equal, ids, send, save) {
       [{ ...expose, name: "  " }, "invalid"],
       [{ ...expose, name: " Label " }, "invalid"],
       [{ kind: "componentVisibilityBind", id: port.component.id, layerId: port.icon.id, propertyId }, "invalid"],
+      [{ kind: "componentVisibilityUnbind", id: port.component.id, layerId: port.label.id, propertyId }, "invalid"],
       [{ ...expose, field: "INSTANCE_SWAP", name: "Other" }, "invalid"],
       [{ ...expose, field: "", name: "Other" }, "invalid"],
       [{ ...expose, id: port.icon.id, name: "Icon text" }, "invalid"],

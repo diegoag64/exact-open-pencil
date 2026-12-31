@@ -661,7 +661,10 @@ a {display:inline-block;margin:10px 0;color:var(--primary)}
 .property-values > form,.property-definition,.property-definition > form:not(.property-management) {display:grid;gap:6px;min-width:0}
 .property-values > form button,.property-definition > form button {justify-self:start}
 .property-management {display:flex;flex-wrap:wrap;gap:6px;min-width:0}
-.property-management input,.property-management button {background:var(--panel);border:1px solid var(--border)}
+.property-binding {display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
+.property-binding button {flex:none;max-inline-size:56%;font-size:12px;text-align:center;white-space:normal;overflow-wrap:anywhere}
+.property-binding button:focus-visible {outline:2px solid var(--primary);outline-offset:1px}
+.property-management input,.property-management button,.property-binding button {background:var(--panel);border:1px solid var(--border)}
 .property-management input {inline-size:100%;min-width:0}
 .property-values small {display:block;color:var(--muted)}
 .exposed-instances h4 {margin:8px 0 4px;overflow-wrap:anywhere}

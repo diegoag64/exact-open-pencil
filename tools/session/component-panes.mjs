@@ -112,5 +112,10 @@ const show = author.exposeComponentProperty(badge.id, "VISIBLE", "Show badge");
 author.setInstanceComponentProperty(copy.id, show, "true");
 author.flushComponentSync();
 await Bun.write(process.argv[5], (await figFormat.writeDocument(visibility)).data);
+// Link Far and Near in the worker, since FIG import records a separate
+// visibility override for each layer already driven by an assignment.
+author.setInstanceComponentProperty(copy.id, show, "false");
+author.flushComponentSync();
+await Bun.write(process.argv[6], (await figFormat.writeDocument(visibility)).data);
 author.dispose();
 author.releaseGraphResources();
