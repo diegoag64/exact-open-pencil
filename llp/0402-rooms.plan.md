@@ -71,6 +71,7 @@
 | `0402/native-browser-thread-sort` | Native and browser Share keep opposite orders by thread start time through a live reply to the older thread. Both guests can reverse their order while filtering and recover both threads with drafts and views intact. The FIGs agree across both orders. (Step 62) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-thread-numbers` | On different pages, native and browser Share keep the same document numbers through page filters, search and deletion of an earlier thread. Each guest retains its local drafts and view. Both FIGs preserve the deleted slots and surviving conversations. (Step 63) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-thread-visits` | Opening an off-page Share result on either guest clears selection, centers the pin at the destination zoom and focuses Reply. Round trips restore each guest's page and reply drafts and preserve history and the comments in both FIGs. (Step 64) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
+| `0402/native-browser-hidden-visits` | With pins hidden, an off-page result centers at the destination zoom and keeps focus in Share. Showing comments restores the selected pin and focused Reply draft. Each guest keeps its own view and page draft, and both FIGs preserve the comments. (Step 65) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 
 ## Implementation
 
@@ -642,5 +643,14 @@ All six FIGs retained the same five records. Step 63 missed disabled
 browser navigation. Step 64 caught it and a lost native reply draft.
 Prepared Exact checks and test passed. Hostless verify and governs
 repeated the earlier findings. Foreground input and shipping Safari
-remain open. Next, toggle Hide comments independently and open
-an off-page result while pins are hidden, as in Steps 22 and 48.
+remain open.
+
+[Step 65 evidence](../evidence/0402.md#step-65-mixed-off-page-share-visits-with-hidden-pins)
+shows AppKit visiting #3 at 150% and Chromium visiting #5 at 125%
+with pins hidden. Each guest kept focus in Share and recovered
+its own drafts when showing comments. All four FIGs agreed.
+Step 64 missed a dropped browser target. Step 65 caught lost
+targets on both hosts. Prepared Exact checks and test passed.
+Hostless verify and governs repeated the earlier findings.
+Foreground input and shipping Safari remain open. Next, resolve
+and reopen a pin from its menu across guests as in Steps 23 and 49.
