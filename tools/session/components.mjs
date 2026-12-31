@@ -1605,11 +1605,22 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
           equal(graph.getNode(mark.id).componentPropertyReferences, [{ propertyId: definition.id, field: "VISIBLE" }]);
         }
       };
-      const save = async visible => {
+      const checkHistory = (revision, dirty) => {
+        const state = view.snapshot();
+        equal([state.page, state.revision, state.dirty], [savePending ? parts.id : choices.id, revision, dirty]);
+        equal([state.undo, state.redo], [reference.undo.undoLabel, reference.undo.redoLabel]);
+      };
+      const changeHistory = (command, revision, dirty) => {
+        send(view, command);
+        reference.undo[command.kind]();
+        checkHistory(revision, dirty);
+        compare(file.graph, command === undo);
+      };
+      const save = async (revision, visible) => {
         const ticket = editing.beginSave();
         const saved = (await file.save()).data;
         equal(ticket.complete(true), true);
-        equal(view.snapshot().dirty, false);
+        checkHistory(revision, false);
         equal(file.pending(choices.id), false);
         compare(file.graph, visible);
         const expected = (await figFormat.writeDocument(reference.graph)).data;
@@ -1649,23 +1660,21 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
           send(view, { kind: "page", id: choices.id });
           equal(file.pending(choices.id), false);
           compare(file.graph, false);
-          for (const command of [undo, redo]) {
-            send(view, command);
-            reference.undo[command.kind]();
-            compare(file.graph, command === undo);
-          }
+          changeHistory(undo, 3, true);
+          changeHistory(redo, 4, true);
         }
         // Core's FIG writer loads pages that use an edited component during export.
         equal(file.pending(choices.id), savePending);
-        const hidden = await save(false);
+        const hidden = await save(savePending ? 2 : 4, false);
         if (savePending) {
-          equal(view.snapshot().page, parts.id);
-          send(view, undo);
-          reference.undo.undo();
-          const { page, revision, dirty } = view.snapshot();
-          equal([page, revision, dirty], [parts.id, 3, true]);
-          compare(file.graph, true);
-          const restored = await save(true);
+          changeHistory(undo, 3, true);
+          const restored = await save(3, true);
+          // Undo must return to the second save even though the revision advances.
+          changeHistory(redo, 4, true);
+          changeHistory(undo, 5, false);
+          changeHistory(redo, 6, true);
+          const redone = await save(6, false);
+          await checkCopy(redone);
           await checkCopy(restored);
         }
         await checkCopy(hidden);
