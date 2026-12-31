@@ -42,6 +42,7 @@
 | `0404/native-runtime-diagnostics` | Native document engines record classified window errors and unhandled rejections locally. They suppress repeats for two seconds, skip thrown values while disabled and resume after re-enable. The synthetic request sinks stay silent. (Step 28) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-preparation-diagnostics` | Opening a local FIG in AppKit records one classified preparation in Settings with the terminal phase and a duration bucket. Teardown cancels once. Opt-out suppresses the event, private file data stays out of the log and the synthetic request sink stays silent. (Step 29) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-recovery-diagnostics` | Each attempted AppKit draft restore records one classified outcome with its phase and duration bucket. Failed drafts survive and later drafts open. Teardown cancels once, opt-out suppresses recording and private draft data stays out of the log and Settings. (Step 30) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
+| `0404/native-page-switch-diagnostics` | AppKit Page Up and Page Down record a classified outcome, terminal phase and duration bucket. Page boundaries and opt-out add nothing. Teardown cancels once and private page data stays out of the log and Settings. (Step 31) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -357,6 +358,17 @@ Exact Contract, web, macOS and test passed. Hostless verify and
 governs retained Step 29's findings. Coverage is synthetic FIG
 drafts in one background window.
 
-Next open step (Step 31) is native page-switch preparation
-diagnostics. Compare Step 15 on successful and failed page
-switches, cancellation and opt-out.
+Step 31, [Native page-switch preparation diagnostics](../evidence/0404.md#step-31-native-page-switch-preparation-diagnostics),
+extends the native timer to Page Up and Page Down. Settings
+previously skipped these events. The replay checks the elapsed
+bucket, unsupported destination, teardown during a reply and
+opt-out across relaunch. The Settings capture shows all four
+switches with the failure expanded. Controls exercise malformed fields,
+private metadata and duplicate outcomes. Exact Contract, web,
+macOS and test passed. Hostless verify and governs retained
+Step 30's findings. Coverage is one background window with a
+synthetic FIG and local store.
+
+Next open step (Step 32) is native font retry preparation
+diagnostics. Compare Step 15 on timing from Retry, success,
+failure, cancellation and opt-out.

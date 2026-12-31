@@ -4396,6 +4396,7 @@ def verify_fig_preparations(product, folder, visual_out):
     for path in (fixture, overflow, unsupported):
         print(path.name, hashlib.sha256(path.read_bytes()).hexdigest())
     original = fixture.read_bytes()
+    verify_page_preparations(product, work / "pages", original, visual_out)
     events = []
     prefix = "welcome-diagnostics-preparation-"
 
@@ -4465,6 +4466,59 @@ def verify_fig_preparations(product, folder, visual_out):
     print("Passed native FIG preparation phases, timing, cancellation and opt-out")
     verify_recovery_preparations(product, work / "recovery", log.relative_to(work), original,
                                  unsupported.read_bytes(), overflow.read_bytes(), visual_out)
+
+
+def verify_page_preparations(product, work, original, visual_out):
+    work.mkdir()
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("en")
+    preference = work / "open-pencil:diagnostics-enabled"
+    fixture = work / "PRIVATE_NAME.fig"
+    fixture.write_bytes(original)
+    started = time.time_ns() // 1_000_000
+
+    def replay(name):
+        output = launch(product, work, "welcome-diagnostics-pages-" + name, "press:open;wait:6000")
+        assert "page preparations settled" in output and "unexpected diagnostics request" not in output
+        assert fixture.read_bytes() == original
+        log, = work.glob("*/storage-v1/diagnostics.json")
+        events = json.loads(log.read_bytes())
+        assert len(set(entry["id"] for entry in events)) == len(events)
+        for entry in events:
+            assert re.fullmatch(r"[a-f0-9-]{36}", entry["id"])
+            assert started <= entry["timestamp"] <= time.time_ns() // 1_000_000
+        for marker in ("PRIVATE_", "Find Source", "Find Destination", "Unsupported", "Blocked layer"):
+            assert marker not in json.dumps(events)
+        return events
+
+    events = replay("switch")
+    assert preference.read_text() == "false"
+    opened, timed, failure, previous = events
+    check_fig_preparation([opened], "completed", "preparing-render")
+    for entry in (timed, previous):
+        check_fig_preparation([entry], "completed", "preparing-render", kind="page-switch")
+    assert timed["attributes"]["durationBucket"] == "1s-5s"
+    check_fig_preparation([failure], "failed", "populating-page", "layout-failed", kind="page-switch")
+    resumed = replay("resume")
+    assert preference.read_text() == "true" and resumed[:-1] == events
+    check_fig_preparation(resumed[-1:], "cancelled", "populating-page", kind="page-switch")
+
+    row = "diagnostic-" + failure["id"]
+    trial = "welcome-diagnostics-pages-expanded"
+    script = f"press:settings-open;wait:500;focus:{row};press:{row};wait:400;scroll:settings-scroll:350;wait:250"
+    output = launch(product, work, trial, script, "light")
+    assert "unexpected diagnostics request" not in output
+    texts = json.loads((work / (trial + ".json")).read_text())["texts"]
+    assert not any("PRIVATE_" in text or "Find Source" in text or "Find Destination" in text for text in texts)
+    assert texts.count("Switch page") == 4 and "Completed · 1–5 s" in texts
+    for label in ("Cancelled: tab-closed", "Failed: layout-failed"):
+        assert any(text.startswith(label + " · ") for text in texts), label
+    assert ("kind: page-switch · outcome: failed · failureCode: layout-failed · terminalPhase: populating-page"
+            " · durationBucket: " + failure["attributes"]["durationBucket"]) in texts
+    if visual_out:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        shutil.copy(work / (trial + "-host.png"), visual_out / "0404-native-page-switch.png")
+    print("Passed native page switch timing, layout failure, cancellation and opt-out")
 
 
 def verify_recovery_preparations(product, work, log_path, valid, layout, overflow, visual_out):
