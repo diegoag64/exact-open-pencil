@@ -161,7 +161,7 @@ await check(async () => {
   assert.equal(f.x(layer), 60);
 });
 
-await check(async () => {
+async function retryAfterStop() {
   const f = fixture(), agent = f.connect();
   await f.host.control("send", "Move the card");
   const original = await agent.turn();
@@ -192,6 +192,11 @@ await check(async () => {
   assert.equal(live.open.prompt, original.open.prompt);
   live.preview("one", f.move(40));
   await until(() => f.state.published.preview?.intent.x === 40, "the live preview");
+  return { f, agent, stopped, live, revision, refused, discarded };
+}
+
+await check(async () => {
+  const { f, stopped, live, revision, refused, discarded } = await retryAfterStop();
   stopped.commit("one", f.move(30));
   // The next preview on the same port proves we passed the late commit.
   live.preview("one", f.move(50));
@@ -211,6 +216,38 @@ await check(async () => {
   assert.deepEqual([f.x(), f.state.changes, f.state.published.canUndo], [20, 2, false]);
   assert.equal(f.canvas.sync(-1).revision, revision + 2);
   assert.deepEqual(f.turns(), [refused, discarded, { state: "completed", calls: ["undone"] }]);
+});
+
+await check(async () => {
+  const { f, agent, stopped, live, revision, refused, discarded } = await retryAfterStop();
+  assert.equal(f.state.published.preview.revision, revision);
+  await f.host.control("revoke");
+  assert.equal((await agent.next("abort")).id, live.open.id);
+  const revoked = { state: "revoked", calls: ["refused:revoked"] };
+  const checkRevoked = () => {
+    assert.deepEqual([f.x(), f.state.changes, f.canvas.sync(-1).revision], [20, 0, revision]);
+    assert.deepEqual(f.turns(), [refused, discarded, revoked]);
+    assert.equal(f.state.published.granted, false);
+    assert.equal(f.state.published.preview, null);
+    assert.equal(f.state.published.canUndo, false);
+  };
+  checkRevoked();
+  const received = [];
+  agent.host.addEventListener("message", ({ data }) => received.push(data));
+  for (const [turn, x] of [[stopped, 30], [live, 40]]) {
+    turn.commit("one", f.move(x));
+    await until(() => received.length, "late commit at the host");
+    assert.deepEqual(received.shift(), {
+      id: turn.open.id, type: "event", event: { type: "commit", callId: "one", intent: f.move(x) },
+    });
+    await f.host.control("snapshot");
+    checkRevoked();
+  }
+  await f.host.control("regenerate");
+  await f.host.control("undo");
+  checkRevoked();
+  f.canvas.apply(f.canvas.request({ kind: "undo" }));
+  assert.deepEqual([f.x(), f.canvas.sync(-1).revision], [0, revision + 1]);
 });
 
 await check(async () => {
