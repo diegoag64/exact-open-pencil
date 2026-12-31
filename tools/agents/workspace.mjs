@@ -70,7 +70,7 @@ async function run(engine, origin) {
     };
     const reply = (key, message) => page.evaluate(({ key, message }) => window.providers[key].port.postMessage(message),
       { key, message });
-    const credentials = { A: secret, B: secret, D: secret, nested: secret };
+    const credentials = { A: secret, B: secret, D: secret, G: secret, H: secret, nested: secret };
     async function turn(key) {
       const { id } = await next(key, "credential");
       return resolveLookup(key, id);
@@ -700,6 +700,92 @@ async function run(engine, origin) {
     }
     await shot("close-redo");
     console.log("Discard aborted the pending retry, late answer opened no stream, new Undo and surviving Redo passed");
+
+    // Keep F's manual Redo while G closes and H reuses G's request and call IDs.
+    await byId("tab-" + newcomer.tab.id).click();
+    await checkRevision(3);
+    const stoppedChat = await state(newcomer.tab.id);
+    async function checkSurvivor() {
+      assert.deepEqual(await projection(newcomer.tab.id), undone);
+      assert.deepEqual(await state(newcomer.tab.id), stoppedChat);
+    }
+    async function openPreview(key, targetX) {
+      const { tab, edited, held } = await holdRetry(key);
+      const stream = await resolveLookup(key, held.id);
+      const intent = move(tab, targetX, 160);
+      await stream.preview("one", intent);
+      await expect(chat).toContainText("Preview at X " + targetX + ", Y 160");
+      await expect.poll(previewPixels).toBeGreaterThan(100);
+      const snapshot = await state(tab.id);
+      assert.deepEqual([snapshot.preview.intent, snapshot.preview.revision, snapshot.canUndo], [intent, 2, false]);
+      assert.deepEqual(await projection(tab.id), edited);
+      return { tab, edited, stream, intent, snapshot };
+    }
+
+    const old = await openPreview("G", 240);
+    await byId("close").click();
+    await byId("close-cancel").click();
+    await expect(button("Stop")).toBeEnabled();
+    assert.deepEqual(await state(old.tab.id), old.snapshot);
+    assert.deepEqual(await projection(old.tab.id), old.edited);
+    await expect.poll(previewPixels).toBeGreaterThan(100);
+    await shot("discard-preview");
+    await byId("close").click();
+    await byId("close-discard").click();
+    await expect(byId("tab-" + old.tab.id)).toHaveCount(0);
+    assert.equal((await next("G", "abort")).id, old.stream.open.id);
+    assert.equal(await state(old.tab.id), undefined);
+    await expect.poll(previewPixels).toBe(0);
+    await checkSurvivor();
+
+    const liveRetry = await openPreview("H", 340);
+    assert.notEqual(liveRetry.tab.id, old.tab.id);
+    assert.equal(liveRetry.stream.open.id, old.stream.open.id);
+    await old.stream.commit("one", old.intent);
+    assert.equal(await page.evaluate(id => window.testAgentControl(id, "regenerate"), old.tab.id), false);
+    await expect(chat.getByRole("status")).toHaveText("Streaming");
+    await expect(chat).toContainText("Preview at X 340, Y 160");
+    await expect(button("Stop")).toBeEnabled();
+    await expect.poll(previewPixels).toBeGreaterThan(100);
+    assert.deepEqual(await state(liveRetry.tab.id), liveRetry.snapshot);
+    assert.deepEqual(await projection(liveRetry.tab.id), liveRetry.edited);
+    await checkSurvivor();
+    await shot("discard-late");
+    await liveRetry.stream.commit("one", liveRetry.intent);
+    await liveRetry.stream.commit("one", liveRetry.intent);
+    await liveRetry.stream.done();
+    assert.deepEqual(await settled(liveRetry.tab.id, 2), [failedLookup, { state: "completed", calls: ["committed"] }]);
+    await checkRevision(3);
+    await expect.poll(previewPixels).toBe(0);
+    assert.deepEqual(await projection(liveRetry.tab.id), {
+      revision: 3, undo: "Move", redo: null, rows: [{ id: liveRetry.tab.layer, x: 340, y: 160 }],
+    });
+    await checkSurvivor();
+    await shot("discard-commit");
+    await button("Undo reply").click();
+    await checkRevision(4);
+    await expect(button("Undo reply")).toHaveCount(0);
+    assert.deepEqual(await settled(liveRetry.tab.id, 2), [failedLookup, { state: "completed", calls: ["undone"] }]);
+    const restored = { ...liveRetry.edited, revision: 4, redo: "Move" };
+    assert.deepEqual(await projection(liveRetry.tab.id), restored);
+    await shot("discard-undo");
+    await byId("tab-" + newcomer.tab.id).click();
+    await checkRevision(3);
+    await checkSurvivor();
+    await byId("redo").click();
+    await checkRevision(4);
+    assert.deepEqual(await projection(newcomer.tab.id), { ...newcomer.edited, revision: 4 });
+    assert.deepEqual(await projection(liveRetry.tab.id), restored);
+    await byId("tab-" + liveRetry.tab.id).click();
+    await byId("undo").click();
+    await checkRevision(5);
+    assert.deepEqual(await projection(liveRetry.tab.id), { ...undone, revision: 5, rows: [{ id: liveRetry.tab.layer, x: 40, y: 40 }] });
+    assert.deepEqual(await projection(newcomer.tab.id), { ...newcomer.edited, revision: 4 });
+    assert.deepEqual(await page.evaluate(() => window.providers.G.received.map(message => message.type)),
+      ["credential", "credential", "open", "abort"]);
+    assert.deepEqual(await page.evaluate(() => window.providers.H.received.map(message => message.type)),
+      ["credential", "credential", "open"]);
+    console.log("Discarded commit left the live preview intact, one reply move and both manual histories verified");
 
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");
