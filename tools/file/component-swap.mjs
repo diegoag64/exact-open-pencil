@@ -81,31 +81,39 @@ if (process.argv[2]) {
     });
     return badge;
   });
+  const variants = [
+    { state: "Light", y: 0, height: 172 },
+    { state: "Dark", y: 198, height: 116 },
+    { state: "Plain", y: 338, height: 52 },
+  ];
   const cards = design.createNode("COMPONENT_SET", sheet.id, {
-    name: "Cards", y: 84, width: 186, height: 314, componentPropertyDefinitions: [
-      { id: "prop:state", name: "State", type: "VARIANT", defaultValue: "Light", variantOptions: ["Light", "Dark"] },
+    name: "Cards", y: 84, width: 186, height: 390, componentPropertyDefinitions: [
+      { id: "prop:state", name: "State", type: "VARIANT", defaultValue: "Light",
+        variantOptions: variants.map(item => item.state) },
     ],
   });
   const author = createEditor({ graph: design });
-  for (const [i, state] of ["Light", "Dark"].entries()) {
+  for (const { state, y, height } of variants) {
+    const dark = state === "Dark";
     const variant = design.createNode("COMPONENT", cards.id, {
-      name: "State=" + state, y: i * 198, width: 186, height: i ? 116 : 172, cornerRadius: 16,
-      componentPropertyValues: { State: state }, fills: i ? fill(0.13, 0.16, 0.25) : white,
+      name: "State=" + state, y, width: 186, height, cornerRadius: 16,
+      componentPropertyValues: { State: state }, fills: dark ? fill(0.13, 0.16, 0.25) : white,
     });
     design.createNode("TEXT", variant.id, {
       name: "State", x: 16, y: 14, width: 154, height: 24, text: state, fontFamily: "Inter",
-      fontSize: 18, textAutoResize: "NONE", fills: i ? white : fill(0.13, 0.16, 0.25),
+      fontSize: 18, textAutoResize: "NONE", fills: dark ? white : fill(0.13, 0.16, 0.25),
     });
-    const layer = design.createInstance(i ? custom.id : basic.id, variant.id);
+    if (state === "Plain") continue;
+    const layer = design.createInstance(dark ? custom.id : basic.id, variant.id);
     design.updateNode(layer.id, { name: "Badge", x: 16, y: 54 });
-    if (!i) {
+    if (!dark) {
       author.exposeComponentProperty(layer.id, "INSTANCE_SWAP", "Badge");
       const extra = design.createInstance(basic.id, variant.id);
       design.updateNode(extra.id, { name: "Second", x: 16, y: 110 });
     }
     for (const [column, role] of ["inherited", "explicit"].entries()) {
       const instance = design.createInstance(variant.id, sheet.id);
-      design.updateNode(instance.id, { name: state + " " + role, x: 206 * (column + 1), y: 84 + i * 198 });
+      design.updateNode(instance.id, { name: state + " " + role, x: 206 * (column + 1), y: cards.y + y });
     }
   }
   const pairs = design.addPage("Pairs");
