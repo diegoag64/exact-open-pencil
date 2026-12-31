@@ -375,6 +375,15 @@ async function check(browser, name) {
     await expect(share).toBeFocused();
     await overlay.focus();
     await expect(tip, "a Button leaving the trigger still releases focus").toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await nestedPreview("offscreen");
+    await expect(overlay.locator('button[aria-label="Share"][hidden]')).toHaveCount(1);
+    await nested.hover();
+    await page.clock.fastForward(300);
+    await expect(tip).toBeVisible();
+    await page.keyboard.press(tab);
+    await expect(nested, "offscreen Button leaves the visible trigger reachable").toBeFocused();
+    await expect(nested).toHaveAccessibleDescription("Save a local copy");
     assert.deepEqual(errors, [], name + " uncaught Tooltip errors");
     console.log("PASS", name, "Tooltip hover delay, focus hold, description, Escape, pixels and Save Copy");
   } finally {

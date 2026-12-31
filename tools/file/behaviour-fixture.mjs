@@ -64,7 +64,7 @@ function tooltipDocument(generateId, nested) {
       });
     }
     if (button && holdsShare)
-      graph.createInstance(button.id, trigger.id, { name: "Share", x: 12 });
+      graph.createInstance(button.id, trigger.id, { name: "Share", x: nested === "offscreen" ? 2400 : 12 });
     else label(trigger, "Export");
     if (!holdsShare) {
       const other = graph.createNode("FRAME", component.id, {
@@ -140,7 +140,7 @@ if (mode === "compare") {
   await Bun.write(file("transition"), (await figFormat.writeDocument(timed.graph)).data);
   const tooltip = tooltipDocument(() => `2:${++localId}`);
   await Bun.write(file("tooltip"), (await figFormat.writeDocument(tooltip)).data);
-  for (const state of ["enabled", "disabled", "moved", "leaving"]) {
+  for (const state of ["enabled", "disabled", "offscreen", "moved", "leaving"]) {
     const nestedTooltip = tooltipDocument(() => `2:${++localId}`, state);
     await Bun.write(file(state + "-tooltip"), (await figFormat.writeDocument(nestedTooltip)).data);
   }

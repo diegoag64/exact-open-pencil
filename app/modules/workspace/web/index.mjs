@@ -11009,13 +11009,7 @@ class Workspace {
       }
       this.placeBehaviourLayer(viewport, button, bounds);
       button.setAttribute("aria-label", name || path || kind);
-      // Delegate only while the active trigger has a focusable child.
-      // Keep focus on a wrapper that opened the Tooltip by keyboard.
-      const frame = kind === "tooltip" && !button.matches(":focus") && controls.some(child =>
-        !child.disabled && child.bounds && child.path.startsWith(control.trigger + "/"));
-      button.disabled = disabled || frame;
-      if (frame) button.setAttribute("aria-hidden", "true");
-      else button.removeAttribute("aria-hidden");
+      button.disabled = disabled;
       if (invalid) button.setAttribute("aria-invalid", "true");
       else button.removeAttribute("aria-invalid");
       if (kind === "switch") button.setAttribute("aria-checked", String(checked));
@@ -11024,10 +11018,19 @@ class Workspace {
       if (control.kind !== "tooltip") continue;
       const tooltip = run.tooltips.get(control.path) ?? this.bindBehaviourTooltip(run, control);
       const { content } = tooltip;
-      const targets = [buttons.get(control.path)];
+      const button = buttons.get(control.path);
+      const targets = [button];
       for (const [path, child] of buttons) {
         if (path.startsWith(control.trigger + "/")) targets.push(child);
       }
+      // Wait for viewport placement before delegating the tab stop. Keep
+      // focus on a wrapper that opened the Tooltip by keyboard.
+      const delegate = !button.matches(":focus") &&
+        targets.some(child => child !== button && !child.hidden && !child.disabled);
+      if (delegate) {
+        button.disabled = true;
+        button.setAttribute("aria-hidden", "true");
+      } else button.removeAttribute("aria-hidden");
       for (const previous of tooltip.targets) {
         if (targets.includes(previous)) continue;
         previous.removeAttribute("aria-expanded");
