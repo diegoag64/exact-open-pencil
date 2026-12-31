@@ -1176,7 +1176,7 @@ extension Board {
       try await checkTabHistory(tab, document, card, 5, 340, 160, undo: "Move", redo: nil)
       try capture(prefix + "-commit")
       func checkHistory(_ revision: Int, _ x: CGFloat, _ y: CGFloat, stoppedCall: String,
-                        suffix: String, canUndoReply: Bool = false) async throws {
+                        suffix: String, canUndoReply: Bool = false, redo: String? = "Move") async throws {
         try await wait("history to X \(x) at revision \(revision)") {
           let stopped = client.state?.conversation.first { $0.state == "stopped" }
           return state?.revision == revision && stopped?.calls.first?.state == stoppedCall &&
@@ -1187,7 +1187,7 @@ extension Board {
         try expect(client.state?.preview == nil && (!canUndoReply || panel.undo.isEnabled),
                    "Unexpected preview or disabled Undo reply at revision \(revision)")
         try await checkTabHistory(tab, document, card, revision, x, y, undo: x == 40 ? undone.undo : "Move",
-                                  redo: canUndoReply ? nil : "Move")
+                                  redo: redo)
         try capture(prefix + suffix)
       }
       panel.undo.performClick(nil)
@@ -1208,9 +1208,16 @@ extension Board {
         history("redo")
         try await checkHistory(12, 216, 80, stoppedCall: "committed", suffix: "-redo-edit")
         history("redo")
-        try await checkHistory(13, 340, 160, stoppedCall: "committed", suffix: "-redo-fresh", canUndoReply: true)
+        try await checkHistory(13, 340, 160, stoppedCall: "committed", suffix: "-redo-fresh",
+                               canUndoReply: true, redo: nil)
         panel.undo.performClick(nil)
         try await checkHistory(14, 216, 80, stoppedCall: "committed", suffix: "-redo-undo")
+        try editCardX("288", id: card.id)
+        try await checkHistory(15, 288, 80, stoppedCall: "committed", suffix: "-branch", redo: nil)
+        history("undo")
+        try await checkHistory(16, 216, 80, stoppedCall: "committed", suffix: "-branch-undo")
+        history("redo")
+        try await checkHistory(17, 288, 80, stoppedCall: "committed", suffix: "-branch-redo", redo: nil)
         try expect(bridge.opens == [second.id, fresh.id] && children.count == before + 1,
                    "History opened another stream or child")
       }
