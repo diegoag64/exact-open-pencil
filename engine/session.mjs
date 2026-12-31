@@ -2467,8 +2467,15 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       requestId,
       intent: structuredClone(libraryIntent(intent)),
     });
+    function ownsUndoSuffix(ids) {
+      return active() && ids.length > 0 && ids.every((id, index) => {
+        const step = history.peekUndo(ids.length - 1 - index);
+        return step && step.id === id && (access === "edit" || moveOwners.get(step) === view.token);
+      });
+    }
     return {
       request,
+      ownsUndoSuffix,
       apply: (message, renderContext) => apply(view, message, undefined, renderContext),
       canMove: id => active() && !specWork && allowed(view, "move") && !moveError(view.page, id, view.selection),
       undoStep: () => active() ? history.peekUndo()?.id : undefined,
@@ -2480,11 +2487,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return () => tracked.state;
       },
       undoSteps(ids) {
-        if (!active() || specWork || saving || !ids.length ||
-            !ids.every((id, index) => {
-              const step = history.peekUndo(ids.length - 1 - index);
-              return step && step.id === id && (access === "edit" || moveOwners.get(step) === view.token);
-            })) return false;
+        if (specWork || saving || !ownsUndoSuffix(ids)) return false;
         for (const id of ids.toReversed()) {
           if (history.peekUndo()?.id !== id || apply(view, request({ kind: "undo" })).reason)
             return false;

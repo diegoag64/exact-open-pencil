@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/agents.mjs`, `engine/agent-process.mjs`, `engine/agent-edits.mjs`, `engine/agent-host.mjs`, `engine/redact.mjs`, `tools/agents.py`, `tools/agents/`
+**Governs:** `engine/agents.mjs`, `engine/agent-process.mjs`, `engine/agent-edits.mjs`, `engine/agent-host.mjs`, `engine/redact.mjs`, `app/modules/workspace/web/chat.mjs`, `tools/agents.py`, `tools/agents/`
 **Source:** `packages/core/src/ai`, `src/app/ai/agents/process.ts`, `src/app/ai/transports`, `src/app/ai/skills`, `packages/harness/src`, `desktop/src/agents`, `desktop/src/host`, `tests/e2e/chat`, `packages/harness/tests`, `tests/e2e/native/agents.spec.ts`
 **Related:** LLP 0400, LLP 0201
 
@@ -35,4 +35,6 @@
 
 [Step 6 evidence](../evidence/0401.md#step-6-web-workspace-host-wiring) connects the replay boundary to the web workspace's document worker. A provider on a message port receives the turn and its credential, commits refresh the canvas, and Stop, revocation, undo, regeneration and tab close act on the owning document. The provider is a double and no chat UI calls these controls.
 
-Next: add the chat panel over `attachAgentPort` and `agentControl`, including drawing the preview and reply state the worker already publishes. Native host wiring and real-companion and credential-store acceptance are open, as are prerequisites LLP 0400 and LLP 0201. The `0401/agents` property remains unmeasured.
+[Step 7 evidence](../evidence/0401.md#step-7-web-chat-panel) covers the per-document composer, last eight turns, move preview and reply controls over `attachAgentPort` and `agentControl`. The headless Chromium and WebKit probe uses an offline port double.
+
+Next, connect the native host to the scoped replay boundary with a companion double. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.

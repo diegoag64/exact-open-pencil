@@ -104,7 +104,22 @@ async function run(engine, origin) {
     await checkRevision(1);
     const move = (tab, x, y = 40) => ({ kind: "move", id: tab.layer, x, y });
 
+    const chat = page.getByRole("region", { name: "Chat", exact: true });
+    const prompt = chat.getByRole("textbox", { name: "Message" });
+    const button = name => chat.getByRole("button", { name, exact: true });
+    const previewPixels = () => panes.evaluate(canvas => {
+      const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+      let pixels = 0;
+      for (let i = 0; i < data.length; i += 4)
+        if (data[i] === 124 && data[i + 1] === 58 && data[i + 2] === 237) pixels++;
+      return pixels;
+    });
+    await expect(chat).toHaveCount(0);
     await attach("A", a.id);
+    await expect(chat).toBeVisible();
+    const collaboration = await page.getByRole("group", { name: "Collaboration" }).boundingBox();
+    assert.ok(collaboration.x + collaboration.width <= (await chat.boundingBox()).x,
+      "Collaboration controls cover the chat header");
     // Replace the pane that was in view when the provider attached.
     const panes = page.locator("canvas[tabindex]:visible");
     await page.evaluate(() => window.testCommand("splitRight"));
@@ -112,34 +127,57 @@ async function run(engine, origin) {
     await page.evaluate(() => window.testCommand("closePane", { index: 0 }));
     await expect(panes).toHaveCount(1);
     await checkRevision(1);
-    await control(a.id, "send", "Move the card right");
+    await prompt.fill("  ");
+    await expect(button("Send")).toBeDisabled();
+    await prompt.fill("Move the card");
+    await prompt.press("Shift+Enter");
+    await prompt.pressSequentially("to the right");
+    await expect(prompt).toHaveValue("Move the card\nto the right");
+    await prompt.press("Enter");
     let current = await turn("A");
-    assert.equal(current.open.prompt, "Move the card right");
-    await current.preview("first", move(a, 360, 200));
+    assert.equal(current.open.prompt, "Move the card\nto the right");
+    await expect(prompt).toHaveValue("");
+    await expect(prompt).toBeFocused();
+    await expect(button("Stop")).toBeEnabled();
+    await current.say("Moved <b>Card</b> with planted ");
+    await current.preview("first", move(a, 240, 160));
     await page.waitForFunction(id => window.testAgentState(id)?.preview, a.id);
+    await expect(chat).toContainText("Preview");
+    await expect(chat).not.toContainText("planted");
+    await expect.poll(previewPixels).toBeGreaterThan(100);
     await checkRevision(1);
     assert.equal((await card(a.id)).x, 40);
     await shot("before");
-    await current.commit("first", move(a, 360, 200));
-    await current.say("Moved with " + secret);
+    await current.commit("first", move(a, 240, 160));
+    await current.say("provider secret");
     await current.done();
     assert.deepEqual(await settled(a.id, 1), [{ state: "completed", calls: ["committed"] }]);
     await checkRevision(2);
-    assert.deepEqual([(await card(a.id)).x, (await card(a.id)).y], [360, 200]);
+    assert.deepEqual([(await card(a.id)).x, (await card(a.id)).y], [240, 160]);
+    await expect(chat).toContainText("Moved <b>Card</b> with [redacted]");
+    await expect(chat).toContainText("Completed");
+    assert.equal(await previewPixels(), 0);
     await expect(board).toHaveAttribute("data-dirty", "true");
     await shot("moved");
-    console.log("Commit: preview left x=40 at revision 1; commit refreshed the canvas to x=360 at revision 2");
+    console.log("Chat preview left x=40 at revision 1; commit refreshed the canvas to x=240 at revision 2");
 
-    await control(a.id, "undo");
+    await button("Undo reply").click();
     await checkRevision(3);
+    await expect(chat).toContainText("Undone");
     assert.equal((await card(a.id)).x, 40);
     await shot("undone");
     console.log("Undo: agent control restored x=40 at revision 3");
 
-    await control(a.id, "regenerate");
+    await prompt.fill("Draft for A");
+    await button("Regenerate").click();
     current = await turn("A");
+    assert.equal(current.open.prompt, "Move the card\nto the right");
+    await current.preview("first", move(a, 240));
+    await expect.poll(previewPixels).toBeGreaterThan(100);
     await byId("tab-" + b.id).click();
     await checkRevision(1);
+    await expect(chat).toHaveCount(0);
+    assert.equal(await previewPixels(), 0);
     await current.commit("first", move(a, 300));
     await current.done();
     assert.deepEqual((await settled(a.id, 2)).at(-1), { state: "completed", calls: ["committed"] });
@@ -148,12 +186,16 @@ async function run(engine, origin) {
     await checkRevision(1);
     await byId("tab-" + a.id).click();
     await checkRevision(4);
+    await expect(prompt).toHaveValue("Draft for A");
     console.log("Switch tabs mid-stream: parked document moved to x=300; visible document unchanged");
 
-    await control(a.id, "send", "Revoke me");
+    await button("Send").click();
     current = await turn("A");
-    await control(a.id, "revoke");
+    assert.equal(current.open.prompt, "Draft for A");
+    await button("Revoke access").click();
     await next("A", "abort");
+    await expect(chat).toContainText("Access revoked");
+    await expect(prompt).toBeDisabled();
     await current.commit("late", move(a, 500));
     await control(a.id, "send", "Refused");
     assert.deepEqual((await settled(a.id, 3)).at(-1), { state: "revoked", calls: [] });
@@ -164,6 +206,25 @@ async function run(engine, origin) {
     await byId("tab-" + b.id).click();
     await checkRevision(1);
     await attach("B", b.id);
+    await expect(prompt).toHaveValue("");
+    await prompt.fill("Stop after one move");
+    await button("Send").click();
+    current = await turn("B");
+    await current.commit("first", move(b, 80));
+    await checkRevision(2);
+    await current.preview("second", move(b, 240));
+    await expect.poll(previewPixels).toBeGreaterThan(100);
+    await button("Stop").click();
+    await next("B", "abort");
+    await current.commit("second", move(b, 240));
+    await expect(chat).toContainText("Stopped");
+    await expect(chat).toContainText("Discarded");
+    await expect.poll(previewPixels).toBe(0);
+    assert.equal((await card(b.id)).x, 80);
+    await checkRevision(2);
+    await button("Undo reply").click();
+    await checkRevision(3);
+    assert.equal((await card(b.id)).x, 40);
     await control(b.id, "send", "Close me");
     await turn("B");
     await byId("close").click();
@@ -179,10 +240,37 @@ async function run(engine, origin) {
     await control(nested.id, "send", "Move a nested frame");
     current = await turn("nested");
     await current.commit("overflow", move(nested, 10000));
+    await current.preview("safe", move(nested, 20));
+    await expect(chat).toContainText("Preview at X 20, Y 40");
+    await expect.poll(previewPixels).toBeGreaterThan(100);
+    assert.deepEqual((await state(nested.id)).preview.bounds, { x: 100, y: 100, width: 50, height: 50 });
+    await checkRevision(0);
+    await shot("nested");
     await current.commit("safe", move(nested, 20));
     await current.done();
     assert.deepEqual(await settled(nested.id, 1), [{ state: "completed", calls: ["refused", "committed"] }]);
+    await expect(chat).toContainText("Refused");
     await checkRevision(1);
+    await expect(button("Undo reply")).toBeVisible();
+    await page.evaluate(() => window.testCreate({ kind: "create", name: "Manual edit",
+      x: 320, y: 40, width: 120, height: 80 }));
+    await checkRevision(2);
+    await expect(button("Undo reply")).toHaveCount(0);
+    await byId("undo").click();
+    await checkRevision(3);
+    await expect(button("Undo reply")).toBeEnabled();
+
+    for (let i = 1; i <= 8; i++) {
+      await prompt.fill("Turn " + i);
+      await prompt.press("Enter");
+      current = await turn("nested");
+      await current.say("Reply " + i);
+      await current.done();
+      await expect(chat).toContainText("Reply " + i);
+    }
+    await expect(chat.getByRole("article")).toHaveCount(8);
+    await expect(chat).not.toContainText("Move a nested frame");
+    console.log("Chat composer, preview pixels, redaction, reply controls, tab isolation and bounded history passed");
 
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");

@@ -12,6 +12,7 @@ import { tileWorldSize, exactTileLevel, panelNumber, hasTransformHandles, SIZE_F
 import { ZOOM_DIVISOR, ZOOM_SCALE_MIN, ZOOM_SCALE_MAX, startZoomDrag, fitViewport, isPastPointerDragThreshold } from "./zoom.mjs";
 import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterPinch } from "./wheel.mjs";
 import { tabPreviews } from "./previews.mjs";
+import { createChatPanel, drawAgentPreview } from "./chat.mjs";
 import { watchUpdates } from "./updates.mjs";
 import { diagnosticsKey, diagnosticsState, setDiagnostics, recordDocumentFailure } from "./diagnostics.mjs";
 import { diagnosticsLabels } from "./locale.mjs";
@@ -5063,6 +5064,7 @@ class Workspace {
     this.retainingLabel = !!retained;
     let followUp, failure;
     this.busy = true;
+    this.syncChat();
     for (const control of this.variableGroup.elements) control.disabled = true;
     this.variableGroupFilter.disabled = true;
     this.variableTypeFilter.lastElementChild.disabled = true;
@@ -6818,6 +6820,7 @@ class Workspace {
       this.setDrawer("");
     }
     this.active = id;
+    if (changed) this.find(".chat-panel")?.remove();
     const browsing = !tab || tab.picker === true;
     this.find(".shell").classList.toggle("home", browsing);
     this.find(".shell").classList.toggle("collapsed", Boolean(tab?.collapsed));
@@ -7873,6 +7876,13 @@ class Workspace {
     tab.worker.postMessage({ automationAttach: { origin, tabId, allowedOrigins } }, [port]);
     return true;
   }
+  syncChat() {
+    const tab = this.tabs.get(this.active);
+    if (!tab?.agent) return;
+    const { panel, update } = tab.chat;
+    if (!panel.isConnected) this.find("#design-heading").before(panel);
+    update(tab.agent, tab.state.page, tab.state.revision, this.busy);
+  }
   attachAgentPort(tabId, port) {
     const tab = this.tabs.get(tabId);
     if (this.closed || !tab?.worker || tab.state.tour) {
@@ -7880,11 +7890,20 @@ class Workspace {
       return false;
     }
     if (!tab.agentListener) {
+      tab.chat = createChatPanel((action, prompt) =>
+        this.active === tabId && this.agentControl(tabId, action, prompt));
       tab.agentListener = ({ data }) => {
         // Automation shares the worker and disposes of it after both have closed.
         if (data.agentClosed && !tab.automationListener) return this.disposeAutomationWorker(tab);
         if (this.closed || this.tabs.get(tabId) !== tab) return;
-        if (data.agentState) tab.agent = data.agentState;
+        if (data.agentState) {
+          const repaint = tab.agent?.preview || data.agentState.preview;
+          tab.agent = data.agentState;
+          if (this.active === tabId) {
+            this.syncChat();
+            if (repaint) this.paint();
+          }
+        }
         if (data.agentChanged) this.refreshAutomationTab(tabId, tab);
       };
       tab.worker.addEventListener("message", tab.agentListener);
@@ -8573,6 +8592,8 @@ class Workspace {
         state.selection[0] !== limit.id)) this.clearSizeLimitPreview();
     const tab = this.tabs.get(this.active);
     if (tab.state.revision !== state.revision) tab.edited = Date.now();
+    if (tab.agent && (changedPage || tab.state.revision !== state.revision))
+      this.agentControl(this.active, "snapshot");
     tab.state = state;
     this.trackDraft(this.active);
     this.previews.updated(this.active);
@@ -10371,6 +10392,7 @@ class Workspace {
     });
   }
   inspect() {
+    this.syncChat();
     this.syncSlideNotesEditor();
     this.statuses.inspect();
     this.inspectExport();
@@ -12307,6 +12329,8 @@ class Workspace {
       !this.state.tour && !this.tabs.get(this.active)?.hideRulers, outlines, ctx, guideLabels);
     if (grid) drawPixelGrid(ctx, displayScale * ratio, (preview?.left ?? left) * ratio,
       (preview?.top ?? top) * ratio, pageColor);
+    if (!sample && !slide && index === (this.state.activePane ?? 0))
+      drawAgentPreview(ctx, this.tabs.get(this.active)?.agent, page, this.state.revision, displayScale);
     const mark = this.documentFind?.mark;
     if (mark && mark.pane === index && mark.page === page.page && mark.revision === this.state.revision &&
         !sample && !this.textSelection && selection.length === 1 && selection[0] === mark.nodeId) {
