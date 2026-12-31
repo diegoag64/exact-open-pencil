@@ -37,6 +37,7 @@
 | `0404/native-diagnostics-retention` | Native Settings keeps the newest events at the chosen limit through relaunch and later FIG failures. Invalid or refused edits preserve the log and limit. Failed pruning offers Retry even after relaunch. (Step 23) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-recent-diagnostics` | Native Settings lists the newest 20 local FIG failures first. Cancel and refused deletion preserve expanded fields. Confirmed Clear removes the rows and details through relaunch. (Step 24) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-diagnostics-paging` | Show more adds up to 20 older native FIG failures, focuses the first added event and keeps expansion and failure status. Successful Clear resets the open panel to 20 on refill. (Step 25) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
+| `0404/native-diagnostics-filters` | Native Settings filters classified events by level and category before paging. Either change starts at the newest 20 matches. Choices and Clear totals cover the full classified fixture. (Step 26) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -301,6 +302,16 @@ Both headless browsers and Exact Contract, web, macOS and test passed.
 Hostless verify retained Step 24's findings. The background replay
 uses synthetic stores and accessibility presses in one panel at a time.
 
-Next open step (Step 26) is native level and category filtering.
-Compare choices, full totals and first-page reset with Step 12
-using classified synthetic events.
+Step 26, [Native diagnostics filters](../evidence/0404.md#step-26-native-diagnostics-filters),
+replaces an empty mixed log view with the newest 20 matches.
+AppKit captures show an expanded AI warning and zero Renderer
+problems with the full 96-event summary. Paging kept focus and
+Retry. Controls caught stale pages, missing warnings and choices,
+hidden details, private data and incorrect deletion. Both headless
+browsers and Exact Contract, web, macOS and test passed. Hostless
+verify retained Step 25's findings. New event shapes use synthetic
+records and the native recorder remains limited to FIG failures.
+
+Next open step (Step 27) is native long diagnostic details. Compare
+wrapping, scrolling and focus with Step 13 using only classified
+synthetic fields and keep raw messages and stacks private.

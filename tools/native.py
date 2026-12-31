@@ -110,7 +110,8 @@ def package(work, out, test, scoped_files=False, automation=False, vectors=False
                    input=('export * from "./locale.mjs"; export { channelValues, channelPaint } from "./paint-channels.mjs";'
                           'export { parseColor, tryParseColor, linkFromInput, evaluateNumberExpression, '
                           'normalizeNumberValue, stepNumberValue } from "./text-input.mjs";'
-                          'export const nativeRoomLabels = ' + json.dumps(room_labels)).encode())
+                          'export const nativeRoomLabels = ' + json.dumps(room_labels) + ';'
+                          'export const diagnosticMessages = ' + json.dumps(web.diagnostic_messages())).encode())
     web.palette_notices(assets)
     if test and board_specs:
         with (assets / "engine.js").open("a") as script:
@@ -4414,15 +4415,101 @@ def verify_diagnostics(product, folder, visual_out=None):
     assert not any(t.startswith("operation:") for t in texts)
     assert preference.read_text() == "true" and limit.read_text() == "50"
     assert sibling.read_bytes() == b"other storage record" and fixture.read_bytes() == original
+
+    # Use the same 24 cycles as the reference and web workspace, with native UUIDs.
+    mixed = json.loads(subprocess.check_output(["node", "--input-type=module", "-e", """
+      import { mixedEvents } from "./tools/diagnostics/workspace.mjs";
+      console.log(JSON.stringify(mixedEvents));
+    """], cwd=ROOT))
+    for index, event in enumerate(mixed, 1):
+        event["id"] = f"00000000-0000-0000-0000-{index:012}"
+    mixed[-2]["attributes"].update(message="PRIVATE_MESSAGE", stack="PRIVATE_STACK", prompt="PRIVATE_PROMPT")
+    mixed[-2]["sessionId"] = "PRIVATE_SESSION"
+    mixed[-6]["attributes"]["tool"] = "PRIVATE_TOOL"
+    limit.write_text("100")
+    before = json.dumps(mixed).encode()
+    log.write_bytes(before)
+    newest = mixed[::-1]
+    issues = [event for event in newest if event["level"] in ("warning", "error")]
+    warnings = [event for event in issues if event["category"] == "ai"]
+    renderer = [event for event in newest if event["category"] == "renderer"]
+    problems = ";focus:diagnostics-problems;press:diagnostics-problems;wait:300"
+    ai = ";focus:diagnostics-category;select:diagnostics-category:ai;wait:350"
+    debug = ";select:diagnostics-category:renderer;wait:350"
+    expand_error = f";press:diagnostic-{newest[0]['id']};wait:300"
+    expand_tool = f";press:diagnostic-{warnings[0]['id']};wait:300"
+    tool_fields = "tool: get_selection · durationMs: 12 · mutates: false · failed: true"
+
+    def filtered(name, actions, matches, shown, *, focus=None, expected=mixed, error=None):
+        trial = "welcome-diagnostics-filter-" + name
+        texts = settings(trial, show + actions, summary(expected), focus=focus)
+        clocks = [re.sub(r"\s+", " ", t) for t in texts if re.match(r"^\d+:\d\d:\d\d", t)]
+        assert clocks == [time.strftime("%I:%M:%S %p", time.gmtime(event["timestamp"] / 1000))
+                          for event in matches[:shown]], (trial, clocks)
+        assert ("Show more" in texts) == (shown < len(matches)), trial
+        progress = [t for t in texts if re.fullmatch(r"\d+ of \d+", t)]
+        assert progress == ([f"{shown} of {len(matches)}"] if shown < len(matches) else []), trial
+        assert ("No events match these filters." in texts) == (bool(expected) and not matches), trial
+        assert [t for t in texts if t in (overflow, failed)] == ([error] if error else []), trial
+        assert ("Retry" in texts) == (error == overflow), trial
+        if expected:
+            start = texts.index("All categories")
+            assert texts[start:start + 4] == ["All categories", "Runtime", "AI", "Renderer"], trial
+            if expected is mixed:
+                assert log.read_bytes() == before, trial
+            else:
+                assert json.loads(log.read_bytes()) == expected, trial
+        else:
+            assert cleared in texts and "Errors and warnings" not in texts and not log.exists(), trial
+        assert sibling.read_bytes() == b"other storage record" and fixture.read_bytes() == original
+        assert preference.read_text() == "true"
+        return texts
+
+    filtered("older", more, newest, 40)
+    texts = filtered("level", more + expand_error + problems, issues, 20, focus="diagnostics-problems")
+    assert {"Error: TypeError", "errorName: TypeError · source: window"} <= set(texts)
+    texts = filtered("category", more + expand_error + problems + more + ai, warnings, 20,
+                     focus="diagnostics-category")
+    assert texts[texts.index("All categories") - 1] == "ai"
+    assert "errorName: TypeError · source: window" not in texts
+    assert "Tool failed: get_selection" in texts and "Tool failed: ?" in texts
+    selected = problems + ai + expand_tool
+    texts = filtered("expanded", selected + ";scroll:settings-scroll:180;wait:250", warnings, 20)
+    assert tool_fields in texts
+    texts = filtered("last", selected + more, warnings, 24, focus="diagnostic-" + warnings[20]["id"])
+    assert tool_fields in texts
+    french = settings("welcome-diagnostics-filter-french", show + selected + more + ";select:settings-language:fr;wait:500",
+                      summary(mixed).replace("events", "événements").replace("KB", "Ko"))
+    assert {"Erreurs et avertissements", "IA", "Moteur de rendu", tool_fields} <= set(french)
+    assert french.count("Échec de l’outil : get_selection") == 23 and "Afficher plus" not in french
+    (work / "language.txt").write_text("en")
+    texts = filtered("empty", selected + debug, [], 0, focus="diagnostics-category")
+    assert texts[texts.index("All categories") - 1] == "renderer"
+    assert tool_fields not in texts
+    filtered("renderer", problems + debug + ";press:diagnostics-all;wait:300", renderer, 20)
+    filtered("all", problems + ai + more + ";select:diagnostics-category:all;wait:350", issues, 20)
+    filtered("reopen", selected + more + ";press:app-settings-done;wait:400;" + show, newest, 20)
+    filtered("cancel", selected + ask + ";press:cancel-diagnostics;wait:300", warnings, 20,
+             focus="settings-clear-diagnostics")
+    try:
+        log.parent.chmod(0o500)
+        filtered("refused", problems + debug + ask + confirm + ai + more, warnings, 24, error=failed)
+        filtered("overflow", custom + lower + ";wait:500" + problems + ai + more, warnings, 24, error=overflow)
+    finally:
+        log.parent.chmod(permissions)
+    texts = filtered("retry", selected + ";press:retention-retry;wait:500", warnings[:13], 13, expected=mixed[-50:])
+    assert tool_fields in texts and limit.read_text() == "50"
+    filtered("clear", problems + debug + ask + confirm, [], 0, expected=[], focus="settings-clear-diagnostics")
+    assert limit.read_text() == "50"
     if visual_out:
         visual_out.mkdir(parents=True, exist_ok=True)
         shutil.copy(work / "welcome-diagnostics-relaunch-host.png", visual_out / "0404-native-diagnostics.png")
         shutil.copy(work / "welcome-diagnostics-recorded-host.png", visual_out / "0404-native-stats.png")
         shutil.copy(work / "welcome-diagnostics-relaunch-open-host.png", visual_out / "0404-native-open.png")
         for name in ("expanded", "prompt", "failed", "cleared", "retention-overflow", "retention-relaunch",
-                     "retention-older", "retention-last", "refill"):
+                     "retention-older", "retention-last", "refill", "filter-expanded", "filter-empty"):
             shutil.copy(work / f"welcome-diagnostics-{name}-host.png", visual_out / f"0404-native-{name}.png")
-    print("Passed native diagnostics preference, FIG failures, sizes, recent events, details, Clear, retention and retry")
+    print("Passed native diagnostics preference, FIG failures, sizes, filters, paging, details, Clear, retention and retry")
 
 
 def verify_settings(product, folder):
