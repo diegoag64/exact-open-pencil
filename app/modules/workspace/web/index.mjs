@@ -14,11 +14,11 @@ import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterP
 import { tabPreviews } from "./previews.mjs";
 import { createChatPanel, drawAgentPreview } from "./chat.mjs";
 import { watchUpdates } from "./updates.mjs";
-import { diagnostics, diagnosticsChanges, diagnosticsKey, diagnosticsState, setDiagnostics, recordDocumentFailure,
+import { diagnostics, diagnosticMessages, summarizeDiagnosticEvent, diagnosticsChanges, diagnosticsKey, diagnosticsState, setDiagnostics, recordDocumentFailure,
   retentionKey, getDiagnosticsRetention, setDiagnosticsRetention } from "./diagnostics.mjs";
 import { diagnosticsLabels } from "./locale.mjs";
 import { Statuses } from "./statuses.mjs";
-import { instanceVariantPickers, VariantInspector } from "./variants.mjs";
+import { instanceSwapPicker, instanceVariantPickers, VariantInspector } from "./variants.mjs";
 import { SlotInspector } from "./slots.mjs";
 import { createPresenterLink, mountSpeakerWindow } from "./speaker-window.mjs";
 import { speakerWindowLabels } from "./locale.mjs";
@@ -1421,17 +1421,30 @@ function recordFigFailure(operation, error) {
 
 const diagnosticsPageSize = 20;
 
-function recentDiagnostics(events, language) {
-  const clock = new Intl.DateTimeFormat(language, { timeStyle: "medium" });
-  const rows = [];
-  for (const { id, timestamp, attributes } of events) {
-    const fields = ["operation", "format", "errorName", "errorCode", "retryable"]
-      .filter(key => attributes[key] != null && attributes[key] !== "")
-      .map(key => `${key}: ${attributes[key]}`);
-    rows.push([id, attributes.errorName, clock.format(timestamp), fields.join(" · ")]
-      .map(value => String(value).replace(/[|\r\n]/g, " ")).join("|").slice(0, 256));
+function eventLabels(language) {
+  const messages = diagnosticMessages[language.toLowerCase()] ?? diagnosticMessages.en;
+  const labels = { ...messages };
+  for (const [key, template] of Object.entries(messages)) {
+    if (template.includes("{"))
+      labels[key] = values => template.replace(/\{(\w+)\}/g, (_, name) => values[name]);
   }
-  return rows;
+  return labels;
+}
+
+function recentDiagnostics(events, language, labels) {
+  const clock = new Intl.DateTimeFormat(language, { timeStyle: "medium" });
+  return events.map(event => {
+    const { id, level, label, detail, fields } = summarizeDiagnosticEvent(event, labels);
+    const expanded = fields.map(([name, value]) => `${name}: ${value}`).join(" · ");
+    return [id, clock.format(event.timestamp), level, (label ?? event.name).slice(0, 96), detail?.slice(0, 96), expanded]
+      .map(value => String(value ?? "").replace(/[|\r\n]/g, " ")).join("|").slice(0, 384);
+  });
+}
+
+function matchingDiagnostics(events, level, category) {
+  return events.filter(event =>
+    (level === "all" || event.level === "warning" || event.level === "error") &&
+    (category === "all" || event.category === category));
 }
 
 class DocumentFailure extends Error {
@@ -5823,7 +5836,9 @@ class Workspace {
     this.events.emit("themeLabels", themeLabels[code]);
     this.events.emit("zoomSpeedLabels", zoomSpeedLabels(code));
     this.events.emit("motionLabels", motionLabels[code]);
-    this.events.emit("diagnosticsLabels", diagnosticsLabels[code]);
+    const log = eventLabels(code);
+    this.events.emit("diagnosticsLabels", [diagnosticsLabels[code], log.filterLevel, log.filterAll,
+      log.filterProblems, log.filterCategory, log.allCategories, log.noMatchingEvents].join("|"));
     this.refreshDiagnostics();
     this.events.emit("onlineFontLabels", onlineFontLabels[code]);
     this.events.emit("systemFontLabels", systemFontLabels[code]);
@@ -6005,6 +6020,7 @@ class Workspace {
       return this.events.emit("diagnosticsState", setDiagnostics(args.enabled));
     }
     if (name === "watchDiagnostics") return this.watchDiagnostics(args.shown);
+    if (name === "filterDiagnostics") return this.filterDiagnostics(args.level, args.category);
     if (name === "showMoreDiagnostics") return this.showMoreDiagnostics();
     if (name === "setDiagnosticsRetention") return void this.changeDiagnosticsRetention(args.value);
     if (name === "clearDiagnostics") return void this.clearDiagnostics();
@@ -6444,17 +6460,27 @@ class Workspace {
         this.events.emit("diagnosticsLog", "overflow");
     }
   }
+  filterDiagnostics(level, category) {
+    const page = this.diagnosticsPage;
+    if (this.clearingDiagnostics || !page || (page.level === level && page.category === category)) return;
+    page.level = level;
+    page.category = category;
+    page.limit = diagnosticsPageSize;
+    page.matches = matchingDiagnostics(page.events, level, category);
+    this.publishDiagnostics("filtered");
+  }
   showMoreDiagnostics() {
     const page = this.diagnosticsPage;
-    if (this.clearingDiagnostics || !page || page.limit >= page.events.length) return;
+    if (this.clearingDiagnostics || !page || page.limit >= page.matches.length) return;
     const offset = page.limit;
     page.limit += diagnosticsPageSize;
     this.publishDiagnostics("added", offset);
   }
   publishDiagnostics(status, offset = 0) {
-    const { events, limit, count, size } = this.diagnosticsPage;
-    const rows = recentDiagnostics(events.slice(offset, limit), this.language);
-    const more = limit < events.length ? events.length : "";
+    const { matches, limit, count, size, level, category, categories } = this.diagnosticsPage;
+    const labels = eventLabels(this.language);
+    const rows = recentDiagnostics(matches.slice(offset, limit), this.language, labels);
+    const more = limit < matches.length ? matches.length : "";
     // A refresh replaces all visible rows. Stage it in page-sized batches so
     // Contract never parses more than 20 records in a single event.
     let start = 0;
@@ -6463,7 +6489,11 @@ class Workspace {
       this.events.emit("diagnosticsLog", ["partial", ...batch].join("\n"));
       start += diagnosticsPageSize;
     }
-    const summary = [status, count, size, more].join("|");
+    const options = categories.map(id => {
+      const key = id === "ai" || id === "mcp" ? id.toUpperCase() : id[0].toUpperCase() + id.slice(1);
+      return `${id}:${labels["category" + key] ?? id}`;
+    });
+    const summary = [status, count, size, more, level, category, ...options].join("|");
     this.events.emit("diagnosticsLog", [summary, ...rows.slice(start)].join("\n"));
   }
   async refreshDiagnostics(empty = "empty") {
@@ -6478,9 +6508,15 @@ class Workspace {
       const status = count > getDiagnosticsRetention() ? "overflow" : count ? "ready" : empty;
       // Match DiagnosticsSettingsPanel's compact JSON length, including [].
       const size = Math.ceil(JSON.stringify(events).length / 1024);
-      const failures = events.filter(event => event.name === "document.operation.failed" && event.attributes);
-      const limit = failures.length && this.diagnosticsPage ? this.diagnosticsPage.limit : diagnosticsPageSize;
-      this.diagnosticsPage = { events: failures, limit, count, size };
+      const previous = count ? this.diagnosticsPage : null;
+      const level = previous?.level ?? "all";
+      const category = previous?.category ?? "all";
+      const limit = previous?.limit ?? diagnosticsPageSize;
+      const categories = [...new Set(events.map(event => event.category))];
+      // A prune can remove the last occurrence while its filter is still selected.
+      if (category !== "all" && !categories.includes(category)) categories.push(category);
+      const matches = matchingDiagnostics(events, level, category);
+      this.diagnosticsPage = { events, matches, categories, level, category, limit, count, size };
       this.publishDiagnostics(status);
     } catch {
       if (read !== this.diagnosticsRead) return;
@@ -15580,18 +15616,20 @@ class Workspace {
         return group;
       }));
     }
-    groups.forEach(({ id, name, variants, properties }, i) => {
+    groups.forEach(({ id, name, variants, swaps, properties }, i) => {
       const [label, axes, values] = exposed.children[i].children;
       label.firstElementChild.textContent = name;
-      axes.hidden = !variants;
-      axes.disabled = this.busy || !variants || variants.disabled;
-      const signature = JSON.stringify(variants?.axes ?? []);
+      axes.hidden = !variants && !swaps.length;
+      axes.disabled = this.busy;
+      const signature = JSON.stringify([this.language, variants, swaps]);
       if (axes.dataset.signature !== signature) {
         axes.dataset.signature = signature;
-        axes.replaceChildren(...instanceVariantPickers(variants?.axes ?? [], intent => {
+        const apply = intent => {
           if (!this.busy && !axes.disabled && axes.isConnected && axes.dataset.signature === signature)
             this.apply({ id, ...intent });
-        }));
+        };
+        axes.replaceChildren(...instanceVariantPickers(variants?.axes ?? [], apply, variants?.disabled),
+          ...swaps.map(swap => instanceSwapPicker(swap, this.language, apply)));
       }
       this.renderPropertyValues(values, view.kind, id, properties, changed);
     });

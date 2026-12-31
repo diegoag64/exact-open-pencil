@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import { exerciseWorkspace } from "./diagnostics/workspace.mjs";
+import { exerciseWorkspace, mixedEvents } from "./diagnostics/workspace.mjs";
 
 const source = resolve(".parity/source");
 const ledger = JSON.parse(await readFile("tools/parity/ledger.json"));
@@ -252,6 +252,16 @@ async function exercise(browser, script, scenario) {
     assert.deepEqual(await page.evaluate(() => fixture.recentPages()), [
       [newest.slice(0, 20), true], [newest.slice(0, 40), true], [newest, false],
     ]);
+    const log = await page.evaluate(entries => fixture.filteredPages(entries), mixedEvents);
+    const times = mixedEvents.map(event => event.timestamp).reverse();
+    const problems = times.filter((_, index) => index % 4 < 2);
+    const warnings = times.filter((_, index) => index % 4 === 1);
+    assert.deepEqual(log, [
+      ["runtime", "ai", "renderer"], [times.slice(0, 40), 96, true],
+      [problems.slice(0, 20), 48, true], [problems.slice(0, 40), 48, true],
+      [warnings.slice(0, 20), 24, true], [[], 0, false],
+    ]);
+    console.log("PASS reference filters 40/96, 20/48, 40/48, 20/24, 0/0");
   }
   assert.deepEqual(requests, expected);
   assert.deepEqual(errors, []);
@@ -323,7 +333,8 @@ for (const engine of [chromium, webkit]) {
         await exerciseWorkspace(context, origin, expect, engine === chromium && process.env.PENCIL_LOCAL_DIAGNOSTICS_PNG,
           engine === chromium && process.env.PENCIL_RETENTION_PNG,
           engine === chromium && process.env.PENCIL_EVENTS_PNG,
-          engine === chromium && process.env.PENCIL_PAGING_PNG);
+          engine === chromium && process.env.PENCIL_PAGING_PNG,
+          engine === chromium && process.env.PENCIL_FILTERS_PNG);
         checkPrivacy(sink.requests);
         assert.deepEqual(sink, { requests: [], errors: [] });
         console.log("PASS local diagnostics preference, count, size, recent events, paging, clear, cancel, retry, retention, saved copy, reload and silent sink");

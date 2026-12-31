@@ -7,6 +7,18 @@ const rows = page => page.getByTestId("diagnostics-event");
 const details = page => page.getByTestId("diagnostics-fields");
 const more = page => page.getByRole("button", { name: "Show more", exact: true });
 
+const cycle = [
+  { category: "renderer", level: "debug", name: "renderer.sample", attributes: { frame: 1 } },
+  { category: "ai", level: "info", name: "chat.completed", attributes: { finishReason: "stop" } },
+  { category: "ai", level: "warning", name: "tool.completed",
+    attributes: { tool: "get_selection", failed: true, durationMs: 12, mutates: false } },
+  { category: "runtime", level: "error", name: "runtime.error",
+    attributes: { errorName: "TypeError", source: "window" } },
+];
+export const mixedEvents = Array.from({ length: 96 }, (_, index) => ({
+  ...cycle[index % cycle.length], timestamp: (index + 1) * 1000,
+}));
+
 async function checkStats(page, expect, count, size, shown = Math.min(count, 20)) {
   const summary = `${count} events · ${size} KB`;
   const stats = page.getByTestId("diagnostics-stats");
@@ -311,7 +323,7 @@ async function rejectPreference(page, preference) {
   }, preference);
 }
 
-export async function exerciseWorkspace(context, origin, expect, capture, retentionCapture, eventsCapture, pagingCapture) {
+export async function exerciseWorkspace(context, origin, expect, capture, retentionCapture, eventsCapture, pagingCapture, filtersCapture) {
   const page = await context.newPage();
   await page.goto(origin);
   await page.getByTestId("welcome-skip").click();
@@ -483,5 +495,82 @@ export async function exerciseWorkspace(context, origin, expect, capture, retent
   assert.deepEqual(await events(settings), []);
   assert.equal(await writer.evaluate(key => localStorage.getItem(key), preference), "false");
   await retention(settings, writer, first[0], expect, retentionCapture, pagingCapture);
+  await filters(settings, writer, expect, filtersCapture);
   assert.deepEqual(await savedCopy(settings), copy);
+}
+
+async function filters(page, other, expect, capture) {
+  const clear = page.getByTestId("settings-clear-diagnostics");
+  await clear.click();
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await checkStats(page, expect, 0, 1);
+  const log = mixedEvents.map((event, index) => ({ ...event, id: `mixed-${index}` }));
+  await seedEvents(page, log);
+  await page.getByTestId("settings-diagnostics-retention").selectOption("500");
+  const stats = `96 events · ${Math.ceil(JSON.stringify(log).length / 1024)} KB`;
+  await expect(page.getByTestId("diagnostics-stats")).toHaveText(stats);
+  const problems = page.getByRole("button", { name: "Errors and warnings" });
+  const all = page.getByRole("button", { name: "All", exact: true });
+  const category = page.getByRole("combobox", { name: "Event category" });
+  await expect(problems).toHaveAttribute("aria-pressed", "false");
+  await expect(all).toHaveAttribute("aria-pressed", "true");
+  const options = ["All categories", "Runtime", "AI", "Renderer"];
+  const choices = category.locator("option:not([hidden]):not([disabled])");
+  await expect(choices).toHaveText(options);
+  const newest = log.slice().reverse();
+  const issues = newest.filter((_, index) => index % 4 < 2);
+  const warnings = newest.filter((_, index) => index % 4 === 1);
+  async function check(matches, shown) {
+    await expect(rows(page)).toHaveCount(shown);
+    const ids = await rows(page).evaluateAll(nodes => nodes.map(node => node.id));
+    assert.deepEqual(ids, matches.slice(0, shown).map(event => "diagnostic-" + event.id));
+    if (shown < matches.length)
+      await expect(more(page)).toHaveAccessibleDescription(`${shown} of ${matches.length}`);
+    else await expect(more(page)).toHaveCount(0);
+    await expect(clear).toHaveAccessibleDescription(stats);
+  }
+  await check(newest, 20);
+  await expect(rows(page).nth(2)).toContainText("AI chat completed");
+  await more(page).click();
+  await check(newest, 40);
+  await rows(page).first().click();
+  await problems.press("Space");
+  await expect(problems).toBeFocused();
+  await expect(problems).toHaveAttribute("aria-pressed", "true");
+  await check(issues, 20);
+  await expect(rows(page).first()).toHaveAccessibleName(/Error: TypeError/);
+  await expect(rows(page).first()).toHaveAttribute("aria-expanded", "true");
+  await expect(choices).toHaveText(options);
+  await more(page).click();
+  await check(issues, 40);
+  await category.selectOption("ai");
+  await check(warnings, 20);
+  await expect(details(page)).toHaveCount(0);
+  await expect(rows(page).first()).toContainText("Tool failed: get_selection");
+  await rows(page).first().click();
+  await expect(details(page)).toContainText("failed: true");
+  if (capture) {
+    await details(page).evaluate(element => element.scrollIntoView({ block: "center" }));
+    await page.screenshot({ path: capture });
+  }
+  await more(page).press("Enter");
+  await check(warnings, 24);
+  await expect(rows(page).nth(20)).toBeFocused();
+  await page.getByTestId("settings-language").selectOption("fr");
+  await expect(page.getByRole("button", { name: "Erreurs et avertissements" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("combobox", { name: "Catégorie de l’événement" })).toHaveValue("ai");
+  await expect(rows(page)).toHaveCount(24);
+  await page.getByTestId("settings-language").selectOption("en");
+  await category.selectOption("renderer");
+  await check([], 0);
+  await expect(page.getByText("No events match these filters.")).toBeVisible();
+  await expect(details(page)).toHaveCount(0);
+  await expect(clear).toBeEnabled();
+  await all.click();
+  await check(newest.filter(event => event.category === "renderer"), 20);
+  await category.selectOption("all");
+  await check(newest, 20);
+  await expect(more(other)).toHaveAccessibleDescription("20 of 96");
+  assert.deepEqual(await events(page), log);
+  console.log("PASS mixed event filters, reset, expansion, no matches and full log totals");
 }
