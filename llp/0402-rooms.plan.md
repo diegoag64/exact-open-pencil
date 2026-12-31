@@ -60,6 +60,7 @@
 | `0402/native-pin-delete` | Either guest can request Delete from a visible pin. Cancel and Escape keep the thread and drafts. A stale visit or dismissed confirmation cannot delete. Confirmation removes the pin and Share entry on both peers and preserves the thread tombstone and replies in both FIGs. (Step 51) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-pin-reply-delete` | Either guest can immediately delete an individual reply from the open pin. Both peers keep the thread, other replies and drafts. Focus stays in the thread. Both FIGs retain the reply tombstone. A stale visit or missing target cannot delete. (Step 52) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-thread-actions` | More actions on the selected native thread offers Resolve/Reopen, Copy text and confirmed Delete. Copy and Cancel preserve drafts and clean revisions. Peer changes invalidate stale actions. Both saved FIGs retain the deleted thread and reply tombstones. (Step 53) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
+| `0402/native-split-pane-focus` | Resolving an inactive pin keeps canvas focus through a peer edit. Zoom In sends no command while the split room snapshot is pending. The next Zoom In changes only the resolved pin's pane. (Step 54) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 
 ## Implementation
 
@@ -517,3 +518,14 @@ checks and test passed. Hostless verify and governs repeated the
 earlier findings. Foreground tracking, shipping Safari and mixed-host
 actions remain open. Next, qualify native split-pane focus and Zoom In
 after resolving an inactive pin during a peer update as in Step 28.
+
+[Step 54 evidence](../evidence/0402.md#step-54-native-split-pane-focus-and-zoom-in)
+shows the upper pane at 100% and the lower at 125%. Previously Cmd+=
+started a zoom on the old pane between Resolve and the room refresh.
+AppKit now consumes that shortcut. The refresh includes the peer move
+and gives the resolved pin's pane the next zoom. Forcing zoom to the
+upper pane failed the witness. Signed background AppKit and Exact
+checks and test passed. Hostless verify and governs repeated the
+earlier findings. Foreground input remains open. Next, qualify comment
+resolution and reopening between native and browser guests using
+Step 31's local relay.
