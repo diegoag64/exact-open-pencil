@@ -57,6 +57,7 @@
 | `0402/native-hide-comments` | Hide comments persists locally and hides pins and counts across panes. Share centers hidden results on either page and keeps picker focus. Showing pins restores the draft for the live thread in the same view and visit, even after a sibling closes. (Step 48) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-pin-resolution-menu` | A peer resolution replaces a visible pin's Resolve or Reopen action and dismisses the menu for a hidden pin. A peer reply survives Resolve from an inactive pane and Reopen, with both drafts and split cameras preserved. (Step 49) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-pin-copy-text` | Copy text writes only the live open or resolved pin body. A staging refusal preserves the previous clipboard value. A refused item retries as plain text only while the board owns the clipboard. Copy preserves canvas focus, drafts and document history. (Step 50) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
+| `0402/native-pin-delete` | Either guest can request Delete from a visible pin. Cancel and Escape keep the thread and drafts. A stale visit or dismissed confirmation cannot delete. Confirmation removes the pin and Share entry on both peers and preserves the thread tombstone and replies in both FIGs. (Step 51) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 
 ## Implementation
 
@@ -479,3 +480,15 @@ and governs repeated their baseline findings. Foreground tracking
 and a pasteboard service outage after clearing remain untested.
 Next, qualify native pin Delete with cancellation, peer edits and
 both saved FIGs as in Step 25.
+
+[Step 51 evidence](../evidence/0402.md#step-51-native-pin-delete)
+shows the new warning between choosing Delete and removing a pin.
+The previous menu lacked Delete. Cancel and Escape kept both drafts.
+A peer reply reached the open prompt's thread. Guest confirmation
+removed the pin from both boards and both saved FIGs retained the
+tombstone and its two replies. Reversing Cancel and Delete or leaving
+a hidden prompt open failed the background witness. Exact checks and
+test passed. Hostless verify and governs repeated the earlier findings.
+Foreground sheet handling remains untested. Next, qualify native
+deletion of an individual reply and preserve the thread, remaining
+replies and drafts as in Step 26.

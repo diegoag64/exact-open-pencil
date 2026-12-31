@@ -942,6 +942,12 @@ private final class Drawing: LocalWorkspace_DrawingView {
       for (key, label) in zip(["searchComments", "noMatches", "onlyMine", "onlyPage"], search) { rooms[key] = label }
     }
     rooms["copyText"] = module.forProperty("roomCopyTextLabels")?.forProperty(code)?.toString()
+    if let delete = module.forProperty("roomDeleteLabels")?.forProperty(code)?.toArray() as? [String] {
+      let keys = ["delete", "deleteComment", "deleteDescription", "commentDeleted", "deleteError"]
+      for (key, label) in zip(keys, delete) { rooms[key] = label }
+    }
+    let boardTools = module.forProperty("boardWorkspaceLabels")?.forProperty(code)?.toArray() as? [String]
+    if let boardTools, boardTools.count == 10 { rooms["cancel"] = boardTools[8] }
     rooms["hideComments"] = module.forProperty("roomHideLabels")?.forProperty(code)?.toString()
     if let sort = module.forProperty("roomSortLabels")?.forProperty(code)?.toArray() as? [String] {
       for (key, label) in zip(["filterAndSort", "newestFirst", "oldestFirst"], sort) { rooms[key] = label }
@@ -1067,9 +1073,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if let label = module.forProperty("newBoardLabels")?.forProperty(code), label.isString {
       try? emitHomeBoardLabel(label.toString())
     }
-    if let labels = module.forProperty("boardWorkspaceLabels")?.forProperty(code)?.toArray() as? [String] {
-      board.configureBoardTools(labels)
-    }
+    if let boardTools { board.configureBoardTools(boardTools) }
     try? emitTabLabels(documents.toString())
     try? emitTourLabels(chapters.toString())
     try? emitWelcomeLabels(onboarding.toString())

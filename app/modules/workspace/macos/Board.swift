@@ -8521,6 +8521,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let resolved: Bool
   }
   private weak var roomPinMenu: NSMenu?
+  private var pinDeletion: (target: PinMenuTarget, alert: NSAlert)?
+  var presentPinDeletion: (NSAlert, NSWindow, @escaping (NSApplication.ModalResponse) -> Void) -> Void = {
+    $0.beginSheetModal(for: $1, completionHandler: $2)
+  }
 
   private func insertResolution(_ target: PinMenuTarget, in menu: NSMenu) {
     let title = target.resolved ? roomLabels["reopen"] ?? "Reopen" : roomLabels["resolve"] ?? "Resolve"
@@ -8539,6 +8543,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   private func refreshRoomPinMenu() {
+    if let pending = pinDeletion, menuThread(pending.target) == nil {
+      pinDeletion = nil
+      let sheet = pending.alert.window
+      sheet.sheetParent?.endSheet(sheet, returnCode: .cancel)
+    }
     guard let menu = roomPinMenu, let item = menu.items.first,
           let target = item.representedObject as? PinMenuTarget else { return }
     guard let thread = menuThread(target) else {
@@ -8587,6 +8596,45 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
 
+  @objc private func requestPinDeletion(_ item: NSMenuItem) {
+    guard let menu = roomPinMenu, item.menu === menu, let target = item.representedObject as? PinMenuTarget,
+          menuThread(target) != nil, pinDeletion == nil, let window, window.attachedSheet == nil else { return }
+    roomPinMenu = nil
+    let alert = NSAlert()
+    alert.messageText = roomLabels["deleteComment"] ?? "Delete comment?"
+    alert.informativeText = roomLabels["deleteDescription"] ?? "This removes the comment and all of its replies for everyone."
+    let cancel = alert.addButton(withTitle: roomLabels["cancel"] ?? "Cancel")
+    let delete = alert.addButton(withTitle: item.title)
+    delete.hasDestructiveAction = true
+    delete.keyEquivalent = ""
+    // Setting defaultButtonCell would replace Escape with Return.
+    cancel.keyEquivalent = "\u{1b}"
+    alert.window.initialFirstResponder = cancel
+    pinDeletion = (target, alert)
+    presentPinDeletion(alert, window) { [weak self, weak alert, weak window] response in
+      guard let self, let alert, pinDeletion?.alert === alert else { return }
+      pinDeletion = nil
+      window?.makeFirstResponder(self)
+      guard response == .alertSecondButtonReturn, let engine else { return }
+      let apply = { [weak self, weak engine] in
+        guard let self, let engine, self.engine === engine, menuThread(target) != nil else { return }
+        let pin = target.pin
+        run(keepingLabel: true) { [self] in
+          do {
+            _ = try await engine.deleteRoomComment(roomId: pin.room, pageId: pin.page, visit: target.visit,
+                                                   threadId: pin.thread, pane: pin.pane)
+            showNotice(roomLabels["commentDeleted"] ?? "Comment deleted")
+          } catch {
+            throw Failure(roomLabels["deleteError"] ?? "Could not delete the comment. Try again.")
+          }
+        }
+      }
+      // A reply can refresh the canvas while the confirmation is open.
+      if busy && afterEdit == nil { afterEdit = apply }
+      else { afterInspector(apply) }
+    }
+  }
+
   @objc private func hidePins() {
     if !hideRoomComments { toggleRoomComments() }
   }
@@ -8625,6 +8673,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                               action: #selector(copyPinText(_:)), keyEquivalent: "")
       copy.target = self
       copy.representedObject = target
+      menu.addItem(.separator())
+      let delete = menu.addItem(withTitle: roomLabels["delete"] ?? "Delete",
+                                action: #selector(requestPinDeletion(_:)), keyEquivalent: "")
+      delete.target = self
+      delete.representedObject = target
+      menu.addItem(.separator())
       menu.addItem(withTitle: roomLabels["hideComments"] ?? "Hide comments",
                    action: #selector(hidePins), keyEquivalent: "").target = self
       presentRoomPinMenu(menu, menuEvent, self)
