@@ -21,6 +21,7 @@ const server = createServer(async (req, res) => {
 });
 
 const secret = "planted provider secret";
+const rotated = "rotated provider secret";
 
 async function run(engine, origin) {
   const browser = await engine.launch();
@@ -69,10 +70,15 @@ async function run(engine, origin) {
     };
     const reply = (key, message) => page.evaluate(({ key, message }) => window.providers[key].port.postMessage(message),
       { key, message });
+    const credentials = { A: secret, B: secret, nested: secret };
     async function turn(key) {
       const { id } = await next(key, "credential");
-      await reply(key, { id, type: "credential", credential: secret });
+      const credential = credentials[key];
+      await reply(key, { id, type: "credential", credential });
       const open = await next(key, "open");
+      assert.equal(open.id, id);
+      assert.ok(open.credential === credential, "Wrong credential for this request");
+      assert.equal(open.credentialRevision, credential === rotated ? 1 : 0);
       const event = event => reply(key, { id, type: "event", event });
       return {
         open,
@@ -91,7 +97,8 @@ async function run(engine, origin) {
         return turns?.length === count && turns.at(-1).state !== "streaming";
       }, { id, count });
       const snapshot = await state(id);
-      assert.ok(!JSON.stringify(snapshot).includes(secret), "the provider secret reached the workspace state");
+      const published = JSON.stringify(snapshot);
+      assert.ok(!published.includes(secret) && !published.includes(rotated), "Credential in workspace state");
       return snapshot.conversation.map(turn => ({ state: turn.state, calls: turn.calls.map(call => call.state) }));
     };
     const shot = name => page.screenshot({ path: join(capture, engine.name() + "-" + name + ".png") });
@@ -282,7 +289,7 @@ async function run(engine, origin) {
 
     const abandoned = move(b, 240, 160);
     const discarded = { state: "stopped", calls: ["discarded"] };
-    async function stopRetry(revision, count, prefix) {
+    async function previewRetry(revision) {
       await button("Regenerate").click();
       const retry = await turn("B");
       assert.equal(retry.open.prompt, current.open.prompt);
@@ -290,6 +297,10 @@ async function run(engine, origin) {
       await expect(latest).toContainText("Preview at X 240, Y 160");
       await expect.poll(previewPixels).toBeGreaterThan(100);
       await checkRevision(revision);
+      return retry;
+    }
+
+    async function stopRetry(retry, revision, count, prefix) {
       await shot(prefix + "-preview");
       await button("Stop").click();
       assert.equal((await next("B", "abort")).id, retry.open.id);
@@ -300,17 +311,43 @@ async function run(engine, origin) {
       await checkRevision(revision);
       assert.equal((await card(b.id)).x, 96);
       await shot(prefix + "-stopped");
-      return retry;
     }
 
-    const stopped = await stopRetry(6, 4, "retry");
+    async function deliverLate(request, intent, expected) {
+      const id = request.open.id;
+      const callId = "replacement";
+      await reply("B", { id, type: "event", witness: true, event: { type: "commit", callId, intent } });
+      assert.deepEqual(await next("B", "observed"), {
+        type: "observed", id, callId, x: intent.x, revision: expected.revision,
+      });
+      await checkRevision(expected.revision);
+      assert.deepEqual(await projection(b.id), expected);
+      assert.equal((await card(a.id)).x, 300);
+    }
+
+    const stopped = await previewRetry(6);
+    const beforeRotation = await projection(b.id);
+    // Wait for the worker to publish the rotation before clicking Stop.
+    const before = await page.evaluateHandle(id => window.testAgentState(id), b.id);
+    credentials.B = rotated;
+    await control(b.id, "rotateCredential");
+    await page.waitForFunction(({ id, before }) => window.testAgentState(id) !== before, { id: b.id, before });
+    assert.deepEqual(await state(b.id), await before.jsonValue());
+    await before.dispose();
+    assert.deepEqual(await projection(b.id), beforeRotation);
+    await expect(button("Stop")).toBeEnabled();
+    await expect.poll(previewPixels).toBeGreaterThan(100);
+    await checkRevision(6);
+    await stopRetry(stopped, 6, 4, "retry");
     await button("Regenerate").click();
     const live = await turn("B");
     assert.notEqual(live.open.id, stopped.open.id);
     assert.equal(live.open.prompt, stopped.open.prompt);
     await live.preview("replacement", move(b, 300, 160));
     await expect(latest).toContainText("Preview at X 300, Y 160");
-    await stopped.commit("replacement", abandoned);
+    await deliverLate(stopped, abandoned, beforeRotation);
+    assert.equal((await state(b.id)).preview.intent.x, 300);
+    await live.say(`Previous ${secret}, current ${rotated}`);
     // Observe a later message on this port before allowing the live commit.
     await live.preview("replacement", fresh);
     await expect(latest).toContainText("Preview at X 320, Y 160");
@@ -327,6 +364,7 @@ async function run(engine, origin) {
       discarded, { state: "completed", calls: ["committed"] },
     ]);
     await checkRevision(7);
+    await expect(latest).toContainText("Previous [redacted], current [redacted]");
     await expect.poll(previewPixels).toBe(0);
     await expect(x).toHaveValue("320");
     assert.deepEqual([(await card(b.id)).x, (await card(b.id)).y], [320, 160]);
@@ -341,7 +379,8 @@ async function run(engine, origin) {
 
     const manual = await projection(b.id);
     assert.ok(manual.redo);
-    const prior = await stopRetry(8, 6, "before-revoke");
+    const prior = await previewRetry(8);
+    await stopRetry(prior, 8, 6, "before-revoke");
     await button("Regenerate").click();
     const revoked = await turn("B");
     assert.notEqual(revoked.open.id, prior.open.id);
@@ -356,15 +395,8 @@ async function run(engine, origin) {
     await expect(chat).toContainText("Access revoked");
     await expect(latest).toContainText("Move · Refused · Revoked");
     await expect.poll(previewPixels).toBe(0);
-    for (const [request, intent] of [[prior, abandoned], [revoked, fresh]]) {
-      const id = request.open.id;
-      const callId = "replacement";
-      await reply("B", { id, type: "event", witness: true, event: { type: "commit", callId, intent } });
-      assert.deepEqual(await next("B", "observed"), { type: "observed", id, callId, x: intent.x, revision: 8 });
-      await checkRevision(8);
-      assert.deepEqual(await projection(b.id), manual);
-      assert.equal((await card(a.id)).x, 300);
-    }
+    await deliverLate(prior, abandoned, manual);
+    await deliverLate(revoked, fresh, manual);
     assert.deepEqual((await settled(b.id, 7)).slice(-2), [discarded, { state: "revoked", calls: ["refused"] }]);
     const ended = await state(b.id);
     assert.deepEqual([ended.granted, ended.canUndo, ended.preview], [false, false, null]);
