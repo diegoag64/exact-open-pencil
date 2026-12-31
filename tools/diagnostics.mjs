@@ -318,10 +318,11 @@ for (const engine of [chromium, webkit]) {
       try {
         const sink = await installSink(context, publication);
         await exerciseWorkspace(context, origin, expect, engine === chromium && process.env.PENCIL_LOCAL_DIAGNOSTICS_PNG,
-          engine === chromium && process.env.PENCIL_RETENTION_PNG);
+          engine === chromium && process.env.PENCIL_RETENTION_PNG,
+          engine === chromium && process.env.PENCIL_EVENTS_PNG);
         checkPrivacy(sink.requests);
         assert.deepEqual(sink, { requests: [], errors: [] });
-        console.log("PASS local diagnostics preference, count, size, clear, cancel, retry, retention, saved copy, reload and silent sink");
+        console.log("PASS local diagnostics preference, count, size, recent events, clear, cancel, retry, retention, saved copy, reload and silent sink");
       } finally {
         await context.close();
       }
