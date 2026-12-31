@@ -199,23 +199,43 @@ component App:
     chooseRetention("500")
     focus("settings-diagnostics-retention")
   state diagnosticsLog = "empty"
-  state diagnosticsStats = ""
-  state diagnosticRows: DiagnosticRow[] = []
+  state diagnosticsHeader = ""
+  derive diagnosticsStats = diagnosticsHeader.slice(0, 64)
+  state diagnosticRows: DiagnosticRow[20000] = []
+  state pendingDiagnostics: DiagnosticRow[20000] = []
+  state pendingExpansion = false
   state expandedDiagnostic = ""
   action inspectDiagnostic(id: string):
     expandedDiagnostic = expandedDiagnostic == id ? "" : id
+  action showMoreDiagnostics():
+    if diagnosticsLog != "busy":
+      drawing-view.showMoreDiagnostics(target="board")
   action receiveDiagnosticsLog(value: string):
     let lines = value.slice(0, 8192).split("\n")
-    let summary = match lines.at(0) { case some(line) => line, case none => "" }
-    diagnosticsLog = part(summary, 0)
-    if value != "failed" && value != "overflow":
-      diagnosticsStats = summary.slice(0, 64)
-      // The first page has at most 20 rows of bounded FIG failure fields.
+    let summary = match lines.at(0) { case some(line) => line.slice(0, 64), case none => "" }
+    if value == "failed" || value == "overflow":
+      diagnosticsLog = value
+    else:
       let page = lines.slice(1, 21).map(line => line.slice(0, 256))
       let rows = page.map(line => DiagnosticRow(id=part(line, 0), error=part(line, 1), clock=part(line, 2), fields=part(line, 3)))
-      diagnosticRows = rows
-      if !rows.map(entry => entry.id).includes(expandedDiagnostic):
-        expandedDiagnostic = ""
+      let preserved = pendingExpansion || rows.map(entry => entry.id).includes(expandedDiagnostic)
+      if summary == "partial":
+        pendingDiagnostics = pendingDiagnostics.concat(rows)
+        pendingExpansion = preserved
+      else:
+        diagnosticsHeader = summary
+        if part(summary, 0) == "added":
+          // Paging the cached log must preserve any failed Clear or prune.
+          diagnosticRows = diagnosticRows.concat(rows)
+          focus(match rows.at(0) { case some(entry) => `diagnostic-${entry.id}`, case none => "settings-clear-diagnostics" })
+        else:
+          diagnosticsLog = part(summary, 0)
+          diagnosticRows = pendingDiagnostics.concat(rows)
+          pendingDiagnostics = []
+          pendingExpansion = false
+          if !preserved:
+            expandedDiagnostic = ""
+  derive diagnosticsProgress = part(diagnosticsLabels, 15).split("{shown}").join(`${diagnosticRows.length}`).split("{total}").join(part(diagnosticsStats, 3))
   derive diagnosticsSummary = part(diagnosticsStats, 1) == "" ? "" : part(diagnosticsLabels, 13).split("{count}").join(part(diagnosticsStats, 1)).split("{size}").join(part(diagnosticsStats, 2))
   derive canClearDiagnostics = diagnosticsLog == "ready" || diagnosticsLog == "failed" || diagnosticsLog == "overflow"
   action askClearDiagnostics():
@@ -390,7 +410,7 @@ component App:
     showModal("settings")
     drawing-view.watchFontCache(target="board", shown=true)
     diagnosticsLog = "empty"
-    diagnosticsStats = ""
+    diagnosticsHeader = ""
     drawing-view.watchDiagnostics(target="board", shown=true)
     if editorAvailable:
       focus("settings-done")
@@ -1408,7 +1428,7 @@ component App:
                     column(max-height=240, overflow="auto", gap=6):
                       for entry in diagnosticRows key=entry.id:
                         column(gap=6, flex-shrink=0):
-                          button(tabindex=0, style=[Tool], flex-direction=(mirrored ? "row-reverse" : "row"), height="auto", padding-top=8, padding-bottom=8, gap=8, aria-expanded=(expandedDiagnostic == entry.id), press=inspectDiagnostic(entry.id), keydown=guardActivationRepeat, testId="diagnostics-event"):
+                          button(tabindex=0, style=[Tool], flex-direction=(mirrored ? "row-reverse" : "row"), height="auto", padding-top=8, padding-bottom=8, gap=8, aria-expanded=(expandedDiagnostic == entry.id), press=inspectDiagnostic(entry.id), keydown=guardActivationRepeat, id=`diagnostic-${entry.id}`, testId="diagnostics-event"):
                             column(flex=1, min-width=0, gap=3):
                               text(part(diagnosticsLabels, 14), white-space="normal", overflow-wrap="anywhere", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
                               text(entry.error, color="error", white-space="normal", overflow-wrap="anywhere", text-align=(mirrored ? "right" : "left"), direction="ltr")
@@ -1416,6 +1436,11 @@ component App:
                             text(expandedDiagnostic == entry.id ? "−" : "+", aria-hidden=true, color="muted", font-size=16)
                           if expandedDiagnostic == entry.id:
                             text(entry.fields, testId="diagnostics-fields", padding-left=12, padding-right=12, white-space="normal", overflow-wrap="anywhere", color="surface", font-size=13, direction="ltr", text-align=(mirrored ? "right" : "left"))
+                    if part(diagnosticsStats, 3) != "":
+                      row(flex-direction=(mirrored ? "row-reverse" : "row"), flex-wrap="wrap", align-items="center", gap=8):
+                        text(diagnosticsProgress, role="status", id="diagnostics-progress", flex-grow=1, color="muted", font-size=14, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
+                        button(tabindex=0, style=[Tool], aria-describedby="diagnostics-progress", aria-disabled=(diagnosticsLog == "busy"), press=showMoreDiagnostics, keydown=guardActivationRepeat, background-color="panel.field", color="surface", height=38):
+                          text(part(diagnosticsLabels, 16))
                   row(flex-direction=(mirrored ? "row-reverse" : "row"), flex-wrap="wrap", align-items="center", gap=8):
                     text(diagnosticsSummary, role="status", id="diagnostics-stats", testId="diagnostics-stats", flex-grow=1, color="muted", font-size=14, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
                     button(tabindex=0, style=[Tool], justify-content="center", aria-describedby="diagnostics-stats", aria-disabled=!canClearDiagnostics, press=askClearDiagnostics, keydown=guardActivationRepeat, id="settings-clear-diagnostics", testId="settings-clear-diagnostics", background-color="panel.field", color=(canClearDiagnostics ? "error" : "muted"), height=38):
