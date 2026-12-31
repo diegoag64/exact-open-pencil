@@ -11201,7 +11201,9 @@ class Workspace {
       if (invalid) button.setAttribute("aria-invalid", "true");
       else button.removeAttribute("aria-invalid");
       if (kind === "switch") button.setAttribute("aria-checked", String(checked));
-      if (control.trigger && !run.overlays.has(path)) this.bindBehaviourOverlay(run, control);
+      // An authored-open panel can replace its trigger completely.
+      if ((kind === "popover" || kind === "tooltip") && !run.overlays.has(path))
+        this.bindBehaviourOverlay(run, control);
     }
     for (const control of controls) {
       const layer = run.overlays.get(control.path);
@@ -11212,8 +11214,8 @@ class Workspace {
       const targets = [button];
       children.clear();
       for (const [path, child] of buttons) {
-        if (path.startsWith(control.trigger + "/")) targets.push(child);
-        if (path.startsWith(control.content + "/")) {
+        if (control.trigger && path.startsWith(control.trigger + "/")) targets.push(child);
+        if (control.content && path.startsWith(control.content + "/")) {
           children.add(child);
           const nested = run.overlays.get(path);
           if (nested) children.add(nested.content);

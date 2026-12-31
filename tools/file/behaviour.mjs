@@ -397,7 +397,7 @@ async function check(browser, name) {
       await expect(preview, "Popover alone enables preview").toBeVisible();
       const baseline = await state();
       await preview.click();
-      await expect(overlay.getByRole("button")).toHaveCount(1);
+      await expect(overlay.getByRole("button")).toHaveCount(file === "panel-only-popover" ? 0 : 1);
       return baseline;
     }
     const settings = overlay.getByRole("button", { name: "Settings" });
@@ -477,6 +477,20 @@ async function check(browser, name) {
       await expect(settings, fixture + " returns focus to its closed trigger").toBeFocused();
       await page.keyboard.press("Enter");
       await expect(wifi).toBeVisible();
+      await stop.click();
+    }
+    for (const fixture of ["replacement-popover", "panel-only-popover"]) {
+      await popoverPreview(fixture);
+      if (fixture === "replacement-popover") await settings.click();
+      await expect(wifi).toBeVisible();
+      await expect(settings).toHaveCount(0);
+      await wifi.focus();
+      await page.keyboard.press("Escape");
+      await expect(settings, fixture + " dismisses before exiting preview").toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(wifi).toBeVisible();
+      await page.mouse.click(rect.x - 90 * scale, rect.y + 24 * scale);
+      await expect(settings).toHaveAttribute("aria-expanded", "false");
       await stop.click();
     }
     await popoverPreview("nested-popover");

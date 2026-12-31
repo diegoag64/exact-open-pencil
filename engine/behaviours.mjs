@@ -75,7 +75,8 @@ export function playbackControls(graph, rootId, { behaviourControls, openedContr
       const trigger = control.parts.trigger;
       function slots(layout, scene) {
         const parts = layout?.parts ?? {};
-        if (parts.trigger || !trigger || !findLayerByPath(scene, rootId, trigger)) return parts;
+        if (parts.trigger || !trigger || parts.content === trigger) return parts;
+        if (!findLayerByPath(scene, rootId, trigger)) return parts;
         return { ...parts, trigger };
       }
       controls.set(path, {

@@ -32,7 +32,9 @@ const solid = (r, g, b) => [{ type: "SOLID", visible: true, opacity: 1,
 function popoverDocument(generateId, fixture) {
   const nested = fixture === "nested-popover";
   const unbound = fixture === "unbound-popover";
-  const initiallyOpen = fixture === "open-popover" || unbound;
+  const panelOnly = fixture === "panel-only-popover";
+  const replacement = fixture === "replacement-popover";
+  const initiallyOpen = fixture === "open-popover" || unbound || panelOnly;
   const graph = new SceneGraph(generateId);
   const [page] = graph.getPages();
   function label(frame, text, width = frame.width) {
@@ -70,17 +72,18 @@ function popoverDocument(generateId, fixture) {
       name: `Open=${value}, Interaction=${interaction}`, x: 12 + index * 264, y: 12 + row * 180,
       width: 240, height: 160, componentPropertyValues: { Open: value, Interaction: interaction },
     });
-    const trigger = graph.createNode("FRAME", component.id, {
-      // The closed trigger reuses the open panel's layer name.
-      name: fixture === "open-popover" && !index ? "Panel" : "Trigger",
-      x: 48, y: 8, width: 144, height: 48, cornerRadius: 10,
-      componentPropertyReferences: unbound && !index ? [] : slot("target"), fills: solid(...colors[interaction]),
-    });
-    if (button) graph.createInstance(button.id, trigger.id, { name: "Settings", x: 24 });
-    else label(trigger, "Settings");
+    if (!index || !(panelOnly || replacement)) {
+      const trigger = graph.createNode("FRAME", component.id, {
+        name: fixture === "open-popover" && !index ? "Panel" : "Trigger",
+        x: 48, y: 8, width: 144, height: 48, cornerRadius: 10,
+        componentPropertyReferences: unbound && !index ? [] : slot("target"), fills: solid(...colors[interaction]),
+      });
+      if (button) graph.createInstance(button.id, trigger.id, { name: "Settings", x: 24 });
+      else label(trigger, "Settings");
+    }
     if (index) {
       const content = graph.createNode("FRAME", component.id, {
-        name: "Panel", y: 72, width: 240, height: 80, cornerRadius: 14,
+        name: replacement ? "Trigger" : "Panel", y: 72, width: 240, height: 80, cornerRadius: 14,
         componentPropertyReferences: slot("panel"), fills: solid(28, 35, 60), visible: false,
       });
       label(content, "Wi-Fi", 128);
@@ -217,7 +220,8 @@ if (mode === "compare") {
   await Bun.write(file("transition"), (await figFormat.writeDocument(timed.graph)).data);
   const tooltip = tooltipDocument(() => `2:${++localId}`);
   await Bun.write(file("tooltip"), (await figFormat.writeDocument(tooltip)).data);
-  for (const fixture of ["popover", "nested-popover", "open-popover", "unbound-popover"]) {
+  for (const fixture of ["popover", "nested-popover", "open-popover", "unbound-popover",
+    "replacement-popover", "panel-only-popover"]) {
     const popover = popoverDocument(() => `2:${++localId}`, fixture);
     await Bun.write(file(fixture), (await figFormat.writeDocument(popover)).data);
   }
