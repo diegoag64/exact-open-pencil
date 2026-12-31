@@ -1835,6 +1835,8 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
         if (matched) {
           if (lightOverride === basic) live[2] = [custom.id, otherDefault];
           live[5] = [otherDefault];
+          equal(instances.map(node => overrides(reference, node).name),
+            instances.map((_, index) => index >= (state.resetCount ?? 0)));
           equal(overrides(reference).swaps, [true, destination === "Special"]);
           equal(overrides(reference, dark.explicit).swaps, [false]);
         }
@@ -1881,12 +1883,31 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
         await checkHistory(before, after);
         return after;
       };
+      const resetInstance = (instance, recorded = true) => {
+        const api = new FigmaAPI(reference, { flushComponentSync: editor.flushComponentSync });
+        editor.recordEdit({ label: "Reset instance", selection: "keep" }, () => {
+          api.getNodeById(instance.id).removeOverrides();
+          editor.runLayoutForNode(instance.id);
+        });
+        if (recorded) revision++;
+        equal(send(writer, { kind: "instanceReset", id: instance.id }).revision, revision);
+      };
       try {
         if (matched) {
           // The same Basic child can now be inherited or assigned. Change the
           // default in a fresh session to distinguish them after FIG import.
           await compare(false, matched);
-          await changeDefault(matched, premium.id);
+          let before = await changeDefault(matched, premium.id);
+          // Reset clears the imported name override on just the selected card.
+          // It does not recreate the missing Basic swap until FIG import.
+          for (const [index, instance] of instances.entries()) {
+            resetInstance(instance);
+            equal(editor.undo.undoLabel, "Reset instance");
+            const after = { ...before, resetCount: index + 1 };
+            await compare(false, after);
+            await checkHistory(before, after);
+            before = after;
+          }
           return;
         }
         await compare(true);
@@ -1967,16 +1988,10 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
         const reset = { member: member.id, badges: [custom.id, lightOverride?.id ?? premium.id] };
         const staleSwap = returned.badges[1] !== reset.badges[1];
         equal(overrides(reference), { name: imported, swaps: [true, !!lightOverride || staleSwap] });
-        const api = new FigmaAPI(reference, { flushComponentSync: editor.flushComponentSync });
-        editor.recordEdit({ label: "Reset instance", selection: "keep" }, () => {
-          api.getNodeById(explicit.id).removeOverrides();
-          editor.runLayoutForNode(explicit.id);
-        });
         const recorded = imported || staleSwap;
+        resetInstance(explicit, recorded);
         equal(overrides(reference), { name: false, swaps: [true, !!lightOverride] });
         equal(editor.undo.undoLabel, recorded ? "Reset instance" : "Switch variant");
-        if (recorded) revision++;
-        equal(send(writer, { kind: "instanceReset", id: explicit.id }).revision, revision);
         await compare(false, reset);
         await checkHistory(recorded ? returned : onDark, reset);
 
