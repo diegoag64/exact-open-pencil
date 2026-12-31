@@ -44,10 +44,26 @@
   var holdCommit = false
   var held: Commit?
   var observed: [String: Any]?
+  var credential: String?
+  private var credentialRequest: Int?
+  private(set) var opened: (id: Int, revision: Int, reply: ProcessCompanion.Reply)?
 
   init(_ process: ProcessCompanion) { self.process = process }
 
   func receive(_ request: [String: Any], reply: @escaping ProcessCompanion.Reply) {
+    // Resolve synthetic values at the bridge. The child still gets only its prompt.
+    if let credential, let id = request["id"] as? Int {
+      if request["type"] as? String == "credential" {
+        credentialRequest = id
+        opened = nil
+        Task { try? await reply(["type": "credential", "credential": credential]) }
+        return
+      }
+      if request["type"] as? String == "open", id == credentialRequest,
+         request["credential"] as? String == credential, let revision = request["credentialRevision"] as? Int {
+        opened = (id, revision, reply)
+      }
+    }
     if request["type"] as? String == "observed" {
       observed = request
       return
@@ -589,7 +605,27 @@ extension Board {
       try checkCard(revision, 96, 80)
       return held
     }
+    func deliver(_ commit: DelayedCompanion.Commit, x: Int, revision: Int) async throws {
+      delayed.observed = nil
+      try await commit.deliver()
+      try await wait("late retry commit at the host") { delayed.observed != nil && !client.acting }
+      let receipt = delayed.observed
+      try expect(receipt?["id"] as? Int == commit.id && receipt?["callId"] as? String == "one" &&
+                 receipt?["x"] as? Int == x && receipt?["revision"] as? Int == revision,
+                 "Wrong late commit or document revision for X \(x)")
+      try checkCard(revision, 96, 80)
+    }
+
+    let previous = "offline previous", current = "offline current"
+    delayed.credential = previous
     let stopped = try await heldRetry("delayed", x: 240, revision: 24)
+    try expect(delayed.opened?.id == stopped.id && delayed.opened?.revision == 0, "Wrong initial credential")
+    delayed.credential = current
+    try await client.control("rotateCredential")
+    try checkCard(24, 96, 80)
+    try expect(children[9].isRunning && client.state?.preview?.intent.x == 240 &&
+               client.state?.preview?.revision == 24 && controls.stop.isEnabled &&
+               processCalls() == ["preview"] && state?.redo != nil, "Rotation interrupted the preview")
     try capture("retry-preview", preview: true, previewX: 240)
     controls.stop.performClick(nil)
     try await wait("stopped retry") {
@@ -606,7 +642,14 @@ extension Board {
       client.state?.preview?.intent.x == 300 && !client.acting
     }
     try expect(children.count == 11 && children[10].isRunning, "Missing subsequent retry")
-    try await stopped.deliver()
+    guard let replacement = delayed.opened, replacement.id != stopped.id, replacement.revision == 1 else {
+      throw Failure("Expected a fresh request with the rotated credential")
+    }
+    try await deliver(stopped, x: 240, revision: 24)
+    try expect(client.state?.preview?.intent.x == 300 && processCalls() == ["preview"],
+               "Late commit replaced the live preview")
+    let echo = ["type": "text", "text": "Previous \(previous), current \(current)"]
+    try await replacement.reply(["type": "event", "event": echo])
     // A new preview on the same port fences the old commit before we release the live one.
     try Data().write(to: URL(fileURLWithPath: "late.sent"))
     try await wait("preview update after late delivery") {
@@ -623,6 +666,10 @@ extension Board {
         state?.revision == 25 && !controls.undo.isHidden && controls.undo.isEnabled
     }
     try checkCard(25, 340, 160)
+    let redacted = "Previous [redacted], current [redacted]"
+    try expect(client.state?.conversation.last?.text == redacted && controls.transcript.string.contains(redacted) &&
+               !controls.transcript.string.contains(previous) && !controls.transcript.string.contains(current),
+               "Wrong redaction after rotation")
     try expect(processCalls() == ["committed"] && state?.redo == nil, "Expected one live move")
     try capture("retry-committed")
     controls.undo.performClick(nil)
@@ -649,16 +696,8 @@ extension Board {
     try await wait("revoked during retry") {
       !children[12].isRunning && controls.status.stringValue == "Access revoked" && !client.acting
     }
-    for (commit, x) in [(prior, 240), (revoked, 340)] {
-      delayed.observed = nil
-      try await commit.deliver()
-      try await wait("late retry commit at the host") { delayed.observed != nil && !client.acting }
-      let receipt = delayed.observed
-      try expect(receipt?["id"] as? Int == commit.id && receipt?["callId"] as? String == "one" &&
-                 receipt?["x"] as? Int == x && receipt?["revision"] as? Int == 26,
-                 "Wrong late commit or document revision for X \(x)")
-      try checkCard(26, 96, 80)
-    }
+    try await deliver(prior, x: 240, revision: 26)
+    try await deliver(revoked, x: 340, revision: 26)
     let ended = client.state?.conversation.suffix(2)
     try expect(ended?.map(\.state) == ["stopped", "revoked"] &&
                ended?.first?.calls.map(\.state) == ["discarded"] && processCalls() == ["refused"] &&

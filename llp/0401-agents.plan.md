@@ -35,6 +35,8 @@
 
 **Step 16.** Stop one retry and revoke access during the next preview. Deliver both commits on their original requests after revocation. Check the manual edit and revision after each delivery, the discarded and refused calls, the cleared overlay and document Undo.
 
+**Step 17.** Rotate the synthetic credential while the retry preview is visible. Stop and regenerate with the new credential and the same call ID. Deliver the stopped commit during the replacement preview. Check both values are redacted, the manual edit survives late delivery and duplicate live commits produce one undoable move.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -69,4 +71,6 @@
 
 [Step 16 evidence](../evidence/0401.md#step-16-revoke-during-the-next-retry-preview) traces the two commits through the same host port after revocation. The earlier retry stays discarded and the next call records the revoked refusal.
 
-Next, rotate the synthetic credential during a retry preview and check that the old request cannot commit into the replacement turn. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 17 evidence](../evidence/0401.md#step-17-rotate-during-a-retry-preview) covers the credential revision at Regenerate, the stopped request's late commit and the redacted replacement reply.
+
+Next, stop while the offline credential lookup is pending. Regenerate and deliver the previous lookup result during the new request. Check that only the new result opens a stream. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
