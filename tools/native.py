@@ -75,7 +75,7 @@ def package(work, out, test, scoped_files=False, automation=False, vectors=False
     module = app / "modules/workspace/macos"
     assets = module / "Resources/Engine.bundle"
     bundle(work, assets, test, "mac-host.mjs", "engine.js", constant_credential=automation_reopen_control,
-           native_room_fixture=rooms)
+           native_room_fixture=rooms, agents=agents)
     web.bundle_web_helpers(app / "modules/workspace/web")
     for cursor in ("hand", "hand-grab", "zoom-in", "zoom-out"):
         shutil.copy(SOURCE / "packages/vue/src/shared/assets/cursors" / (cursor + ".svg"), assets)
@@ -970,6 +970,7 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
     assert "PASS native Share searched text, authors and anchors with local pins, drafts and live reply focus" in lines, "\n".join(lines)
     assert "PASS native Share combined search with remote resolution and Show resolved" in lines, "\n".join(lines)
     assert "PASS native Only my threads followed names, live replies, search and resolution locally" in lines, "\n".join(lines)
+    assert "PASS native Share sorted by start time with stable ties, filters, live replies and local drafts" in lines, "\n".join(lines)
     assert "PASS overlap, toggle, pin switches and remote resolution preserved independent drafts" in lines, "\n".join(lines)
     assert "PASS ruler blocked the pin click; hiding it made the same point clickable" in lines, "\n".join(lines)
     assert "PASS inactive-pane pin activated its own page and focused Reply with its draft" in lines, "\n".join(lines)
@@ -998,7 +999,7 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
       assert.deepEqual(await read(process.argv[1]), await read(process.argv[2]));
       console.log("PASS decoded scoped FIGs: both peers kept the pin reply under its resolved thread");
     """, folder / "native-pin-threads-copy.fig", folder / "peer-pin-threads-copy.fig"], cwd=SOURCE, check=True)
-    for step, name in [(38, "pin-threads"), (42, "share-thread"), (43, "search"), (44, "my-threads")]:
+    for step, name in [(38, "pin-threads"), (42, "share-thread"), (43, "search"), (44, "my-threads"), (45, "thread-sort")]:
         png = (folder / f"native-rooms-{name}.png").read_bytes()
         assert png.startswith(b"\x89PNG\r\n\x1a\n")
         if visual_out:
@@ -1209,7 +1210,8 @@ def verify_agents(product, folder, visual_out):
                  "agent-stale-preview.png", "agent-stale-edit.png", "agent-stale-refused.png",
                  "agent-fresh-preview.png", "agent-fresh-commit.png", "agent-fresh-undo.png",
                  "agent-retry-preview.png", "agent-retry-stopped.png", "agent-retry-late.png",
-                 "agent-retry-committed.png", "agent-retry-undone.png"):
+                 "agent-retry-committed.png", "agent-retry-undone.png",
+                 "agent-revoke-preview.png", "agent-revoke-late.png"):
         assert (folder / name).stat().st_size > 0
         if visual_out:
             visual_out.mkdir(parents=True, exist_ok=True)

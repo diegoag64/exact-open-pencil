@@ -33,6 +33,8 @@
 
 **Step 15.** Stop a fresh retry at its preview. Regenerate with the same call ID and a different destination. Deliver the stopped commit while the new preview is visible. Require the same revision and manual edit until the live turn commits once. Undo reply must restore X 96 and leave the stopped call discarded.
 
+**Step 16.** Stop one retry and revoke access during the next preview. Deliver both commits on their original requests after revocation. Check the manual edit and revision after each delivery, the discarded and refused calls, the cleared overlay and document Undo.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -65,4 +67,6 @@
 
 [Step 15 evidence](../evidence/0401.md#step-15-stop-a-retry-during-preview) covers late delivery across two retries on one provider port. The host probe distinguishes the stopped X 30 move from the live X 50 move. The workspaces use X 240 for the stopped move.
 
-Next, revoke access during the subsequent preview and check late commits from both retries. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 16 evidence](../evidence/0401.md#step-16-revoke-during-the-next-retry-preview) traces the two commits through the same host port after revocation. The earlier retry stays discarded and the next call records the revoked refusal.
+
+Next, rotate the synthetic credential during a retry preview and check that the old request cannot commit into the replacement turn. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.

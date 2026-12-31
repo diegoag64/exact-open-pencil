@@ -23,6 +23,8 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
   private let disclosure = NSTextField(wrappingLabelWithString: "")
   private let status = NSTextField(labelWithString: "")
   private let commentTitle = NSTextField(labelWithString: "")
+  private let commentSort = RoomThreadPicker(frame: .zero, pullsDown: false)
+  private lazy var commentHeader = NSStackView(views: [commentTitle, commentSort])
   private let commentSearch = NSSearchField()
   private var searches: [String: (room: String, query: String)] = [:]
   private let showResolved = RoomButton(title: "", target: nil, action: nil)
@@ -42,7 +44,7 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
   private let replySend = RoomButton(title: "", target: nil, action: nil)
   private let replyError = NSTextField(wrappingLabelWithString: "")
   private lazy var replyRow = NSStackView(views: [replyInput, replySend])
-  private lazy var comments = NSStackView(views: [commentTitle, filters, commentScroll, commentRow, commentError,
+  private lazy var comments = NSStackView(views: [commentHeader, filters, commentScroll, commentRow, commentError,
                                                   threadRow, resolutionError, replyRow, replyError])
   private struct ReplyPage: Hashable {
     let tab, room, page: String
@@ -115,6 +117,16 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     guestName.target = self
     guestName.action = #selector(commitGuestName)
     guestName.widthAnchor.constraint(equalToConstant: 230).isActive = true
+    commentSort.identifier = .init("room-comment-sort")
+    commentSort.setAccessibilityIdentifier("room-comment-sort")
+    commentSort.addItems(withTitles: ["Newest first", "Oldest first"])
+    commentSort.selectItem(at: board.oldestCommentsFirst ? 1 : 0)
+    commentSort.target = self
+    commentSort.action = #selector(changeCommentSort)
+    commentSort.traverse = { [weak self] event in
+      guard let self else { return false }
+      return traverse?(event, commentSort) ?? false
+    }
     commentSearch.identifier = .init("room-comment-search")
     commentSearch.setAccessibilityIdentifier("room-comment-search")
     commentSearch.delegate = self
@@ -189,7 +201,8 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     guard !isHidden else { return [] }
     let fields: [NSControl] = [share, copy, leave, input, join, guestName]
     let peers = peerList.arrangedSubviews.compactMap { $0 as? NSControl }
-    return [toggle] + (open ? (fields + peers + [commentSearch, showResolved, onlyMine, commentInput, commentSend, replyThread, resolveThread, replyInput, replySend])
+    return [toggle] + (open ? (fields + peers + [commentSort, commentSearch, showResolved, onlyMine,
+                                                commentInput, commentSend, replyThread, resolveThread, replyInput, replySend])
       .filter { !$0.isHiddenOrHasHiddenAncestor && $0.isEnabled } : [])
   }
 
@@ -209,6 +222,9 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     guestName.setAccessibilityLabel(labels["yourName"] ?? "Your name")
     peersTitle.stringValue = labels["inThisRoom"] ?? "In this room"
     commentTitle.stringValue = labels["comments"] ?? "Comments"
+    commentSort.setAccessibilityLabel(labels["filterAndSort"] ?? "Filter and sort")
+    commentSort.item(at: 0)?.title = labels["newestFirst"] ?? "Newest first"
+    commentSort.item(at: 1)?.title = labels["oldestFirst"] ?? "Oldest first"
     commentSearch.placeholderString = labels["searchComments"] ?? "Search comments"
     commentSearch.setAccessibilityLabel(commentSearch.placeholderString)
     showResolved.title = labels["showResolved"] ?? "Show resolved comments"
@@ -225,7 +241,7 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     replySend.title = labels["postReply"] ?? "Post reply"
     replyError.stringValue = commentError.stringValue
     for view in [details, presence, peerList, roomRow, joinRow, guestName, peersTitle,
-                 comments, commentRow, commentInput, commentTitle, commentList, commentError,
+                 comments, commentRow, commentInput, commentHeader, commentTitle, commentSort, commentList, commentError,
                  filters, commentSearch, showResolved, onlyMine, threadRow, replyThread, resolveThread, resolutionError, replyRow, replyInput, replyError] {
       view.userInterfaceLayoutDirection = userInterfaceLayoutDirection
     }
@@ -281,7 +297,11 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     }
     comments.isHidden = room?.hasDocument != true
     showResolved.state = board.showResolvedRoomComments ? .on : .off
-    let threads = board.roomComments
+    // The room supplies oldest first. Sort only Share, keeping ties in the same order in both directions.
+    var threads = board.roomComments
+    if !board.oldestCommentsFirst {
+      threads.sort { $1.createdAt.utf16.lexicographicallyPrecedes($0.createdAt.utf16) }
+    }
     let query = searchFold(commentSearch.stringValue.trimmingCharacters(in: .whitespacesAndNewlines))
     let author = room?.guestName ?? ""
     let matches = threads.filter { thread in
@@ -410,6 +430,11 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
 
   @objc private func toggleOnlyMine() {
     board.onlyMyThreads = onlyMine.state == .on
+    refresh()
+  }
+
+  @objc private func changeCommentSort() {
+    board.oldestCommentsFirst = commentSort.indexOfSelectedItem == 1
     refresh()
   }
 
@@ -601,7 +626,8 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     let replyHeight = (threadRow.isHidden ? 0 : 29) + (replyRow.isHidden ? 0 : 29) + (replyError.isHidden ? 0 : 36)
     let commentRows = 49 + (commentScroll.isHidden ? 0 : 81) + (commentError.isHidden ? 0 : 36) +
       (resolutionError.isHidden ? 0 : 36) + replyHeight
-    let commentHeight = comments.isHidden ? 0 : CGFloat(commentRows) + filters.fittingSize.height + comments.spacing
+    let commentHeight = comments.isHidden ? 0 : CGFloat(commentRows) + filters.fittingSize.height + comments.spacing +
+      commentHeader.fittingSize.height - commentTitle.fittingSize.height
     return open ? 102 + presenceHeight + commentHeight + disclosure.cell!.cellSize(forBounds: CGRect(x: 0, y: 0, width: max(1, width - 24), height: 100)).height : 32
   }
 
@@ -837,6 +863,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     }
     if let search = module.forProperty("roomSearchLabels")?.forProperty(code)?.toArray() as? [String] {
       for (key, label) in zip(["searchComments", "noMatches", "onlyMine"], search) { rooms[key] = label }
+    }
+    if let sort = module.forProperty("roomSortLabels")?.forProperty(code)?.toArray() as? [String] {
+      for (key, label) in zip(["filterAndSort", "newestFirst", "oldestFirst"], sort) { rooms[key] = label }
     }
     workspace.rooms.configure(rooms, arabic: code == "ar")
     let names = module.forProperty("paneNames")

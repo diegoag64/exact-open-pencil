@@ -741,6 +741,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   lazy var onlyMyThreads = recentStore.bool(forKey: onlyMineKey) {
     didSet { recentStore.set(onlyMyThreads, forKey: onlyMineKey) }
   }
+  private let oldestFirstKey = "pencil.oldestCommentsFirst"
+  lazy var oldestCommentsFirst = recentStore.bool(forKey: oldestFirstKey) {
+    didSet { recentStore.set(oldestCommentsFirst, forKey: oldestFirstKey) }
+  }
   private var defaultGuestName = ""
   var showResolvedRoomComments = false {
     didSet { if oldValue != showResolvedRoomComments { needsDisplay = true } }
