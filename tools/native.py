@@ -1171,6 +1171,7 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
     assert peer_code == 0, f"native-interop browser peer failed with exit {peer_code}"
     assert "PASS native-to-browser room interop, reconnect convergence, and reverse join" in output, output
     assert "PASS native Share synchronized Resolve and Reopen in both directions" in output, output
+    assert "PASS mixed room Delete reply in both directions with native draft intact" in output, output
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { figFormat } from "@open-pencil/core/io";
@@ -1205,6 +1206,26 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
         }
       }
       console.log("PASS ten mixed room FIGs preserved thread, reply, anchors and resolution timestamps");
+      const both = await read("native", "both-replies");
+      assert.deepEqual(both, await read("browser", "both-replies"));
+      assert.ok(ids.browserReply && ids.browserReply !== ids.reply);
+      const [native, browser] = both.replies;
+      assert.deepEqual([browser.id, browser.author, browser.text, !!browser.deleted],
+        [ids.browserReply, "Browser Indigo", "Looks good", false]);
+      assert.ok(both.updatedAt > previous.updatedAt);
+      assert.deepEqual(both, { ...previous, replies: [...previous.replies, browser], updatedAt: both.updatedAt });
+
+      previous = both;
+      for (const stage of ["native-deleted", "browser-deleted"]) {
+        const thread = await read("native", stage);
+        assert.deepEqual(thread, await read("browser", stage), stage);
+        assert.ok(thread.updatedAt > previous.updatedAt, stage);
+        const replies = [stage === "native-deleted" ? native : { ...native, deleted: true },
+          { ...browser, deleted: true }];
+        assert.deepEqual(thread, { ...both, replies, updatedAt: thread.updatedAt }, stage);
+        previous = thread;
+      }
+      console.log("PASS six mixed room FIGs preserved both reply IDs, bodies and successive tombstones");
     """, folder], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
@@ -1235,10 +1256,13 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
         capture.write_bytes(png)
         print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
         for side in ("native", "browser"):
-            for stage in ("resolved", "reopened"):
-                png = (folder / f"{side}-native-{stage}.png").read_bytes()
+            for stage in ("native-resolved", "native-reopened", "both-replies", "native-deleted", "browser-deleted"):
+                png = (folder / f"{side}-{stage}.png").read_bytes()
                 assert png.startswith(b"\x89PNG\r\n\x1a\n")
-                capture = visual_out / f"0402-step55-{side}-{stage}.png"
+                if stage in ("native-resolved", "native-reopened"):
+                    capture = visual_out / f"0402-step55-{side}-{stage.removeprefix('native-')}.png"
+                else:
+                    capture = visual_out / f"0402-step56-{side}-{stage}.png"
                 capture.write_bytes(png)
                 print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
 
@@ -1353,7 +1377,9 @@ def verify_agents(product, folder, visual_out):
                  "agent-regenerate-manual-redo-stopped.png", "agent-regenerate-manual-redo-edit.png",
                  "agent-regenerate-manual-redo-fresh.png", "agent-regenerate-manual-redo-undo.png",
                  "agent-regenerate-manual-branch.png", "agent-regenerate-manual-branch-undo.png",
-                 "agent-regenerate-manual-branch-redo.png"):
+                 "agent-regenerate-manual-branch-redo.png", "agent-regenerate-manual-branch-lookup.png",
+                 "agent-regenerate-manual-branch-preview.png", "agent-regenerate-manual-branch-commit.png",
+                 "agent-regenerate-manual-branch-reverted.png"):
         assert (folder / name).stat().st_size > 0
         if visual_out:
             visual_out.mkdir(parents=True, exist_ok=True)

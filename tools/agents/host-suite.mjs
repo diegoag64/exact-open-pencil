@@ -767,8 +767,65 @@ async function regenerateStoppedReply(manualMove) {
     await checkManualMove(baseX, 14, priorStep, manual.undo);
     f.canvas.apply(f.canvas.request({ kind: "redo" }));
     await checkManualMove(45, 15, manualStep, null);
+    await regenerateOnBranch(retry, lookup.id, manualStep, replyStep);
+  } else {
+    assert.deepEqual(retry.opened(), [replacement.id, lookup.id]);
   }
-  assert.deepEqual(retry.opened(), [replacement.id, lookup.id]);
+}
+
+async function regenerateOnBranch(retry, previousId, manualStep, discardedStep) {
+  const { f, agent, replacement } = retry;
+  const prior = f.turns();
+  const branch = f.canvas.sync(-1);
+  const changes = f.state.changes;
+  const opened = [replacement.id, previousId];
+  function checkBranch() {
+    assert.deepEqual(f.canvas.sync(-1), branch);
+    assert.equal(f.canvas.undoStep(), manualStep);
+    assert.equal(f.state.changes, changes);
+    assert.equal(f.state.published.canUndo, false);
+  }
+
+  await f.host.control("regenerate");
+  const lookup = await agent.next("credential");
+  assert.ok(lookup.id > previousId);
+  assert.deepEqual(retry.opened(), opened);
+  assert.deepEqual(f.turns(), [...prior, { state: "streaming", calls: [] }]);
+  assert.equal(f.state.published.preview, null);
+  checkBranch();
+
+  const turn = await agent.resolveLookup(lookup.id, "branch fixture");
+  assert.equal(turn.open.prompt, retry.prompt);
+  const move = f.move(60);
+  turn.preview("two", move);
+  await until(() => f.state.published.preview, "preview over the manual move");
+  const { intent, revision } = f.state.published.preview;
+  assert.deepEqual([intent, revision], [move, branch.revision]);
+  assert.deepEqual(f.turns(), [...prior, { state: "streaming", calls: ["preview"] }]);
+  checkBranch();
+
+  turn.commit("two", move);
+  turn.commit("two", move);
+  turn.done();
+  await f.settled(4, "commit over the manual move");
+  const moved = f.canvas.sync(-1);
+  const step = f.canvas.undoStep();
+  assert.ok(step && step !== manualStep && step !== discardedStep);
+  assert.deepEqual([f.x(), moved.revision, moved.redo, f.state.changes], [60, branch.revision + 1, null, changes + 1]);
+  assert.deepEqual(f.turns(), [...prior, { state: "completed", calls: ["committed"] }]);
+  assert.equal(f.state.published.preview, null);
+  assert.equal(f.state.published.canUndo, true);
+
+  await f.host.control("undo");
+  const restored = f.canvas.sync(-1);
+  assert.deepEqual([restored.rows, restored.revision, restored.undo, restored.redo, f.canvas.undoStep()],
+    [branch.rows, branch.revision + 2, branch.undo, moved.undo, manualStep]);
+  assert.deepEqual(f.turns(), [...prior, { state: "completed", calls: ["undone"] }]);
+  assert.equal(f.state.published.canUndo, false);
+  await f.host.control("undo");
+  assert.deepEqual(f.canvas.sync(-1), restored);
+  assert.equal(f.state.changes, changes + 2);
+  assert.deepEqual(retry.opened(), [...opened, lookup.id]);
 }
 
 await check(() => regenerateStoppedReply(false));

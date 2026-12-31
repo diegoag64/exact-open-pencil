@@ -1135,11 +1135,14 @@ extension Board {
         bridge.lookup?.id != second.id && state?.revision == 4 && panel.stop.isEnabled && !client.acting
       }
       guard let fresh = bridge.lookup, fresh.id > second.id else { throw Failure("Missing fresh lookup") }
-      func checkReply(_ state: String, calls: [String], canUndo: Bool = false, stoppedCall: String) throws {
+      func checkReply(_ state: String, calls: [String], canUndo: Bool = false, stoppedCall: String,
+                      onBranch: Bool = false) throws {
         guard let snapshot = client.state else { throw Failure("Missing regenerated chat") }
+        let prior = onBranch ? ["failed", "stopped", "completed"] : ["failed", "stopped"]
         try expect(active == tab && chat === panel && bridge.aborts == [second.id] && bridge.abortsAtClose == nil &&
-                   snapshot.conversation.map(\.state) == ["failed", "stopped", state] &&
+                   snapshot.conversation.map(\.state) == prior + [state] &&
                    snapshot.conversation[1].calls.map(\.state) == [stoppedCall, "discarded"] &&
+                   (!onBranch || snapshot.conversation[2].calls.map(\.state) == ["undone"]) &&
                    snapshot.conversation.last?.calls.map(\.state) == calls &&
                    snapshot.canUndo == canUndo && panel.undo.isHidden == !canUndo, "Wrong regenerated reply")
       }
@@ -1220,6 +1223,44 @@ extension Board {
         try await checkHistory(17, 288, 80, stoppedCall: "committed", suffix: "-branch-redo", redo: nil)
         try expect(bridge.opens == [second.id, fresh.id] && children.count == before + 1,
                    "History opened another stream or child")
+
+        try FileManager.default.removeItem(at: release)
+        mode = "branch"
+        panel.again.performClick(nil)
+        try await wait("lookup after manual Redo") {
+          bridge.lookup?.id != fresh.id && panel.stop.isEnabled && !client.acting
+        }
+        guard let branch = bridge.lookup, branch.id > fresh.id else { throw Failure("Missing branch lookup") }
+        try checkReply("streaming", calls: [], stoppedCall: "committed", onBranch: true)
+        try expect(bridge.opens == [second.id, fresh.id] && children.count == before + 1 &&
+                   client.state?.preview == nil, "Branch opened before lookup resolved")
+        try await checkTabHistory(tab, document, card, 17, 288, 80, undo: "Move", redo: nil)
+        try capture(prefix + "-branch-lookup")
+
+        try await branch.reply(["type": "credential", "credential": current])
+        try await wait("preview over manual Redo") { client.state?.preview?.intent.x == 400 && !client.acting }
+        try checkReply("streaming", calls: ["preview"], stoppedCall: "committed", onBranch: true)
+        try expect(bridge.opened?.id == branch.id && bridge.previewCall == "two" &&
+                   client.state?.preview?.revision == 17 && client.state?.preview?.intent.id == card.id &&
+                   client.state?.preview?.intent.y == 160 && panel.stop.isEnabled, "Wrong branch preview")
+        try await checkTabHistory(tab, document, card, 17, 288, 80, undo: "Move", redo: nil)
+        try capture(prefix + "-branch-preview", preview: true, previewX: 400)
+
+        try Data().write(to: release)
+        try await wait("branch duplicate commits") {
+          state?.revision == 18 && panel.status.stringValue == "Completed" && panel.undo.isEnabled && !client.acting
+        }
+        try checkReply("completed", calls: ["committed"], canUndo: true, stoppedCall: "committed", onBranch: true)
+        try expect(client.state?.preview == nil, "Branch commit left a preview")
+        try await checkTabHistory(tab, document, card, 18, 400, 160, undo: "Move", redo: nil)
+        try capture(prefix + "-branch-commit", previewX: 400)
+        panel.undo.performClick(nil)
+        try await wait("undo branch reply") { state?.revision == 19 && panel.undo.isHidden && !client.acting }
+        try checkReply("completed", calls: ["undone"], stoppedCall: "committed", onBranch: true)
+        try expect(client.state?.preview == nil && children.count == before + 2 &&
+                   bridge.opens == [second.id, fresh.id, branch.id], "Wrong streams after Undo reply")
+        try await checkTabHistory(tab, document, card, 19, 288, 80, undo: "Move", redo: "Move")
+        try capture(prefix + "-branch-reverted", previewX: 400)
       }
     }
 
