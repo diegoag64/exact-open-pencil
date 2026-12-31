@@ -1623,7 +1623,8 @@ async function blurClipboard(type, progressive = false) {
       await copy([plain]);
       const clipboard = written;
       for (const extra of [
-        { type: "BACKGROUND_BLUR", blurOpType: "PROGRESSIVE" }, { type: "NOISE" }, { type: "TEXTURE" }, { type: "GLASS" },
+        { type: "BACKGROUND_BLUR", blurOpType: "PROGRESSIVE" }, { type: "NOISE" }, { type: "TEXTURE" },
+        { type: "GLASS", count: 1 },
         { type: "FOREGROUND_BLUR", progressive: defaultRamp },
         { blurOpType: "PROGRESSIVE" }, { startRadius: 0 },
         { startOffset: { x: 0, y: 0 } }, { endOffset: { x: 0, y: 1 } }, { count: 1 },
@@ -1701,7 +1702,8 @@ async function blurClipboard(type, progressive = false) {
       };
       const before = view.snapshot(), beforeNodes = structuredClone([...target.nodes]);
       for (const [patch, code = "UNSUPPORTED_CONTENT"] of [
-        [{ type: "FOREGROUND_BLUR", blurOpType: "PROGRESSIVE" }], [{ type: "NOISE" }], [{ type: "GRAIN" }], [{ type: "GLASS" }],
+        [{ type: "FOREGROUND_BLUR", blurOpType: "PROGRESSIVE" }], [{ type: "NOISE" }], [{ type: "GRAIN" }],
+        [{ type: "GLASS", bevelSize: 2 }],
         [{ blurOpType: "NORMAL", startRadius: 0 }], [{ blurOpType: "NORMAL", startOffset: { x: 0, y: 0 } }],
         [{ blurOpType: "NORMAL", endOffset: { x: 0, y: 1 } }], [{ radiusVar: {} }], [{ count: 1 }],
         [{ radius: -1 }, "MALFORMED_PAYLOAD"],
@@ -1742,6 +1744,134 @@ async function blurClipboard(type, progressive = false) {
   console.log(`PASS ${label} Kiwi exchange, Cut/Paste, Undo/Redo, FIG reopen and atomic refusals`);
 }
 
+async function glassClipboard() {
+  const source = new SceneGraph();
+  const [page] = source.getPages();
+  const defaults = { color: BLACK, offset: { x: 0, y: 0 }, radius: 0, spread: 0,
+    visible: true, blendMode: "NORMAL", showShadowBehindNode: true };
+  const lens = { refraction: 0.75, depth: 36, lightAngle: -45, lightIntensity: 0.5, dispersion: 0.25 };
+  const emptyLens = { refraction: 0, depth: 1, lightAngle: 0, lightIntensity: 0, dispersion: 0 };
+  const glass = { ...defaults, type: "GLASS", glass: lens, radius: 5, visible: false };
+  const effects = [{ ...defaults, type: "DROP_SHADOW", radius: 4 }, glass,
+    { ...defaults, type: "BACKGROUND_BLUR", radius: 8 }, { ...defaults, type: "GLASS" }];
+  const createRoots = () => [
+    source.createNode("RECTANGLE", page.id, { name: "Plain", width: 80, height: 70 }),
+    source.createNode("RECTANGLE", page.id, { name: "Pane", x: 100, width: 80, height: 70, effects }),
+  ];
+  const roots = createRoots();
+  const layers = graph => graph.getChildren(graph.getPages()[0].id);
+  const expected = [...effects.slice(0, -1), { ...effects.at(-1), glass: emptyLens }];
+  const verify = nodes => {
+    assert.deepEqual(nodes.map(node => node.name), ["Plain", "Pane"]);
+    assert.deepEqual(nodes.map(node => node.effects), [[], expected], "editable GLASS and effect order survive");
+  };
+  const external = await buildFigmaClipboardHTML(roots, source);
+  const archive = await archiveOf();
+  try {
+    const target = archive.graph;
+    await withClipboard(source, target, async ({ copy, cut, paste, view }) => {
+      const trials = [];
+      for (const [action, run] of [["Copy", () => copy(roots)], ["Cut", () => cut(roots)],
+        ["Paste", () => paste(external)]]) {
+        try {
+          trials.push(await run());
+        } catch (error) {
+          trials.push(error);
+          console.error(`GLASS ${action}: ${error.code} ${error.message}`);
+        }
+      }
+      const failure = trials.find(trial => trial instanceof Error);
+      if (failure) throw failure;
+      for (const html of trials.slice(0, 2)) {
+        const { nodes, blobs } = await parseFigmaClipboard(html);
+        const payload = nodes.find(node => node.name === "Pane");
+        assert.deepEqual(payload.effects.map(effect => effect.type), expected.map(effect => effect.type));
+        const { refractionIntensity, refractionRadius, specularAngle, specularIntensity,
+          chromaticAberration, bevelSize } = payload.effects[1];
+        assert.deepEqual([refractionIntensity, refractionRadius, specularAngle, specularIntensity,
+          chromaticAberration, bevelSize], [0.75, 36, -45, 0.5, 0.25, 1]);
+        const { graph, rootIds } = materializeFigFragment(nodes, blobs);
+        verify(rootIds.map(id => graph.getNode(id)));
+      }
+      assert.deepEqual(layers(source), []);
+      const rejectedRoots = createRoots();
+      const clipboard = written;
+      for (const [patch, code = "UNSUPPORTED_CONTENT"] of [
+        [{ boundVariables: { "effects/1/radius": "variable" } }],
+        [{ effectStyleId: "9:1" }],
+        [{ effects: [{ ...glass, glass: { ...lens, bevelSize: 1 } }] }],
+        [{ effects: [{ ...glass, glass: { ...lens, depth: NaN } }] }, "MALFORMED_PAYLOAD"],
+        [{ effects: [{ ...glass, glass: null }] }, "MALFORMED_PAYLOAD"],
+      ]) {
+        source.updateNode(rejectedRoots[1].id, { effects, boundVariables: {}, effectStyleId: null, ...patch });
+        const nodes = structuredClone([...source.nodes]);
+        await assert.rejects(copy(rejectedRoots), { code });
+        await assert.rejects(cut(rejectedRoots), { code });
+        assert.deepEqual([...source.nodes], nodes);
+        assert.equal(written, clipboard);
+      }
+      verify(layers(target));
+      assert.equal(view.snapshot().undo, "Paste");
+      const ids = layers(target).map(node => node.id);
+      const history = kind => assert.equal(view.apply(view.request({ kind })).reason, undefined);
+      history("undo");
+      assert.deepEqual(layers(target), []);
+      history("redo");
+      verify(layers(target));
+      assert.deepEqual(layers(target).map(node => node.id), ids);
+      history("undo");
+      await paste(trials[1]);
+      verify(layers(target));
+      history("undo");
+
+      const { meta, binary } = decodeFigmaHtmlPayload(external);
+      const [schema, data] = parseFigKiwiChunks(binary);
+      const codec = compileSchemaTables(decodeBinarySchema(inflateSync(schema)), undefined, { preserveUnknownEnums: true });
+      const definition = codec.definition("Message");
+      const message = codec.decode(definition, new ByteBuffer(decompressFigKiwiData(data)));
+      const encode = mutate => {
+        const input = structuredClone(message);
+        const node = input.nodeChanges.find(node => node.name === "Pane");
+        mutate(node.effects[1], node);
+        const buffer = new ByteBuffer();
+        codec.encode(definition, input, buffer);
+        return wrapFigmaClipboardHtml({ meta, binary: buildFigKiwi(schema, buffer.toUint8Array()) });
+      };
+      const before = view.snapshot(), nodes = structuredClone([...target.nodes]);
+      for (const [patch, code = "UNSUPPORTED_CONTENT"] of [
+        [{ bevelSize: 2 }], [{ refractionRadiusVar: {} }], [{ radiusVar: {} }], [{ count: 1 }],
+        [{ specularAngle: Infinity }, "MALFORMED_PAYLOAD"],
+      ]) {
+        await assert.rejects(paste(encode(effect => Object.assign(effect, patch)), undefined, false, "No fallback"), { code });
+        assert.deepEqual(view.snapshot(), before);
+        assert.deepEqual([...target.nodes], nodes);
+      }
+      await assert.rejects(paste(encode((_effect, node) => {
+        node.styleIdForEffect = { assetRef: { key: "effect-style" } };
+      })), { code: "UNSUPPORTED_CONTENT" });
+      assert.deepEqual(view.snapshot(), before);
+      assert.deepEqual([...target.nodes], nodes);
+      await paste(encode((_effect, node) => { node.effects[3] = { type: "GLASS" }; }));
+      verify(layers(target));
+    });
+    const reopened = await openArchive((await archive.save()).data);
+    try {
+      const { graph } = reopened;
+      verify(layers(graph));
+      await withClipboard(graph, new SceneGraph(), async ({ copy }) => {
+        const { nodes, blobs } = await parseFigmaClipboard(await copy(layers(graph)));
+        const { graph: copied, rootIds } = materializeFigFragment(nodes, blobs);
+        verify(rootIds.map(id => copied.getNode(id)));
+      });
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    archive.close();
+  }
+  console.log("PASS GLASS Kiwi exchange, Cut/Paste, Undo/Redo, FIG reopen and atomic refusals");
+}
+
 async function importedEffectRefusal() {
   const seed = new SceneGraph();
   const [page] = seed.getPages();
@@ -1765,22 +1895,28 @@ async function importedEffectRefusal() {
   const progressive = { type: "BACKGROUND_BLUR", radius: 5, blurOpType: "PROGRESSIVE" };
   seedLayer("Progressive background blur with unresolved style", 600, [progressive], { styleIdForEffect: style });
   seedLayer("Progressive background blur with unresolved binding", 700, [{ ...progressive, radiusVar }]);
+  const glass = { type: "GLASS", refractionIntensity: 0.5, refractionRadius: 20 };
+  seedLayer("Glass with unresolved style", 800, [glass], { styleIdForEffect: style });
+  seedLayer("Glass with unresolved binding", 900, [{ ...glass, refractionRadiusVar: radiusVar }]);
+  seedLayer("Glass with nonstandard bevel", 1000, [{ ...glass, bevelSize: 2 }]);
   const archive = await archiveOf(seed);
   try {
     const graph = archive.graph;
     const [plain, ...layers] = graph.getChildren(graph.getPages()[0].id);
     const rawTypes = node => node.source.fig.rawNodeFields.effects.map(effect => effect.type);
     const expectedRawTypes = [["REPEAT", "DROP_SHADOW"], ["REPEAT"], ["BACKGROUND_BLUR", "FOREGROUND_BLUR"],
-      ["INNER_SHADOW"], ["INNER_SHADOW"], ["BACKGROUND_BLUR"], ["BACKGROUND_BLUR"]];
+      ["INNER_SHADOW"], ["INNER_SHADOW"], ["BACKGROUND_BLUR"], ["BACKGROUND_BLUR"], ["GLASS"], ["GLASS"], ["GLASS"]];
     assert.deepEqual(layers.map(node => node.effects.map(effect => effect.type)),
       expectedRawTypes.map(types => types.filter(type => type !== "REPEAT")));
     const verifyRawEffects = nodes => {
       assert.deepEqual(nodes.map(rawTypes), expectedRawTypes);
-      for (const index of [3, 5]) assert.deepEqual(nodes[index].source.fig.rawNodeFields.styleIdForEffect, style);
+      for (const index of [3, 5, 7]) assert.deepEqual(nodes[index].source.fig.rawNodeFields.styleIdForEffect, style);
       for (const index of [4, 6]) assert.deepEqual(nodes[index].source.fig.rawNodeFields.effects[0].radiusVar, radiusVar);
+      assert.deepEqual(nodes[8].source.fig.rawNodeFields.effects[0].refractionRadiusVar, radiusVar);
+      assert.equal(nodes[9].source.fig.rawNodeFields.effects[0].bevelSize, 2);
     };
-    assert.equal(layers.at(-2).effectStyleId, null);
-    assert.deepEqual(layers.at(-1).boundVariables, {});
+    assert.equal(layers[5].effectStyleId, null);
+    assert.deepEqual(layers[6].boundVariables, {});
     verifyRawEffects(layers);
     await withClipboard(graph, graph, async ({ copy, cut, view }) => {
       await copy([plain]);
@@ -2305,6 +2441,7 @@ await shadowClipboard("DROP_SHADOW");
 await blurClipboard("FOREGROUND_BLUR");
 await blurClipboard("BACKGROUND_BLUR");
 await blurClipboard("BACKGROUND_BLUR", true);
+await glassClipboard();
 await importedEffectRefusal();
 await vectorAndIconClipboard();
 await booleanClipboard();

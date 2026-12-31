@@ -2948,7 +2948,7 @@ function releaseStaleBehaviour(state) {
       run.activePane !== (tree ? leaves(tree).indexOf(view) : 0))) closeBehaviourRun();
 }
 
-async function renderBehaviour(run, viewport, time) {
+async function renderBehaviour(run, viewport, time, restarted) {
   const { page, rootId } = run;
   const { width, height } = viewport;
   return withHeadlessExport(async (renderer, ck) => {
@@ -2978,7 +2978,8 @@ async function renderBehaviour(run, viewport, time) {
     }, { format: "PNG", quality: 100, trimTransparent: false });
     if (!data) throw Error("Cannot render interaction preview");
     const { runId, revision, visit } = run;
-    return { runId, rootId, revision, visit, controls, data };
+    return { runId, rootId, revision, visit, controls, data,
+      ...(time !== undefined && { time: sample.time, duration: sample.duration, restarted }) };
   });
 }
 
@@ -2989,6 +2990,8 @@ async function playBehaviour(state, { op, activePane, runId, rootId, triggers, v
     if (behaviourRun?.runId === runId && behaviourRun.rootId === rootId) closeBehaviourRun();
     return true;
   }
+  if ((time !== undefined || op === "sampleBehaviour") && !Number.isFinite(time))
+    throw Error("Invalid behaviour clock");
   viewport = motionViewport(viewport ?? undefined);
   if (op === "startBehaviour") {
     if (!rootId || rootId !== behaviourTarget(state)?.rootId) throw Error("Invalid behaviour target");
@@ -3002,14 +3005,16 @@ async function playBehaviour(state, { op, activePane, runId, rootId, triggers, v
   }
   const run = behaviourRun;
   try {
+    let restarted = false;
     if (op === "triggerBehaviour") {
       if (!Array.isArray(triggers) || !triggers.length || triggers.length > 64) throw Error("Invalid behaviour triggers");
       for (const { path, type } of triggers) {
         const result = run.playback.trigger(path, type);
         if (result.reason) throw Error(result.reason);
+        restarted ||= result.restarted;
       }
     }
-    return await renderBehaviour(run, viewport, time);
+    return await renderBehaviour(run, viewport, restarted && time !== undefined ? 0 : time, restarted);
   } catch (error) {
     if (behaviourRun === run) closeBehaviourRun();
     throw error;
@@ -3223,7 +3228,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   // The widget can keep editing while its host holds the previous save
   // ticket. beginSave captures the history cursor that ack will commit.
   if (message.op === "widgetEdit") return widgetEdit(message.intent);
-  if (["startBehaviour", "triggerBehaviour", "closeBehaviour"].includes(message.op)) {
+  if (["startBehaviour", "triggerBehaviour", "sampleBehaviour", "closeBehaviour"].includes(message.op)) {
     if (!view || chapters) throw Error("No behaviour view");
     const current = view.snapshot();
     releaseStaleBehaviour(current);

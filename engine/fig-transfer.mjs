@@ -18,7 +18,7 @@ import { ByteBuffer, compileSchema, decodeBinarySchema } from "@open-pencil/kiwi
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { collectionAssetKey, variableAssetKey } from "@open-pencil/scene-graph/asset-keys";
 import { convertColor, normalizeColor } from "@open-pencil/scene-graph/color";
-import { BLACK } from "@open-pencil/scene-graph/constants";
+import { BLACK, UNSET_GLASS } from "@open-pencil/scene-graph/constants";
 import { getAxisAlignedWorldBounds } from "@open-pencil/scene-graph/coordinate";
 import { computeImageHash, coverImageTransform, imageHeader } from "@open-pencil/scene-graph/images";
 import { instanceLayerId, overridePathKey, overrideTarget, parseInstanceLayerId, parseOverridePathKey,
@@ -75,6 +75,15 @@ const blurTypes = new Set(["FOREGROUND_BLUR", "BACKGROUND_BLUR"]);
 const shadowTypes = new Set(["DROP_SHADOW", "INNER_SHADOW"]);
 const effectKeys = new Set(["type", "color", "offset", "radius", "spread", "visible", "blendMode", "showShadowBehindNode"]);
 const rampKeys = new Set(["startRadius", "startOffset", "endOffset"]);
+const glassFields = {
+  refraction: "refractionIntensity",
+  depth: "refractionRadius",
+  lightAngle: "specularAngle",
+  lightIntensity: "specularIntensity",
+  dispersion: "chromaticAberration",
+};
+const glassKeys = Object.keys(glassFields);
+const wireGlassKeys = new Set([...Object.values(glassFields), "bevelSize"]);
 const matrixKeys = ["m00", "m01", "m02", "m10", "m11", "m12"];
 const arcKeys = ["startingAngle", "endingAngle", "innerRadius"];
 const cornerKeys = ["topLeftRadius", "topRightRadius", "bottomLeftRadius", "bottomRightRadius"];
@@ -257,16 +266,28 @@ function clipboardRamp(ramp) {
   };
 }
 
+function clipboardGlass(effect, wire) {
+  const glass = wire
+    ? Object.fromEntries(glassKeys.map(key => [key, effect[glassFields[key]]]))
+    : effect.glass === undefined ? UNSET_GLASS : effect.glass;
+  if (!glass || typeof glass !== "object" || Array.isArray(glass)) throw bad();
+  if (Object.keys(glass).some(key => !glassKeys.includes(key)) ||
+      (wire && effect.bevelSize !== undefined && effect.bevelSize !== 1)) throw unsupportedEffect();
+  return { ...UNSET_GLASS, ...fields(glass, glassKeys, finiteFloat) };
+}
+
 function clipboardEffect(effect, wire) {
   if (!effect || typeof effect !== "object" || Array.isArray(effect) || effect.type === undefined) throw bad();
   const type = !wire && effect.type === "LAYER_BLUR" ? "FOREGROUND_BLUR" : effect.type;
   const blur = blurTypes.has(type);
+  const glass = type === "GLASS";
   const uniformBlur = blur && effect.blurOpType === "NORMAL";
   const progressive = type === "BACKGROUND_BLUR" &&
     (wire ? effect.blurOpType === "PROGRESSIVE" : effect.progressive !== undefined);
-  if ((!blur && !shadowTypes.has(type)) || Object.keys(effect).some(key =>
+  if ((!blur && !glass && !shadowTypes.has(type)) || Object.keys(effect).some(key =>
     !effectKeys.has(key) && !(key === "blurOpType" && uniformBlur) &&
     !(progressive && (wire ? key === "blurOpType" || rampKeys.has(key) : key === "progressive")) &&
+    !(glass && (wire ? wireGlassKeys.has(key) : key === "glass")) &&
     (wire || effect[key] !== undefined)))
     throw unsupportedEffect();
   if (wire && Object.hasOwn(effect, "blendMode") && !blendModes.has(effect.blendMode)) throw bad();
@@ -282,6 +303,7 @@ function clipboardEffect(effect, wire) {
     ...(progressive ? { progressive: clipboardRamp(wire ? {
       startRadius: effect.startRadius, startOffset: effect.startOffset, endOffset: effect.endOffset,
     } : effect.progressive) } : {}),
+    ...(glass ? { glass: clipboardGlass(effect, wire) } : {}),
   };
 }
 

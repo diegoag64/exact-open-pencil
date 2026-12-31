@@ -171,7 +171,7 @@ try {
   else if (mode === "--boolean") await verifyBoolean();
   else if (mode === "--strokes") await verifyStrokes();
   else if (["--drop-shadow", "--inner-shadow", "--foreground-blur", "--background-blur",
-    "--progressive-background-blur"].includes(mode))
+    "--progressive-background-blur", "--glass"].includes(mode))
     await verifyEffect(mode.slice(2));
   else if (mode === "--shapes") await verifyShapes();
   else if (mode === "--groups") await verifyGroups();
@@ -629,9 +629,10 @@ try {
   async function verifyEffect(kind) {
     const inner = kind === "inner-shadow", blur = kind === "foreground-blur";
     const progressive = kind === "progressive-background-blur";
-    const backdrop = progressive || kind === "background-blur";
+    const glass = kind === "glass";
+    const backdrop = glass || progressive || kind === "background-blur";
     const name = `${kind}.fig`;
-    const layerName = blur || backdrop ? "Blurred rectangle" : "Shadowed rectangle";
+    const layerName = glass ? "Glass rectangle" : blur || backdrop ? "Blurred rectangle" : "Shadowed rectangle";
     const input = resolve(`.parity/${name}`);
     execFileSync(process.env.BUN || "bun", ["-e", `
       import { figFormat } from "@open-pencil/core/io";
@@ -639,25 +640,30 @@ try {
       const graph = new SceneGraph();
       const [page] = graph.getPages();
       const host = ${backdrop} ? graph.createNode("FRAME", page.id, {
-        name: "Backdrop", width: 220, height: 180,
+        name: "Backdrop", width: ${glass ? 256 : 220}, height: ${glass ? 256 : 180},
       }) : page;
       if (${backdrop}) {
-        for (const [x, level] of [[0, 0], [110, 1]]) {
+        const stripes = ${glass}
+          ? Array.from({ length: 16 }, (_, i) => [i * 16, i % 2])
+          : [[0, 0], [110, 1]];
+        for (const [x, level] of stripes) {
           graph.createNode("RECTANGLE", host.id, {
-            x, y: 0, width: 110, height: 180,
+            x, y: 0, width: ${glass ? 16 : 110}, height: host.height,
             fills: [{ type: "SOLID", color: { r: level, g: level, b: level, a: 1 }, visible: true, opacity: 1 }],
           });
         }
       }
       graph.createNode("RECTANGLE", host.id, {
-        name: "${layerName}", x: 40, y: 40, width: 140, height: 100,
-        fills: [{ type: "SOLID", color: { r: ${backdrop ? 1 : 0}, g: ${backdrop ? 1 : 0.5}, b: 1, a: 1 },
+        name: "${layerName}", x: ${glass ? 28 : 40}, y: ${glass ? 28 : 40},
+        width: ${glass ? 200 : 140}, height: ${glass ? 200 : 100},
+        fills: ${glass} ? [] : [{ type: "SOLID", color: { r: ${backdrop ? 1 : 0}, g: ${backdrop ? 1 : 0.5}, b: 1, a: 1 },
           visible: true, opacity: ${backdrop ? 0.01 : 1} }],
-        effects: [{ type: "${backdrop ? "BACKGROUND_BLUR" : kind.toUpperCase().replace("-", "_")}",
+        effects: [{ type: "${glass ? "GLASS" : backdrop ? "BACKGROUND_BLUR" : kind.toUpperCase().replace("-", "_")}",
           color: { r: 0.875, g: 0.125, b: 0.25, a: 1 }, offset: { x: ${inner || blur || backdrop ? 0 : 24},
             y: ${blur || backdrop ? 0 : 20} },
-          radius: ${progressive ? 26 : blur || backdrop ? 16 : 4}, spread: 0, visible: true, blendMode: "NORMAL",
+          radius: ${glass ? 0 : progressive ? 26 : blur || backdrop ? 16 : 4}, spread: 0, visible: true, blendMode: "NORMAL",
           showShadowBehindNode: false,
+          ...(${glass} ? { glass: { refraction: 1, depth: 40, lightAngle: 0, lightIntensity: 0, dispersion: 0 } } : {}),
           ...(${progressive} ? { progressive: { startRadius: 0, startOffset: { x: 0.5, y: 0.25 },
             endOffset: { x: 0.5, y: 0.75 } } } : {}) }],
       });
@@ -690,13 +696,28 @@ try {
       });
     }, progressive);
     const sharpBackdrop = [0, 255, 0, 255, 0, 255];
+    const glassPixels = () => canvas.evaluate(element => {
+      const ctx = element.getContext("2d");
+      const origin = new DOMPoint(24, 128).matrixTransform(ctx.getTransform());
+      const data = ctx.getImageData(Math.round(origin.x), Math.round(origin.y), 77, 1).data;
+      return Array.from({ length: 77 }, (_, i) => data[i * 4]);
+    });
+    const glassReference = glass ? JSON.parse((await readFile(
+      resolve(source, "packages/core/tests/canvas/glass.test.ts"), "utf8")).match(/refraction: (\[[\d,\s]+\])/)[1]) : null;
+    const bareStripes = glass ? glassReference.map((_, i) => Math.floor((24 + i) / 16) % 2 * 255) : null;
+    const verifyGlass = () => expect.poll(async () => {
+      const red = await glassPixels();
+      const diffs = red.map((value, i) => Math.abs(value - glassReference[i]));
+      return [Math.max(...diffs) <= 6, Math.sqrt(diffs.reduce((sum, diff) => sum + diff ** 2, 0) / diffs.length) <= 2];
+    }).toEqual([true, true]);
     const verifyProgressiveBackdrop = () => expect.poll(async () => {
       const [topLeft, topRight, bottomLeft, bottomRight, outsideLeft, outsideRight] = await backdropPixels();
       return [topRight - topLeft > 220, bottomRight - bottomLeft < 180 && bottomRight > bottomLeft,
         outsideLeft === 0 && outsideRight === 255];
     }).toEqual([true, true, true]);
     if (backdrop) {
-      await expect.poll(backdropPixels).toEqual(sharpBackdrop);
+      if (glass) await expect.poll(glassPixels).toEqual(bareStripes);
+      else await expect.poll(backdropPixels).toEqual(sharpBackdrop);
       await layer(frame).click();
       await expect(board).toHaveAttribute("data-selection", frame);
     }
@@ -706,10 +727,16 @@ try {
     assert.ok(replacement && replacement !== original);
     assert.deepEqual([pasted.children, pasted.undo], [frame ?? replacement, "Paste"]);
     if (backdrop) await expect(layer(replacement)).toHaveAttribute("data-parent", frame);
+    if (glass) {
+      await canvas.press("Escape");
+      await expect(board).toHaveAttribute("data-selection", "");
+      await verifyGlass();
+    }
     if (progressive) await verifyProgressiveBackdrop();
     await canvas.press(mod + "+z");
     assert.equal((await snapshot(3)).children, frame ?? "");
     await expect(layer(replacement)).toHaveCount(0);
+    if (glass) await expect.poll(glassPixels).toEqual(bareStripes);
     if (progressive) await expect.poll(backdropPixels).toEqual(sharpBackdrop);
     await canvas.press(mod + "+Shift+z");
     assert.equal((await snapshot(4)).selection, replacement);
@@ -717,7 +744,8 @@ try {
       page.getByLabel(name, { exact: true }).inputValue()));
     await canvas.press("Escape");
     await expect(board).toHaveAttribute("data-selection", "");
-    if (progressive) await verifyProgressiveBackdrop();
+    if (glass) await verifyGlass();
+    else if (progressive) await verifyProgressiveBackdrop();
     else if (backdrop) {
       await expect.poll(async () => {
         const [left, right, outsideLeft, outsideRight, farLeft, farRight] = await backdropPixels();
