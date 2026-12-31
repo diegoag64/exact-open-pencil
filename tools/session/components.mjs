@@ -1223,6 +1223,60 @@ export function componentCases(test, equal, ids, send) {
       session.close();
     }
   });
+  test("A swap default updates inherited children and remaps its new component on replay", () => {
+    const original = swapFixture(ids());
+    const { graph, card, outer, loop, button, star } = original;
+    const session = bindDocument("swap default", graph);
+    try {
+      const writer = session.attach("writer");
+      const layer = send(writer, make("New", "FRAME")).created;
+      const value = send(writer, { kind: "componentCreate", ids: [layer] }).created;
+      const [, source] = graph.getChildren(card.id);
+      const { propertyId } = send(writer, {
+        kind: "componentPropertyExpose", id: source.id, field: "INSTANCE_SWAP", name: "Accessory",
+      });
+      send(writer, { kind: "instancePropertySet", id: outer.id, propertyId, value: star.id });
+      const edit = { kind: "componentPropertyDefault", id: card.id, propertyId, value };
+      const before = writer.snapshot();
+      for (const invalid of [card.id, loop.id, outer.id, "missing", false])
+        equal(writer.apply(writer.request({ ...edit, value: invalid })).reason, "invalid");
+      for (const node of [source, card]) {
+        graph.updateNode(node.id, { locked: true });
+        equal(writer.apply(writer.request(edit)).reason, "invalid");
+        graph.updateNode(node.id, { locked: false });
+      }
+      equal(writer.snapshot(), before);
+      send(writer, edit);
+      const check = ({ graph, card, locked, outer }, expected) => {
+        const [def] = card.componentPropertyDefinitions;
+        equal(def.defaultValue, expected);
+        for (const node of [card, locked, outer]) {
+          equal(graph.getChildren(node.id).map(child => child.componentId),
+            [button.id, node === outer ? star.id : expected]);
+          equal(node.componentPropertyAssignments, node === outer ? { [def.id]: star.id } : {});
+        }
+      };
+      check(original, value);
+      send(writer, { kind: "undo" });
+      check(original, button.id);
+      send(writer, { kind: "redo" });
+      check(original, value);
+      let generate = ids();
+      const copy = swapFixture(() => generate());
+      generate = ids(5252);
+      const playback = replay("swap default replay", session.log(), undefined, copy.graph);
+      try {
+        const target = copy.card.componentPropertyDefinitions[0].defaultValue;
+        equal(target !== value, true);
+        equal(copy.graph.getNode(target).name, "New");
+        check(copy, target);
+      } finally {
+        playback.session.close();
+      }
+    } finally {
+      session.close();
+    }
+  });
   test("An exposed swap rejects cycles and replays a newly created choice by ID", () => {
     const { graph, card, button, outer, locked, loop } = swapFixture(ids());
     const session = bindDocument("swap", graph);
