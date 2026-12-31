@@ -362,10 +362,7 @@ extension Board {
     for escape in [true, false] {
       try preview()
       if escape {
-        guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-          windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
-          isARepeat: false, keyCode: 53) else { throw Failure("Missing Escape event") }
-        keyDown(with: key)
+        try escapePinDrag(in: window)
       } else {
         NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
       }
@@ -3253,6 +3250,13 @@ extension Board {
     print("PASS room Save and Close wrote the copy after a peer edit and closed the tab")
   }
 
+  private func escapePinDrag(in window: NSWindow) throws {
+    guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+      windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+      isARepeat: false, keyCode: 53) else { throw Failure("Missing Escape event") }
+    keyDown(with: key)
+  }
+
   private func testRoomsInterop() async throws {
     try await untilRoom("Missing background workspace") { window != nil && superview is WorkspaceView }
     guard let content = window?.contentView, let controls = (superview as? WorkspaceView)?.rooms else {
@@ -3544,6 +3548,77 @@ extension Board {
       try await save(actor + "-removed", capturePNG: true)
     }
     print("PASS mixed room Cancel and whole-thread Delete in both directions")
+
+    try await untilRoom("Missing browser pin on host layer") {
+      !busy && state?.dirty == true && roomComments.first?.text == "Move this pin"
+    }
+    guard let engine, let window, let posted = state, let prior = revision, posted.revision == prior + 1,
+          let pin = roomComments.first, pin.author == "Browser Indigo", pin.nodeName == "Browser host layer",
+          pin.x == 80, pin.y == 110 else { throw Failure("Wrong starting pin") }
+    try button("room-panel").performClick(nil)
+    let zoomed: Snapshot = try await engine.request(["op": "zoomPane", "revision": posted.revision,
+      "visit": posted.visit, "index": 0, "camera": ["x": 130, "y": 110, "zoom": 1.5]])
+    anchors.removeValue(forKey: 0)
+    try show(zoomed)
+    content.layoutSubtreeIfNeeded()
+    let start = CGPoint(x: 80, y: 110)
+    let canvas = CGPoint(x: 140, y: 160)
+    let layer = CGPoint(x: 180, y: 100)
+    func checkTip(_ point: CGPoint) throws {
+      let at = tip(on: self, at: point)
+      let marks = roomPins(in: singlePane, index: 0, page: posted.page, pan: .zero)
+      guard singlePane.scale == 1.5, marks.pins.count == 1, let mark = marks.pins.first,
+            mark.thread.id == pin.id, mark.frame == CGRect(x: at.x, y: at.y - 32, width: 32, height: 32),
+            selectedRoomPin == nil, !busy, state?.undo == posted.undo, state?.redo == posted.redo,
+            state?.paneSelections == posted.paneSelections, state?.paneCameras == zoomed.paneCameras
+      else { throw Failure("Wrong native pin or changed view/history at \(point)") }
+    }
+    func mouse(_ type: NSEvent.EventType, _ point: CGPoint) throws {
+      let at = tip(on: self, at: point)
+      try roomMouse(type, at: CGPoint(x: at.x + 8, y: at.y - 8))
+    }
+    func preview(from origin: CGPoint, to target: CGPoint) throws {
+      try mouse(.leftMouseDown, origin)
+      try mouse(.leftMouseDragged, target)
+      try checkTip(target)
+      guard state?.revision == revision, state?.dirty == false, roomComments.first?.x == origin.x,
+            roomComments.first?.y == origin.y else { throw Failure("Drag changed the saved pin before release") }
+    }
+    try checkTip(start)
+    try await save("pin-start", capturePNG: true)
+    try preview(from: start, to: canvas)
+    try writeMarker("native-preview.txt")
+    _ = try await waitForMarker("native-preview-seen.txt")
+    try escapePinDrag(in: window)
+    try mouse(.leftMouseUp, canvas)
+    _ = try await waitForMarker("browser-preview.txt")
+    try checkTip(start)
+    guard roomPinPress == nil, state?.revision == revision, state?.dirty == false, roomComments == [pin]
+    else { throw Failure("Escape or remote preview moved the native pin") }
+    try writeMarker("browser-preview-seen.txt")
+    try await save("pin-cancel", capturePNG: false)
+
+    func moved(_ stage: String, to point: CGPoint, node: String?) async throws {
+      guard let previous = revision else { throw Failure("Missing revision before drop") }
+      try await untilRoom("Missing mixed pin drop: " + stage) {
+        !busy && state?.revision == previous + 1 && state?.dirty == true && roomPinPress == nil &&
+          roomComments.first?.x == point.x && roomComments.first?.y == point.y && roomComments.first?.nodeName == node
+      }
+      try checkTip(point)
+    }
+    try preview(from: start, to: canvas)
+    try mouse(.leftMouseUp, canvas)
+    try await moved("native", to: canvas, node: nil)
+    try await save("pin-canvas", capturePNG: true)
+
+    // The browser drops while AppKit is still holding a different preview.
+    try preview(from: canvas, to: start)
+    try writeMarker("native-holding.txt")
+    try await moved("browser", to: layer, node: "Native guest edit")
+    try mouse(.leftMouseUp, start)
+    try checkTip(layer)
+    try await save("pin-layer", capturePNG: true)
+    print("PASS mixed room pin previews, Escape, both drops and stale release")
     _ = try await waitForMarker("interop-done.txt")
     print("PASS native-to-browser room interop, reconnect convergence, and reverse join")
   }
