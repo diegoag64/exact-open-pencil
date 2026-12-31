@@ -30,6 +30,7 @@ extension Board {
          "native-pin-threads-copy.fig", "peer-pin-threads-copy.fig",
          "native-pin-before.fig", "peer-pin-before.fig", "native-pin-delete.fig", "peer-pin-delete.fig",
          "native-pin-one.fig", "peer-pin-one.fig", "native-pin-none.fig", "peer-pin-none.fig",
+         "native-pin-actions.fig", "peer-pin-actions.fig", "native-pin-removed.fig", "peer-pin-removed.fig",
          "native-pin-drag.fig", "peer-pin-drag.fig"].contains(Self.roomSaveName) {
       Self.roomSavePanel = completion
     } else {
@@ -692,15 +693,18 @@ extension Board {
   }
 
   // Capture the sheet response without ordering a window onto the desktop.
-  private func askPinDelete(_ thread: RoomComment, pane: Int = 0) throws -> (NSApplication.ModalResponse) -> Void {
+  private func askPinDelete(_ thread: RoomComment, pane: Int = 0, from actions: NSMenu? = nil) throws
+    -> (NSApplication.ModalResponse) -> Void {
     let present = presentRoomPinMenu, confirm = presentPinDeletion
     defer { presentRoomPinMenu = present; presentPinDeletion = confirm }
-    var menu: NSMenu?
+    var menu = actions
     var answer: ((NSApplication.ModalResponse) -> Void)?
     presentRoomPinMenu = { captured, _, _ in menu = captured }
     presentPinDeletion = { _, _, completion in answer = completion }
-    let origin = tip(on: self, at: CGPoint(x: thread.x, y: thread.y), pane: pane)
-    try roomMouse(.rightMouseDown, at: CGPoint(x: origin.x + 16, y: origin.y - 16))
+    if actions == nil {
+      let origin = tip(on: self, at: CGPoint(x: thread.x, y: thread.y), pane: pane)
+      try roomMouse(.rightMouseDown, at: CGPoint(x: origin.x + 16, y: origin.y - 16))
+    }
     guard let item = menu?.item(withTitle: "Delete"), let action = item.action,
           NSApp.sendAction(action, to: item.target, from: item), let answer, let pending = pinDeletion,
           pending.target.pin.thread == thread.id, pending.target.pin.pane == pane else {
@@ -1768,6 +1772,11 @@ extension Board {
     print("PASS guest Delete invalidated both prompts, preserved other drafts and saved both copies")
     try await testReplyDeletion(peer: peer, threadId: first.id, controls: controls, other: peerControls,
                                 lists: [list, peerList], content: content, save: savePins)
+    try await testThreadActions(peer: peer, thread: first, controls: controls, other: peerControls,
+                                picker: picker, content: content, save: savePins)
+    try await chooseRoomThread(margins.text, picker: picker)
+    guard editor(margins)?.string == "Margins reply draft", pageInput.stringValue == "Margins page draft"
+    else { throw Failure("Thread Delete lost drafts on the other page") }
     try click("room-leave")
     try await untilRoom("Leaving did not clear the selected pin thread") {
       !busy && room == nil && picker.indexOfSelectedItem == 0 && input.isHiddenOrHasHiddenAncestor
@@ -1887,6 +1896,134 @@ extension Board {
     }
     try await save("none")
     print("PASS both peers deleted individual replies and preserved drafts, focus and the resolved pin")
+  }
+
+  private func testThreadActions(peer: Board, thread: RoomComment, controls: RoomControls, other: RoomControls,
+                                 picker: NSPopUpButton, content: NSView, save: (String) async throws -> Void) async throws {
+    func button(_ panel: RoomControls, _ id: String) throws -> NSButton {
+      guard let button = panel.stops.first(where: { $0.identifier?.rawValue == id }) as? NSButton
+      else { throw Failure("Missing \(id) on the selected thread") }
+      return button
+    }
+    let more = try button(controls, "room-more-actions"), guestMore = try button(other, "room-more-actions")
+    let close = try button(controls, "room-close-thread")
+    guard let window, let guestWindow = peer.window, let before = state, let guestBefore = peer.state,
+          let index = controls.stops.firstIndex(of: more),
+          controls.stops.dropFirst(index).prefix(3).compactMap({ ($0 as? NSButton)?.title }) ==
+            ["More actions", "Reopen", "Close"],
+          more.accessibilityLabel() == more.title, more.toolTip == more.title,
+          let reply = controls.stops.first(where: { $0.identifier?.rawValue == "room-reply-input" }) as? NSTextField,
+          let guestReply = other.stops.first(where: { $0.identifier?.rawValue == "room-reply-input" }) as? NSTextField,
+          let page = controls.stops.first(where: { $0.identifier?.rawValue == "room-comment-input" }) as? NSTextField
+    else { throw Failure("Wrong thread controls or tab order") }
+    func drafts() -> Bool {
+      reply.stringValue == "Keep anchor draft" && guestReply.stringValue == "Keep peer draft" &&
+        page.stringValue == "Page draft"
+    }
+    func open(_ board: Board, _ trigger: NSButton, _ title: String, keyboard: Bool = false) throws -> NSMenu {
+      let present = board.presentRoomThreadMenu
+      defer { board.presentRoomThreadMenu = present }
+      var captured: NSMenu?
+      board.presentRoomThreadMenu = { menu, source in if source === trigger { captured = menu } }
+      if keyboard {
+        guard let window = board.window, window.makeFirstResponder(trigger) else { throw Failure("Missing trigger focus") }
+        for type: NSEvent.EventType in [.keyDown, .keyUp] {
+          guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ",
+            isARepeat: false, keyCode: 49) else { throw Failure("Missing Space event") }
+          if type == .keyDown { trigger.keyDown(with: event) } else { trigger.keyUp(with: event) }
+        }
+      } else { trigger.performClick(nil) }
+      guard let menu = captured, menu.items.map(\.title) == [title, "Copy text", "", "Delete"],
+            menu.items[2].isSeparatorItem, menu.items.allSatisfy({ $0.isSeparatorItem || $0.isEnabled }),
+            board.window?.firstResponder === trigger else { throw Failure("Incorrect More actions menu or focus") }
+      return menu
+    }
+    func send(_ item: NSMenuItem) throws {
+      guard let action = item.action, NSApp.sendAction(action, to: item.target, from: item)
+      else { throw Failure("Missing thread menu action") }
+    }
+    let clipboard = roomWitnessPasteboard
+    let dismissed = try open(self, more, "Reopen")
+    let stale = dismissed.items
+    let change = clipboard.changeCount
+    close.performClick(nil)
+    guard dismissed.items.isEmpty, more.isHiddenOrHasHiddenAncestor, window.firstResponder === self,
+          selectedRoomPin == nil else { throw Failure("Close left the thread menu active") }
+    try await chooseRoomThread(thread.text, picker: picker)
+    for item in stale where !item.isSeparatorItem { try send(item) }
+    guard !busy, pinDeletion == nil, clipboard.changeCount == change else { throw Failure("Stale thread action fired") }
+    let pane = state?.activePane ?? 0
+    let abandoned = try askPinDelete(thread, pane: pane, from: open(self, more, "Reopen"))
+    close.performClick(nil)
+    try await chooseRoomThread(thread.text, picker: picker)
+    abandoned(.alertSecondButtonReturn)
+    guard !busy, pinDeletion == nil, let selected = state, selectedRoomPin?.thread == thread.id else {
+      throw Failure("Reopening the thread revived its abandoned Delete")
+    }
+    let menu = try open(self, more, "Reopen", keyboard: true)
+    try send(menu.items[1])
+    guard clipboard.changeCount != change, clipboard.string(forType: .string) == thread.text,
+          clipboard.pasteboardItems?.first?.types == [.string], window.firstResponder === more, drafts(),
+          let copied = state, copied.revision == before.revision, peer.state?.revision == guestBefore.revision,
+          copied.paneSelections == selected.paneSelections, copied.paneCameras == selected.paneCameras,
+          copied.undo == selected.undo, copied.redo == selected.redo, selectedRoomPin?.thread == thread.id,
+          state?.dirty == false, peer.state?.dirty == false else { throw Failure("Copy changed focus, drafts or document") }
+    content.layoutSubtreeIfNeeded()
+    guard let png = try capture(content, content.bounds).representation(using: .png, properties: [:])
+    else { throw Failure("Missing thread actions capture") }
+    try png.write(to: folder.appendingPathComponent("native-rooms-thread-actions.png"))
+    let held = try open(self, more, "Reopen")
+    let old = held.items[0]
+    let guestMenu = try open(peer, guestMore, "Reopen")
+    guestMenu.performActionForItem(at: 0)
+    func waitFor(_ resolved: Bool, edits: Int) async throws {
+      try await untilRoom("Thread resolution did not converge") {
+        state?.revision == before.revision + edits && peer.state?.revision == guestBefore.revision + edits &&
+          [self, peer].allSatisfy { board in
+            !board.busy && board.state?.dirty == true &&
+              board.roomComments.contains { $0.id == thread.id && $0.resolved == resolved }
+          }
+      }
+    }
+    try await waitFor(false, edits: 1)
+    guard old.menu == nil, let resolve = held.items.first, resolve.title == "Resolve", drafts() else {
+      throw Failure("Peer Reopen did not replace the held action")
+    }
+    try send(old)
+    guard !busy else { throw Failure("A held Reopen fired after the peer edit") }
+    try send(resolve)
+    try await waitFor(true, edits: 2)
+    try await save("actions")
+    let cancel = try askPinDelete(thread, pane: pane, from: open(self, more, "Reopen"))
+    cancel(.alertFirstButtonReturn)
+    guard window.firstResponder === more, pinDeletion == nil, drafts(), !busy, !peer.busy,
+          let clean = state, let guestClean = peer.state, !clean.dirty, !guestClean.dirty,
+          clean.revision == before.revision + 2, guestClean.revision == guestBefore.revision + 2
+    else { throw Failure("Cancel lost More actions focus, drafts or clean copies") }
+    let pending = try open(self, more, "Reopen")
+    let removed = pending.items
+    let copiedAt = clipboard.changeCount
+    let confirm = try peer.askPinDelete(thread, from: open(peer, guestMore, "Reopen"))
+    confirm(.alertSecondButtonReturn)
+    try await untilRoom("Confirmed Delete did not reach both boards") {
+      [self, peer].allSatisfy { board in
+        !board.busy && board.state?.dirty == true && board.selectedRoomPin == nil &&
+          !board.roomComments.contains { $0.id == thread.id }
+      }
+    }
+    for item in removed where !item.isSeparatorItem { try send(item) }
+    guard pending.items.isEmpty, more.isHiddenOrHasHiddenAncestor, guestMore.isHiddenOrHasHiddenAncestor,
+          window.firstResponder === self, guestWindow.firstResponder === peer, page.stringValue == "Page draft",
+          clipboard.changeCount == copiedAt, clipboard.string(forType: .string) == thread.text
+    else { throw Failure("Delete left stale actions or focus") }
+    for (board, start) in [(self, clean), (peer, guestClean)] {
+      guard let end = board.state, end.revision == start.revision + 1, board.pinDeletion == nil,
+            end.undo == start.undo, end.redo == start.redo, end.paneSelections == start.paneSelections,
+            end.paneCameras == start.paneCameras else { throw Failure("Thread deletion changed history or panes") }
+    }
+    try await save("removed")
+    print("PASS selected More actions, peer resolution, Copy text, Cancel and confirmed Delete")
   }
 
   private func testRoomsPresence() async throws {
