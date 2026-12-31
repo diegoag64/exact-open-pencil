@@ -48,25 +48,31 @@ function popoverDocument(generateId, fixture) {
     Default: [72, 66, 210], Hover: [40, 140, 220],
   }, { states: { propertyId: "Interaction", rest: "Default", hover: "Hover" } }) : [];
   if (button) label(button, "Settings");
+  const colors = { Default: [72, 66, 210], Focus: [220, 100, 40],
+    Hover: [20, 160, 110], Pressed: [130, 60, 180] };
+  const interactions = nested ? Object.keys(colors) : ["Default"];
   const set = graph.createNode("COMPONENT_SET", page.id, {
-    name: "Popover", y: 350, width: 540, height: 190,
+    name: "Popover", y: 800, width: 540, height: 180 * interactions.length + 10,
     componentPropertyDefinitions: [{ id: "Open", name: "Open", type: "VARIANT",
-      defaultValue: "Off", variantOptions: ["Off", "On"] }],
+      defaultValue: "Off", variantOptions: ["Off", "On"] },
+      { id: "Interaction", name: "Interaction", type: "VARIANT",
+        defaultValue: "Default", variantOptions: interactions }],
   });
   graph.updateNode(set.id, { pluginData: withBehaviour(set, {
     kind: "popover", booleans: { open: { propertyId: "Open", off: "Off", on: "On" } },
+    ...(nested && { states: { propertyId: "Interaction", rest: "Default", focus: "Focus", hover: "Hover", pressed: "Pressed" } }),
     parts: { trigger: "target", content: "panel" }, texts: {}, numbers: {},
   }) });
   const slot = propertyId => [{ field: "SLOT_CONTENT", propertyId }];
-  const [closed, opened] = ["Off", "On"].map((value, index) => {
+  const [closed, opened] = interactions.flatMap((interaction, row) => ["Off", "On"].map((value, index) => {
     const component = graph.createNode("COMPONENT", set.id, {
-      name: "Open=" + value, x: 12 + index * 264, y: 12, width: 240, height: 160,
-      componentPropertyValues: { Open: value },
+      name: `Open=${value}, Interaction=${interaction}`, x: 12 + index * 264, y: 12 + row * 180,
+      width: 240, height: 160, componentPropertyValues: { Open: value, Interaction: interaction },
     });
     const trigger = graph.createNode("FRAME", component.id, {
       name: initiallyOpen && index ? "Open trigger" : "Trigger",
       x: 48, y: 8, width: 144, height: 48, cornerRadius: 10,
-      componentPropertyReferences: slot("target"), fills: solid(72, 66, 210),
+      componentPropertyReferences: slot("target"), fills: solid(...colors[interaction]),
     });
     if (button) graph.createInstance(button.id, trigger.id, { name: "Settings", x: 24 });
     else label(trigger, "Settings");
@@ -79,7 +85,7 @@ function popoverDocument(generateId, fixture) {
       graph.createInstance(toggle[0].id, content.id, { name: "Wi-Fi", x: 128, y: 16 });
     }
     return component;
-  });
+  }));
   const root = graph.createNode("FRAME", page.id, {
     name: "Popover stage", width: 440, height: 280, fills: solid(245, 247, 255),
   });
