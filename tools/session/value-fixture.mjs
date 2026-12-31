@@ -3,10 +3,10 @@ import { join } from "node:path";
 import { createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
 import { publishLibraryInDocument } from "@open-pencil/core/library";
-import { SceneGraph } from "@open-pencil/scene-graph";
+import { SceneGraph, TOKEN_UNITS } from "@open-pencil/scene-graph";
 import { createShaderEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { defaultVariableValue } from "@open-pencil/scene-graph/variables";
-import { reorderedVariableIds } from "./src/app/editor/tokens/model.ts";
+import { parseTokenValueText, reorderedVariableIds, tokenValueText } from "./src/app/editor/tokens/model.ts";
 import { SCOPES_BY_TYPE, scopeLabel } from "./src/app/editor/tokens/scopes.ts";
 import { variablesMessageDefaults } from "./packages/vue/src/i18n/messages/variables/panel.ts";
 
@@ -82,6 +82,22 @@ createEditor({ graph: renameGraph }).renameVariable(renamedId, renamedName);
 const renamedVariable = renameGraph.variables.get(renamedId);
 assert.equal(renamedVariable.name, renamedName);
 await Bun.write(join(work, "rename-variables.json"), JSON.stringify(renamedVariable));
+
+const { graph: unitGraph } = await figFormat.readDocument({ name: "Units.fig", data });
+const unitEditor = createEditor({ graph: unitGraph });
+const unitState = () => {
+  const variable = unitGraph.variables.get(renamedId);
+  const values = [day, night].map(mode => variable.valuesByMode[mode]);
+  return { unit: variable.unit ?? "auto", values, text: values.map(value => tokenValueText(variable, value)) };
+};
+const auto = unitState();
+unitEditor.updateVariableToken(renamedId, { unit: "rem" });
+const rem = unitState();
+assert.deepEqual(rem.text, ["1.5", "2"]);
+unitEditor.updateVariableValue(renamedId, night, parseTokenValueText(unitGraph.variables.get(renamedId), "3.25"));
+const wide = unitState();
+assert.deepEqual(wide.values, [24, 52]);
+await Bun.write(join(work, "variable-units.json"), JSON.stringify({ options: TOKEN_UNITS, auto, rem, wide }));
 
 const { graph: descriptionGraph } = await figFormat.readDocument({ name: "Description.fig", data });
 const descriptionEditor = createEditor({ graph: descriptionGraph });
