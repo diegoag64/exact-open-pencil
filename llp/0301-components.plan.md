@@ -141,4 +141,10 @@ Locked layers and imported path lettering stay protected. Negative controls caug
 
 Review found identical detach labels when two text layers shared a name. The inspector now numbers colliding targets in layer order. With fresh folders, background AppKit passed the shape authoring checks after the reused folder stopped at polygon.
 
-Next, move a linked layer between two Text properties in one edit. Compare both defaults and instance assignments with Core before and after FIG import. Check stale moves, locks, path lettering, bounds, Undo and FIG reopen.
+[Step 46 evidence](../evidence/0301.md#step-46-move-a-layer-between-two-text-properties) covers moving Caption from Label to Other in one edit. The definition and inheriting instance now show Details on Caption and the overridden instance shows More. One Undo restores Button and Upgrade. Both defaults, both assignments and the other links match Core directly and after FIG import.
+
+The session rejects stale sources, locks and path lettering. The worker checks the destination override against instance bounds on visited and unopened pages. Chromium and WebKit reopened the moved FIG. The captures show the middle line changing while the first and third keep their values. Packaged Exact checks passed with the existing hostless gaps. Native component editing and live Figma remain open. The full `0301/components` claim stays `unmeasured`.
+
+Review checked an inherited destination when the source override comes after linking. In both Core and the session, moving an imported Caption shows Details immediately and Upgrade on reopen. Assigning before linking gives Details throughout the move and reopen. Fresh folders again let background AppKit finish all eight shape checks.
+
+Next, detach one of two layers sharing an Instance swap property on a component set. Compare the remaining link, default, earlier instance assignments and actual child components with Core before and after FIG import. Check the port’s earlier-assignment behaviour, locks, bounds, Undo and FIG reopen.

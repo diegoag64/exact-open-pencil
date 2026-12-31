@@ -28257,7 +28257,7 @@ async function editTextProperty(browser, engine) {
     await name.press("Enter");
     await ready(1);
     await check("Unbound", null, "created and linked text");
-    await expect(panel.getByRole("combobox", { name: /^Link layer:/ })).toHaveCount(0);
+    await expect(panel.getByRole("combobox", { name: /^Link layer:/ })).toHaveCount(3);
     await expect(create).toBeHidden();
     await expect(subtitle).toHaveAccessibleName("Subtitle Default");
     await expect(subtitle).toHaveValue("Unbound");
@@ -28321,9 +28321,9 @@ async function editTextProperty(browser, engine) {
     await tab.getByTestId("close").click();
     await open("link-text.fig");
     await select("Bound component");
-    const saveAndReopen = async suffix => {
+    const saveAndReopen = async (suffix, revision = 3) => {
       await tab.getByTestId("save").click();
-      await tab.locator('[data-saved="3"][aria-busy="false"]').waitFor();
+      await tab.locator(`[data-saved="${revision}"][aria-busy="false"]`).waitFor();
       const download = tab.waitForEvent("download");
       await tab.getByRole("link", { name: "Download FIG" }).click();
       const file = engine + "-" + suffix + ".fig";
@@ -28412,6 +28412,67 @@ async function editTextProperty(browser, engine) {
       await tab.screenshot({ path: process.env.PENCIL_TEXT_DETACHED_PNG });
     console.log("Passed workspace text property creation, link, detach, default, override, undo/redo and FIG reopen",
       engine, browser.version());
+
+    await tab.getByTestId("close").click();
+    await open(copy);
+    await select("Bound component");
+    await subtitle.fill("Details");
+    await subtitle.press("Enter");
+    await ready(1);
+    await select("Overridden instance");
+    await subtitle.fill("More");
+    await subtitle.press("Enter");
+    await ready(2);
+    await expect(panel.getByRole("combobox", { name: /^Link layer:/ })).toHaveCount(0);
+    await select("Bound component");
+    const move = panel.getByRole("combobox", { name: /^Link layer: Caption/ });
+    const checkMove = async moved => {
+      const values = await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const roots = graph.getChildren(graph.getPages()[0].id);
+        const [main, inherited, overridden] = ["Bound component", "Inheriting instance", "Overridden instance"]
+          .map(name => roots.find(node => node.name === name));
+        const properties = main.componentPropertyDefinitions;
+        return {
+          defaults: properties.map(def => [def.name, def.defaultValue]),
+          bindings: graph.getChildren(main.id).map(layer => layer.componentPropertyReferences
+            .map(ref => [ref.field, properties.findIndex(def => def.id === ref.propertyId)])),
+          assignments: [inherited, overridden].map(node =>
+            properties.map(def => node.componentPropertyAssignments[def.id] ?? null)),
+          text: [main, inherited, overridden].map(node => graph.getChildren(node.id).map(child => child.text)),
+        };
+      });
+      assert.deepEqual(values, {
+        defaults: [["Caption", "Buy"], ["Subtitle", "Details"]],
+        bindings: [0, moved ? 1 : 0, 1].map(index => [["TEXT", index]]),
+        assignments: [[null, null], ["Upgrade", "More"]],
+        text: [["Buy", "Details"], ["Buy", "Details"], ["Upgrade", "More"]].map(([first, second]) =>
+          [first, moved ? second : first, second]),
+      });
+      await expect(move.locator("option:checked")).toHaveText(moved ? "Subtitle" : "Caption");
+    };
+    await checkMove(false);
+    await expect(move.locator("option")).toHaveText(["Caption", "Subtitle"]);
+    await detachCaption.press(next);
+    await expect(move).toBeFocused();
+    if (engine === "chromium" && process.env.PENCIL_TEXT_MOVE_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_TEXT_MOVE_PNG });
+    await move.selectOption({ label: "Subtitle" });
+    await ready(3);
+    await checkMove(true);
+    await tab.getByTestId("undo").click();
+    await ready(4);
+    await checkMove(false);
+    await tab.getByTestId("redo").click();
+    await ready(5);
+    await checkMove(true);
+    await saveAndReopen("moved-text", 5);
+    await select("Bound component");
+    await checkMove(true);
+    await move.scrollIntoViewIfNeeded();
+    if (engine === "chromium" && process.env.PENCIL_TEXT_MOVED_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_TEXT_MOVED_PNG });
+    console.log("Passed workspace move between Text properties, both overrides, Undo, Redo and FIG reopen", engine);
   } finally {
     await profile.close();
   }

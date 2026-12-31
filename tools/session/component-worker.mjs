@@ -75,7 +75,7 @@ try {
       const bindingBounds = [];
       const fixtures = {
         link: "visibility-bind", detach: "visibility-unbind", move: "visibility-move",
-        text: "text-bind", detachText: "text-unbind",
+        text: "text-bind", detachText: "text-unbind", moveText: "text-move",
       };
       for (const [action, file] of Object.entries(fixtures)) for (const visited of [true, false]) {
         start();
@@ -92,8 +92,10 @@ try {
           const layerId = layers.find(layer => layer.name === name).id;
           if (operation === "text") return { kind: "componentTextBind", id, propertyId: property.id, layerId };
           if (operation === "detachText") return { kind: "componentTextUnbind", id, propertyId: property.id, layerId };
-          if (operation === "move")
-            return { kind: "componentVisibilityBind", id, propertyId: target.id, fromPropertyId: property.id, layerId };
+          if (operation === "move" || operation === "moveText") {
+            const kind = operation === "moveText" ? "componentTextBind" : "componentVisibilityBind";
+            return { kind, id, propertyId: target.id, fromPropertyId: property.id, layerId };
+          }
           const kind = operation === "detach" ? "componentVisibilityUnbind" : "componentVisibilityBind";
           return { kind, id, propertyId: property.id, layerId };
         };
@@ -893,7 +895,7 @@ try {
   const { short, wide } = trace;
   assert.deepEqual(external, []);
   for (const { action, refused, revision, size } of trace.bindingBounds) {
-    if (action === "text" || action === "detachText") {
+    if (action === "text" || action === "detachText" || action === "moveText") {
       assert.deepEqual(refused, ["Unsupported page contents", 0, [8160, 64]]);
       assert.deepEqual([revision, size], [1, [8160, 64]]);
       continue;
