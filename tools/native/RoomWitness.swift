@@ -1780,8 +1780,10 @@ extension Board {
     try click("room-show-resolved")
     try await testSplitPinZoom(peer: peer, thread: margins, content: content)
     try click("room-show-resolved")
-    let right = tip(on: self, at: CGPoint(x: margins.x, y: margins.y), pane: 1)
-    guard roomComments.first?.resolved == true, try hasPin(self, tip: right, resolved: true),
+    content.layoutSubtreeIfNeeded()
+    let right = roomPins(in: panes[1], index: 1, page: margins.pageId, pan: .zero)
+    guard let pin = right.pins.first, pin.thread.id == margins.id, pin.thread.resolved,
+          panes[1].bounds.contains(pin.frame),
           let png = try capture(content, content.bounds).representation(using: .png, properties: [:])
     else { throw Failure("Missing resolved pin after Zoom In") }
     try png.write(to: folder.appendingPathComponent("native-rooms-split-zoom.png"))
