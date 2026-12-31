@@ -171,7 +171,7 @@ try {
   else if (mode === "--boolean") await verifyBoolean();
   else if (mode === "--strokes") await verifyStrokes();
   else if (mode === "--effect-dependencies") await verifyEffect("drop-shadow", true);
-  else if (["--effect-style", "--shadow-radius", "--scaled-shadow-radius", "--shadow-offsets"].includes(mode))
+  else if (["--effect-style", "--shadow-radius", "--scaled-shadow-radius", "--shadow-offsets", "--shadow-spread"].includes(mode))
     await verifyEffect("drop-shadow");
   else if (["--drop-shadow", "--inner-shadow", "--foreground-blur", "--background-blur",
     "--progressive-background-blur", "--glass", "--noise", "--texture"].includes(mode))
@@ -634,6 +634,7 @@ try {
     const scale = mode === "--scaled-shadow-radius" ? 4 : 1;
     const bound = mode === "--shadow-radius" || scale !== 1;
     const offsets = mode === "--shadow-offsets";
+    const spread = mode === "--shadow-spread";
     const inner = kind === "inner-shadow", blur = kind === "foreground-blur";
     const progressive = kind === "progressive-background-blur";
     const glass = kind === "glass";
@@ -699,6 +700,14 @@ try {
         const y = graph.createVariable("Shadow Y", "FLOAT", position.id, 20);
         graph.bindVariable(subject.id, "effects/0/offsetX", x.id);
         graph.bindVariable(subject.id, "effects/0/offsetY", y.id);
+      }
+      if (${spread}) {
+        const extent = graph.createVariable("Shadow spread", "FLOAT", graph.createCollection("Elevation").id, 4);
+        graph.updateNode(subject.id, {
+          boundVariables: { "effects/0/spread": extent.id },
+          variableBindingScales: { "effects/0/spread": -2 },
+          effects: [{ ...subject.effects[0], spread: -8 }],
+        });
       }
       if (${styled}) {
         const style = graph.createNode("RECTANGLE", page.id, {
@@ -868,16 +877,32 @@ try {
       await value.scrollIntoViewIfNeeded();
       console.log(`PASS pasted Shadow radius edits from ${4 / scale} to ${32 / scale} with a ${scale}× halo`);
     }
+    const shadowPixels = points => canvas.evaluate((element, [x, y, points]) => {
+      const ctx = element.getContext("2d");
+      return points.map(([dx, dy]) => {
+        const point = new DOMPoint(x + dx, y + dy).matrixTransform(ctx.getTransform());
+        const [r, g, , a] = ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data;
+        return (r - g) * a / 255 > 120;
+      });
+    }, [Number(x), Number(y), points]);
+    if (spread) {
+      // Right edge at 140 + 24 + spread. Distinguish both edits from an unspread shadow.
+      const edge = () => shadowPixels([[148, 70], [160, 70], [179, 70], [192, 70]]);
+      await expect.poll(edge).toEqual([true, false, false, false]);
+      await layer(replacement).click();
+      const value = page.getByRole("spinbutton", { name: /Shadow spread/ });
+      await expect(value).toHaveValue("4");
+      await value.fill("-10");
+      await value.blur();
+      await snapshot(5);
+      await expect(value).toHaveValue("-10");
+      await expect.poll(edge).toEqual([true, true, true, false]);
+      await value.scrollIntoViewIfNeeded();
+      console.log("PASS pasted shadow spread grows from -8 to 20 at -2× after editing 4 to -10");
+    }
     if (offsets) {
-      const sides = () => canvas.evaluate((element, [x, y]) => {
-        const ctx = element.getContext("2d");
-        // Sample off-center to avoid the selection's size label below the layer.
-        return [[-12, 50], [152, 50], [32, -10], [32, 110]].map(([dx, dy]) => {
-          const point = new DOMPoint(x + dx, y + dy).matrixTransform(ctx.getTransform());
-          const [r, g, , a] = ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data;
-          return (r - g) * a / 255 > 120;
-        });
-      }, [Number(x), Number(y)]);
+      // Sample off-center to avoid the selection's size label below the layer.
+      const sides = () => shadowPixels([[-12, 50], [152, 50], [32, -10], [32, 110]]);
       await expect.poll(sides).toEqual([false, true, false, true]);
       await layer(replacement).click();
       const horizontal = page.getByRole("spinbutton", { name: /Shadow X/ });
