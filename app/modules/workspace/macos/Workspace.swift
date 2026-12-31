@@ -994,7 +994,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
       case .failed: detail = label("preparationFailed").replacingOccurrences(of: "{code}", with: result.phase.failureCode)
       case .cancelled: detail = label("preparationCancelled").replacingOccurrences(of: "{reason}", with: "tab-closed")
       }
-      return (label("preparationDocumentOpen"), detail.replacingOccurrences(of: "{duration}", with: result.bucket.label))
+      let title = result.kind == .recoveryRestore ? "preparationRecoveryRestore" : "preparationDocumentOpen"
+      return (label(title), detail.replacingOccurrences(of: "{duration}", with: result.bucket.label))
     case .runtime(let name): return (label("runtimeError").replacingOccurrences(of: "{name}", with: name), "")
     case .chatCompleted(let reason): return (label("chatCompleted"), reason)
     case .toolFailure(let tool, let duration):
