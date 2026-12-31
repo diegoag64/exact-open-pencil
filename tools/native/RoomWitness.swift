@@ -775,6 +775,7 @@ extension Board {
     type(reply, in: field)
     try await untilRoom("Canvas reply never became sendable") { canPostRoomComment && send.isEnabled }
     let revisionBeforeReply = state?.revision
+    let peerRevisionBeforeReply = peer.state?.revision
     field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
     try await untilRoom("Canvas reply did not post locally and clear its field") {
       list.string.contains(reply) && (input.currentEditor()?.string ?? input.stringValue).isEmpty
@@ -800,7 +801,7 @@ extension Board {
     try await untilRoom("Pin reply did not reach the peer under its thread", delivered)
     // The comment list can update before the board accepts the new revision.
     try await untilRoom("Board still refreshing after the pin reply") {
-      !busy && state?.revision != revisionBeforeReply
+      !busy && state?.revision != revisionBeforeReply && !peer.busy && peer.state?.revision != peerRevisionBeforeReply
     }
     print("PASS pin reply reached the peer under the selected thread")
 
@@ -890,11 +891,17 @@ extension Board {
           restoredFilter.state == .on else { throw Failure("Only my threads preference was not restored") }
     try searchFor("Adjusted", [])
     query.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-    guard list.string == "No comments match.", let after = state, after.revision == before.revision,
-          after.visit == before.visit, after.paneCameras == before.paneCameras, after.paneSelections == before.paneSelections,
-          after.dirty == before.dirty, after.undo == before.undo, after.redo == before.redo,
-          peer.state?.revision == peerBefore.revision, peer.state?.paneCameras == peerBefore.paneCameras,
-          window.firstResponder === query else { throw Failure("Empty search or Enter changed Share") }
+    guard list.string == "No comments match.", window.firstResponder === query else {
+      throw Failure("Empty search or Enter changed Share")
+    }
+    guard let after = state, after.revision == before.revision, after.visit == before.visit,
+          after.paneCameras == before.paneCameras, after.paneSelections == before.paneSelections,
+          after.dirty == before.dirty, after.undo == before.undo, after.redo == before.redo else {
+      throw Failure("Share filters changed the document or canvas")
+    }
+    guard peer.state?.revision == peerBefore.revision, peer.state?.paneCameras == peerBefore.paneCameras else {
+      throw Failure("Share filters changed the peer's document or camera")
+    }
     let range = NSRange(location: 2, length: 3)
     query.setSelectedRange(range)
     let _: Bool = try await remote.request(["op": "roomSetGuestName", "roomId": roomId, "name": "Peer Indigo"])
