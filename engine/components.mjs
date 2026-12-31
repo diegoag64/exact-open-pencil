@@ -577,21 +577,20 @@ function propertyError(graph, page, intent) {
         propertyExposureOwner(graph, layer, binding)?.id !== id) return "invalid";
     const references = layer.componentPropertyReferences.filter(ref => ref.field === binding);
     const current = references.length === 1 && references[0].propertyId;
-    if (text) {
-      const def = node.componentPropertyDefinitions.find(item => item.id === propertyId);
-      if (def?.type !== "TEXT" || typeof def.defaultValue !== "string" || !canLinkText(layer)) return "invalid";
-      if (kind === "componentTextUnbind") return current === propertyId ? null : "invalid";
-      return references.length ? "invalid" : null;
-    }
-    if (visibility) {
-      const validBoolean = id => node.componentPropertyDefinitions.some(def =>
-        def.id === id && def.type === "BOOLEAN" && (def.defaultValue === "true" || def.defaultValue === "false"));
-      if (!validBoolean(propertyId)) return "invalid";
-      if (kind === "componentVisibilityUnbind") return current === propertyId ? null : "invalid";
+    if (text || visibility) {
+      if (text && !canLinkText(layer)) return "invalid";
+      const validProperty = id => {
+        const def = node.componentPropertyDefinitions.find(item => item.id === id);
+        if (text) return def?.type === "TEXT" && typeof def.defaultValue === "string";
+        return def?.type === "BOOLEAN" && (def.defaultValue === "true" || def.defaultValue === "false");
+      };
+      if (!validProperty(propertyId)) return "invalid";
+      if (kind === "componentTextUnbind" || kind === "componentVisibilityUnbind")
+        return current === propertyId ? null : "invalid";
       const { fromPropertyId } = intent;
       if (fromPropertyId === undefined) return references.length ? "invalid" : null;
       return typeof fromPropertyId === "string" && current === fromPropertyId &&
-        fromPropertyId !== propertyId && validBoolean(fromPropertyId) ? null : "invalid";
+        fromPropertyId !== propertyId && validProperty(fromPropertyId) ? null : "invalid";
     }
     if (node.type !== "COMPONENT_SET") return "invalid";
     const target = propertySwapId(graph, intent);

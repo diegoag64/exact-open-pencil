@@ -404,6 +404,80 @@ async function checkConversation(page, panel) {
   await expect(pageDraft).toHaveValue("Browser page draft");
   assert.deepEqual(await snapshot(), { ...replied, dirty: false });
   console.error("PASS browser Share centered the moved pin at 200%, retained the local draft and restored focus");
+
+  // Show both threads and their replies in the scrollable Share list.
+  await page.setViewportSize({ width: 1100, height: 1280 });
+  const sort = panel.getByRole("combobox", { name: "Filter and sort" });
+  await waitForMarker("native-sort-ready.txt");
+  await expect(sort).toHaveValue("newest");
+  await search.fill("");
+  await page.evaluate(() => workspace.navigate(0, { x: 140, y: 160, zoom: 2 }));
+  await pageDraft.fill("Check margins");
+  await panel.getByRole("button", { name: "Post comment" }).click();
+  const [older] = replied.comments;
+  await expect.poll(snapshot, { timeout }).toMatchObject({
+    busy: false, dirty: true, revision: revision + 1,
+    comments: [older, { number: 4, author: "Browser Indigo", text: "Check margins", x: 140, y: 160, replies: [] }],
+  });
+  await page.evaluate(() => workspace.navigate(0, { x: 180, y: 100, zoom: 2 }));
+  const [, newer] = (await snapshot()).comments;
+  assert.ok(newer.id && newer.id !== older.id && newer.createdAt > older.createdAt);
+  await writeMarker("sort-thread.json", JSON.stringify(newer));
+  const before = { ...replied, revision: revision + 1, comments: [older, newer] };
+  async function checkOrder(direction, expected, state) {
+    await expect(sort).toHaveValue(direction);
+    await expect(mine).toBeChecked();
+    await expect(thread).toHaveCount(expected.length);
+    for (const [index, entry] of expected.entries()) {
+      const row = thread.nth(index).getByRole("button", { name: entry.author + ": " + entry.text, exact: true });
+      await expect(row).toBeVisible();
+      await expect(row).toHaveAttribute("data-thread", entry.id);
+      await expect(row).toContainText("#" + entry.number + " ·");
+    }
+    await expect(pin).toHaveCount(2);
+    assert.deepEqual(await snapshot(), state, "Browser sort changed the document or view");
+  }
+  await checkOrder("newest", [newer, older], before);
+  await pageDraft.fill("Keep browser draft");
+  await thread.last().getByRole("button", { name: "Reply", exact: true }).click();
+  await sort.press("o");
+  await expect(sort).toBeFocused();
+  await checkOrder("oldest", [older, newer], before);
+  await search.fill("margins");
+  await checkOrder("oldest", [newer], before);
+  await expect(inlineReply).toHaveAccessibleDescription("Browser Indigo · Move this pin");
+  await expect(inlineReply).toHaveValue("Browser pin draft");
+  await search.fill("");
+  await checkOrder("oldest", [older, newer], before);
+  assert.equal(await page.evaluate(() => localStorage.getItem("pencil.commentSort")), "oldest");
+  await save("sort-before", true);
+
+  // The older start now has the most recent activity.
+  await inlineReply.press("Enter");
+  const live = { id: expect.any(String), author: "Browser Indigo", text: "Browser pin draft" };
+  await expect.poll(snapshot, { timeout }).toEqual({ ...before, revision: revision + 1,
+    comments: [{ ...older, replies: [...older.replies, live] }, newer] });
+  const after = await snapshot();
+  const [updated] = after.comments;
+  await expect(thread.first()).toContainText(live.text);
+  await expect(pageDraft).toHaveValue("Keep browser draft");
+  await checkOrder("oldest", [updated, newer], after);
+  await writeMarker("sort-reply.txt", updated.replies.at(-1).id);
+  await save("sort-replied", true);
+
+  // Change direction while only one row is visible, then restore both rows.
+  await search.fill("browser pin");
+  await checkOrder("oldest", [updated], { ...after, dirty: false });
+  await sort.press("n");
+  await expect(sort).toBeFocused();
+  await checkOrder("newest", [updated], { ...after, dirty: false });
+  await search.fill("");
+  await checkOrder("newest", [newer, updated], { ...after, dirty: false });
+  await save("sort-swapped", true);
+  await checkOrder("newest", [newer, updated], { ...after, dirty: false });
+  await expect(pageDraft).toHaveValue("Keep browser draft");
+  assert.equal(await page.evaluate(() => localStorage.getItem("pencil.commentSort")), "newest");
+  console.error("PASS browser Share kept independent start order through a live reply and filters");
 }
 
 const server = createServer(serveWorkspace);

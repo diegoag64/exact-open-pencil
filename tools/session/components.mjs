@@ -397,16 +397,21 @@ export async function moveVisibilityArchiveCase(equal, ids, send) {
   }
 }
 
-function textPropertyFixture(ids, withCaption = false) {
+function textPropertyFixture(ids, lines = 1) {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
-  const component = graph.createNode("COMPONENT", page.id, { name: "Button component", width: 120, height: 40 });
+  const component = graph.createNode("COMPONENT", page.id, {
+    name: "Button component", width: 120, height: lines === 3 ? 60 : 40,
+  });
   const label = graph.createNode("TEXT", component.id, {
     name: "Label", text: "Button", width: 80, height: 20, textAutoResize: "NONE",
   });
   const icon = graph.createNode("RECTANGLE", component.id, { name: "Icon", width: 16, height: 16 });
-  const caption = withCaption && graph.createNode("TEXT", component.id, {
+  const caption = lines >= 2 && graph.createNode("TEXT", component.id, {
     name: "Caption", text: "Caption", y: 20, width: 96, height: 20, textAutoResize: "NONE",
+  });
+  const other = lines === 3 && graph.createNode("TEXT", component.id, {
+    name: "Other", text: "Details", y: 40, width: 100, height: 20, textAutoResize: "NONE",
   });
   const inherited = graph.createInstance(component.id, page.id);
   const overridden = graph.createInstance(component.id, page.id);
@@ -415,12 +420,122 @@ function textPropertyFixture(ids, withCaption = false) {
     identity: { libraryId: "library", assetKey: "button", revisionId: "v1" },
   } });
   const protectedLabel = graph.createNode("TEXT", protectedComponent.id, { text: "Protected", textAutoResize: "NONE" });
-  return { graph, component, label, icon, caption, inherited, overridden, protectedComponent, protectedLabel };
+  return { graph, component, label, icon, caption, other, inherited, overridden, protectedComponent, protectedLabel };
+}
+
+export async function moveTextArchiveCase(equal, ids, send) {
+  const { openArchive } = await import("../../engine/archive.mjs");
+  const fixture = () => {
+    const nodes = textPropertyFixture(ids, 3);
+    const { graph, label, caption, other, overridden } = nodes;
+    const editor = createEditor({ graph });
+    const first = editor.exposeComponentProperty(label.id, "TEXT", "Label");
+    const second = editor.exposeComponentProperty(other.id, "TEXT", "Other");
+    editor.setInstanceComponentProperty(overridden.id, first, "Upgrade");
+    editor.setInstanceComponentProperty(overridden.id, second, "More");
+    equal(editor.bindComponentProperty(caption.id, "TEXT", first), true);
+    editor.flushComponentSync();
+    editor.dispose();
+    return nodes;
+  };
+  const { graph, component, label, caption, other, inherited, overridden } = fixture();
+  const core = fixture();
+  const definitions = graph => graph.getNode(component.id).componentPropertyDefinitions;
+  const read = graph => {
+    const properties = definitions(graph);
+    const index = id => properties.findIndex(def => def.id === id);
+    return {
+      defaults: properties.map(def => [def.name, def.type, def.defaultValue]),
+      bindings: [label, caption, other].map(layer => graph.getNode(layer.id).componentPropertyReferences
+        .map(ref => [ref.field, index(ref.propertyId)])),
+      assignments: [inherited, overridden].map(layer => Object.entries(graph.getNode(layer.id).componentPropertyAssignments)
+        .map(([id, value]) => [index(id), value]).sort()),
+      lines: [component, inherited, overridden].map(layer => graph.getChildren(layer.id)
+        .filter(child => child.type === "TEXT").map(child => [child.text, child.width, child.height])),
+    };
+  };
+  const exercise = async (reference, port) => {
+    const editor = createEditor({ graph: reference });
+    const session = bindDocument("move text", port);
+    const view = session.attach("writer");
+    const [from, to] = definitions(port);
+    const move = { kind: "componentTextBind", id: component.id, layerId: caption.id,
+      propertyId: to.id, fromPropertyId: from.id };
+    const compare = async moved => {
+      editor.flushComponentSync();
+      const { undo, redo } = view.snapshot();
+      equal([undo, redo], [editor.undo.undoLabel, editor.undo.redoLabel]);
+      const expected = read(reference);
+      equal(expected, {
+        defaults: [["Label", "TEXT", "Button"], ["Other", "TEXT", "Details"]],
+        bindings: [0, moved ? 1 : 0, 1].map(index => [["TEXT", index]]),
+        assignments: [[], [[0, "Upgrade"], [1, "More"]]],
+        lines: [["Button", "Details"], ["Button", "Details"], ["Upgrade", "More"]].map(([first, second]) =>
+          [[first, 80, 20], [moved ? second : first, 96, 20], [second, 100, 20]]),
+      });
+      equal(read(port), expected);
+      const reopened = await parseFigFile((await figFormat.writeDocument(reference)).data);
+      const copy = await openArchive((await figFormat.writeDocument(port)).data);
+      try {
+        equal(read(reopened), expected);
+        equal(read(copy.graph), read(reopened));
+      } finally {
+        copy.close();
+      }
+    };
+    try {
+      await compare(false);
+      const pending = view.request(move);
+      const before = view.snapshot();
+      const reader = session.attach("reader", "read");
+      equal(reader.apply(reader.request(move)).reason, "forbidden");
+      for (const locked of [component, caption]) {
+        port.updateNode(locked.id, { locked: true });
+        equal(view.apply(view.request(move)).reason, "invalid");
+        port.updateNode(locked.id, { locked: false });
+      }
+      const references = port.getNode(caption.id).componentPropertyReferences;
+      for (const stale of [[], [...references, ...references]]) {
+        port.updateNode(caption.id, { componentPropertyReferences: stale });
+        equal(view.apply(view.request(move)).reason, "invalid");
+      }
+      port.updateNode(caption.id, { componentPropertyReferences: references });
+      for (const patch of [{ fromPropertyId: "missing" }, { fromPropertyId: to.id }, { propertyId: from.id },
+        { propertyId: "missing" }, { fromPropertyId: undefined }, { fromPropertyId: null }])
+        equal(view.apply(view.request({ ...move, ...patch })).reason, "invalid");
+      equal(view.snapshot(), before);
+      equal(editor.bindComponentProperty(caption.id, "TEXT", definitions(reference)[1].id), true);
+      editor.flushComponentSync();
+      equal(read(reference).lines[2][1], ["More", 96, 20]);
+      equal(send(view, move).revision, 1);
+      await compare(true);
+      equal(view.apply(pending).reason, "stale");
+      equal(view.apply(view.request(move)).reason, "invalid");
+      equal(send(view, undo).revision, 2);
+      editor.undo.undo();
+      await compare(false);
+      equal(send(view, redo).revision, 3);
+      editor.undo.redo();
+      await compare(true);
+    } finally {
+      session.close();
+      editor.dispose();
+      editor.releaseGraphResources();
+    }
+  };
+  const reference = await parseFigFile((await figFormat.writeDocument(core.graph)).data);
+  const archive = await openArchive((await figFormat.writeDocument(graph)).data);
+  try {
+    await exercise(reference, archive.graph);
+    await exercise(core.graph, graph);
+  } finally {
+    archive.close();
+  }
 }
 
 export async function linkTextArchiveCase(equal, ids, send) {
   const { openArchive } = await import("../../engine/archive.mjs");
-  const port = textPropertyFixture(ids, true), core = textPropertyFixture(ids, true);
+  const port = textPropertyFixture(ids, 2), core = textPropertyFixture(ids, 2);
   const source = createEditor({ graph: core.graph });
   const session = bindDocument("link text", port.graph);
   const writer = session.attach("writer");
@@ -578,7 +693,7 @@ export async function linkTextArchiveCase(equal, ids, send) {
     await checkDetach(live);
     equal(controls("edit").detachable.map(layer => layer.id), [label.id]);
     equal(controls("edit").linkable.map(layer => layer.id), [caption.id]);
-    const copy = textPropertyFixture(ids, true);
+    const copy = textPropertyFixture(ids, 2);
     const playback = replay("link text replay", session.log(), undefined, copy.graph);
     try {
       equal(read(copy.graph), read(port.graph));

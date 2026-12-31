@@ -19,7 +19,8 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
                     str(work / "assets/visibility-unbind.fig"),
                     str(work / "assets/visibility-move.fig"),
                     str(work / "assets/text-bind.fig"),
-                    str(work / "assets/text-unbind.fig")], cwd=SOURCE, check=True)
+                    str(work / "assets/text-unbind.fig"),
+                    str(work / "assets/text-move.fig")], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", (ROOT / "tools/session/component-library.mjs").read_text(),
                     str(work / "assets/library-consumer.fig"),
                     str(work / "assets/library-v2.fig"),
