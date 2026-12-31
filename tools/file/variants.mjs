@@ -560,7 +560,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       await ready(2);
       await checkMarks(false, false);
     };
-    const checkMarkCopy = async ({ name, visible }, { pairs, parts, choices } = {}) => {
+    const checkThroughParts = async ({ name, visible }, { pairs, parts } = {}) => {
       const workspace = tab.locator("[data-page]");
       await expect(workspace).toHaveAttribute("data-dirty", "false");
       await expect(workspace).toHaveAttribute("data-undo", "");
@@ -571,10 +571,13 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       await checkProperty(name, visible);
       await checkMarks(visible, false);
       if (engine === "chromium" && parts) await tab.screenshot({ path: parts });
+    };
+    const checkMarkCopy = async (state, captures = {}) => {
+      await checkThroughParts(state, captures);
       await visit("next");
       await select("Orbit");
-      await checkMarks(visible, true);
-      if (engine === "chromium" && choices) await tab.screenshot({ path: choices });
+      await checkMarks(state.visible, true);
+      if (engine === "chromium" && captures.choices) await tab.screenshot({ path: captures.choices });
       await tab.getByTestId("close").click();
     };
     await hideMark();
@@ -597,7 +600,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     console.log("Passed Parts edit before opening Choices, history and FIG reopen", engine, browser.version());
 
     const copies = tab.locator(".copies");
-    const checkParts = async ({ name, visible, undo, redo }, dirty) => {
+    const checkParts = async ({ name, visible, undo, redo }, dirty, choicesLoaded = true) => {
       const workspace = tab.locator("[data-page]");
       await expect(tab.locator("#page")).toHaveText("Parts");
       await expect(workspace).toHaveAttribute("data-dirty", String(dirty));
@@ -605,7 +608,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       await expect(workspace).toHaveAttribute("data-redo", redo);
       await expect(tab.getByTestId("redo")).toBeEnabled({ enabled: Boolean(redo) });
       await checkProperty(name, visible);
-      await checkMarks(visible, true);
+      await checkMarks(visible, choicesLoaded);
     };
     const saveParts = async (revision, state) => {
       await save(revision);
@@ -664,6 +667,33 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       choices: process.env.PENCIL_RENAMED_CHOICES_PNG,
     });
     console.log("Passed rename on Parts after second save, branched history and FIG reopen", engine, browser.version());
+
+    await open(copyName("renamed-mark"));
+    await checkThroughParts(renamed);
+    const starOff = { ...hidden, name: renamed.name };
+    const starOn = { ...renamed, undo: "", redo: change };
+    await toggle(renamed.name).click();
+    await ready(1);
+    await checkParts(starOff, true, false);
+    const offCopy = await saveParts(1, starOff);
+    await historyOnParts("undo", 2, starOn, true);
+    const onCopy = await saveParts(2, starOn);
+    assert.notEqual(offCopy, onCopy);
+    await downloadCopy("star-on");
+    await copies.selectOption(offCopy);
+    await downloadCopy("star-off");
+    await tab.getByTestId("close").click();
+    await open(copyName("star-off"));
+    await checkMarkCopy(starOff, {
+      pairs: process.env.PENCIL_STAR_OFF_PAIRS_PNG, parts: process.env.PENCIL_STAR_OFF_PARTS_PNG,
+      choices: process.env.PENCIL_STAR_OFF_CHOICES_PNG,
+    });
+    await open(copyName("star-on"));
+    await checkMarkCopy(starOn, {
+      pairs: process.env.PENCIL_STAR_ON_PAIRS_PNG, parts: process.env.PENCIL_STAR_ON_PARTS_PNG,
+      choices: process.env.PENCIL_STAR_ON_CHOICES_PNG,
+    });
+    console.log("Passed reopened Show star default, save with Choices pending, Undo and both FIG copies", engine, browser.version());
 
     const checkCards = async state => {
       const cards = await tab.workers()[0].evaluate(() => {

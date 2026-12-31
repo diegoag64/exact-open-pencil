@@ -113,4 +113,6 @@ Chromium and WebKit reopened both Orbit badges without their stars. The captures
 
 [Step 39 evidence](../evidence/0301.md#step-39-rename-show-mark-on-parts-after-the-second-save) covers renaming Show mark to Show star after the second save on Parts. Step 38 missed a stale Redo label. The new checks verify that the rename clears Redo and Undo restores the clean checkpoint. Redo reapplies the rename. Both nested badges and the assigned slot match Core on reopening the third FIG.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next, reopen the renamed FIG and turn off Show star on Parts while Choices is pending. Check that the reopened binding still drives both badges and the assigned slot through save, Undo and another FIG round trip. Native workspace parity remains open.
+[Step 40 evidence](../evidence/0301.md#step-40-edit-show-star-in-the-reopened-fig) covers turning off Show star in the renamed FIG on Parts while Choices is pending. Step 39 could read the binding even with edits disabled. Saving hides the Marks in both badges and the assigned slot. Undo restores all five Marks and makes the document dirty. Both saved copies match Core on reopen.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next, let authors link a second layer’s visibility to an existing Boolean in the workspace. Check an instance with a false override against an inheriting instance, then Undo and reopen the saved FIG against Core. Native workspace parity remains open.
