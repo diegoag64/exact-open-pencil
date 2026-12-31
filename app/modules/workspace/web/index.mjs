@@ -18,7 +18,7 @@ import { diagnostics, diagnosticsKey, diagnosticsState, setDiagnostics, recordDo
   retentionKey, getDiagnosticsRetention, setDiagnosticsRetention } from "./diagnostics.mjs";
 import { diagnosticsLabels } from "./locale.mjs";
 import { Statuses } from "./statuses.mjs";
-import { VariantInspector } from "./variants.mjs";
+import { instanceVariantPickers, VariantInspector } from "./variants.mjs";
 import { SlotInspector } from "./slots.mjs";
 import { createPresenterLink, mountSpeakerWindow } from "./speaker-window.mjs";
 import { speakerWindowLabels } from "./locale.mjs";
@@ -15462,15 +15462,27 @@ class Workspace {
         name.id = "exposed-instance-" + i;
         name.append(document.createElement("bdi"));
         group.setAttribute("aria-labelledby", name.id);
+        const axes = document.createElement("fieldset");
+        axes.className = "property-create";
         const values = document.createElement("div");
         values.className = "property-values";
-        group.append(name, values);
+        group.append(name, axes, values);
         return group;
       }));
     }
-    groups.forEach(({ id, name, properties }, i) => {
-      const [label, values] = exposed.children[i].children;
+    groups.forEach(({ id, name, variants, properties }, i) => {
+      const [label, axes, values] = exposed.children[i].children;
       label.firstElementChild.textContent = name;
+      axes.hidden = !variants;
+      axes.disabled = this.busy || !variants || variants.disabled;
+      const signature = JSON.stringify(variants?.axes ?? []);
+      if (axes.dataset.signature !== signature) {
+        axes.dataset.signature = signature;
+        axes.replaceChildren(...instanceVariantPickers(variants?.axes ?? [], intent => {
+          if (!this.busy && !axes.disabled && axes.isConnected && axes.dataset.signature === signature)
+            this.apply({ id, ...intent });
+        }));
+      }
       this.renderPropertyValues(values, view.kind, id, properties, changed);
     });
   }

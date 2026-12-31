@@ -580,11 +580,11 @@ function propertyValues(graph, page, kind, id, projected, definition = false) {
     });
 }
 
-function variantControls(graph, page, node, projected) {
+function variantControls(graph, page, node, definitions, access) {
   const set = node.type === "COMPONENT_SET";
   if (!set && node.type !== "INSTANCE") return;
-  const axes = projected.componentPropertyDefinitions.filter(def => def.type === "VARIANT");
-  const disabled = projected.access !== "edit" || !!propertyTargetError(graph, page, node);
+  const axes = definitions.filter(def => def.type === "VARIANT");
+  const disabled = access !== "edit" || !!propertyTargetError(graph, page, node);
   if (set) {
     const members = getComponentSetVariants(graph, node.id);
     const protectedSet = members.some(member => !getNodeEditCapability(graph, member.id).editable);
@@ -664,17 +664,21 @@ export function projectPropertyControls(graph, page, node, projected) {
   const definition = type === "COMPONENT" || type === "COMPONENT_SET";
   const kind = instance ? "instancePropertySet" : "componentPropertyDefault";
   const properties = propertyValues(graph, page, kind, id, projected, definition);
-  const variants = variantControls(graph, page, node, projected);
+  const variants = variantControls(graph, page, node, projected.componentPropertyDefinitions, projected.access);
   const nestedInstances = (definition ? exposableInstances(graph, id) : []).map(nested => {
     const exposed = nested.isExposedInstance;
     const disabled = !!propertyError(graph, page, { kind: "instanceExposureSet", id: nested.id, exposed: !exposed });
     return { id: nested.id, name: layerPath(graph, nested, id), exposed, disabled,
       empty: disabled && !exposed && instanceExposureIssue(graph, nested) === "nothing-to-expose" };
   });
-  const exposedGroups = (instance ? projected.exposedInstances ?? [] : []).map(nested => ({
-    id: nested.id, name: layerPath(graph, graph.getNode(nested.id), id),
-    properties: propertyValues(graph, page, kind, nested.id, nested),
-  })).filter(group => group.properties.length);
+  const exposedGroups = (instance ? projected.exposedInstances ?? [] : []).map(nested => {
+    const occurrence = graph.getNode(nested.id);
+    return {
+      id: nested.id, name: layerPath(graph, occurrence, id),
+      properties: propertyValues(graph, page, kind, nested.id, nested),
+      variants: variantControls(graph, page, occurrence, nested.componentPropertyDefinitions, projected.access),
+    };
+  }).filter(group => group.properties.length || group.variants);
   const layers = definition ? componentBindingNodes(graph, id) : [node];
   const slots = instance ? instanceSlotControls(graph, page, node, projected) :
     (definition || type === "FRAME") && slotControls(graph, page, node, projected, layers);

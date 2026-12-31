@@ -619,7 +619,7 @@ a {display:inline-block;margin:10px 0;color:var(--primary)}
 }
 .compact.drawer-full[data-drawer="layer-panel"] output {margin:0}
 .component-properties,.library-panel {margin-top:12px}
-#variant-properties fieldset,#slot-properties fieldset {border:0;padding:0;margin:0;min-width:0}
+#variant-properties fieldset,#slot-properties fieldset,.exposed-instances fieldset {border:0;padding:0;margin:0;min-width:0}
 #slot-properties fieldset,#slot-properties form {display:grid;gap:8px;min-width:0}
 #slot-properties summary {cursor:pointer;font-weight:600;overflow-wrap:anywhere}
 #slot-properties details {border-block-start:1px solid var(--border);padding-block:6px;min-width:0}
