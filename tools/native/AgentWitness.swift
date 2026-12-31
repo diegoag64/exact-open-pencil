@@ -778,34 +778,39 @@ extension Board {
     try await wait("undo manual move after revocation") { state?.revision == 27 }
     try checkCard(27, 72, 80)
 
-    // The previous grant is terminal. Start a fresh document with a manual move.
-    newDesign()
-    try await wait("lookup document") { active != owner && state?.revision == 0 }
-    apply(["kind": "create", "name": "Card", "x": 40, "y": 40, "width": 160, "height": 100])
-    try await wait("lookup card") { state?.revision == 1 }
-    guard let layer = state?.rows.first, let agent = agent(in: active) else { throw Failure("Missing lookup card") }
-    try editCardX("96", id: layer.id)
-    try await wait("manual move before lookup") { state?.revision == 2 && state?.rows.first?.x == 96 }
-    let childCount = children.count
-    let bridge = DelayedCompanion(ProcessCompanion { makeChild(layer.id) })
-    defer { bridge.close() }
-    bridge.credential = current
-    bridge.holdLookup = true
-    try await agent.attach(bridge)
-    try await wait("lookup Chat") { chat?.status.stringValue == "Ready" }
-    guard let lookupChat = chat else { throw Failure("Missing lookup Chat") }
-    lookupChat.input.insertText("Move card", replacementRange: .init(location: 0, length: 0))
-    lookupChat.send.performClick(nil)
-    try await wait("initial lookup") { bridge.lookup != nil && !agent.acting }
-    guard let initial = bridge.lookup else { throw Failure("Missing initial request") }
-    try await initial.reply(["type": "error"])
-    try await wait("retry available") { lookupChat.status.stringValue == "Failed" && lookupChat.again.isEnabled }
-    lookupChat.again.performClick(nil)
-    try await wait("retry awaiting credential") {
-      bridge.lookup?.id != initial.id && lookupChat.status.stringValue == "Streaming" &&
-        lookupChat.revoke.isEnabled && !agent.acting
+    func holdRetry() async throws -> (Layer, NativeAgent, DelayedCompanion, AgentChat, DelayedCompanion.Lookup) {
+      // The previous grant is terminal. Start a fresh document with a manual move.
+      newDesign()
+      try await wait("lookup document") { active != owner && state?.revision == 0 }
+      apply(["kind": "create", "name": "Card", "x": 40, "y": 40, "width": 160, "height": 100])
+      try await wait("lookup card") { state?.revision == 1 }
+      guard let layer = state?.rows.first, let agent = self.agent(in: active) else { throw Failure("Missing lookup card") }
+      try editCardX("96", id: layer.id)
+      try await wait("manual move before lookup") { state?.revision == 2 && state?.rows.first?.x == 96 }
+      let bridge = DelayedCompanion(ProcessCompanion { makeChild(layer.id) })
+      bridge.credential = current
+      bridge.holdLookup = true
+      try await agent.attach(bridge)
+      try await wait("lookup Chat") { chat?.status.stringValue == "Ready" }
+      guard let lookupChat = chat else { throw Failure("Missing lookup Chat") }
+      lookupChat.input.insertText("Move card", replacementRange: .init(location: 0, length: 0))
+      lookupChat.send.performClick(nil)
+      try await wait("initial lookup") { bridge.lookup != nil && !agent.acting }
+      guard let initial = bridge.lookup else { throw Failure("Missing initial request") }
+      try await initial.reply(["type": "error"])
+      try await wait("retry available") { lookupChat.status.stringValue == "Failed" && lookupChat.again.isEnabled }
+      lookupChat.again.performClick(nil)
+      try await wait("retry awaiting credential") {
+        bridge.lookup?.id != initial.id && lookupChat.status.stringValue == "Streaming" &&
+          lookupChat.revoke.isEnabled && !agent.acting
+      }
+      guard let held = bridge.lookup else { throw Failure("Missing retry request") }
+      return (layer, agent, bridge, lookupChat, held)
     }
-    guard let held = bridge.lookup else { throw Failure("Missing retry request") }
+
+    let childCount = children.count
+    let (layer, agent, bridge, lookupChat, held) = try await holdRetry()
+    defer { bridge.close() }
     try capture("lookup-pending")
     lookupChat.revoke.performClick(nil)
     try await wait("retry lookup aborted") {
@@ -833,5 +838,88 @@ extension Board {
                "Expected one abort and only the manual move to undo")
     try checkCard(27, 72, 80)
     try capture("lookup-undo")
+
+    // The revoked document has a manual move on its redo stack. Keep it
+    // visible when the retry opens and again when its child commits.
+    let otherTab = active
+    guard let otherEngine = engine, let untouchedHistory = state,
+          untouchedHistory.undo != nil, untouchedHistory.redo != nil else {
+      throw Failure("Missing other document history")
+    }
+    try FileManager.default.removeItem(at: release)
+    mode = "gated"
+    let (retryLayer, retryAgent, retryBridge, retryChat, request) = try await holdRetry()
+    defer { retryBridge.close() }
+    let retryTab = active
+    guard let retryEngine = engine, let manual = state else { throw Failure("Missing retry document") }
+    func checkOther() async throws {
+      let snapshot: Snapshot = try await otherEngine.request(["op": "automationSnapshot"])
+      for document in [state, snapshot] {
+        try expect(document?.revision == 3 && document?.rows.first?.id == layer.id &&
+                   document?.rows.first?.x == 40 && document?.rows.first?.y == 40 &&
+                   document?.undo == untouchedHistory.undo && document?.redo == untouchedHistory.redo,
+                   "Retry changed the other card or its history")
+      }
+      try expect(active == otherTab && chat === lookupChat && retryChat.superview == nil &&
+                 lookupChat.transcript.string == transcript && lookupChat.status.stringValue == "Access revoked" &&
+                 agent.state?.preview == nil && agent.state?.canUndo == false, "Retry crossed chat panels")
+    }
+    func checkRetry(_ revision: Int, _ x: CGFloat, _ y: CGFloat, undo: String?, redo: String?) async throws {
+      let snapshot: Snapshot = try await retryEngine.request(["op": "automationSnapshot"])
+      for document in [active == retryTab ? state : tabs[retryTab]?.state, snapshot] {
+        try expect(document?.revision == revision && document?.rows.first?.id == retryLayer.id &&
+                   document?.rows.first?.x == x && document?.rows.first?.y == y &&
+                   document?.undo == undo && document?.redo == redo,
+                   "Wrong retry card or history at revision \(revision)")
+      }
+    }
+    activate(otherTab)
+    try await checkOther()
+    try expect(retryBridge.opens.isEmpty && children.count == childCount, "Retry opened before answer")
+    try await request.reply(["type": "credential", "credential": current])
+    try await wait("background retry preview") { retryAgent.state?.preview?.intent.x == 340 && !retryAgent.acting }
+    try expect(retryBridge.opened?.id == request.id && retryBridge.opened?.revision == 0 &&
+               children.count == childCount + 1 && children[childCount].isRunning &&
+               retryAgent.state?.preview?.revision == 2 && retryAgent.state?.canUndo == false,
+               "Wrong retry stream or preview")
+    try await checkRetry(2, 96, 40, undo: manual.undo, redo: manual.redo)
+    try await checkOther()
+    try capture("switch-other")
+    activate(retryTab)
+    try expect(chat === retryChat && retryChat.transcript.string.contains("Preview at X 340, Y 160"),
+               "Missing owner preview")
+    try capture("switch-preview", preview: true)
+    activate(otherTab)
+    try await checkOther()
+    try Data().write(to: release)
+    try await wait("background retry committed") {
+      tabs[retryTab]?.state.revision == 3 && retryAgent.state?.conversation.last?.state == "completed" &&
+        !children[childCount].isRunning && !retryAgent.acting
+    }
+    try await checkRetry(3, 340, 160, undo: "Move", redo: nil)
+    try await checkOther()
+    activate(retryTab)
+    try expect(chat === retryChat && !retryChat.undo.isHidden && retryChat.undo.isEnabled &&
+               retryAgent.state?.conversation.last?.calls.map(\.state) == ["committed"] &&
+               retryAgent.state?.preview == nil, "Missing Undo reply after tab switch")
+    try capture("switch-commit")
+    retryChat.undo.performClick(nil)
+    try await wait("undo background retry") { state?.revision == 4 && retryChat.undo.isHidden && !retryAgent.acting }
+    try await checkRetry(4, 96, 40, undo: manual.undo, redo: "Move")
+    try expect(retryAgent.state?.conversation.map(\.state) == ["failed", "completed"] &&
+               retryAgent.state?.conversation.first?.calls.isEmpty == true &&
+               retryAgent.state?.conversation.last?.calls.map(\.state) == ["undone"] &&
+               retryBridge.opens == [request.id] && retryBridge.aborts.isEmpty && children.count == childCount + 1,
+               "Lost failed turn or repeated retry")
+    try capture("switch-undo")
+    activate(otherTab)
+    try await checkOther()
+    history("redo")
+    try await wait("other manual redo") { state?.revision == 4 && state?.rows.first?.x == 96 }
+    activate(retryTab)
+    history("undo")
+    try await wait("owner manual undo") { state?.revision == 5 && state?.rows.first?.x == 40 }
+    try expect(tabs[otherTab]?.state.revision == 4 && tabs[otherTab]?.state.rows.first?.x == 96,
+               "Manual undo crossed documents")
   }
 }
