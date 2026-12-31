@@ -1397,6 +1397,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "instanceReset":
       case "instanceSwap":
       case "componentPropertyExpose":
+      case "componentSwapBind":
       case "componentPropertyDefault":
       case "componentPropertyRename":
       case "componentPropertyDelete":
@@ -1845,7 +1846,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         : styleEdits.has(kind) ? unchangedStyle(graph, intent) : unchangedVariable(graph, intent)) return metadata(view);
     const importsTokens = kind === "designTokensImport";
     const mayReshapePath = kind === "variableValue" || kind === "variableMode" || kind === "variableRemove" || importsTokens;
-    if (kind === "styleBinding" || kind === "styleRemove" || kind === "componentPropertyDelete" || kind === "slotRemove" || kind === "statusWorkflow" || mayReshapePath) {
+    if (kind === "styleBinding" || kind === "styleRemove" || kind === "componentPropertyDelete" ||
+        kind === "componentSwapBind" || kind === "slotRemove" || kind === "statusWorkflow" || mayReshapePath) {
       try {
         let populated = populateAllFigPages(graph);
         if (kind === "styleRemove") {

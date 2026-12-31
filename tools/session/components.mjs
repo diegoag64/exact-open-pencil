@@ -1177,7 +1177,137 @@ function swapFixture(generate) {
   return { graph, card, button, outer, locked, loop, star };
 }
 
+function sharedSwapFixture(generate, extraLayer = false) {
+  const graph = new SceneGraph(generate), [page] = graph.getPages();
+  const [basic, premium, custom] = ["Basic", "Premium", "Custom"].map(name =>
+    graph.createNode("COMPONENT", page.id, { name }));
+  const set = graph.createNode("COMPONENT_SET", page.id, { name: "Cards", componentPropertyDefinitions: [
+    { id: "prop:state", name: "State", type: "VARIANT", defaultValue: "Light", variantOptions: ["Light", "Dark"] },
+  ] });
+  const rows = ["Light", "Dark"].map((State, index) => {
+    const member = graph.createNode("COMPONENT", set.id, { name: "State=" + State, componentPropertyValues: { State } });
+    const layer = graph.createInstance(index ? custom.id : basic.id, member.id);
+    if (extraLayer && !index) graph.createInstance(premium.id, member.id);
+    return { member, layer, inherited: graph.createInstance(member.id, page.id),
+      explicit: graph.createInstance(member.id, page.id) };
+  });
+  return { graph, set, rows, basic, premium, custom };
+}
+
+function sharedSwapState({ graph, set, rows }) {
+  const def = set.componentPropertyDefinitions.find(item => item.type === "INSTANCE_SWAP");
+  return {
+    value: def.defaultValue,
+    rows: rows.map(({ member, layer, inherited, explicit }) => ({
+      linked: layer.componentPropertyReferences.some(ref => ref.propertyId === def.id && ref.field === "INSTANCE_SWAP"),
+      children: [member, inherited, explicit].map(node => graph.getChildren(node.id)[0].componentId),
+      assignments: [inherited, explicit].map(node => node.componentPropertyAssignments[def.id] ?? null),
+    })),
+  };
+}
+
 export function componentCases(test, equal, ids, send) {
+  test("Linking another layer honors earlier swap assignments", () => {
+    const { graph, set, rows: [first], basic, premium, custom } = sharedSwapFixture(ids(), true);
+    const session = bindDocument("earlier swap", graph);
+    try {
+      const writer = session.attach("writer");
+      const { propertyId } = send(writer, { kind: "componentPropertyExpose", id: first.layer.id,
+        field: "INSTANCE_SWAP", name: "Badge" });
+      send(writer, { kind: "instancePropertySet", id: first.explicit.id, propertyId, value: custom.id });
+      const check = (linked, value) => {
+        for (const owner of [first.member, first.inherited, first.explicit]) {
+          const expected = owner === first.explicit ? custom.id : value;
+          equal(graph.getChildren(owner.id).map(child => child.componentId), [expected, linked ? expected : premium.id]);
+          equal(owner.componentPropertyAssignments[propertyId] ?? null, owner === first.explicit ? custom.id : null);
+        }
+      };
+      check(false, basic.id);
+      send(writer, { kind: "componentSwapBind", id: set.id, layerId: first.member.childIds[1], propertyId });
+      check(true, basic.id);
+      send(writer, undo);
+      check(false, basic.id);
+      send(writer, redo);
+      check(true, basic.id);
+      send(writer, { kind: "componentPropertyDefault", id: set.id, propertyId, value: premium.id });
+      check(true, premium.id);
+    } finally {
+      session.close();
+    }
+  });
+  test("A set shares a swap default across linked variants through history and replay", () => {
+    const port = sharedSwapFixture(ids()), core = sharedSwapFixture(ids());
+    const { graph, set, rows: [first, second], basic, premium, custom } = port;
+    const session = bindDocument("shared swap", graph);
+    const source = createEditor({ graph: core.graph });
+    try {
+      const writer = session.attach("writer");
+      const { propertyId } = send(writer, { kind: "componentPropertyExpose", id: first.layer.id,
+        field: "INSTANCE_SWAP", name: "Badge" });
+      const coreId = source.exposeComponentProperty(core.rows[0].layer.id, "INSTANCE_SWAP", "Badge");
+      const bind = { kind: "componentSwapBind", id: set.id, layerId: second.layer.id, propertyId };
+      const change = { kind: "componentPropertyDefault", id: set.id, propertyId, value: premium.id };
+      const compare = () => {
+        source.flushComponentSync();
+        equal(sharedSwapState(port), sharedSwapState(core));
+      };
+      const step = (intent, direct) => {
+        const before = sharedSwapState(port);
+        equal(direct(), true);
+        send(writer, intent);
+        compare();
+        const after = sharedSwapState(port);
+        send(writer, undo);
+        source.undo.undo();
+        compare();
+        equal(sharedSwapState(port), before);
+        send(writer, redo);
+        source.undo.redo();
+        compare();
+        equal(sharedSwapState(port), after);
+      };
+      const unlinked = writer.snapshot();
+      for (const invalid of [{ ...bind, propertyId: "prop:state" }, { ...bind, layerId: first.layer.id },
+        { ...bind, layerId: second.explicit.childIds[0] }, { ...bind, id: first.member.id }])
+        equal(writer.apply(writer.request(invalid)).reason, "invalid");
+      for (const node of [set, second.member, second.layer]) {
+        graph.updateNode(node.id, { locked: true });
+        equal(writer.apply(writer.request(bind)).reason, "invalid");
+        graph.updateNode(node.id, { locked: false });
+      }
+      equal(writer.snapshot(), unlinked);
+      step(bind, () => source.bindComponentProperty(core.rows[1].layer.id, "INSTANCE_SWAP", coreId));
+      for (const row of port.rows) {
+        const value = row === first ? custom.id : basic.id;
+        send(writer, { kind: "instancePropertySet", id: row.explicit.id, propertyId, value });
+        source.setInstanceComponentProperty(row.explicit.id, coreId, value);
+      }
+      compare();
+      const before = writer.snapshot();
+      for (const intent of [bind, { ...bind, layerId: first.explicit.childIds[0] },
+        { ...change, value: first.member.id }, { ...change, value: second.member.id }])
+        equal(writer.apply(writer.request(intent)).reason, "invalid");
+      graph.updateNode(second.layer.id, { locked: true });
+      equal(writer.apply(writer.request(change)).reason, "invalid");
+      graph.updateNode(second.layer.id, { locked: false });
+      equal(writer.snapshot(), before);
+      step(change, () => source.setComponentPropertyDefault(core.set.id, coreId, premium.id));
+      equal(sharedSwapState(port), { value: premium.id, rows: [custom.id, basic.id].map(value => ({
+        linked: true, children: [premium.id, premium.id, value], assignments: [null, value],
+      })) });
+      const copy = sharedSwapFixture(ids());
+      const playback = replay("shared swap replay", session.log(), undefined, copy.graph);
+      try {
+        equal(sharedSwapState(copy), sharedSwapState(port));
+      } finally {
+        playback.session.close();
+      }
+    } finally {
+      source.dispose();
+      source.releaseGraphResources();
+      session.close();
+    }
+  });
   test("Slot authoring matches Core through history and replay", () => slotCase(equal, ids, send));
   test("Variant axes and values match Core through history and replay", () => variantCase(equal, ids, send));
   test("Boolean visibility authoring matches Core through history and replay", () => visibilityCase(equal, ids, send));

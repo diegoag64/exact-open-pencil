@@ -13,7 +13,8 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
     subprocess.run([bun, "-e", (ROOT / "tools/session/component-panes.mjs").read_text(),
                     str(work / "assets/panes.fig"),
                     str(work / "assets/swap-bounds.fig"),
-                    str(work / "assets/swap-width.fig")], cwd=SOURCE, check=True)
+                    str(work / "assets/swap-width.fig"),
+                    str(work / "assets/swap-bind.fig")], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", (ROOT / "tools/session/component-library.mjs").read_text(),
                     str(work / "assets/library-consumer.fig"),
                     str(work / "assets/library-v2.fig"),
