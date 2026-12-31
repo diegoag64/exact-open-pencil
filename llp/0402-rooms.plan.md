@@ -300,6 +300,7 @@ Cloud and S3 remain deferred to LLP 0403.
 native guest names, the live peer list and cursor rendering, and following a
 peer's page and viewport. The background AppKit witness compared the detached
 scoped FIG with the original. Blocking outbound awareness after join failed
-the peer-name check as expected. The existing native room regression check
-still fails on its second join; resolve that regression before qualifying
-native room comments. Cloud and S3 remain deferred to LLP 0403.
+the peer-name check as expected. The existing native room check passed on
+retest, but the second join has also timed out on the same code. Resolve the
+intermittent second join before qualifying native room comments. Cloud and
+S3 remain deferred to LLP 0403.
