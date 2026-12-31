@@ -28,6 +28,7 @@ extension Board {
          "native-comments-copy.fig", "native-replies-copy.fig", "native-resolution-seed.fig",
          "native-resolution-resolved.fig", "native-resolution-copy.fig",
          "native-pin-threads-copy.fig", "peer-pin-threads-copy.fig",
+         "native-pin-before.fig", "peer-pin-before.fig", "native-pin-delete.fig", "peer-pin-delete.fig",
          "native-pin-drag.fig", "peer-pin-drag.fig"].contains(Self.roomSaveName) {
       Self.roomSavePanel = completion
     } else {
@@ -689,6 +690,34 @@ extension Board {
     guard picker.indexOfSelectedItem == index else { throw Failure("Share lost the selected thread") }
   }
 
+  // Capture the sheet response without ordering a window onto the desktop.
+  private func askPinDelete(_ thread: RoomComment, pane: Int = 0) throws -> (NSApplication.ModalResponse) -> Void {
+    let present = presentRoomPinMenu, confirm = presentPinDeletion
+    defer { presentRoomPinMenu = present; presentPinDeletion = confirm }
+    var menu: NSMenu?
+    var answer: ((NSApplication.ModalResponse) -> Void)?
+    presentRoomPinMenu = { captured, _, _ in menu = captured }
+    presentPinDeletion = { _, _, completion in answer = completion }
+    let origin = tip(on: self, at: CGPoint(x: thread.x, y: thread.y), pane: pane)
+    try roomMouse(.rightMouseDown, at: CGPoint(x: origin.x + 16, y: origin.y - 16))
+    guard let item = menu?.item(withTitle: "Delete"), let action = item.action,
+          NSApp.sendAction(action, to: item.target, from: item), let answer, let pending = pinDeletion,
+          pending.target.pin.thread == thread.id, pending.target.pin.pane == pane else {
+      throw Failure("Missing pin Delete confirmation for \(thread.text)")
+    }
+    let alert = pending.alert
+    alert.layout()
+    guard alert.messageText == "Delete comment?",
+          alert.informativeText == "This removes the comment and all of its replies for everyone.",
+          alert.buttons.map(\.title) == ["Cancel", "Delete"], alert.buttons[1].hasDestructiveAction,
+          alert.buttons[1].keyEquivalent.isEmpty, alert.buttons[0].keyEquivalent == "\u{1b}",
+          alert.window.defaultButtonCell == nil,
+          alert.window.initialFirstResponder === alert.buttons[0] else {
+      throw Failure("Unsafe pin Delete buttons or missing everyone warning")
+    }
+    return answer
+  }
+
   private func testRoomsPinThreads(peer: Board, first: RoomComment, window: NSWindow, content: NSView,
                                    controls: RoomControls, initialName: String) async throws {
     func find(_ view: NSView, _ id: String) -> NSView? {
@@ -1265,6 +1294,7 @@ extension Board {
     try click("room-show-resolved")
     _ = try pinItem("Resolve")
     let staleCopy = try copyItem()
+    guard let staleDelete = menu?.item(withTitle: "Delete") else { throw Failure("Missing Delete") }
     let change = clipboard.changeCount
     try await peerResolves(true)
     guard menu?.items.isEmpty == true, selectedRoomPin == nil, input.isHiddenOrHasHiddenAncestor,
@@ -1272,6 +1302,16 @@ extension Board {
     try await peerResolves(false)
     try sendPinAction(staleCopy)
     guard clipboard.changeCount == change else { throw Failure("Dismissed pin copied after peer Reopen") }
+    try sendPinAction(staleDelete)
+    guard pinDeletion == nil else { throw Failure("Dismissed pin offered Delete after peer Reopen") }
+    let obsolete = try askPinDelete(second)
+    try await peerResolves(true)
+    guard pinDeletion == nil else { throw Failure("Remote Resolve left a hidden pin confirmation open") }
+    try await peerResolves(false)
+    let freshPrompt = try askPinDelete(second)
+    obsolete(.alertSecondButtonReturn)
+    guard !busy, pinDeletion != nil else { throw Failure("Obsolete confirmation affected a new prompt") }
+    freshPrompt(.cancel)
     try press(point(second))
     guard editor(second)?.string == "Keep spacing draft" else { throw Failure("Remote Resolve lost the draft") }
     print("PASS peer resolution replaced stale pin actions and dismissed the hidden menu")
@@ -1334,6 +1374,14 @@ extension Board {
     try checkCopy(resolved: true, fault: .stage)
     try checkCopy(resolved: true, fault: .write)
     try checkCopy(resolved: true, fault: .lostOwnership)
+    let cancelDelete = try askPinDelete(second)
+    cancelDelete(.alertFirstButtonReturn)
+    guard !busy, pinDeletion == nil, state?.revision == resolvedState.revision,
+          state?.dirty == resolvedState.dirty, state?.undo == resolvedState.undo, state?.redo == resolvedState.redo,
+          input.stringValue == "Keep spacing draft", pageInput.stringValue == "Page draft",
+          selectedRoomPin?.thread == second.id, window.firstResponder === self else {
+      throw Failure("Cancel changed the resolved thread, focus or drafts")
+    }
     let reopen = try pinItem("Reopen")
     guard let resolvedPNG = try capture(content, content.bounds).representation(using: .png, properties: [:])
     else { throw Failure("Missing resolved pin PNG") }
@@ -1348,14 +1396,17 @@ extension Board {
     }
     print("PASS inactive pin Resolve and Reopen preserved a concurrent reply, drafts and pane focus")
 
-    for (board, name) in [(self, "native-pin-threads-copy.fig"), (peer, "peer-pin-threads-copy.fig")] {
-      Self.roomSaveName = name
-      let copy = folder.appendingPathComponent(name)
-      board.saveCopy()
-      try await untilRoom("Pin thread scoped save was not acknowledged") {
-        !board.busy && board.state?.dirty == false && FileManager.default.fileExists(atPath: copy.path)
+    func savePins(_ suffix: String) async throws {
+      for (board, prefix) in [(self, "native"), (peer, "peer")] {
+        Self.roomSaveName = "\(prefix)-pin-\(suffix).fig"
+        let copy = folder.appendingPathComponent(Self.roomSaveName)
+        board.saveCopy()
+        try await untilRoom("Pin thread scoped save was not acknowledged") {
+          !board.busy && board.state?.dirty == false && FileManager.default.fileExists(atPath: copy.path)
+        }
       }
     }
+    try await savePins("threads-copy")
     print("PASS both native pin thread peers saved scoped FIG copies")
     try checkCopy(resolved: false)
     try checkCopy(resolved: false, liveBody: "  **Ship it**\r\n[Proof](/details)  ")
@@ -1614,6 +1665,94 @@ extension Board {
       throw Failure("A replacement pane inherited a hidden pin")
     }
     print("PASS hidden Share followed its view through reindexing and rejected a replacement")
+
+    try await chooseRoomThread(second.text, picker: picker)
+    guard let spacing = roomComments.first(where: { $0.id == second.id }),
+          let guest = peer.state, let pane = state?.activePane, let beforePrompt = state?.revision,
+          spacing.author != peer.room?.guestName, editor(second)?.string == "Keep spacing draft" else {
+      throw Failure("Missing Delete target or draft")
+    }
+    let near: Snapshot = try await remote.request(["op": "zoomPane", "index": 0, "revision": guest.revision,
+      "visit": guest.visit, "camera": ["x": spacing.x, "y": spacing.y, "zoom": 2]])
+    try peer.show(near)
+    let dismiss = try askPinDelete(spacing, pane: pane)
+    guard try await remote.addRoomReply(text: "While confirming", roomId: roomId, pageId: page, visit: guest.visit,
+                                        threadId: second.id, replyToResolved: false) else {
+      throw Failure("Peer could not reply during confirmation")
+    }
+    try await untilRoom("Reply missed the pending Delete") {
+      !busy && !peer.busy && (state?.revision ?? 0) > beforePrompt && (peer.state?.revision ?? 0) > guest.revision &&
+        [list, peerList].allSatisfy { $0.string.contains("While confirming") }
+    }
+    guard pinDeletion != nil, let updated = state else { throw Failure("Reply dismissed a valid Delete") }
+    guard let sheet = pinDeletion?.alert.window, let cancel = pinDeletion?.alert.buttons.first,
+          let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: sheet.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+            isARepeat: false, keyCode: 53) else { throw Failure("Missing Escape event") }
+    // Bridge the button to the captured response in place of the live sheet session.
+    final class CancelTarget: NSObject {
+      var answer: ((NSApplication.ModalResponse) -> Void)?
+      @objc func cancelDelete(_ sender: NSButton) { answer?(.alertFirstButtonReturn) }
+    }
+    let receiver = CancelTarget()
+    receiver.answer = dismiss
+    cancel.target = receiver
+    cancel.action = #selector(CancelTarget.cancelDelete(_:))
+    guard withExtendedLifetime(receiver, { sheet.performKeyEquivalent(with: escape) }) else {
+      throw Failure("Escape did not reach Cancel")
+    }
+    guard !busy, pinDeletion == nil, state?.revision == updated.revision, selectedRoomPin?.thread == spacing.id,
+          input.stringValue == "Keep spacing draft", pageInput.stringValue == "Page draft",
+          window.firstResponder === self else { throw Failure("Dismissal lost draft or edited the thread") }
+    try await savePins("before")
+    guard let clean = state, let peerClean = peer.state else { throw Failure("Missing clean pin state") }
+    for (room, visit, thread, reason) in [
+      (roomId, peerClean.visit + 1, spacing.id, "Page changed"),
+      (roomId + "-old", peerClean.visit, spacing.id, "Room changed"),
+      (roomId, peerClean.visit, margins.id, "Thread changed")
+    ] {
+      do {
+        _ = try await remote.deleteRoomComment(roomId: room, pageId: page, visit: visit, threadId: thread, pane: 0)
+        throw Failure("Accepted stale pin Delete")
+      } catch {
+        guard error.localizedDescription.contains(reason) else { throw error }
+      }
+    }
+    let heldDelete = try askPinDelete(spacing, pane: pane)
+    let remove = try peer.askPinDelete(spacing)
+    guard let alert = peer.pinDeletion?.alert, let panel = alert.window.contentView,
+          let deletePNG = try capture(panel, panel.bounds).representation(using: .png, properties: [:]),
+          state?.dirty == false, peer.state?.dirty == false else { throw Failure("Missing clean Delete prompt") }
+    try deletePNG.write(to: folder.appendingPathComponent("native-rooms-pin-delete.png"))
+    remove(.alertSecondButtonReturn)
+    try await untilRoom("Guest Delete did not close both prompts and remove the thread") {
+      [self, peer].allSatisfy { board in
+        !board.busy && board.state?.dirty == true && board.pinDeletion == nil &&
+          board.room?.comments?.threads.contains(where: { $0.id == spacing.id }) == false
+      }
+    }
+    heldDelete(.alertSecondButtonReturn)
+    remove(.alertSecondButtonReturn)
+    do {
+      _ = try await remote.deleteRoomComment(roomId: roomId, pageId: page, visit: peerClean.visit,
+                                              threadId: spacing.id, pane: 0)
+      throw Failure("Accepted an already deleted pin")
+    } catch {
+      guard error.localizedDescription.contains("Thread changed") else { throw error }
+    }
+    for (board, before) in [(self, clean), (peer, peerClean)] {
+      guard !board.busy, let after = board.state, after.revision == before.revision + 1,
+            after.undo == before.undo, after.redo == before.redo, after.paneSelections == before.paneSelections,
+            after.paneCameras == before.paneCameras, board.window?.firstResponder === board,
+            board.selectedRoomPin == nil else { throw Failure("Delete changed history, focus or another pane") }
+    }
+    guard [list, peerList].allSatisfy({ !$0.string.contains(spacing.text) && !$0.string.contains("While confirming") }),
+          picker.indexOfSelectedItem == 0, input.isHiddenOrHasHiddenAncestor, pageInput.stringValue == "Page draft"
+    else { throw Failure("Deleted thread still in Share or page draft lost") }
+    try await chooseRoomThread(first.text, picker: picker)
+    guard editor(first)?.string == "Keep anchor draft" else { throw Failure("Delete changed another reply draft") }
+    try await savePins("delete")
+    print("PASS guest Delete invalidated both prompts, preserved other drafts and saved both copies")
     try click("room-leave")
     try await untilRoom("Leaving did not clear the selected pin thread") {
       !busy && room == nil && picker.indexOfSelectedItem == 0 && input.isHiddenOrHasHiddenAncestor
