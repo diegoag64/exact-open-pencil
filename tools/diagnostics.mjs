@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import { exerciseWorkspace, longEvent, mixedEvents } from "./diagnostics/workspace.mjs";
+import { exerciseRuntime, exerciseWorkspace, longEvent, mixedEvents, runtimeBurst, checkRuntime } from "./diagnostics/workspace.mjs";
 
 const source = resolve(".parity/source");
 const ledger = JSON.parse(await readFile("tools/parity/ledger.json"));
@@ -314,6 +314,14 @@ for (const engine of [chromium, webkit]) {
   const browser = await engine.launch({ headless: true });
   try {
     console.log(engine.name(), browser.version());
+    const reference = await localPage(browser, dev);
+    await reference.page.evaluate(runtimeBurst, true);
+    const recorded = await reference.page.evaluate(() => fixture.diagnostics.list());
+    checkRuntime(recorded, "fixture", "0.19.0-beta.2");
+    assert.deepEqual(reference.requests, []);
+    assert.deepEqual(reference.errors, []);
+    await reference.page.close();
+    console.log("PASS reference runtime recording and scrubbing");
     const rows = [
       await exercise(browser, dev, { name: "development", official: false, consent: true }),
       await exercise(browser, fork, { name: "unofficial", official: false, consent: true }),
@@ -331,6 +339,15 @@ for (const engine of [chromium, webkit]) {
     ]) rows.push(await exercise(browser, release, { official: true, ...scenario }));
     if (engine === chromium && process.env.PENCIL_DIAGNOSTICS_PNG) await capture(browser, rows);
     if (publication) {
+      const runtime = await browser.newContext({ serviceWorkers: "block", locale: "en-US" });
+      try {
+        const sink = await installSink(runtime, publication);
+        await exerciseRuntime(runtime, origin, expect, engine === chromium && process.env.PENCIL_RUNTIME_PNG);
+        assert.deepEqual(sink, { requests: [], errors: [] });
+        console.log("PASS runtime recording, scrubbing, opt-out, duplicate suppression and silent sink");
+      } finally {
+        await runtime.close();
+      }
       // WebKit needs a persistent profile to save a File in IndexedDB.
       const context = await engine.launchPersistentContext("", {
         headless: true, serviceWorkers: "block", locale: "en-US",

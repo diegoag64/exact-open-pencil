@@ -15,7 +15,7 @@ import { tabPreviews } from "./previews.mjs";
 import { createChatPanel, drawAgentPreview } from "./chat.mjs";
 import { watchUpdates } from "./updates.mjs";
 import { diagnostics, diagnosticMessages, summarizeDiagnosticEvent, diagnosticsChanges, diagnosticsKey, diagnosticsState, setDiagnostics, recordDocumentFailure,
-  retentionKey, getDiagnosticsRetention, setDiagnosticsRetention } from "./diagnostics.mjs";
+  recordRuntimeError, retentionKey, getDiagnosticsRetention, setDiagnosticsRetention } from "./diagnostics.mjs";
 import { diagnosticsLabels } from "./locale.mjs";
 import { Statuses } from "./statuses.mjs";
 import { instanceSwapPicker, instanceVariantPickers, VariantInspector } from "./variants.mjs";
@@ -1417,6 +1417,17 @@ function recordFigFailure(operation, error) {
     errorCode: error instanceof DOMException ? String(error.code) : null,
     retryable: errorName === "AbortError" ? false : null,
   });
+}
+
+function recordRuntimeFailure(event) {
+  // Opt out before examining the thrown value or populating the repeat cache.
+  if (!crypto.randomUUID || diagnosticsState() !== "on") return;
+  try {
+    if (event.type === "unhandledrejection") return recordRuntimeError(event.reason, "rejection");
+    if (!(event instanceof ErrorEvent)) return;
+    if (event.error == null && event.message === "ResizeObserver loop completed with undelivered notifications.") return;
+    recordRuntimeError(event.error ?? event.message, "window");
+  } catch { /* A thrown object can itself throw on property access. */ }
 }
 
 const diagnosticsPageSize = 20;
@@ -3873,6 +3884,8 @@ class Workspace {
     };
     document.addEventListener("pointerup", this.recentRelease, true);
     window.addEventListener("storage", this.refreshShelf);
+    window.addEventListener("error", recordRuntimeFailure);
+    window.addEventListener("unhandledrejection", recordRuntimeFailure);
     this.refreshShelf();
     this.beforeUnload = this.beforeUnload.bind(this);
     window.addEventListener("beforeunload", this.beforeUnload);
@@ -15874,6 +15887,8 @@ class Workspace {
     document.removeEventListener("contextmenu", this.retargetRecent, true);
     document.removeEventListener("pointerup", this.recentRelease, true);
     window.removeEventListener("storage", this.refreshShelf);
+    window.removeEventListener("error", recordRuntimeFailure);
+    window.removeEventListener("unhandledrejection", recordRuntimeFailure);
     this.watchDiagnostics(false);
     this.transferBinding.dispose();
     window.removeEventListener("dragover", this.dragFiles);
