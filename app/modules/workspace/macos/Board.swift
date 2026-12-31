@@ -724,7 +724,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   func centerRoomPin(_ thread: String) {
-    guard canPostRoomComment, let state, let room else { return }
+    // Focusing Reply can start a Properties commit. paneCommand queues
+    // navigation behind that edit and resolves the updated anchor.
+    guard let state, let room, room.hasDocument else { return }
     let pin = RoomPinSelection(tab: active, room: room.id, page: state.page,
                                thread: thread, pane: state.activePane ?? 0)
     selectedRoomPin = pin

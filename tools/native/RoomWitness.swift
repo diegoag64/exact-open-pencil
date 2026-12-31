@@ -942,6 +942,24 @@ extension Board {
     }
     try await choose(second, zoom: 0.5, draft: "Keep spacing draft")
     print("PASS Share centered offscreen and clustered tips at 200% and 50% with Reply focused")
+
+    // Moving focus from Properties to Reply commits the anchor's new X.
+    selectLayers("selectAll")
+    try await untilRoom("Missing anchor selection") { !busy && state?.selection.count == 1 }
+    guard window.makeFirstResponder(xField), let xEditor = xField.currentEditor() as? NSTextView else {
+      throw Failure("Missing Properties X field")
+    }
+    type("144", in: xEditor)
+    try await chooseRoomThread(first.text, picker: picker)
+    try await untilRoom("Share did not commit the X edit") {
+      !busy && roomComments.first(where: { $0.id == first.id })?.x == first.x + 64
+    }
+    content.layoutSubtreeIfNeeded()
+    guard state?.paneCameras?[1]?.x == first.x + 64, state?.paneCameras?[1]?.y == first.y,
+          editor(first)?.string == "Keep anchor draft" else {
+      throw Failure("Share missed the moved tip after the Properties commit")
+    }
+    print("PASS Share centered the moved tip after committing Properties")
     try click("room-leave")
     try await untilRoom("Leaving did not clear the selected pin thread") {
       !busy && room == nil && picker.indexOfSelectedItem == 0 && input.isHiddenOrHasHiddenAncestor
