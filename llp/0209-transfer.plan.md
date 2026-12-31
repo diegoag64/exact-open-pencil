@@ -312,8 +312,16 @@ at their own scales. Paste keeps signed edits made after Cut.
 Unsupported expressions, unresolved aliases and
 overflow in the destination mode refuse the batch.
 
-Step 44 will measure local shadow offset bindings, including signed
-values and independent edits to each axis after Paste.
+[Step 44 signed shadow offsets](../evidence/0209.md#step-44) replaces
+the Copy refusal for local X and Y bindings on drop and inner shadows.
+Each axis keeps its own signed multiplier, edits and modes through Kiwi
+Paste and FIG reopen. Malformed aliases and overflow refuse the batch.
+Packaged Chromium measured separate X and Y edits in the shadow pixels.
+The evidence records the controls and the three Exact failures on both
+revisions. Live Figma and library bindings remain open.
+
+Step 45 will measure local shadow spread bindings, including negative
+spread and edits alongside bound offsets and radius.
 
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
