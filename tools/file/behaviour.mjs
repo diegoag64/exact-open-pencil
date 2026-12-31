@@ -473,6 +473,10 @@ async function check(browser, name) {
     await settings.click();
     await expect(wifi, "new playback resets the Switch").toHaveAttribute("aria-checked", "false");
     await stop.click();
+    await popoverPreview("static-trigger-popover");
+    await settings.click();
+    await expect(wifi).toBeVisible();
+    await stop.click();
     for (const fixture of ["open-popover", "unbound-popover"]) {
       await popoverPreview(fixture);
       await expect(wifi).toBeVisible();

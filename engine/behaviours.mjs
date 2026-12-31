@@ -93,8 +93,10 @@ function variantControls(graph, rootId, resolvers, outer) {
       function slots(layout, scene) {
         const parts = layout?.parts ?? {};
         if (parts.trigger || !trigger || parts.content === trigger) return parts;
-        const frame = findLayerByPath(scene, rootId, trigger);
-        if (!frame || frame.type === "INSTANCE") return parts;
+        // A static instance can draw the trigger. An independent control
+        // replacing it at this path owns the hit area in its own layout.
+        const layoutControls = scene === graph ? designed : other;
+        if (layoutControls.has(trigger) || !findLayerByPath(scene, rootId, trigger)) return parts;
         return { ...parts, trigger };
       }
       controls.set(path, {

@@ -77,7 +77,13 @@ function popoverDocument(generateId, fixture) {
       width: 240, height: 160, componentPropertyValues: { Open: value, Interaction: interaction },
     });
     const hasTrigger = index ? !(panelOnly || replacement) : fixture !== "unreachable-popover" && !replacedChild;
-    if (index && fixture === "dialog-closed-popover") {
+    if (!index && fixture === "static-trigger-popover") {
+      const face = graph.createNode("COMPONENT", page.id, {
+        name: "Settings face", y: 1050, width: 144, height: 48, fills: solid(...colors.Default),
+      });
+      label(face, "Settings");
+      graph.createInstance(face.id, component.id, { name: "Trigger", x: 48, y: 8 });
+    } else if (index && fixture === "dialog-closed-popover") {
       // Only the open layout has a Switch at the closed trigger's path.
       graph.createInstance(toggle[0].id, component.id, { name: "Trigger", x: 72, y: 8 });
     } else if (hasTrigger) {
@@ -349,7 +355,7 @@ if (mode === "compare") {
     await Bun.write(file(fixture), (await figFormat.writeDocument(dialog)).data);
   }
   for (const fixture of ["popover", "nested-popover", "open-popover", "unbound-popover",
-    "replacement-popover", "panel-only-popover", "overflow-popover", "unreachable-popover",
+    "replacement-popover", "panel-only-popover", "overflow-popover", "unreachable-popover", "static-trigger-popover",
     "replaced-child-popover", "stacked-popover", "stacked-dialog", "dialog-closed-popover", "popover-dialog"]) {
     const popover = popoverDocument(() => `2:${++localId}`, fixture);
     await Bun.write(file(fixture), (await figFormat.writeDocument(popover)).data);
