@@ -91,7 +91,7 @@ function deleteFromStore(operation: () => Promise<void>) {
                               b'export { recordDocumentFailure } from "./events/document.ts";'
                               b'export { recordPreparationOutcome } from "./events/preparation.ts";'
                               b'export { recordRuntimeError } from "./events/runtime.ts";'
-                              b'export { diagnostics } from "./recorder.ts";'
+                              b'export { diagnostics, recordDiagnostic } from "./recorder.ts";'
                               b'export { diagnosticsChanges, diagnosticsKey, diagnosticsState, setDiagnostics, retentionKey,'
                               b' getDiagnosticsRetention, setDiagnosticsRetention } from "./settings.js";'))
 
@@ -621,6 +621,7 @@ def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_conte
         "--alias:selection-placement=" + str(SOURCE / "packages/core/src/canvas/labels/transform.ts"),
         "--alias:viewport-fit=" + str(SOURCE / "packages/core/src/editor/viewport/actions.ts"),
         "--alias:guest-name=" + str(SOURCE / "src/app/collab/guest-name.ts"),
+        "--alias:diagnostic-error=" + str(SOURCE / "src/app/diagnostics/error.ts"),
         "--alias:local-fonts=" + str(SOURCE / "packages/core/src/text/font/local.ts"),
         "--external:undici", *online, *runtime_aliases,
         "--define:FIXED_TEST_IDS=" + str(fixed).lower(), "--minify-syntax",

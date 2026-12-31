@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `packages/embed/src`, `src/app/embed`, `src/app/document/io/embedder.ts`, `src/app/document/io/read.ts`, `src/views/WorkspaceView.vue`, `src/views/embed/EmbedView.vue`, `src/views/widget`, `src/service-worker`, `vite/pwa.ts`, `src/app/shell/updater/web.ts`, `tests/integration/cloud/service-worker.test.ts`, `tests/app/shell/updater/web.test.ts`, `packages/feedback/src`, `src/app/telemetry`, `src/app/diagnostics`, `src/app/ai/chat/session.ts`, `src/app/shell/ui.ts`, `tests/app/diagnostics`, `src/app/usage`, `src/app/reports`, `src/app/metrics`, `src/app/campaigns`, `src/app/donation`, `src/app/shell/menu/help.ts`, `src/components/settings`, `desktop/src/system/env.rs`, `packages/embed/tests/port.test.ts`, `packages/feedback/tests`
 **Related:** LLP 0202
-**Governs:** `engine/diagnostics-settings.mjs`, `engine/diagnostics-runtime.mjs`, `engine/diagnostics-macos.mjs`, `engine/mac-host.mjs`, `engine/embed-protocol.mjs`, `engine/embed-port.mjs`, `engine/widget/`, `engine/fig-worker.mjs`, `engine/fig-document.mjs`, `tools/widget.py`, `tools/embed.py`, `tools/embed/`, `app/app.contract`, `app/modules/workspace/module.contract`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/Engine.swift`, `app/modules/workspace/macos/ScopedFiles.swift`, `app/modules/workspace/macos/Workspace.swift`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/updates.mjs`, `tools/native.py`, `tools/native/Witness.swift`, `tools/file.py`, `tools/file/service-worker.js`, `tools/offline.py`, `tools/file/offline.mjs`, `tools/diagnostics.mjs`, `tools/diagnostics/`
+**Governs:** `engine/diagnostics-settings.mjs`, `engine/diagnostics-runtime.mjs`, `engine/diagnostics-tool.mjs`, `engine/agent-edits.mjs`, `engine/agent-host.mjs`, `engine/diagnostics-macos.mjs`, `engine/mac-host.mjs`, `engine/embed-protocol.mjs`, `engine/embed-port.mjs`, `engine/widget/`, `engine/fig-worker.mjs`, `engine/fig-document.mjs`, `tools/widget.py`, `tools/embed.py`, `tools/embed/`, `app/app.contract`, `app/modules/workspace/module.contract`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/Engine.swift`, `app/modules/workspace/macos/ScopedFiles.swift`, `app/modules/workspace/macos/Workspace.swift`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/updates.mjs`, `tools/native.py`, `tools/native/Witness.swift`, `tools/file.py`, `tools/file/service-worker.js`, `tools/offline.py`, `tools/file/offline.mjs`, `tools/diagnostics.mjs`, `tools/diagnostics/`
 
 ## Properties
 
@@ -47,6 +47,7 @@
 | `0404/native-document-diagnostics` | Failed canvas file drops and SVG inspector exports show only classified document fields in AppKit Settings. Opt-out survives relaunch. Cancellation, successful retry and a late export reply after teardown add no failures. The synthetic HTTP sink stays silent. (Step 33) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-chat-diagnostics` | Each failed synthetic chat turn with recording enabled adds one local error. AppKit Settings shows only AgentTurnError. Opt-out survives relaunch. Repeated snapshots, Stop, late replies and successful retry add no failures. The synthetic HTTP sink stays silent. (Step 34) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-chat-outcomes` | With recording enabled, Stop and completion each add one local AI info row in Settings. Stop has empty attributes and completion has a null finish reason. Repeated snapshots, late replies, opt-out across relaunch and teardown add nothing. The synthetic HTTP sink stays silent. (Step 35) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
+| `0404/web-tool-diagnostics` | Web Settings records each executed move once. Success and no change are info, refusals and network failures are warnings, and internal failures are errors. Private fields, previews, duplicate commits, undo, restore and calls while disabled across windows and reload add no data. The workspace sink stays silent. (Step 36) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -415,7 +416,17 @@ and Exact Contract, web, macOS and test passed. Hostless verify
 and governs retained Step 34's findings. Coverage uses one
 background AppKit window and isolated stores.
 
-Next open step (Step 36) is web tool diagnostics. Compare the
-pinned tool outcome classifications with synthetic local calls.
-Check opt-out and keep arguments, results and private errors out
-of the log.
+Step 36, [Web tool diagnostics](../evidence/0404.md#step-36-web-tool-diagnostics),
+times each new move commit in the agent and classifies its outcome
+in the worker. The baseline missed all three calls. The Settings
+capture shows two successes and a refusal. The replay checks
+deduplication and opt-out on isolated stores in both headless
+browsers. Exception fixtures exercise the worker classifier directly.
+Controls cover wrong levels, duplicates, private arguments and
+disabled recording. Exact Contract, web, macOS and test passed.
+Hostless verify and governs retained Step 35's findings.
+
+Next open step (Step 37) is native tool diagnostics. Compare
+AppKit's local move events with Step 36 using the offline
+companion. Check private errors, duplicate calls, reply undo
+and restore, opt-out and relaunch.
