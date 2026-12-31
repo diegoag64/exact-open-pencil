@@ -101,14 +101,16 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
       call.reason = "invalid";
       return;
     }
+    // Bind the call on first delivery. A streamed update cannot renew a stale proposal.
+    call.baseRevision ??= state.revision;
     if (event.type === "preview") {
       call.state = "preview";
-      call.preview = view.canMove(intent.id) ? { intent, revision: state.revision } : null;
+      call.preview = view.canMove(intent.id) ? { intent, revision: call.baseRevision } : null;
       if (call.preview && view.nestedMoveBounds) call.preview.bounds = view.nestedMoveBounds(intent);
       return;
     }
     const before = view.undoStep();
-    const result = view.apply(view.request(intent, call.requestId, state.revision, state.visit));
+    const result = view.apply(view.request(intent, call.requestId, call.baseRevision, state.visit));
     const after = view.undoStep();
     if (result.reason) {
       call.state = "refused";
@@ -118,6 +120,12 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
       call.step = after;
       call.undoState = view.trackUndoStep(after);
       turn.edits.push(call);
+      // Allow out-of-order commits across this reply's own moves only.
+      // Keep the drawn preview tied to the revision it was rendered on.
+      for (const pending of turn.calls.values()) {
+        if (pending.state === "preview" && pending.baseRevision === state.revision)
+          pending.baseRevision = result.revision;
+      }
     } else {
       call.state = "unchanged";
     }
