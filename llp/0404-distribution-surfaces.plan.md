@@ -35,6 +35,7 @@
 | `0404/native-diagnostics-stats` | Native Settings shows the local event count and rounded compact JSON size, including the empty log and retained events after opt-out and relaunch. It leaves malformed logs intact. (Step 21) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-clear-diagnostics` | Native Settings confirms Clear. Cancel, Escape and failed deletion retain local events. Retry clears only the log and preserves the recording preference across relaunch. (Step 22) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-diagnostics-retention` | Native Settings keeps the newest events at the chosen limit through relaunch and later FIG failures. Invalid or refused edits preserve the log and limit. Failed pruning offers Retry even after relaunch. (Step 23) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
+| `0404/native-recent-diagnostics` | Native Settings lists the newest 20 local FIG failures first. Cancel and refused deletion preserve expanded fields. Confirmed Clear removes the rows and details through relaunch. (Step 24) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -280,6 +281,14 @@ headless browsers and Exact Contract, web, macOS and test passed.
 Hostless verify retained the Step 22 findings. Native storage checks
 cover a single process at a time with synthetic records.
 
-Next open step (Step 24) is recent native diagnostics. Compare the
-newest 20 local events, expanded fields and the effect of Cancel,
-failed deletion and successful Clear with Step 10.
+Step 24, [Recent native diagnostics](../evidence/0404.md#step-24-recent-native-diagnostics),
+adds the newest 20 FIG failures to Step 23's summary. AppKit captures
+show expanded and collapsed fields. Cancel and refusal kept details
+until successful Clear. The controls caught the oldest page, an extra
+row, a private name and a private suffix on a UUID. Both headless
+browsers and Exact Contract, web, macOS and test passed. Hostless
+verify retained the Step 23 findings. The replay uses synthetic stores
+and accessibility presses. Native keyboard activation remains unverified.
+
+Next open step (Step 25) is older native events. Compare Show more,
+expansion across pages and reset after Clear with Step 11.
