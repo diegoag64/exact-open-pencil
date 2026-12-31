@@ -2,9 +2,9 @@
 
 **Type:** Plan
 **Status:** Active
-**Source:** `packages/embed/src`, `src/app/embed`, `src/app/document/io/embedder.ts`, `src/views/WorkspaceView.vue`, `src/views/embed/EmbedView.vue`, `src/views/widget`, `src/service-worker`, `vite/pwa.ts`, `src/app/shell/updater/web.ts`, `tests/integration/cloud/service-worker.test.ts`, `tests/app/shell/updater/web.test.ts`, `packages/feedback/src`, `src/app/telemetry`, `src/app/diagnostics`, `src/app/usage`, `src/app/reports`, `src/app/metrics`, `src/app/campaigns`, `src/app/donation`, `src/app/shell/menu/help.ts`, `src/components/settings`, `desktop/src/system/env.rs`, `packages/embed/tests/port.test.ts`, `packages/feedback/tests`
+**Source:** `packages/embed/src`, `src/app/embed`, `src/app/document/io/embedder.ts`, `src/views/WorkspaceView.vue`, `src/views/embed/EmbedView.vue`, `src/views/widget`, `src/service-worker`, `vite/pwa.ts`, `src/app/shell/updater/web.ts`, `tests/integration/cloud/service-worker.test.ts`, `tests/app/shell/updater/web.test.ts`, `packages/feedback/src`, `src/app/telemetry`, `src/app/diagnostics`, `src/app/shell/ui.ts`, `tests/app/diagnostics`, `src/app/usage`, `src/app/reports`, `src/app/metrics`, `src/app/campaigns`, `src/app/donation`, `src/app/shell/menu/help.ts`, `src/components/settings`, `desktop/src/system/env.rs`, `packages/embed/tests/port.test.ts`, `packages/feedback/tests`
 **Related:** LLP 0202
-**Governs:** `engine/diagnostics-settings.mjs`, `engine/embed-protocol.mjs`, `engine/embed-port.mjs`, `engine/widget/`, `engine/fig-worker.mjs`, `engine/fig-document.mjs`, `tools/widget.py`, `tools/embed.py`, `tools/embed/`, `app/app.contract`, `app/modules/workspace/module.contract`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/macos/Workspace.swift`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/updates.mjs`, `tools/file.py`, `tools/file/service-worker.js`, `tools/offline.py`, `tools/file/offline.mjs`, `tools/diagnostics.mjs`, `tools/diagnostics/`
+**Governs:** `engine/diagnostics-settings.mjs`, `engine/diagnostics-runtime.mjs`, `engine/embed-protocol.mjs`, `engine/embed-port.mjs`, `engine/widget/`, `engine/fig-worker.mjs`, `engine/fig-document.mjs`, `tools/widget.py`, `tools/embed.py`, `tools/embed/`, `app/app.contract`, `app/modules/workspace/module.contract`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/macos/Workspace.swift`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/updates.mjs`, `tools/file.py`, `tools/file/service-worker.js`, `tools/offline.py`, `tools/file/offline.mjs`, `tools/diagnostics.mjs`, `tools/diagnostics/`
 
 ## Properties
 
@@ -25,6 +25,7 @@
 | `0404/diagnostics-paging` | Show more reveals up to 20 older FIG failures at a time in web settings and preserves the expanded event. Successful Clear resets both open panels to the first 20 on refill. (Step 11) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/diagnostics-filters` | Web settings filters mixed local events by level and category. Either change starts at the newest 20 matches. Category choices, count and size reflect the full log. (Step 12) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/diagnostics-details` | Expanding a web diagnostic shows the complete recorded fields and any stack separately. Both wrap and scroll by keyboard in a 390 px viewport. Collapsing or choosing a stackless event removes the stack. (Step 13) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
+| `0404/runtime-diagnostics` | The web workspace scrubs window errors and unhandled rejections before local storage, suppresses duplicates for two seconds and respects opt-out across windows and reload. The request sink stays silent. (Step 14) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -168,6 +169,16 @@ skipped focus each failed the replay. The 390 px capture shows the
 focused stack. Exact Contract, web, macOS and test passed. Hostless
 verify retained the Step 12 findings. The runtime event was synthetic.
 
-Next open step: check local web runtime error recording against the
-pinned scrubbing rules and recording preference with a silent request
-sink (Step 14).
+Step 14, [Local runtime errors](../evidence/0404.md#step-14-local-runtime-errors),
+replaces seeded-only runtime coverage. Chromium recorded zero of three
+distinct faults on the baseline. Chromium and WebKit now show the
+scrubbed message and separate stack in a second window. Disabling
+recording there prevented inspection and writes across reload. The
+capture shows all three rows. Raw messages, omitted stacks, repeated
+writes and inspecting errors during opt-out each failed the replay.
+Exact Contract, web, macOS and test passed. Hostless verify retained
+the Step 13 findings. Native diagnostics remain open.
+
+Next open step: compare local web editor preparation outcomes with
+the pinned phase, duration bucket and cancellation rules, including
+opt-out and request silence (Step 15).

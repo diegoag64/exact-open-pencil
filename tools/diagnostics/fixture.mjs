@@ -19,6 +19,9 @@ import { donate } from "@/app/donation";
 
 const { diagnosticsEnabled, usageEnabled, diagnosticsRetention } = useDiagnosticsSettings();
 
+export { recordRuntimeError } from "@/app/diagnostics";
+export { diagnostics };
+
 export async function defaults() {
   await resolveUsageStatsQuestion();
   offerUsageStatsPrompt("welcome");
