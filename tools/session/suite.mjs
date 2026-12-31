@@ -3880,6 +3880,57 @@ test("variable description matches Core history without text measurement", () =>
   doc.close();
 });
 
+test("CSS name edits preserve other code syntax and restore the original snippet on undo", () => {
+  const { graph } = variables();
+  const variable = graph.variables.get("space");
+  const other = { IOS: "Spacing.small", ANDROID: "@dimen/small" };
+  variable.codeSyntax = { ...other, WEB: "var(--gap, 8px)" };
+  const doc = bindDocument("CSS names", graph);
+  const view = doc.attach("writer");
+  const edit = { kind: "variableCssName", variableId: "space", cssName: "gap" };
+  const before = view.snapshot(), journal = doc.log();
+  send(view, edit);
+  equal(view.snapshot(), before);
+  equal(doc.log(), journal);
+  const stale = view.request(edit);
+  const syntax = () => graph.variables.get("space").codeSyntax;
+  send(view, { ...edit, cssName: "2xl_幅" });
+  equal(syntax(), { ...other, WEB: "var(--2xl_幅)" });
+  equal(view.apply(stale).reason, "stale");
+  send(view, { ...edit, cssName: "" });
+  equal(syntax(), other);
+  send(view, undo);
+  equal(syntax(), { ...other, WEB: "var(--2xl_幅)" });
+  send(view, undo);
+  equal(syntax(), { ...other, WEB: "var(--gap, 8px)" });
+  send(view, redo);
+  send(view, redo);
+  equal(syntax(), other);
+  doc.close();
+});
+
+test("CSS names reject invalid identifiers and unavailable targets without editing", () => {
+  const { graph, variable } = variables();
+  graph.variableCollections.get("theme").key = "library";
+  graph.variables.get("size").key = "library-size";
+  graph.variables.get("space").codeSyntax = { WEB: "text-small" };
+  variable("deleted", "FLOAT", "primitives", { base: 0 }, { deleted: true });
+  const doc = bindDocument("CSS name refusals", graph);
+  const view = doc.attach("writer");
+  const edit = { kind: "variableCssName", variableId: "space", cssName: "gap" };
+  for (const access of ["read", "move"]) reject(doc.attach(access, access), edit, "forbidden");
+  const before = view.snapshot(), journal = doc.log();
+  for (const variableId of ["missing", "deleted"]) reject(view, { ...edit, variableId }, "unknown-variable");
+  reject(view, { ...edit, variableId: "size" }, "read-only");
+  for (const cssName of [undefined, null, 1, [], "--x", "var(--x)", "-x", "a b", "a;b", "a:b", "a}", "a\0b", "a\uD800"])
+    reject(view, { ...edit, cssName }, "invalid");
+  send(view, { ...edit, cssName: "" });
+  equal(graph.variables.get("space").codeSyntax, { WEB: "text-small" });
+  equal(view.snapshot(), before);
+  equal(doc.log(), journal);
+  doc.close();
+});
+
 test("variable description refuses invalid edits and unavailable targets", () => {
   const { graph, variable } = variables();
   graph.variableCollections.get("theme").key = "library";
@@ -5809,7 +5860,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 155 : 154;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 157 : 156;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
@@ -5820,7 +5871,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 234 : 215;
+const expected = typeof WorkerGlobalScope === "undefined" ? 236 : 217;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");
