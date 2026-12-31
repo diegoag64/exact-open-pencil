@@ -1194,11 +1194,11 @@ try {
   await releaseVariableRefresh();
   await settled();
   assert.equal(await beforeUnloadPrevented(), true);
-  await references.getByRole("option", { name: /^Radius / }).click();
-  assert.equal(await dayCss.inputValue(), "calc(2 * var(--radius))");
-  assert.deepEqual(await range(dayCss), [true, 22, 22]);
+  await references.getByRole("option", { name: /^Computed width / }).click();
+  assert.equal(await dayCss.inputValue(), "calc(2 * var(--computed-width))");
+  assert.deepEqual(await range(dayCss), [true, 30, 30]);
   assert.equal(await references.count(), 0);
-  assert.equal(await cssPreview(dayCss).textContent(), "0px");
+  assert.equal(await cssPreview(dayCss).textContent(), "32px");
   assert.deepEqual(await snapshot(), cssBefore);
   for (const invalid of ["calc(2px +", "var(--missing)", "var(--missing, 10px)", "var(--card-width)", "-var(--radius)", "red", "2px; color: red"]) {
     await dayCss.fill(invalid);
@@ -1267,7 +1267,7 @@ try {
   await referenceSearch.press("Enter");
   assert.deepEqual(await range(nightCss), [true, 18, 18]);
   assert.equal(await nightCss.inputValue(), cssReference.arithmetic);
-  assert.equal(await cssPreview(nightCss).textContent(), "48px");
+  assert.equal(await cssPreview(nightCss).count(), 0, "unitless zero plus a length has no browser preview");
   assert.deepEqual(await snapshot(), { ...cssBefore, revision: 2 });
   await nightCss.press("Enter");
   await settled();
