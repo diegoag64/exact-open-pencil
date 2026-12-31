@@ -113,7 +113,7 @@ const ws = Object.assign(Object.create(roster["drawing-view"].view.prototype), {
       run = runId;
       playback = createBehaviourSession(original, rootId, {
         behaviourControls: () => animated
-          ? new Map(controls).set("Group/Switch", { ...controls.get("Group/Switch"), states: undefined,
+          ? new Map(controls).set("Group/Switch", { ...controls.get("Group/Switch"),
             behaviour: { transition: { duration: 0.4 } } }) : controls,
         resolvePlayState: (_document, _root, overrides) => {
           const node = { id: rootId, opacity: overrides.get("Group/Switch").variants.Checked === "On" ? 1 : 0.25,
@@ -299,7 +299,8 @@ const pending = ws.behaviourPreview.frame;
 animatedSwitch.onpointerenter();
 assert(!frames.has(pending), "new input cancels the queued frame");
 await tick();
-assert.equal(opacity, 0.625, "no-op pointer input must not restart the fade");
+assert.equal(playback.state().controls[1].interaction, "hover", "Switch hover changes its interaction variant");
+assert.equal(opacity, 0.625, "Switch hover must not restart an unchanged opacity fade");
 overlay.children[0].onpointerenter();
 await tick();
 assert.equal(opacity, 0.625, "unrelated Button hover must not settle or restart the Switch fade");

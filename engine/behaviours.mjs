@@ -77,10 +77,16 @@ export function createBehaviourSession(graph, rootId, {
     return unavailable ?? (active ? undefined : "inactive");
   }
   const overrides = () => new Map([...states].map(([path, state]) => [path, instanceState(controls.get(path), state)]));
-  function opacitySamples(project, current, preview, progress) {
-    const from = project(graph, rootId, new Map(current).set(transition.path, transition.previous));
+  const layers = preview => [preview.getNode(rootId), ...preview.flattenTree(rootId).map(({ node }) => node)];
+  function changesOpacity(from, to) {
+    return layers(to).some(node => {
+      const previous = findLayerByPath(from, rootId, layerPath(to, rootId, node.id));
+      return previous && previous.opacity !== node.opacity;
+    });
+  }
+  function opacitySamples(from, preview, progress) {
     const samples = new Map();
-    for (const node of [preview.getNode(rootId), ...preview.flattenTree(rootId).map(({ node }) => node)]) {
+    for (const node of layers(preview)) {
       const path = layerPath(preview, rootId, node.id);
       const previous = transition.start?.get(path) ?? findLayerByPath(from, rootId, path)?.opacity;
       if (previous !== undefined && previous !== node.opacity) {
@@ -102,7 +108,10 @@ export function createBehaviourSession(graph, rootId, {
     const current = overrides();
     const preview = project(graph, rootId, current);
     const progress = at < duration ? easingPosition(transition.easing, at, duration) : 1;
-    if (at < duration) opacitySamples(project, current, preview, progress);
+    if (at < duration) {
+      const from = project(graph, rootId, new Map(current).set(transition.path, transition.previous));
+      opacitySamples(from, preview, progress);
+    }
     return { ...inspect(), preview, time: at, duration, progress };
   }
   initialize();
@@ -129,19 +138,28 @@ export function createBehaviourSession(graph, rootId, {
       } else {
         Object.assign(nextState, interaction.get(type));
       }
-      const next = JSON.stringify(instanceState(control, nextState));
+      const next = instanceState(control, nextState);
       let restarted = false;
-      if (JSON.stringify(previous) !== next) {
+      if (JSON.stringify(previous) !== JSON.stringify(next)) {
         const instance = control.behaviour?.transition && findLayerByPath(graph, rootId, path);
         const resolved = instance && resolveTransition(graph, control.behaviour, instance.id);
         if (resolved?.duration > 0) {
           let start, shortening = 1;
-          if (transition?.path === path && Number.isFinite(time) && time < transition.duration) {
-            const progress = easingPosition(transition.easing, Math.max(0, time), transition.duration);
+          if (Number.isFinite(time)) {
             const current = overrides();
-            start = opacitySamples(project, current, project(graph, rootId, current), progress);
-            if (next === JSON.stringify(transition.previous)) {
-              shortening = Math.min(1, Math.abs(progress * transition.shortening + 1 - transition.shortening));
+            const target = project(graph, rootId, new Map(current).set(path, next));
+            const preview = project(graph, rootId, current);
+            if (!changesOpacity(preview, target)) {
+              states.set(path, nextState);
+              return { ...describe(control, nextState), activated, restarted: false };
+            }
+            if (transition?.path === path && time < transition.duration) {
+              const progress = easingPosition(transition.easing, Math.max(0, time), transition.duration);
+              const from = project(graph, rootId, new Map(current).set(path, transition.previous));
+              start = opacitySamples(from, preview, progress);
+              if (!changesOpacity(from, target)) {
+                shortening = Math.min(1, Math.abs(progress * transition.shortening + 1 - transition.shortening));
+              }
             }
           }
           transition = { ...resolved, duration: resolved.duration * shortening, path, previous, start, shortening };
@@ -154,8 +172,7 @@ export function createBehaviourSession(graph, rootId, {
     sample(time) {
       const { preview, ...state } = sampleGraph(undefined, time);
       if (state.reason) return state;
-      const layers = [preview.getNode(rootId), ...preview.flattenTree(rootId).map(({ node }) => node)];
-      return { ...state, layers: structuredClone(layers) };
+      return { ...state, layers: structuredClone(layers(preview)) };
     },
     sampleGraph,
     reset() {
