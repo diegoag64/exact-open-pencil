@@ -1167,6 +1167,11 @@ try {
   const referenceSearch = tab.getByRole("combobox", { name: "Search variables", exact: true });
   const references = tab.getByRole("listbox", { name: "Use a variable", exact: true });
   const range = input => input.evaluate(field => [field.matches(":focus"), field.selectionStart, field.selectionEnd]);
+  async function holdPickerKey(key) {
+    await tab.keyboard.down(key);
+    await tab.keyboard.down(key);
+    await tab.keyboard.up(key);
+  }
   await dayCss.fill("calc(2 * )");
   await dayCss.press("ArrowLeft");
   await useVariable("Day").click();
@@ -1184,7 +1189,7 @@ try {
   await referenceSearch.fill("zzzzzz");
   assert.equal(await references.getByRole("option").count(), 0);
   assert.ok(await tab.getByText("No variables of this type", { exact: true }).isVisible());
-  await referenceSearch.press("Escape");
+  await holdPickerKey("Escape");
   assert.deepEqual(await range(dayCss), [true, 9, 9]);
   assert.equal(await dayCss.inputValue(), "calc(2 * )");
   await useVariable("Day").click();
@@ -1264,7 +1269,7 @@ try {
   await referenceSearch.press("ArrowDown");
   assert.ok(await references.getByRole("option", { name: /^Computed width /, selected: true }).count());
   await referenceSearch.press("ArrowUp");
-  await referenceSearch.press("Enter");
+  await holdPickerKey("Enter");
   assert.deepEqual(await range(nightCss), [true, 18, 18]);
   assert.equal(await nightCss.inputValue(), cssReference.arithmetic);
   assert.equal(await cssPreview(nightCss).count(), 0, "unitless zero plus a length has no browser preview");

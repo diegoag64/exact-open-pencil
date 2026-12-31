@@ -185,6 +185,7 @@ function showReferences(editor, references, catalog, labels, modeLabel) {
     if (event.isComposing || !["Escape", "Enter", "ArrowDown", "ArrowUp"].includes(event.key)) return;
     event.preventDefault();
     event.stopPropagation();
+    if (event.repeat && (event.key === "Enter" || event.key === "Escape")) return;
     if (event.key === "Escape") return input.focus();
     const options = [...list.querySelectorAll('[role="option"]')];
     const current = options.findIndex(option => option.getAttribute("aria-selected") === "true");
@@ -251,6 +252,8 @@ export function showCssExpression(row, variable, mode, catalog, language, disabl
     if (!["Enter", "Escape"].includes(event.key)) return;
     event.preventDefault();
     event.stopPropagation();
+    // The first keydown may have just returned focus from the picker.
+    if (event.repeat) return;
     if (event.key === "Escape") reset();
     else if (!validate()) return;
     input.blur();
