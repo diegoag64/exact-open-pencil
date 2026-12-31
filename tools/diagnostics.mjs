@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
+import { checkReferenceDocuments, exerciseDocuments } from "./diagnostics/documents.mjs";
 import { checkReferencePreparations, exercisePreparations } from "./diagnostics/preparation.mjs";
 import { exerciseRuntime, exerciseWorkspace, longEvent, mixedEvents, runtimeBurst, checkRuntime } from "./diagnostics/workspace.mjs";
 
@@ -332,10 +333,11 @@ for (const engine of [chromium, webkit]) {
     const recorded = await reference.page.evaluate(() => fixture.diagnostics.list());
     checkRuntime(recorded, "fixture", "0.19.0-beta.2");
     await checkReferencePreparations(reference.page);
+    await checkReferenceDocuments(reference.page);
     assert.deepEqual(reference.requests, []);
     assert.deepEqual(reference.errors, []);
     await reference.page.close();
-    console.log("PASS reference runtime and preparation recording and scrubbing");
+    console.log("PASS reference runtime, preparation and document recording and scrubbing");
     const rows = [
       await exercise(browser, dev, { name: "development", official: false, consent: true }),
       await exercise(browser, fork, { name: "unofficial", official: false, consent: true }),
@@ -353,6 +355,15 @@ for (const engine of [chromium, webkit]) {
     ]) rows.push(await exercise(browser, release, { official: true, ...scenario }));
     if (engine === chromium && process.env.PENCIL_DIAGNOSTICS_PNG) await capture(browser, rows);
     if (publication) {
+      const documents = await browser.newContext({ serviceWorkers: "block", locale: "en-US" });
+      try {
+        const sink = await installSink(documents, publication);
+        await exerciseDocuments(documents, origin, expect, engine === chromium && process.env.PENCIL_DOCUMENT_PNG);
+        assert.deepEqual(sink, { requests: [], errors: [] });
+        console.log("PASS local import and export failures, scrubbing, opt-out, cancellation, retry and silent sink");
+      } finally {
+        await documents.close();
+      }
       const preparations = await engine.launchPersistentContext("", {
         headless: true, serviceWorkers: "block", locale: "en-US",
       });

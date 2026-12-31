@@ -79,10 +79,25 @@ export function instanceSwapPicker(swap, language, kind, apply) {
   };
   const label = field(swap.name, select);
   const status = document.createElement("small");
-  const [, , , , , defaultLabel, inherited, overridden] = visibilityPropertyLabels[language];
+  const [, , choose, , , defaultLabel, inherited, overridden] = visibilityPropertyLabels[language];
   status.textContent = kind === "componentPropertyDefault" ? defaultLabel : swap.overridden ? overridden : inherited;
   label.firstElementChild.after(status);
-  return label;
+  if (!swap.linkable?.length) return label;
+
+  const link = document.createElement("select");
+  const prompt = new Option(choose, "");
+  prompt.disabled = true;
+  link.append(prompt, ...swap.linkable.map(layer => new Option(layer.name, layer.id)));
+  link.value = "";
+  link.onchange = () => {
+    const layerId = link.value;
+    link.value = "";
+    if (swap.linkable.some(layer => layer.id === layerId))
+      apply({ kind: "componentSwapBind", propertyId: swap.id, layerId });
+  };
+  const fields = document.createDocumentFragment();
+  fields.append(label, field(propertyManagementLabels[language][4] + ": " + swap.name, link));
+  return fields;
 }
 
 export class VariantInspector {
