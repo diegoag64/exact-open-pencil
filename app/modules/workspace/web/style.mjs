@@ -439,6 +439,7 @@ input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums
 .variable-browser label,.variable-browser select {display:block}
 .variable-browser label + label,.variable-browser select {margin-top:4px}
 .variable-browser select {text-overflow:ellipsis}
+.variable-description textarea {box-sizing:border-box;display:block;width:100%;margin-top:4px;resize:vertical;font:inherit;color:var(--surface);background:var(--field);border:0;border-radius:6px;padding:8px}
 .variable-duplicate,.variable-remove {display:block;max-width:100%;margin-top:4px;overflow-wrap:anywhere}
 .variable-group {margin-top:8px}
 .variable-group button {margin-top:4px;max-inline-size:100%;overflow-wrap:anywhere}

@@ -40,6 +40,7 @@ def main():
     parser.add_argument("--write-variable-group-filter-visual", type=Path, metavar="PNG")
     parser.add_argument("--write-variable-filtered-reorder-visual", type=Path, metavar="PNG")
     parser.add_argument("--write-variable-type-filter-visual", type=Path, metavar="PNG")
+    parser.add_argument("--write-variable-description-visual", type=Path, metavar="PNG")
     control = parser.add_mutually_exclusive_group()
     control.add_argument("--negative-control", action="store_true", help="keep the saved boxes instead of measuring")
     control.add_argument("--base-admission", action="store_true", help="admit variable/style intents without installing the measurer")
@@ -98,6 +99,8 @@ def main():
         parser.error("--write-variable-filtered-reorder-visual requires --values")
     if args.write_variable_type_filter_visual and not args.values:
         parser.error("--write-variable-type-filter-visual requires --values")
+    if args.write_variable_description_visual and not args.values:
+        parser.error("--write-variable-description-visual requires --values")
     bun = runtime()
     print("OpenPencil", LEDGER["source"], "· Bun", LEDGER["bun"], flush=True)
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
@@ -188,6 +191,8 @@ def main():
             command.extend(["--write-variable-filtered-reorder-visual", args.write_variable_filtered_reorder_visual.resolve()])
         if args.write_variable_type_filter_visual:
             command.extend(["--write-variable-type-filter-visual", args.write_variable_type_filter_visual.resolve()])
+        if args.write_variable_description_visual:
+            command.extend(["--write-variable-description-visual", args.write_variable_description_visual.resolve()])
         if args.base_admission:
             command.append("--base-admission")
         if args.values or args.styles:
