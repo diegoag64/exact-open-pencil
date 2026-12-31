@@ -8528,6 +8528,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   override func mouseDragged(with event: NSEvent) {
+    roomPointer = event.locationInWindow
+    scheduleRoomPresence()
     if labelDrag != nil { extendLabelDrag(event); return }
     if hoverLocation != nil {
       clearHover()

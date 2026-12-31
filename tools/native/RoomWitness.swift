@@ -177,6 +177,35 @@ extension Board {
     try await untilRoom("Follow could not restart") { !busy && room?.followedPeerId == remote.peerId }
     followed.performClick(nil)
     try await untilRoom("Follow toggle did not stop following") { room?.followedPeerId == nil }
+    layoutSubtreeIfNeeded()
+    let dragPane = panes.isEmpty ? singlePane : panes[state?.activePane ?? 0]
+    guard let window, window.makeFirstResponder(self),
+          let rectangleKey = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "r",
+            charactersIgnoringModifiers: "r", isARepeat: false, keyCode: 15) else {
+      throw Failure("Could not start the rectangle drag")
+    }
+    func dragEvent(_ type: NSEvent.EventType, offset: CGFloat) throws -> NSEvent {
+      let point = CGPoint(x: dragPane.bounds.midX + offset, y: dragPane.bounds.midY + offset)
+      guard let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: [],
+        timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+        clickCount: 1, pressure: 1) else { throw Failure("Could not make a canvas drag event") }
+      return event
+    }
+    keyDown(with: rectangleKey)
+    mouseDown(with: try dragEvent(.leftMouseDown, offset: 0))
+    defer { if start != nil { cancelOperation(nil) } }
+    for offset: CGFloat in [16, 32] {
+      mouseDragged(with: try dragEvent(.leftMouseDragged, offset: offset))
+      let expected = RoomPeer.Point(x: (dragPane.bounds.midX + offset - dragPane.origin.x) / dragPane.scale,
+                                    y: (dragPane.bounds.midY + offset - dragPane.origin.y) / dragPane.scale)
+      try await untilRoom("Remote cursor did not track the rectangle drag") {
+        guard let cursor = peer.room?.peers.first?.presence.cursor else { return false }
+        return abs(cursor.x - expected.x) < 0.01 && abs(cursor.y - expected.y) < 0.01
+      }
+    }
+    cancelOperation(nil)
+    print("PASS remote cursor tracks both canvas drag positions before mouse-up")
     followed.performClick(nil)
     try await untilRoom("Follow could not restart before disconnect") { !busy && room?.followedPeerId == remote.peerId }
     try await publish(3, cursor: ["x": target.x, "y": target.y])
