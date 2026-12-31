@@ -127,6 +127,17 @@ reorderEditor.setVariableOrder(theme, reorderedVariableIds(afterGroupReorder.map
 await Bun.write(join(work, "reorder-filtered-variables.json"),
   JSON.stringify([beforeFilteredReorder, afterGroupReorder, reorderRows(reorderGraph)]));
 
+reorderEditor.setVariableOrder(theme, filteredOrder);
+const numberIds = filteredOrder.filter(id => reorderGraph.variables.get(id).type === "FLOAT");
+reorderEditor.setVariableOrder(theme, reorderedVariableIds(filteredOrder, numberIds, width, 1));
+const afterNumberReorder = reorderRows(reorderGraph);
+reorderEditor.setVariableOrder(theme,
+  reorderedVariableIds(afterNumberReorder.map(([id]) => id), [accent, width], width, 0));
+await Bun.write(join(work, "type-filter-reorder.json"), JSON.stringify({
+  numbers: numberIds.map(id => [id, reorderGraph.variables.get(id).name]),
+  afterNumberReorder, afterCombinedReorder: reorderRows(reorderGraph),
+}));
+
 const { graph: removalGraph } = await figFormat.readDocument({ name: "Remove.fig", data });
 const removalEditor = createEditor({ graph: removalGraph });
 const removeId = "910:6";

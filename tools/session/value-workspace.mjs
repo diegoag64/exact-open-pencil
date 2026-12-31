@@ -26,6 +26,7 @@ const { values } = parseArgs({ args, options: {
   "write-variable-group-visual": { type: "string" },
   "write-variable-group-filter-visual": { type: "string" },
   "write-variable-filtered-reorder-visual": { type: "string" },
+  "write-variable-type-filter-visual": { type: "string" },
 } });
 const { chromium, webkit } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const useWebKit = process.env.PORT_VALUES_BROWSER === "webkit";
@@ -1820,6 +1821,136 @@ try {
   await move("down", widthName).evaluate(button => button.click());
   assert.deepEqual(await reorderRequests(), beforeRefusedMoves, "blocked moves send no reorder intent");
   console.log("Filtered collection swaps matched pinned slots through group, group and search, undo, redo and two FIG reopens; search-only, boundaries, empty, library, read-only and text draft checked");
+
+  await openAddFixture("reorder-filtered-variables.fig");
+  await select("Child");
+  await browseForRename(widthId);
+  const typeDisclosure = tab.locator(".variable-type-filter summary");
+  assert.equal(await typeDisclosure.count(), 1, "local collection type filter is available");
+  await typeDisclosure.press("Enter");
+  const types = tab.locator(".variable-type-filter");
+  const typeChoice = name => types.getByRole("checkbox", { name, exact: true });
+  const chooseType = (name, checked = true) => typeChoice(name).setChecked(checked);
+  const allTypes = types.getByRole("button", { name: "All types", exact: true });
+  assert.deepEqual(await types.locator("label").allTextContents(), ["Color", "Number", "Text", "Boolean", "Easing", "Timing"]);
+  const { numbers, afterNumberReorder, afterCombinedReorder } =
+    JSON.parse(await readFile(join(work, "type-filter-reorder.json"), "utf8"));
+  const beforeTypeFiltering = await tokenState();
+  const typePicture = await snapshot(), typeValues = await groupValuesAndBindings();
+  const beforeTypeMoves = await reorderRequests();
+  const clearTypes = async () => {
+    if (!(await types.evaluate(control => control.open))) await typeDisclosure.press("Enter");
+    if (await allTypes.isEnabled()) await allTypes.click();
+  };
+  await include(accentName).check();
+  await chooseType("Number");
+  assert.deepEqual(await reorderRows(), numbers);
+  await chooseGroup("Brand");
+  assert.deepEqual(await visibleNames(), [widthName]);
+  await filter.fill("Accent");
+  assert.deepEqual(await visibleNames(), [], "type intersects group and search");
+  assert.equal(await tab.getByText("No matching variables", { exact: true }).count(), 1);
+  assert.ok(await groupMove.isDisabled(), "type-hidden rows cannot be moved by a bulk action");
+  await chooseType("Color");
+  assert.deepEqual(await visibleNames(), [accentName], "checked types form a union");
+  assert.ok(!(await include(accentName).isChecked()), "type-hidden selections are not restored");
+  for (const direction of ["up", "down"]) {
+    assert.ok(await move(direction, accentName).isDisabled());
+    await move(direction, accentName).evaluate(button => button.click());
+  }
+  assert.deepEqual(await reorderRequests(), beforeTypeMoves);
+  await filter.fill("");
+  await chooseGroup("");
+  await clearTypes();
+  assert.deepEqual(await reorderRows(), beforeFiltered);
+  assert.deepEqual(await tokenState(), beforeTypeFiltering);
+  assert.deepEqual(await snapshot(), typePicture);
+  assert.deepEqual(await groupValuesAndBindings(), typeValues);
+
+  await chooseType("Number");
+  await move("down", widthName).click();
+  await settled();
+  assert.deepEqual(await visibleNames(), [numbers[1][1], widthName, numbers[2][1]]);
+  await clearTypes();
+  assert.deepEqual(await reorderRows(), afterNumberReorder);
+  await chooseType("Number");
+  await chooseType("Color");
+  await chooseGroup("Brand");
+  await filter.fill("Primary");
+  assert.deepEqual(await visibleNames(), [accentName, widthName]);
+  await move("up", widthName).press("Enter");
+  await settled();
+  assert.deepEqual(await visibleNames(), [widthName, accentName]);
+  assert.deepEqual((await reorderRequests()).slice(beforeTypeMoves.length), [
+    { kind: "variableReorder", collectionId: "910:1", variableId: widthId, index: 5, swap: true },
+    { kind: "variableReorder", collectionId: "910:1", variableId: widthId, index: 1, swap: true },
+  ]);
+  if (values["write-variable-type-filter-visual"]) {
+    await types.evaluate(control => control.scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-variable-type-filter-visual"] });
+  }
+  const checkTypeOrder = async (order, revision, undo, redo) => {
+    await filter.fill("");
+    await chooseGroup("");
+    await clearTypes();
+    assert.deepEqual(await reorderRows(), order, "the full order matches the pinned slot swap");
+    assert.deepEqual(await tokenState(), { ...beforeTypeFiltering, revision, undo, redo });
+    assert.deepEqual(await snapshot(), { ...typePicture, revision });
+    assert.deepEqual(await groupValuesAndBindings(), typeValues);
+  };
+  await checkTypeOrder(afterCombinedReorder, 2, reorderStep, null);
+  for (const [key, order, revision, undo, redo] of [
+    ["Control+z", afterNumberReorder, 3, reorderStep, reorderStep],
+    ["Control+z", beforeFiltered, 4, null, reorderStep],
+    ["Control+Shift+z", afterNumberReorder, 5, reorderStep, reorderStep],
+    ["Control+Shift+z", afterCombinedReorder, 6, reorderStep, null],
+  ]) {
+    await tab.evaluate(() => workspace.activeCanvas().focus());
+    await tab.keyboard.press(key);
+    await settled();
+    await checkTypeOrder(order, revision, undo, redo);
+  }
+  await reopenFig(1);
+  await select("Child");
+  await browseForRename(widthId);
+  await checkTypeOrder(afterCombinedReorder, 0, null, null);
+  await chooseType("Boolean");
+  await browseForRename("960:3");
+  assert.ok(await typeChoice("Boolean").isChecked(), "an absent type is still offered across collections");
+  assert.ok(await tab.locator(".variable-group-empty").isVisible());
+  await browseForRename("920:7");
+  assert.ok(!(await types.isVisible()), "library collections have no local collection list to filter");
+  assert.ok(!(await allOrderControls.isVisible()));
+  await browseForRename(widthId);
+  assert.ok(await typeChoice("Boolean").isChecked(), "returning from a library keeps the filter");
+  await tab.evaluate(() => workspace.apply({ kind: "variableRemove", variableId: "910:7" }));
+  await settled();
+  assert.ok(await typeChoice("Boolean").isChecked(), "deleting the last member keeps the type selected");
+  assert.deepEqual(await visibleNames(), []);
+  await variableType("Theme").selectOption("BOOLEAN");
+  await addVariable("Theme").click();
+  await settled();
+  assert.ok(await allTypes.isDisabled(), "adding a variable clears the filter");
+  assert.ok((await visibleNames()).includes((await tokenState()).browsedVariable.name));
+  await chooseType("Boolean");
+  await duplicateVariable.click();
+  await settled();
+  assert.ok(await typeChoice("Boolean").isChecked(), "duplicating a variable keeps the filter");
+  assert.equal((await visibleNames()).length, 2);
+  await tab.evaluate(async () => {
+    await workspace.ask(workspace.worker, { op: "widgetMode", mode: "read" });
+    await workspace.apply({ kind: "select", ids: [] });
+  });
+  const beforeReadOnly = await reorderRequests();
+  await chooseType("Number");
+  await chooseType("Boolean", false);
+  assert.equal((await visibleNames()).length, numbers.length, "read-only views can filter local collections");
+  assert.ok(await move("down", widthName).isDisabled());
+  await move("down", widthName).evaluate(button => button.click());
+  assert.deepEqual(await reorderRequests(), beforeReadOnly, "a read-only filter does not grant write access");
+  await browseForRename("");
+  assert.ok(!(await types.isVisible()), "no type filter without an open collection");
+  console.log("Type filter checked six options, multiselect, group and search intersection, hidden selection, pinned reorder slots, history, FIG reopen, live variable edits, library and read-only controls");
 
   await openAddFixture("rename-variables.fig");
   await browseForRename(coreRename.id);

@@ -281,8 +281,8 @@ const hasEditableValues = (graph, variable) => Object.hasOwn(literals, variable.
 
 export function documentVariableCatalog(graph) {
   return graph.getLiveVariables().filter(variable => hasEditableValues(graph, variable))
-    .map(({ id, name, collectionId }) => ({
-      id, name, collectionName: graph.variableCollections.get(collectionId).name,
+    .map(({ id, name, type, collectionId }) => ({
+      id, name, type, collectionName: graph.variableCollections.get(collectionId).name,
     }));
 }
 
