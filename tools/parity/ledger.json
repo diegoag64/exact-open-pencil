@@ -3,6 +3,28 @@
   "bun": "1.5.0",
   "tests": [
     {
+      "id": "workspace.runtime-diagnostics",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/app/diagnostics/events/runtime.test.ts::records an alternating pair of repeating errors once each",
+      "owner": "0404",
+      "expected": "Local recording keeps distinct window errors and unhandled rejections once per two-second window and respects opt-out across reload.",
+      "evidence": "evidence/0404.md#step-14-local-runtime-errors",
+      "target": "node tools/diagnostics.mjs --workspace",
+      "result": "matched"
+    },
+    {
+      "id": "workspace.runtime-scrubbing",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/app/diagnostics/error.test.ts::scrubs the message and the stack",
+      "owner": "0404",
+      "expected": "The local log and expanded details show a scrubbed message and stack. Provider messages disappear and the workspace request sink stays silent.",
+      "evidence": "evidence/0404.md#step-14-local-runtime-errors",
+      "target": "node tools/diagnostics.mjs --workspace",
+      "result": "matched"
+    },
+    {
       "id": "workspace.diagnostics-details",
       "host": "web",
       "mode": "browser",
