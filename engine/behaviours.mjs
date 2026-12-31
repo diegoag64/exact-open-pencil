@@ -45,14 +45,18 @@ function instanceState(control, state) {
   return { variants, properties, prefer, reveal: [...control.reveal] };
 }
 
-export function createBehaviourSession(graph, rootId, { behaviourControls, resolvePlayState, status = () => undefined }) {
+export function createBehaviourSession(graph, rootId, {
+  behaviourControls, resolvePlayState, resolveTransition, easingPosition, findLayerByPath, layerPath,
+  status = () => undefined,
+}) {
   const controls = new Map([...behaviourControls(graph, rootId)].filter(([, control]) =>
     control.kind === "button" || control.kind === "switch"));
   if (!controls.size) return { reason: "no-controls" };
 
-  let active = true;
+  let active = true, transition;
   const states = new Map();
   function initialize() {
+    transition = undefined;
     states.clear();
     for (const [path, control] of controls) {
       states.set(path, { hovered: false, pressed: false, focused: false, checked: control.booleans.value?.designed ?? false });
@@ -63,6 +67,7 @@ export function createBehaviourSession(graph, rootId, { behaviourControls, resol
   }
   function clear() {
     active = false;
+    transition = undefined;
     states.clear();
     controls.clear();
   }
@@ -71,11 +76,28 @@ export function createBehaviourSession(graph, rootId, { behaviourControls, resol
     if (unavailable === "stale" || unavailable === "detached") clear();
     return unavailable ?? (active ? undefined : "inactive");
   }
-  function sampleGraph(project = resolvePlayState) {
+  const overrides = () => new Map([...states].map(([path, state]) => [path, instanceState(controls.get(path), state)]));
+  function sampleGraph(project = resolvePlayState, time) {
     const refusal = reason();
     if (refusal) return { reason: refusal };
-    const overrides = new Map([...states].map(([path, state]) => [path, instanceState(controls.get(path), state)]));
-    return { ...inspect(), preview: project(graph, rootId, overrides) };
+    if (time === undefined) return { ...inspect(), preview: project(graph, rootId, overrides()) };
+    if (typeof time !== "number" || !Number.isFinite(time)) return { reason: "invalid" };
+    const duration = transition?.duration ?? 0;
+    const at = Math.min(Math.max(time, 0), duration);
+    const preview = project(graph, rootId, transition?.to ?? overrides());
+    const progress = at < duration ? easingPosition(transition.easing, at, duration) : 1;
+    if (at < duration) {
+      const from = project(graph, rootId, transition.from);
+      for (const node of [preview.getNode(rootId), ...preview.flattenTree(rootId).map(({ node }) => node)]) {
+        const path = layerPath(preview, rootId, node.id);
+        const previous = findLayerByPath(from, rootId, path);
+        if (previous && previous.opacity !== node.opacity) {
+          const opacity = previous.opacity + (node.opacity - previous.opacity) * progress;
+          preview.updateNodePreview(node.id, { opacity: Math.min(1, Math.max(0, opacity)) });
+        }
+      }
+    }
+    return { ...inspect(), preview, time: at, duration, progress };
   }
   initialize();
   return {
@@ -90,6 +112,7 @@ export function createBehaviourSession(graph, rootId, { behaviourControls, resol
       const control = controls.get(path);
       if (!control) return { reason: "unknown-control" };
       const state = states.get(path);
+      const previous = instanceState(control, state);
       let activated = activation.has(type);
       if (activated) {
         const { disabled, invalid } = values(control, state);
@@ -99,10 +122,20 @@ export function createBehaviourSession(graph, rootId, { behaviourControls, resol
       } else {
         Object.assign(state, interaction.get(type));
       }
+      if (JSON.stringify(previous) !== JSON.stringify(instanceState(control, state))) {
+        const instance = control.behaviour?.transition && findLayerByPath(graph, rootId, path);
+        const resolved = instance && resolveTransition(graph, control.behaviour, instance.id);
+        transition = undefined;
+        if (resolved?.duration > 0) {
+          const to = overrides();
+          const from = new Map(to).set(path, previous);
+          transition = { ...resolved, from, to };
+        }
+      }
       return { ...describe(control, state), activated };
     },
-    sample() {
-      const { preview, ...state } = sampleGraph();
+    sample(time) {
+      const { preview, ...state } = sampleGraph(undefined, time);
       if (state.reason) return state;
       const layers = [preview.getNode(rootId), ...preview.flattenTree(rootId).map(({ node }) => node)];
       return { ...state, layers: structuredClone(layers) };

@@ -24,7 +24,7 @@ import {
 } from "./components.mjs";
 import { boardArchiveCase, boardCases } from "./boards.mjs";
 import { specArchiveCase, specExchangeCase, specParityCase, specRefusalCase } from "./specs.mjs";
-import { behaviourArchiveCase, motionArchiveCase, motionCases, motionVariantsArchiveCase } from "./motion.mjs";
+import { behaviourArchiveCase, behaviourTransitionArchiveCase, motionArchiveCase, motionCases, motionVariantsArchiveCase } from "./motion.mjs";
 
 const passed = [];
 function test(name, run) {
@@ -5607,7 +5607,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 224 : 206;
+const expected = typeof WorkerGlobalScope === "undefined" ? 226 : 207;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");
@@ -5658,6 +5658,8 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("spec rebuild preserves imported FIG provenance and exports Markdown, DESIGN.md, and bundles");
   await behaviourArchiveCase(equal, ids);
   passed.push("behaviour playback does not save a transient Switch value to FIG");
+  await behaviourTransitionArchiveCase(equal, ids);
+  passed.push("held behaviour transition does not change authored FIG metadata or opacity");
   await motionArchiveCase(equal, ids);
   passed.push("motion samples survive FIG save and reopen");
   await motionVariantsArchiveCase(equal, ids);

@@ -100,7 +100,9 @@ Step 40 wires Button and Switch playback for a selected top-level root to the we
 
 Step 41 verifies Step 40 in packaged Chromium and WebKit. A synthetic FIG exercises Button and nested Switch input, samples the worker's rendered pixels, and checks focus, reset and saved copies before and during preview. This step does not change the app.
 
-Next: add held-clock sampling for one interpolated behaviour transition without changing the saved document. Overlay/dialog/popover handling and Lottie remain open. Native presenter keyboard parity awaits a native presenter route.
+Step 42 samples one Switch opacity transition on a private graph at a held clock. It matches layers by path across the variant change and uses pinned easing and duration. Chromium CSS and Skia agree at three clocks; FIG reopen retains the authored opacity and transition. No-clock playback still snaps to the target.
+
+Next: connect this verified opacity sample to timed web behaviour playback. Overlay/dialog/popover handling and Lottie remain open. Native presenter keyboard parity awaits a native presenter route.
 
 ## Verification
 
@@ -148,3 +150,4 @@ Next: add held-clock sampling for one interpolated behaviour transition without 
 - [Step 39: Read-only Button and Switch playback](../evidence/0303.md#step-39)
 - [Step 40: Web Button and Switch playback](../evidence/0303.md#step-40-web-button-and-switch-playback)
 - [Step 41: Packaged Button and Switch playback](../evidence/0303.md#step-41-packaged-button-and-switch-playback)
+- [Step 42: Held-clock Switch opacity](../evidence/0303.md#step-42-held-clock-switch-opacity)

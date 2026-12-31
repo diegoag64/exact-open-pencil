@@ -36,7 +36,8 @@ import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { slotOwner, slotScope } from "@open-pencil/scene-graph/slots";
 import { createSlide, createSlideGrid, createSlideRow, defaultSlideSettings, slideNumbers } from "@open-pencil/scene-graph/slides";
 import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata";
-import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
+import { findLayerByPath, layerPath, resolveTransition } from "@open-pencil/scene-graph/behaviours";
+import { easingPosition, resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { bindingError, collectionEdits, collectionError, editCollection, importedTokenIds, losesPathLettering, modeError, moveVariablesToGroup, needsTextMeasurer,
   onPage, planDesignTokens, remapVariableValue, reorderVariable, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, validDesignTokenFiles,
   variableDefinition, variableTargetError, variableRenameError, variableMoveToGroupError, variableDuplicateError, variableReorderError } from "./variables.mjs";
@@ -2597,7 +2598,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (rootId === view.page || !onPage(graph, view.page, rootId)) return refuse("unknown-layer");
         const visit = view.visit, startedAt = revision;
         const playback = createBehaviourSession(graph, rootId, {
-          behaviourControls, resolvePlayState,
+          behaviourControls, resolvePlayState, resolveTransition, easingPosition, findLayerByPath, layerPath,
           status: () => !active() ? "detached" : specWork ? "spec-busy"
             : view.visit !== visit || revision !== startedAt ? "stale" : undefined,
         });
