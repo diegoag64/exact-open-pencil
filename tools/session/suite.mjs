@@ -3962,6 +3962,75 @@ test("variable publishing visibility refuses invalid edits and unavailable targe
   doc.close();
 });
 
+test("variable scopes match Core history without text measurement", () => {
+  const port = variables(), reference = variables();
+  for (const { graph, leaf, page } of [port, reference]) {
+    graph.variables.get("space").scopes = ["ALL_SCOPES"];
+    graph.updateNode(leaf, { boundVariables: { width: "space" } });
+    graph.createNode("TEXT", page, { text: "Autosized", textAutoResize: "WIDTH_AND_HEIGHT" });
+  }
+  const core = createEditor({ graph: reference.graph });
+  const doc = bindDocument("variable scopes", port.graph);
+  const view = doc.attach("writer");
+  send(view, select(port.leaf));
+  const intent = { kind: "variableScope", variableId: "space", scope: "GAP", checked: false };
+  const stale = view.request(intent);
+  const check = () => {
+    const expected = reference.graph.variables.get("space");
+    const node = port.graph.getNode(port.leaf);
+    equal(port.graph.variables.get("space"), expected);
+    equal(layerVariableValues(port.graph, node)[0].scopes, expected.scopes ?? []);
+    equal(node.boundVariables, { width: "space" });
+    equal(view.resolveVariable(port.leaf, "space").value, 8);
+    const { undo, redo, selection } = view.snapshot();
+    equal([undo, redo, selection], [core.undo.undoLabel, core.undo.redoLabel, [port.leaf]]);
+  };
+  for (const [scope, checked, scopes] of [
+    ["GAP", false, ["ALL_SCOPES"]], ["GAP", true, ["GAP"]], ["WIDTH_HEIGHT", true, ["GAP", "WIDTH_HEIGHT"]],
+    ["GAP", false, ["WIDTH_HEIGHT"]], ["WIDTH_HEIGHT", false, undefined],
+  ]) {
+    const edit = { ...intent, scope, checked };
+    send(view, edit);
+    if (scopes?.[0] !== "ALL_SCOPES") core.updateVariableToken("space", { scopes });
+    check();
+    const before = view.snapshot(), journal = doc.log();
+    send(view, edit);
+    equal(view.snapshot(), before);
+    equal(doc.log(), journal);
+  }
+  equal(view.apply(stale).reason, "stale");
+  for (const action of [undo, undo, undo, undo, redo, redo, redo, redo]) {
+    send(view, action);
+    core.undo[action.kind]();
+    check();
+  }
+  doc.close();
+});
+
+test("variable scopes refuse invalid edits and unavailable targets", () => {
+  const { graph, variable } = variables();
+  graph.variableCollections.get("theme").key = "library";
+  graph.variables.get("size").key = "library-size";
+  variable("deleted-scope", "FLOAT", "primitives", { base: 0 }, { deleted: true });
+  variable("no-scope", "BOOLEAN", "primitives", { base: false });
+  const doc = bindDocument("variable scope refusals", graph);
+  const view = doc.attach("writer");
+  const edit = { kind: "variableScope", variableId: "space", scope: "GAP", checked: true };
+  for (const access of ["read", "move"]) reject(doc.attach(access, access), edit, "forbidden");
+  const before = view.snapshot(), journal = doc.log();
+  for (const variableId of ["missing", "deleted-scope"]) reject(view, { ...edit, variableId }, "unknown-variable");
+  reject(view, { ...edit, variableId: "size" }, "read-only");
+  for (const scope of [undefined, null, 1, ["GAP"], {}, "ALL_SCOPES", "STROKE", "OTHER"])
+    reject(view, { ...edit, scope }, "invalid");
+  for (const checked of [undefined, null, 1, "true", [], {}]) reject(view, { ...edit, checked }, "invalid");
+  reject(view, { ...edit, variableId: "no-scope" }, "invalid");
+  equal(view.snapshot(), before);
+  equal(doc.log(), journal);
+  send(view, { ...edit, variableId: "accent", scope: "STROKE" });
+  equal(graph.variables.get("accent").scopes, ["STROKE"]);
+  doc.close();
+});
+
 test("variable rename journal remaps a newly added variable ID", () => {
   const { graph } = variables(ids(4800));
   const doc = bindDocument("rename created variable", graph);
@@ -5740,7 +5809,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 153 : 152;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 155 : 154;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
@@ -5751,7 +5820,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 232 : 213;
+const expected = typeof WorkerGlobalScope === "undefined" ? 234 : 215;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");
