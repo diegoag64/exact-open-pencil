@@ -171,7 +171,7 @@ try {
   else if (mode === "--boolean") await verifyBoolean();
   else if (mode === "--strokes") await verifyStrokes();
   else if (mode === "--effect-dependencies") await verifyEffect("drop-shadow", true);
-  else if (mode === "--effect-style" || mode === "--shadow-radius") await verifyEffect("drop-shadow");
+  else if (["--effect-style", "--shadow-radius", "--scaled-shadow-radius"].includes(mode)) await verifyEffect("drop-shadow");
   else if (["--drop-shadow", "--inner-shadow", "--foreground-blur", "--background-blur",
     "--progressive-background-blur", "--glass", "--noise", "--texture"].includes(mode))
     await verifyEffect(mode.slice(2));
@@ -630,7 +630,8 @@ try {
 
   async function verifyEffect(kind, refuseDependencies = false) {
     const styled = mode === "--effect-style";
-    const bound = mode === "--shadow-radius";
+    const scale = mode === "--scaled-shadow-radius" ? 4 : 1;
+    const bound = mode === "--shadow-radius" || scale !== 1;
     const inner = kind === "inner-shadow", blur = kind === "foreground-blur";
     const progressive = kind === "progressive-background-blur";
     const glass = kind === "glass";
@@ -683,8 +684,12 @@ try {
             endOffset: { x: 0.5, y: 0.75 } } } : {}) }],
       });
       if (${bound}) {
-        const radius = graph.createVariable("Shadow radius", "FLOAT", graph.createCollection("Elevation").id, 4);
+        const radius = graph.createVariable("Shadow radius", "FLOAT", graph.createCollection("Elevation").id, ${4 / scale});
         graph.bindVariable(subject.id, "effects/0/radius", radius.id);
+        if (${scale} !== 1) graph.updateNode(subject.id, {
+          variableBindingScales: { "effects/0/radius": ${scale} },
+          effects: [{ ...subject.effects[0], radius: 4 }],
+        });
       }
       if (${styled}) {
         const style = graph.createNode("RECTANGLE", page.id, {
@@ -845,14 +850,14 @@ try {
       await expect.poll(halo).toBeLessThan(8);
       await layer(replacement).click();
       const value = page.locator(".variable-values input[data-variable-id][data-mode-id]:not(.variable-formula)");
-      await expect(value).toHaveValue("4");
-      await value.fill("32");
+      await expect(value).toHaveValue(String(4 / scale));
+      await value.fill(String(32 / scale));
       await value.blur();
       await snapshot(5);
-      await expect(value).toHaveValue("32");
+      await expect(value).toHaveValue(String(32 / scale));
       await expect.poll(halo).toBeGreaterThan(24);
       await value.scrollIntoViewIfNeeded();
-      console.log("PASS pasted Shadow radius edits from 4 to 32 and expands the rendered halo");
+      console.log(`PASS pasted Shadow radius edits from ${4 / scale} to ${32 / scale} with a ${scale}× halo`);
     }
     if (styled) {
       await layer(replacement).click();

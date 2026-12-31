@@ -30,7 +30,7 @@ import { OPEN_PENCIL_PLUGIN_DATA, OPEN_PENCIL_PLUGIN_ID, readPluginData } from "
 import { POINT_COUNT_RANGE } from "@open-pencil/scene-graph/polygon";
 import { copyVariableTables, layerDependencies, libraryModeOf, matchLibraryResources,
   variableDependencies, withoutLibraryKey } from "@open-pencil/scene-graph/transfer";
-import { effectBindingField, effectBindingTarget, mapVariableValueReferences, resolvedEffectBindings,
+import { boundNumberAtScale, effectBindingField, effectBindingTarget, mapVariableValueReferences, resolvedEffectBindings,
   variableValueReferences } from "@open-pencil/scene-graph/variables";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { inflateSync } from "fflate";
@@ -337,9 +337,7 @@ function clipboardEffect(effect, wire) {
     (wire ? effect.blurOpType === "PROGRESSIVE" : effect.progressive !== undefined);
   if ((!blur && !glass && !noise && !texture && !shadowTypes.has(type)) || Object.keys(effect).some(key =>
     !effectKeys.has(key) && !(key === "blurOpType" && uniformBlur) &&
-    !(wire && shadowTypes.has(type) && key === "radiusVar" &&
-      effect.radiusVar?.dataType === "ALIAS" && effect.radiusVar.resolvedDataType === "FLOAT" &&
-      effect.radiusVar.value?.alias) &&
+    !(wire && shadowTypes.has(type) && key === "radiusVar") &&
     !(progressive && (wire ? key === "blurOpType" || rampKeys.has(key) : key === "progressive")) &&
     !(glass && (wire ? wireGlassKeys.has(key) : key === "glass")) &&
     !(noise && (wire ? noiseKeys.has(key) : key === "noise")) &&
@@ -376,10 +374,34 @@ function effectReference(style) {
   if (style?.guid && !isUnsetGuid(style.guid)) return guidToString(style.guid);
 }
 
+// Core can omit unsupported expressions or read just their static value.
+// Only a product of FLOAT constants and one alias can round-trip as a radius.
+function radiusAlias(binding) {
+  let alias;
+  function visit(entry, depth) {
+    const value = entry?.value;
+    if (depth > 64 || entry?.resolvedDataType !== "FLOAT" || !value || Object.keys(value).length !== 1)
+      throw unsupportedEffect();
+    if (entry.dataType === "ALIAS" && value.alias && !alias) {
+      alias = value.alias;
+      return;
+    }
+    if (entry.dataType === "FLOAT" && finiteFloat(value.floatValue) && value.floatValue >= 0) return;
+    const expression = value.expressionValue;
+    const args = expression?.expressionArguments;
+    if (entry.dataType !== "EXPRESSION" || expression?.expressionFunction !== "MULTIPLY" ||
+        !Array.isArray(args) || args.length < 2) throw unsupportedEffect();
+    for (const factor of args) visit(factor, depth + 1);
+  }
+  visit(binding, 0);
+  if (!alias) throw unsupportedEffect();
+  return alias;
+}
+
 function validateRadiusAliases(effects, node, graph) {
   for (const [index, effect] of (effects ?? []).entries()) {
-    if (!effect.radiusVar) continue;
-    const alias = effect.radiusVar.value.alias;
+    if (effect.radiusVar === undefined) continue;
+    const alias = radiusAlias(effect.radiusVar);
     const id = node?.boundVariables[effectBindingField(index, "radius")];
     if (!id || (alias.guid && guidToString(alias.guid) !== id) ||
         (alias.assetRef && alias.assetRef.key !== graph.variables.get(id)?.key) ||
@@ -430,8 +452,8 @@ function validateWireEffects(nodeChanges) {
     if (change.effects !== undefined) {
       clipboardEffects(change.effects, true);
       for (const effect of change.effects) {
-        const alias = effect.radiusVar?.value.alias;
-        if (!alias) continue;
+        if (effect.radiusVar === undefined) continue;
+        const alias = radiusAlias(effect.radiusVar);
         const variable = variables.get(alias.guid ? guidToString(alias.guid) : alias.assetRef?.key);
         if (!variable || !change.guid || change.styleType || reference ||
             (alias.assetRef && variable.key !== alias.assetRef.key) ||
@@ -538,8 +560,10 @@ function layer(node) {
     ...fields(node, ["variableBindingScales"], recordOf(Number.isFinite)),
   };
   if (node.effectStyleId != null) result.effectStyleId = node.effectStyleId;
-  if (Object.keys(result.variableBindingScales ?? {}).some(key => key.startsWith("effects/")))
-    throw unsupportedEffect();
+  for (const [field, scale] of Object.entries(result.variableBindingScales ?? {})) {
+    if (field.startsWith("effects/") && (!result.boundVariables?.[field] || !finiteFloat(scale) || scale < 0))
+      throw unsupportedEffect();
+  }
   for (const field of Object.keys(result.boundVariables ?? {})) {
     if (!field.startsWith("effects/")) continue;
     const target = effectBindingTarget(field);
@@ -626,19 +650,26 @@ function localRadiusVariable(variable, collection) {
     (!collection.key || collection.key === collectionAssetKey({ id: collection.id }));
 }
 
-function capture(node, graph, radiusVariables) {
-  validateSourceEffects(node, graph);
-  if (node.effectStyleId != null && !graph.getSharedStyleNode(node.effectStyleId, "EFFECT")) throw unsupportedEffect();
-  const props = layer(node);
+function validateRadiusBindings(node, graph, radiusVariables) {
   for (const [field, id] of Object.entries(node.boundVariables)) {
     if (!field.startsWith("effects/")) continue;
     const variable = graph.variables.get(id);
     const collection = graph.variableCollections.get(variable?.collectionId);
+    // Core preserves signed variable edits and draws a negative blur as none.
     const value = graph.resolveNumberVariableForNode(node.id, id);
     if (!localRadiusVariable(variable, collection) || variable.type !== "FLOAT" || variable.deleted ||
-        collection.deleted || !finiteFloat(value) || value < 0) throw unsupportedEffect();
+        collection.deleted || !finiteFloat(value) ||
+        !finiteFloat(boundNumberAtScale(graph, node, field, value, node.variableBindingScales[field])))
+      throw unsupportedEffect();
     radiusVariables?.add(id);
   }
+}
+
+function capture(node, graph, radiusVariables) {
+  validateSourceEffects(node, graph);
+  if (node.effectStyleId != null && !graph.getSharedStyleNode(node.effectStyleId, "EFFECT")) throw unsupportedEffect();
+  const props = layer(node);
+  validateRadiusBindings(node, graph, radiusVariables);
   if (node.type === "GROUP" && ![node.x, node.y].every(finiteFloat)) throw bad();
   if (node.type === "BOOLEAN_OPERATION" && graph.getChildren(node.id).some(child => !booleanOperand(child.type)))
     throw unsupported();
@@ -1418,6 +1449,8 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
           for (const [id, { type, parent, props }] of created) {
             const node = graph.createNode(type, parent === page && frame ? frame : parent, props, id);
             if (props.effects && props.boundVariables) {
+              // A live edit or another inherited mode can overflow the scaled radius.
+              validateRadiusBindings(node, graph);
               const { effects } = resolvedEffectBindings(graph, node);
               if (effects) graph.updateNode(id, { effects });
             }
