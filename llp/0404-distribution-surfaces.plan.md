@@ -21,6 +21,7 @@
 | `0404/clear-diagnostics` | Web General settings confirms before clearing local events. Cancel preserves them, failed deletion allows retry and clearing preserves the recording preference and saved FIG copy. (Step 7) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/diagnostics-retention` | Lowering web retention keeps the newest events across reload, even with recording off. Invalid or unwritable limits leave the log intact and failed pruning allows retry. (Step 8) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/diagnostics-stats` | Web General settings shows the local event count and rounded JSON size after recording, pruning and clearing, including in a second open panel. (Step 9) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
+| `0404/recent-diagnostics` | Web General settings lists the newest 20 local FIG failures first. Users can expand a row to inspect recorded fields. Cancel and failed deletion preserve the details. Confirmed Clear removes rows and details in both open panels. (Step 10) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -127,5 +128,14 @@ notification failed the replay. The capture shows the pruned log after
 reload. Exact Contract, web, macOS and test passed. Hostless verify
 retained the Step 8 findings. Native diagnostics remain open.
 
-Next open step: inspect recent local events in web settings and verify
-that clearing removes the displayed entries (Step 10).
+[Recent local events](../evidence/0404.md#step-10-recent-local-events)
+replaces a count-only view with expandable FIG failures. Chromium and
+WebKit kept the selected event expanded when a newer entry arrived,
+then removed both rows and details on Clear. Reversing the rows or
+keeping them on an empty refresh failed the replay. The capture shows
+the failed save above the earlier open error. Exact Contract, web,
+macOS and test passed. Hostless verify retained the Step 9 findings.
+Native diagnostics remain open.
+
+Next open step: show older events in web settings and verify that
+Clear resets the expanded page to the first 20 events (Step 11).
