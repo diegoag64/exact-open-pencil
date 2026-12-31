@@ -70,7 +70,7 @@ async function run(engine, origin) {
     };
     const reply = (key, message) => page.evaluate(({ key, message }) => window.providers[key].port.postMessage(message),
       { key, message });
-    const credentials = { A: secret, B: secret, D: secret, G: secret, H: secret, I: secret, J: secret, nested: secret };
+    const credentials = { A: secret, B: secret, D: secret, G: secret, H: secret, I: secret, J: secret, K: secret, nested: secret };
     async function turn(key) {
       const { id } = await next(key, "credential");
       return resolveLookup(key, id);
@@ -316,13 +316,14 @@ async function run(engine, origin) {
       await shot(prefix + "-stopped");
     }
 
-    async function deliverLate(request, intent, expected) {
+    async function observeCommit(key, request, callId, intent, revision) {
       const id = request.open.id;
-      const callId = "replacement";
-      await reply("B", { id, type: "event", witness: true, event: { type: "commit", callId, intent } });
-      assert.deepEqual(await next("B", "observed"), {
-        type: "observed", id, callId, x: intent.x, revision: expected.revision,
-      });
+      await reply(key, { id, type: "event", witness: true, event: { type: "commit", callId, intent } });
+      assert.deepEqual(await next(key, "observed"), { type: "observed", id, callId, x: intent.x, revision });
+    }
+
+    async function deliverLate(request, intent, expected) {
+      await observeCommit("B", request, "replacement", intent, expected.revision);
       await checkRevision(expected.revision);
       assert.deepEqual(await projection(b.id), expected);
       assert.equal((await card(a.id)).x, 300);
@@ -705,6 +706,29 @@ async function run(engine, origin) {
     await byId("tab-" + newcomer.tab.id).click();
     await checkRevision(3);
     const stoppedChat = await state(newcomer.tab.id);
+    async function openPreview(key, callId, targetX, commitFirst = false) {
+      const { tab, edited, held } = await holdRetry(key);
+      const stream = await resolveLookup(key, held.id);
+      const intent = move(tab, targetX, 160);
+      let committed = edited;
+      if (commitFirst) {
+        await stream.commit("one", move(tab, 180, 80));
+        await checkRevision(3);
+        committed = { ...edited, revision: 3, rows: [{ id: tab.layer, x: 180, y: 80 }] };
+        assert.deepEqual(await projection(tab.id), committed);
+      }
+      await stream.preview(callId, intent);
+      await expect(chat).toContainText("Preview at X " + targetX + ", Y 160");
+      await expect.poll(previewPixels).toBeGreaterThan(100);
+      const snapshot = await state(tab.id);
+      assert.deepEqual([snapshot.preview.intent, snapshot.preview.revision, snapshot.canUndo], [intent, committed.revision, false]);
+      assert.deepEqual(snapshot.conversation.map(turn => turn.state), ["failed", "streaming"]);
+      assert.deepEqual(snapshot.conversation.at(-1).calls.map(call => call.state),
+        commitFirst ? ["committed", "preview"] : ["preview"]);
+      assert.deepEqual(await projection(tab.id), committed);
+      return { tab, edited, committed, stream, intent, snapshot };
+    }
+
     async function discardPreview(ownerKey, liveKey, callId, survivorRevision) {
       const partial = callId === "two";
       const prefix = partial ? "discard-second" : "discard";
@@ -712,30 +736,7 @@ async function run(engine, origin) {
         assert.deepEqual(await projection(newcomer.tab.id), { ...undone, revision: survivorRevision });
         assert.deepEqual(await state(newcomer.tab.id), stoppedChat);
       }
-      async function openPreview(key, targetX, commitFirst = false) {
-        const { tab, edited, held } = await holdRetry(key);
-        const stream = await resolveLookup(key, held.id);
-        const intent = move(tab, targetX, 160);
-        let committed = edited;
-        if (commitFirst) {
-          await stream.commit("one", move(tab, 180, 80));
-          await checkRevision(3);
-          committed = { ...edited, revision: 3, rows: [{ id: tab.layer, x: 180, y: 80 }] };
-          assert.deepEqual(await projection(tab.id), committed);
-        }
-        await stream.preview(callId, intent);
-        await expect(chat).toContainText("Preview at X " + targetX + ", Y 160");
-        await expect.poll(previewPixels).toBeGreaterThan(100);
-        const snapshot = await state(tab.id);
-        assert.deepEqual([snapshot.preview.intent, snapshot.preview.revision, snapshot.canUndo], [intent, committed.revision, false]);
-        assert.deepEqual(snapshot.conversation.map(turn => turn.state), ["failed", "streaming"]);
-        assert.deepEqual(snapshot.conversation.at(-1).calls.map(call => call.state),
-          commitFirst ? ["committed", "preview"] : ["preview"]);
-        assert.deepEqual(await projection(tab.id), committed);
-        return { tab, committed, stream, intent, snapshot };
-      }
-
-      const old = await openPreview(ownerKey, 240, partial);
+      const old = await openPreview(ownerKey, callId, 240, partial);
       await byId("close").click();
       await byId("close-cancel").click();
       await expect(button("Stop")).toBeEnabled();
@@ -751,7 +752,7 @@ async function run(engine, origin) {
       await expect.poll(previewPixels).toBe(0);
       await checkSurvivor();
 
-      const liveRetry = await openPreview(liveKey, 340);
+      const liveRetry = await openPreview(liveKey, callId, 340);
       assert.notEqual(liveRetry.tab.id, old.tab.id);
       assert.equal(liveRetry.stream.open.id, old.stream.open.id);
       await old.stream.commit(callId, old.intent);
@@ -809,6 +810,47 @@ async function run(engine, origin) {
     await byId("undo").click();
     await checkRevision(5);
     await discardPreview("I", "J", "two", 5);
+
+    const partial = await openPreview("K", "two", 240, true);
+    const { tab, stream } = partial;
+    await expect(button("Undo reply")).toHaveCount(0);
+    await shot("stop-second-preview");
+    await button("Stop").click();
+    assert.equal((await next("K", "abort")).id, stream.open.id);
+    assert.deepEqual(await settled(tab.id, 2), [failedLookup, { state: "stopped", calls: ["committed", "discarded"] }]);
+    const afterStop = await state(tab.id);
+    assert.deepEqual([afterStop.granted, afterStop.canUndo, afterStop.preview], [true, true, null]);
+    assert.deepEqual(await projection(tab.id), partial.committed);
+    await expect.poll(previewPixels).toBe(0);
+    await observeCommit("K", stream, "two", partial.intent, 3);
+    assert.equal(await activeId(), tab.id);
+    assert.deepEqual(await state(tab.id), afterStop);
+    assert.deepEqual(await projection(tab.id), partial.committed);
+    await checkRevision(3);
+    await expect(chat.getByRole("status")).toHaveText("Stopped");
+    await expect(chat).toContainText("Move · Committed");
+    await expect(chat).toContainText("Move · Discarded");
+    await expect(button("Regenerate")).toBeEnabled();
+    await expect(button("Undo reply")).toBeEnabled();
+    await expect.poll(previewPixels).toBe(0);
+    await shot("stop-second-late");
+
+    await button("Undo reply").click();
+    await checkRevision(4);
+    await expect(button("Undo reply")).toHaveCount(0);
+    await expect(chat).toContainText("Move · Undone");
+    const undoneReply = [failedLookup, { state: "stopped", calls: ["undone", "discarded"] }];
+    assert.deepEqual(await settled(tab.id, 2), undoneReply);
+    assert.deepEqual(await projection(tab.id), { ...partial.edited, revision: 4, redo: "Move" });
+    await shot("stop-second-undo");
+    await byId("undo").click();
+    await checkRevision(5);
+    assert.deepEqual(await projection(tab.id), { ...undone, revision: 5, rows: [{ id: tab.layer, x: 40, y: 40 }] });
+    assert.deepEqual(await settled(tab.id, 2), undoneReply);
+    assert.deepEqual(await page.evaluate(() => window.providers.K.received.map(message => message.type)),
+      ["credential", "credential", "open", "abort", "observed"]);
+    await shot("stop-second-document");
+    console.log("Stopped retry ignored the second commit, Undo reply restored X 96 and document Undo restored X 40");
 
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");
