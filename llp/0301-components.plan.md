@@ -159,4 +159,8 @@ Locks and cycles restrict the choices. Negative controls caught a forced destina
 
 Negative controls caught a missing Other assignment and a wrong child with both assignments intact. Chromium and WebKit reopened Dark and switched back to Light. The captures show Basic on Dark and Custom / Basic on Light. Packaged Exact checks passed with the existing hostless gaps. Native component editing and live Figma remain open. The full `0301/components` claim stays `unmeasured`.
 
-Next, use Reset instance after switching back to Light. Compare which per-layer swaps clear and which assignments survive against Core for inherited and explicit Other, including Undo, Redo and FIG reopen.
+[Step 50 evidence](../evidence/0301.md#step-50-reset-after-returning-to-light) extends Step 49 through Reset instance. With inherited Other and matching Premium layers, assigning Custom after linking leaves Custom on Second until Reset restores Premium. With the workspace layer names, the return to Light already restores Premium. Reset keeps Badge = Custom and an explicit Other in either assignment order. Core and the session agree through Undo, Redo and FIG reopen. Clearing the imported card’s name override records an edit even when both badges look the same. On a fresh card with nothing to clear, Undo returns to Dark.
+
+Controls caught a skipped reset, a lost assignment and a stale child. Chromium and WebKit reopened both copies. The captures show Custom above inherited Premium or explicit Basic. Packaged Exact and background AppKit shape checks passed with fresh document folders per launch. Hostless findings persist. Native component editing and live Figma remain open. The full `0301/components` claim stays `unmeasured`.
+
+Next, change Other’s default after Reset. Compare which children follow the new default on Light and Dark and which retain explicit swaps through Undo, Redo and FIG reopen.
