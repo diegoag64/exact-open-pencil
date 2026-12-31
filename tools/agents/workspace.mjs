@@ -70,7 +70,7 @@ async function run(engine, origin) {
     };
     const reply = (key, message) => page.evaluate(({ key, message }) => window.providers[key].port.postMessage(message),
       { key, message });
-    const credentials = { A: secret, B: secret, D: secret, G: secret, H: secret, I: secret, J: secret, K: secret, L: secret, nested: secret };
+    const credentials = { A: secret, B: secret, D: secret, G: secret, H: secret, I: secret, J: secret, K: secret, L: secret, M: secret, nested: secret };
     async function turn(key) {
       const { id } = await next(key, "credential");
       return resolveLookup(key, id);
@@ -910,42 +910,60 @@ async function run(engine, origin) {
       await fresh.commit("two", freshMove);
       await fresh.commit("two", freshMove);
       await fresh.done();
-      assert.deepEqual(await settled(ownerTab.id, 3), [...prior, { state: "completed", calls: ["committed"] }]);
+      const freshCommitted = { state: "completed", calls: ["committed"] };
+      assert.deepEqual(await settled(ownerTab.id, 3), [...prior, freshCommitted]);
       await checkRevision(5);
       await expect.poll(previewPixels).toBe(0);
-      assert.deepEqual(await projection(ownerTab.id), {
+      const moved = {
         revision: 5, undo: "Move", redo: null, rows: [{ id: ownerTab.layer, x: 340, y: 160 }],
-      });
+      };
+      assert.deepEqual(await projection(ownerTab.id), moved);
       await expect(button("Undo reply")).toBeEnabled();
       await shot(prefix + "-commit");
-      await button("Undo reply").click();
-      await checkRevision(6);
-      await expect(button("Undo reply")).toHaveCount(0);
       const freshUndone = { state: "completed", calls: ["undone"] };
-      assert.deepEqual(await settled(ownerTab.id, 3), [...prior, freshUndone]);
-      assert.deepEqual(await projection(ownerTab.id), { ...baseline, revision: 6, redo: "Move" });
-      await shot(prefix + "-undo");
-      async function documentUndo(revision, expected, turns, suffix) {
-        await byId("undo").click();
+      async function checkHistory(revision, expected, turns, suffix, canUndoReply = false) {
         await checkRevision(revision);
-        assert.deepEqual(await projection(ownerTab.id), { ...expected, revision, redo: "Move" });
-        await expect.poll(() => settled(ownerTab.id, 3)).toEqual([...turns, freshUndone]);
-        await expect(button("Undo reply")).toHaveCount(0);
+        assert.deepEqual(await projection(ownerTab.id), { ...expected, revision, redo: canUndoReply ? null : "Move" });
+        await expect.poll(() => settled(ownerTab.id, 3)).toEqual([...turns, canUndoReply ? freshCommitted : freshUndone]);
+        const snapshot = await state(ownerTab.id);
+        assert.deepEqual([snapshot.canUndo, snapshot.preview], [canUndoReply, null]);
+        if (canUndoReply) await expect(button("Undo reply")).toBeEnabled();
+        else await expect(button("Undo reply")).toHaveCount(0);
+        await expect.poll(previewPixels).toBe(0);
         await shot(prefix + suffix);
       }
+      await button("Undo reply").click();
+      await checkHistory(6, baseline, prior, "-undo");
       if (manualMove) {
-        await documentUndo(7, stoppedRetry.committed, prior, "-stopped");
-        await documentUndo(8, stoppedRetry.edited, undoneReply, "-original");
+        await byId("undo").click();
+        await checkHistory(7, stoppedRetry.committed, prior, "-stopped");
+        await byId("undo").click();
+        await checkHistory(8, stoppedRetry.edited, undoneReply, "-original");
       }
       const initial = { ...undone, rows: [{ id: ownerTab.layer, x: 40, y: 40 }] };
-      await documentUndo(manualMove ? 9 : 7, initial, undoneReply, "-document");
+      await byId("undo").click();
+      await checkHistory(manualMove ? 9 : 7, initial, undoneReply, "-document");
+      if (manualMove) {
+        await byId("redo").click();
+        await checkHistory(10, stoppedRetry.edited, undoneReply, "-redo-original");
+        await byId("redo").click();
+        await checkHistory(11, stoppedRetry.committed, prior, "-redo-stopped");
+        await byId("redo").click();
+        await checkHistory(12, baseline, prior, "-redo-edit");
+        await byId("redo").click();
+        await checkHistory(13, moved, prior, "-redo-fresh", true);
+        await expect(byId("redo")).toBeDisabled();
+        await button("Undo reply").click();
+        await checkHistory(14, baseline, prior, "-redo-undo");
+        await expect(byId("redo")).toBeEnabled();
+      }
       assert.deepEqual(await page.evaluate(key => window.providers[key].received.map(message => message.type), key),
         ["credential", "credential", "open", "abort", "credential", "open", "observed"]);
     }
     await regenerateStoppedReply("L", false);
     console.log("Regenerate rolled back to X 96, ignored the old second commit and preserved both undo boundaries");
     await regenerateStoppedReply("M", true);
-    console.log("Manual X 216 blocked rollback, Undo reply restored it and document Undo reached X 180, 96 and 40");
+    console.log("Manual X 216 blocked rollback. Four Redos restored X 340 and Undo reply returned to X 216");
 
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");
