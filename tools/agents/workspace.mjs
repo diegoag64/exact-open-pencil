@@ -1299,14 +1299,23 @@ async function run(engine, origin) {
         await byId("redo").click();
         await checkStopped(12, "manual-redo", firstOnly, 320, 80, null, stops);
       }
-      if (deliveryRevision === 12) {
+      if (deliveryRevision >= 12) {
         await byId("undo").click();
         await checkStopped(12, "first-undo", neither, 96, 40, "Move", stops);
-        await deliver(neither, 96, 40, "Move");
+        if (deliveryRevision === 12) {
+          await deliver(neither, 96, 40, "Move");
+        } else {
+          await byId("undo").click();
+          await checkStopped(13, "initial-undo", neither, 40, 40, "Move", stops);
+          await deliver(neither, 40, 40, "Move");
+          await byId("redo").click();
+          await checkStopped(14, "initial-redo", neither, 96, 40, "Move", stops);
+        }
+        const replyRevision = deliveryRevision === 12 ? 13 : 15;
         await byId("redo").click();
-        await checkStopped(13, "reply-redo", firstOnly, 180, 80, "Move", stops);
+        await checkStopped(replyRevision, "reply-redo", firstOnly, 180, 80, "Move", stops);
         await byId("redo").click();
-        await checkStopped(14, "manual-redo", firstOnly, 320, 80, null, stops);
+        await checkStopped(replyRevision + 1, "manual-redo", firstOnly, 320, 80, null, stops);
       }
       assert.deepEqual(await page.evaluate(key => window.providers[key].received.map(message => message.type), key),
         [...resendMessages, "abort", "observed"]);
@@ -1321,6 +1330,8 @@ async function run(engine, origin) {
     console.log("Late commit after manual Undo kept X 180 and the partial reply through Redo to X 320");
     await stopFreshPreview("W", "pair-two-undos-", 12);
     console.log("Late commit after two Undos kept X 96 and Redo restored X 180 then X 320");
+    await stopFreshPreview("X", "pair-three-undos-", 13);
+    console.log("Late commit at X 40 preserved all three Redos to X 96, X 180 and X 320");
 
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");
