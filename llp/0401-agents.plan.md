@@ -25,6 +25,8 @@
 
 **Step 11.** Kill the offline process after a committed move and a second preview. Undo and redo the failed reply's first move. With another document active, regenerate on the original host and check the rollback before the new child commits. Return to the owner and undo the replacement once.
 
+**Step 12.** After the same partial failure, edit the card's X field in AppKit. Regenerate while the manual edit is newest. Check the replacement preview against that revision, undo the replacement and walk both directions through all three edits.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -49,4 +51,6 @@
 
 [Step 11 evidence](../evidence/0401.md#step-11-process-exit-after-a-commit) covers the failed reply's surviving move, discarded second preview and Undo/Redo. Regeneration on the parked host rolls back the first move before a fresh child commits. A control that skips this rollback fails at the parked preview.
 
-Next, insert a manual edit after the partial failure and verify that regeneration respects the intervening undo step. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 12 evidence](../evidence/0401.md#step-12-regeneration-after-a-manual-edit) shows the new child previewing over X 72 and Undo reply restoring X 72. The earlier witness accepted a control that reapplied the failed move over the edit. The new witness rejects it at revision 11.
+
+Next, edit the card while the replacement preview is visible and check that a stale commit cannot overwrite the edit. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
