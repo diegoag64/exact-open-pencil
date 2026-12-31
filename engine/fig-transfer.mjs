@@ -330,7 +330,7 @@ function clipboardTexture(effect, wire) {
   };
 }
 
-function clipboardEffect(effect, wire) {
+function clipboardEffect(effect, wire, boundRadius) {
   if (!effect || typeof effect !== "object" || Array.isArray(effect) || effect.type === undefined) throw bad();
   const type = wire && effect.type === "GRAIN" ? "TEXTURE" :
     !wire && effect.type === "LAYER_BLUR" ? "FOREGROUND_BLUR" : effect.type;
@@ -357,7 +357,8 @@ function clipboardEffect(effect, wire) {
     color,
     offset: effect.offset === undefined ? { x: 0, y: 0 } : paintRecord(effect.offset, offsetKeys, unsupportedEffect),
     radius: 0, spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: true,
-    ...fields(effect, ["radius"], value => finiteFloat(value) && value >= 0 && (!texture || value <= 100)),
+    ...fields(effect, ["radius"], value => finiteFloat(value) &&
+      (value >= 0 || (shadowTypes.has(type) && boundRadius)) && (!texture || value <= 100)),
     ...fields(effect, ["spread"], finiteFloat),
     ...fields(effect, ["visible", "showShadowBehindNode"], value => typeof value === "boolean"),
     ...fields(effect, ["blendMode"], value => blendModes.has(value)),
@@ -370,9 +371,11 @@ function clipboardEffect(effect, wire) {
   };
 }
 
-function clipboardEffects(effects, wire = false) {
+function clipboardEffects(effects, wire = false, bindings) {
   if (!Array.isArray(effects)) throw bad();
-  return Array.from(effects, effect => clipboardEffect(effect, wire));
+  // A valid variable edit can produce a negative blur. Core keeps the value and draws no blur.
+  return Array.from(effects, (effect, index) => clipboardEffect(effect, wire,
+    wire ? effect?.radiusVar != null : bindings?.[effectBindingField(index, "radius")] != null));
 }
 
 function effectReference(style) {
@@ -450,7 +453,7 @@ function localEffectStyle(node, id, graph, shadowVariables) {
   validateShadowBindings(node, graph, shadowVariables);
   return { name: node.name, symbolDescription: node.symbolDescription, internalOnly: true, sharedStyleType: "EFFECT",
     boundVariables: { ...node.boundVariables }, variableBindingScales: { ...node.variableBindingScales },
-    effects: clipboardEffects(node.effects), source: { ...createDefaultSourceMetadata(), id } };
+    effects: clipboardEffects(node.effects, false, node.boundVariables), source: { ...createDefaultSourceMetadata(), id } };
 }
 
 function validateWireEffects(nodeChanges) {
@@ -605,7 +608,7 @@ function layer(node) {
   if (node.effectStyleId != null) result.effectStyleId = node.effectStyleId;
   validateEffectFields(node);
   if (node.effects !== undefined) {
-    const effects = clipboardEffects(node.effects);
+    const effects = clipboardEffects(node.effects, false, node.boundVariables);
     if (effects.length) result.effects = effects;
   }
   const vector = vectorTypes.has(node.type);

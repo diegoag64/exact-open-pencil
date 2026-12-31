@@ -3006,6 +3006,14 @@ async function boundEffectStyle() {
       const payload = await cut([layers(doc)[2]]);
       const [collection] = doc.variableCollections.values();
       assert.equal(view.apply(view.request({ kind: "variableValue", id: ids.Length,
+        modeId: collection.defaultModeId, value: -8 })).reason, undefined);
+      await paste(payload);
+      assert.deepEqual(check(doc, -8, blue), ids);
+      const signed = await cut([layers(doc)[2]]);
+      await paste(signed);
+      assert.deepEqual(check(doc, -8, blue), ids);
+      assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+      assert.equal(view.apply(view.request({ kind: "variableValue", id: ids.Length,
         modeId: collection.defaultModeId, value: 12 })).reason, undefined);
       await paste(payload);
       assert.deepEqual(check(doc, 12, blue), ids);
