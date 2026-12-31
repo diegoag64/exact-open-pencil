@@ -4251,7 +4251,7 @@ def verify_diagnostics(product, folder, visual_out=None):
     older_fields = "operation: save · format: fig · errorName: Error · retryable: false"
     row21 = "diagnostic-" + seeded[-21]["id"]
     row41 = "diagnostic-" + seeded[-41]["id"]
-    more = ";focus:diagnostics-more;wait:150;press:diagnostics-more;wait:400"
+    more = ";scroll:settings-scroll:300;wait:200;focus:diagnostics-more;wait:150;press:diagnostics-more;wait:400"
     inspect_older = more + f";press:{row21};wait:300"
     log.write_text(json.dumps(seeded[::-1]))
     limit = log.parent / "preferences/diagnostics-retention"
