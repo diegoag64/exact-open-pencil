@@ -321,7 +321,7 @@ for (const engine of [chromium, webkit]) {
           engine === chromium && process.env.PENCIL_RETENTION_PNG);
         checkPrivacy(sink.requests);
         assert.deepEqual(sink, { requests: [], errors: [] });
-        console.log("PASS local diagnostics preference, clear, cancel, retry, retention, saved copy, reload and silent sink");
+        console.log("PASS local diagnostics preference, count, size, clear, cancel, retry, retention, saved copy, reload and silent sink");
       } finally {
         await context.close();
       }
