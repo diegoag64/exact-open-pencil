@@ -88,6 +88,25 @@ func testOnline(_ url: URL) -> URL {
 @MainActor private var requests: [String] = []
 @MainActor private var windowsClosed = 0
 
+@MainActor private final class DiagnosticsCompanion: AgentCompanion {
+  typealias Reply = ProcessCompanion.Reply
+  var opened: Reply?
+
+  func receive(_ request: [String: Any], reply: @escaping Reply) {
+    switch request["type"] as? String {
+    case "credential":
+      Task { try? await reply(["type": "credential", "credential": "PRIVATE_FIXTURE"]) }
+    case "open":
+      guard request["credential"] as? String == "PRIVATE_FIXTURE",
+            request["prompt"] as? String == "PRIVATE_PROMPT" else { return }
+      opened = reply
+    default: break
+    }
+  }
+
+  func close() { opened = nil }
+}
+
 // Neither local recording nor changing its preference should send a ping.
 private final class DiagnosticsSink: URLProtocol, @unchecked Sendable {
   static let registered = URLProtocol.registerClass(DiagnosticsSink.self)
@@ -429,6 +448,77 @@ extension Board {
     print("font preparations settled")
   }
 
+  private func testChatFailures() async throws {
+    let resume = trial.hasSuffix("-resume")
+    guard diagnosticsEnabled == !resume else { throw Failure("Chat recording preference") }
+    newDesign()
+    try await settle()
+    guard let agent = engine?.agent else { throw Failure("Missing chat host") }
+    let provider = DiagnosticsCompanion()
+    try await agent.attach(provider)
+    func wait(_ label: String, until ready: () -> Bool) async throws {
+      for _ in 0..<150 {
+        if ready() { return }
+        try await Task.sleep(for: .milliseconds(20))
+      }
+      throw Failure("Timed out waiting for " + label)
+    }
+    try await wait("chat") { self.chat?.status.stringValue == "Ready" }
+    guard let panel = chat, window?.makeFirstResponder(panel.input) == true else { throw Failure("Missing chat") }
+    panel.input.insertText("PRIVATE_PROMPT", replacementRange: .init(location: 0, length: 0))
+    let failure = ["type": "error", "message": "PRIVATE_MESSAGE", "code": "PRIVATE_CODE",
+                   "name": "PRIVATE_NAME", "stack": "PRIVATE_STACK"]
+    func start(_ button: NSButton, late: DiagnosticsCompanion.Reply? = nil) async throws -> DiagnosticsCompanion.Reply {
+      provider.opened = nil
+      button.performClick(nil)
+      try await wait("stream") {
+        panel.status.stringValue == "Streaming" && panel.stop.isEnabled && provider.opened != nil
+      }
+      guard let reply = provider.opened else { throw Failure("Missing open") }
+      // Deliver the stopped turn's replies on the same port before the retry's text.
+      try await late?(["type": "event", "event": ["type": "text", "text": "PRIVATE_LATE"]])
+      try await late?(failure)
+      try await reply(["type": "event", "event": ["type": "text", "text": "PRIVATE_RESPONSE"]])
+      try await reply(["type": "event", "event": ["type": "diagnostic", "text": "PRIVATE_DETAIL"]])
+      return reply
+    }
+    func check(_ status: String, count: Int) async throws {
+      try await wait(status) { panel.status.stringValue == status && panel.again.isEnabled }
+      let turn = agent.state?.conversation.last
+      guard turn?.prompt == "PRIVATE_PROMPT", status == "Stopped" || turn?.text == "PRIVATE_RESPONSE",
+            !panel.transcript.string.contains("PRIVATE_LATE"),
+            state?.revision == 0, state?.dirty == false else { throw Failure("Unexpected chat or document") }
+      try await agent.control("snapshot")
+      let actual = await ScopedFileRecords.shared.diagnosticsSnapshot().stats?.count
+      guard actual == count else { throw Failure("Expected \(count) after \(status), got \(actual ?? -1)") }
+    }
+    let first = try await start(panel.send)
+    try await first(failure)
+    try await check("Failed", count: 1)
+    if resume {
+      diagnosticsEnabled = true
+      try await check("Failed", count: 1)
+      let stopped = try await start(panel.again)
+      panel.stop.performClick(nil)
+      try await check("Stopped", count: 1)
+      let retry = try await start(panel.again, late: stopped)
+      try await retry(["type": "done"])
+      try await check("Completed", count: 1)
+      let final = try await start(panel.again)
+      try await final(failure)
+      try await check("Failed", count: 2)
+      let pending = try await start(panel.again)
+      dispose()
+      try await pending(failure)
+    } else {
+      let retry = try await start(panel.again)
+      diagnosticsEnabled = false
+      try await retry(failure)
+      try await check("Failed", count: 1)
+    }
+    print("chat diagnostics settled")
+  }
+
   private func testDocumentFailures() async throws {
     let resume = trial.hasSuffix("-resume")
     guard diagnosticsEnabled == !resume else { throw Failure("Document recording preference") }
@@ -509,6 +599,13 @@ extension Board {
   }
 
   func testOpen() {
+    if trial.hasPrefix("welcome-diagnostics-chat-") {
+      Task {
+        do { try await testChatFailures() }
+        catch { print("chat diagnostics failed", error) }
+      }
+      return
+    }
     if trial.hasPrefix("welcome-diagnostics-documents-") {
       Task {
         do { try await testDocumentFailures() }
