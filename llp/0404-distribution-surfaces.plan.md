@@ -46,6 +46,7 @@
 | `0404/native-font-retry-diagnostics` | AppKit times explicit font retries from the action. Settings shows classified outcomes and duration buckets. Lookup and render failures keep font-failed. Teardown cancels once. Opt-out suppresses queued and active retries and private details stay out of the log and Settings. (Step 32) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-document-diagnostics` | Failed canvas file drops and SVG inspector exports show only classified document fields in AppKit Settings. Opt-out survives relaunch. Cancellation, successful retry and a late export reply after teardown add no failures. The synthetic HTTP sink stays silent. (Step 33) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-chat-diagnostics` | Each failed synthetic chat turn with recording enabled adds one local error. AppKit Settings shows only AgentTurnError. Opt-out survives relaunch. Repeated snapshots, Stop, late replies and successful retry add no failures. The synthetic HTTP sink stays silent. (Step 34) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
+| `0404/native-chat-outcomes` | With recording enabled, Stop and completion each add one local AI info row in Settings. Stop has empty attributes and completion has a null finish reason. Repeated snapshots, late replies, opt-out across relaunch and teardown add nothing. The synthetic HTTP sink stays silent. (Step 35) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -404,6 +405,17 @@ Both headless browsers passed, as did Exact Contract, web, macOS
 and test. Hostless verify and governs retained Step 33's findings.
 Coverage uses one background window and synthetic stores.
 
-Next open step (Step 35) is native chat Stop and completion
-diagnostics. Compare Step 18 and the pinned recorder with synthetic
-offline replies. Check privacy, opt-out, late replies and retry.
+Step 35, [Native stopped and completed chat turns](../evidence/0404.md#step-35-native-stopped-and-completed-chat-turns),
+extends Step 34 to match Step 18. The baseline missed Stop.
+The Settings capture shows each new outcome once between two
+failures. The offline replay covered opt-out, relaunch, stale
+replies and teardown. Controls caught private fields, invalid
+classifications, omissions and duplicates. Both headless browsers
+and Exact Contract, web, macOS and test passed. Hostless verify
+and governs retained Step 34's findings. Coverage uses one
+background AppKit window and isolated stores.
+
+Next open step (Step 36) is web tool diagnostics. Compare the
+pinned tool outcome classifications with synthetic local calls.
+Check opt-out and keep arguments, results and private errors out
+of the log.
