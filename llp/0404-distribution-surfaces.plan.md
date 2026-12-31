@@ -22,6 +22,7 @@
 | `0404/diagnostics-retention` | Lowering web retention keeps the newest events across reload, even with recording off. Invalid or unwritable limits leave the log intact and failed pruning allows retry. (Step 8) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/diagnostics-stats` | Web General settings shows the local event count and rounded JSON size after recording, pruning and clearing, including in a second open panel. (Step 9) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/recent-diagnostics` | Web General settings lists the newest 20 local FIG failures first. Users can expand a row to inspect recorded fields. Cancel and failed deletion preserve the details. Confirmed Clear removes rows and details in both open panels. (Step 10) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
+| `0404/diagnostics-paging` | Show more reveals up to 20 older FIG failures at a time in web settings and preserves the expanded event. Successful Clear resets both open panels to the first 20 on refill. (Step 11) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -137,5 +138,14 @@ the failed save above the earlier open error. Exact Contract, web,
 macOS and test passed. Hostless verify retained the Step 9 findings.
 Native diagnostics remain open.
 
-Next open step: show older events in web settings and verify that
-Clear resets the expanded page to the first 20 events (Step 11).
+[Older local events](../evidence/0404.md#step-11-older-local-events)
+extends the first 20 rows in web settings. Chromium and WebKit paged
+through 100 events and showed 20 again after Clear and refill in both
+panels. Reversed order, missing append, lost expansion and a retained
+page limit each failed the replay. The capture shows an expanded open
+failure at 40 of 50. Exact Contract, web, macOS and test passed.
+Hostless verify retained the Step 10 findings. Native diagnostics
+remain open.
+
+Next open step: check level and category filters on mixed local events
+and reset paging when the filter changes (Step 12).
