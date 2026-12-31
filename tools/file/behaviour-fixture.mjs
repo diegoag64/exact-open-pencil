@@ -29,7 +29,9 @@ function variants(graph, page, kind, y, property, palette, binding) {
 const solid = (r, g, b) => [{ type: "SOLID", visible: true, opacity: 1,
   color: { r: r / 255, g: g / 255, b: b / 255, a: 1 } }];
 
-function popoverDocument(generateId, nested) {
+function popoverDocument(generateId, fixture) {
+  const nested = fixture === "nested-popover";
+  const initiallyOpen = fixture === "open-popover";
   const graph = new SceneGraph(generateId);
   const [page] = graph.getPages();
   function label(frame, text, width = frame.width) {
@@ -46,24 +48,31 @@ function popoverDocument(generateId, nested) {
     Default: [72, 66, 210], Hover: [40, 140, 220],
   }, { states: { propertyId: "Interaction", rest: "Default", hover: "Hover" } }) : [];
   if (button) label(button, "Settings");
+  const colors = { Default: [72, 66, 210], Focus: [220, 100, 40],
+    Hover: [20, 160, 110], Pressed: [130, 60, 180] };
+  const interactions = nested ? Object.keys(colors) : ["Default"];
   const set = graph.createNode("COMPONENT_SET", page.id, {
-    name: "Popover", y: 350, width: 540, height: 190,
+    name: "Popover", y: 800, width: 540, height: 180 * interactions.length + 10,
     componentPropertyDefinitions: [{ id: "Open", name: "Open", type: "VARIANT",
-      defaultValue: "Off", variantOptions: ["Off", "On"] }],
+      defaultValue: "Off", variantOptions: ["Off", "On"] },
+      { id: "Interaction", name: "Interaction", type: "VARIANT",
+        defaultValue: "Default", variantOptions: interactions }],
   });
   graph.updateNode(set.id, { pluginData: withBehaviour(set, {
     kind: "popover", booleans: { open: { propertyId: "Open", off: "Off", on: "On" } },
+    ...(nested && { states: { propertyId: "Interaction", rest: "Default", focus: "Focus", hover: "Hover", pressed: "Pressed" } }),
     parts: { trigger: "target", content: "panel" }, texts: {}, numbers: {},
   }) });
   const slot = propertyId => [{ field: "SLOT_CONTENT", propertyId }];
-  const [closed] = ["Off", "On"].map((value, index) => {
+  const [closed, opened] = interactions.flatMap((interaction, row) => ["Off", "On"].map((value, index) => {
     const component = graph.createNode("COMPONENT", set.id, {
-      name: "Open=" + value, x: 12 + index * 264, y: 12, width: 240, height: 160,
-      componentPropertyValues: { Open: value },
+      name: `Open=${value}, Interaction=${interaction}`, x: 12 + index * 264, y: 12 + row * 180,
+      width: 240, height: 160, componentPropertyValues: { Open: value, Interaction: interaction },
     });
     const trigger = graph.createNode("FRAME", component.id, {
-      name: "Trigger", x: 48, y: 8, width: 144, height: 48, cornerRadius: 10,
-      componentPropertyReferences: slot("target"), fills: solid(72, 66, 210),
+      name: initiallyOpen && index ? "Open trigger" : "Trigger",
+      x: 48, y: 8, width: 144, height: 48, cornerRadius: 10,
+      componentPropertyReferences: slot("target"), fills: solid(...colors[interaction]),
     });
     if (button) graph.createInstance(button.id, trigger.id, { name: "Settings", x: 24 });
     else label(trigger, "Settings");
@@ -76,11 +85,12 @@ function popoverDocument(generateId, nested) {
       graph.createInstance(toggle[0].id, content.id, { name: "Wi-Fi", x: 128, y: 16 });
     }
     return component;
-  });
+  }));
   const root = graph.createNode("FRAME", page.id, {
     name: "Popover stage", width: 440, height: 280, fills: solid(245, 247, 255),
   });
-  graph.createInstance(closed.id, root.id, { x: 100, y: 60 });
+  graph.createInstance(initiallyOpen ? opened.id : closed.id, root.id, { x: 100, y: 60 });
+  if (nested) graph.createInstance(toggle[0].id, root.id, { name: "Sibling", x: 100, y: 220 });
   return graph;
 }
 
@@ -199,9 +209,9 @@ if (mode === "compare") {
   await Bun.write(file("transition"), (await figFormat.writeDocument(timed.graph)).data);
   const tooltip = tooltipDocument(() => `2:${++localId}`);
   await Bun.write(file("tooltip"), (await figFormat.writeDocument(tooltip)).data);
-  for (const nested of [false, true]) {
-    const popover = popoverDocument(() => `2:${++localId}`, nested);
-    await Bun.write(file(nested ? "nested-popover" : "popover"), (await figFormat.writeDocument(popover)).data);
+  for (const fixture of ["popover", "nested-popover", "open-popover"]) {
+    const popover = popoverDocument(() => `2:${++localId}`, fixture);
+    await Bun.write(file(fixture), (await figFormat.writeDocument(popover)).data);
   }
   for (const state of ["enabled", "disabled", "offscreen", "moved", "leaving"]) {
     const nestedTooltip = tooltipDocument(() => `2:${++localId}`, state);

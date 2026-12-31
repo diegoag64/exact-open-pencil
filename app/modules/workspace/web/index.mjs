@@ -11045,7 +11045,7 @@ class Workspace {
       if (!event.composedPath().some(inside)) setOpen(false);
     };
     const layer = {
-      content, targets: [], children: new Set(), open: control.open,
+      kind, content, targets: [], children: new Set(), open: control.open,
       escape() {
         const active = run.overlay.getRootNode().activeElement;
         // The closed variant can delegate focus to a different Button.
@@ -11111,7 +11111,17 @@ class Workspace {
       if (!button) {
         button = document.createElement("button");
         button.type = "button";
-        const trigger = type => this.triggerBehaviour(run, path, type);
+        const trigger = type => {
+          this.triggerBehaviour(run, path, type);
+          // The raster's hit targets are siblings in the DOM. Mirror the
+          // embedded control's interaction on its trigger frame. The click
+          // listener already handles activation once for the whole frame.
+          if (type === "click") return;
+          for (const [owner, layer] of run.overlays) {
+            if (layer.kind === "popover" && owner !== path && layer.targets.includes(button))
+              this.triggerBehaviour(run, owner, type);
+          }
+        };
         button.onpointerenter = () => trigger("pointerEnter");
         button.onpointerleave = () => trigger("pointerLeave");
         button.onpointerdown = event => { if (event.button === 0) trigger("pointerDown"); };

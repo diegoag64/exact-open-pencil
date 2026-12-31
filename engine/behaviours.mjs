@@ -34,27 +34,46 @@ function playableControl({ kind, parts }) {
     (isOverlay(kind) && Boolean(parts?.trigger && parts.content && parts.trigger !== parts.content));
 }
 
+// openedControls appends controls found only in the other variant. Place
+// them after their preceding shared control so Tab stays inside the panel
+// before moving on to the next sibling in the authored layout.
+function playbackOrder(controls, designed, other) {
+  const groups = new Map();
+  for (const path of designed.keys()) groups.set(path, [[path, controls.get(path)]]);
+  const leading = [];
+  let group = leading;
+  for (const path of other.keys()) {
+    if (groups.has(path)) group = groups.get(path);
+    else group.push([path, controls.get(path)]);
+  }
+  return new Map([leading, ...groups.values()].flat());
+}
+
 export function playbackControls(graph, rootId, { behaviourControls, openedControls, resolvePlayState }) {
   const designed = behaviourControls(graph, rootId);
-  // The content slot can move or exist only in the Open variant. Discover its path
-  // on a private graph, retaining the values designed on the closed instance.
-  const open = new Map();
+  // Either layout can introduce controls or move slots. Inspect the other
+  // layout on a private graph and keep the authored values for playback.
+  const alternate = new Map();
   for (const [path, control] of designed) {
     if (isOverlay(control.kind) && control.parts?.trigger && control.booleans.open?.definition.type === "VARIANT")
-      open.set(path, instanceState(control, { open: true }));
+      alternate.set(path, instanceState(control, { open: !control.booleans.open.designed }));
   }
   let controls = designed;
-  if (open.size) {
-    const preview = resolvePlayState(graph, rootId, open);
-    const opened = behaviourControls(preview, rootId);
-    controls = openedControls(designed, opened);
-    // openedControls prefers designed paths. Reveal and describe the slot
-    // in the actual Open layout, keeping the closed path for hiding it.
-    for (const path of open.keys()) {
+  if (alternate.size) {
+    const preview = resolvePlayState(graph, rootId, alternate);
+    const other = behaviourControls(preview, rootId);
+    controls = openedControls(designed, other);
+    for (const path of alternate.keys()) {
       const control = controls.get(path);
-      const layout = opened.get(path);
-      if (layout?.parts.content) controls.set(path, { ...control, openParts: layout.parts, reveal: layout.reveal });
+      const initiallyOpen = control.booleans.open.designed;
+      const closed = initiallyOpen ? other.get(path) : designed.get(path);
+      const opened = initiallyOpen ? designed.get(path) : other.get(path);
+      if (opened?.parts.content) controls.set(path, {
+        ...control, parts: { ...control.parts, ...closed?.parts },
+        openParts: opened.parts, reveal: opened.reveal,
+      });
     }
+    controls = playbackOrder(controls, designed, other);
   }
   return new Map([...controls].filter(([, control]) => playableControl(control)));
 }
