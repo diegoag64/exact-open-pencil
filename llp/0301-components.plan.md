@@ -105,4 +105,6 @@ Review exposed a path back to Pair through an assigned slot and a valid badge hi
 
 Chromium and WebKit reopened both Orbit badges without their stars. The captures show five Premium badges retaining their appearance. Packaged Exact checks and background AppKit shape probes passed with the existing hostless verification gaps.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next, save immediately after editing Mark with Choices still pending. Reopen and check the slot copy, both badges and layer order against Core on the first visit to Choices. Native workspace parity remains open.
+[Step 36 evidence](../evidence/0301.md#step-36-save-mark-with-choices-pending) covers saving immediately after hiding Mark. The FIG writer loads Choices during export. Reopening the copy and visiting Choices for the first time restores the hidden Mark in the slot and both badges, with the same ordered layers as Core.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next, undo the Mark edit from Parts immediately after that save. Check the copies loaded during export, save again and compare the first visit to Choices with Core after reopening each file. Native workspace parity remains open.

@@ -23,12 +23,13 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       await layer.click();
       await expect(layer).toHaveAttribute("aria-pressed", "true");
     };
+    const copyName = name => engine + "-" + name + "-copy.fig";
     const reopen = async (revision, name) => {
       await tab.getByTestId("save").click();
       await tab.locator(`[data-saved="${revision}"][aria-busy="false"]`).waitFor();
       const download = tab.waitForEvent("download");
       await tab.getByRole("link", { name: "Download FIG" }).click();
-      const copy = engine + "-" + name + "-copy.fig";
+      const copy = copyName(name);
       await (await download).saveAs(capture + "/" + copy);
       await tab.getByTestId("close").click();
       await open(copy);
@@ -504,33 +505,58 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
         const editable = graph.getChildren(pairs.id).find(node => node.name === "Editable pair");
         const [action] = graph.getChildren(editable.id);
         const badges = graph.getChildren(action.id).filter(node => node.type === "INSTANCE");
-        const sources = [star, ...[orbit, ...badges].map(badge =>
-          graph.getChildren(badge.id).find(child => child.componentId === star.id))];
-        const marks = sources.flatMap(source => graph.getChildren(source.id));
+        const containers = [orbit, ...badges];
+        const slotted = graph.getChildren(choices.id).find(node => node.name === "Slotted");
+        if (slotted) {
+          const slot = graph.getChildren(slotted.id).find(node =>
+            node.componentPropertyReferences.some(ref => ref.field === "SLOT_CONTENT"));
+          containers.push(slot);
+        }
+        const sources = [star, ...containers.map(container =>
+          graph.getChildren(container.id).find(child => child.componentId === star.id))];
+        const marks = sources.map(source => graph.getChildren(source.id));
         return {
           parts: roots(parts), choices: roots(choices),
-          distinct: new Set(marks.map(mark => mark.id)).size,
-          marks: marks.map(mark => [mark.name, mark.visible]),
+          distinct: new Set(marks.flat().map(mark => mark.id)).size,
+          marks: marks.map(children => children.map(mark => [mark.name, mark.visible])),
         };
       });
+      const count = choicesOpen ? 5 : 4;
       assert.deepEqual(result, {
         parts: ["Star", "Contains Pair", "Unrelated"],
-        choices: choicesOpen ? ["Violet", "Orbit", "Indirect", "Unrelated"] : ["Orbit"],
-        distinct: 4, marks: Array(4).fill(["Mark", visible]),
+        choices: choicesOpen ? ["Violet", "Orbit", "Slotted", "Indirect", "Unrelated"] : ["Orbit"],
+        distinct: count, marks: Array(count).fill([["Mark", visible]]),
       });
     };
-    await visit("next");
-    await select("Star");
-    await checkMarks(true, false);
     const visibility = tab.getByRole("region", { name: "Visibility properties" });
-    await visibility.getByRole("combobox", { name: "Layer" }).selectOption({ label: "Mark" });
-    const propertyName = visibility.getByRole("textbox", { name: "Property name" });
-    await propertyName.fill("Show mark");
-    await propertyName.press("Enter");
-    await ready(1);
-    await visibility.getByRole("checkbox", { name: /^Show mark/ }).click();
-    await ready(2);
-    await checkMarks(false, false);
+    const toggle = visibility.getByRole("checkbox", { name: /^Show mark/ });
+    const hideMark = async () => {
+      await visit("next");
+      await select("Star");
+      await checkMarks(true, false);
+      await visibility.getByRole("combobox", { name: "Layer" }).selectOption({ label: "Mark" });
+      const propertyName = visibility.getByRole("textbox", { name: "Property name" });
+      await propertyName.fill("Show mark");
+      await propertyName.press("Enter");
+      await ready(1);
+      await toggle.click();
+      await ready(2);
+      await checkMarks(false, false);
+    };
+    const reopenMark = async (revision, name, capturePath, choicesPath) => {
+      await reopenPair(revision, name, "Light", "Orbit", capturePath);
+      await visit("next");
+      await select("Star");
+      await expect(toggle).toBeVisible();
+      await expect(toggle).not.toBeChecked();
+      await checkMarks(false, false);
+      await visit("next");
+      await select("Orbit");
+      await checkMarks(false, true);
+      if (engine === "chromium" && choicesPath) await tab.screenshot({ path: choicesPath });
+      await tab.getByTestId("close").click();
+    };
+    await hideMark();
     await visit("next");
     await select("Orbit");
     await checkMarks(false, true);
@@ -540,18 +566,16 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await tab.getByTestId("redo").click();
     await ready(4);
     await checkMarks(false, true);
-    await reopenPair(4, "hidden-mark", "Light", "Orbit", process.env.PENCIL_MARK_PNG);
-    await visit("next");
-    await select("Star");
-    const toggle = visibility.getByRole("checkbox", { name: /^Show mark/ });
-    await expect(toggle).toBeVisible();
-    await expect(toggle).not.toBeChecked();
-    await checkMarks(false, false);
-    await visit("next");
-    await select("Orbit");
-    await checkMarks(false, true);
-    await tab.getByTestId("close").click();
+    await reopenMark(4, "hidden-mark", process.env.PENCIL_MARK_PNG);
     console.log("Passed Parts edit before opening Choices, history and FIG reopen", engine, browser.version());
+
+    await open(copyName("nested-light"));
+    await visit("next");
+    await select("Editable pair");
+    await checkPairs("Light", "Orbit");
+    await hideMark();
+    await reopenMark(2, "pending-mark", process.env.PENCIL_PENDING_MARK_PNG, process.env.PENCIL_PENDING_CHOICES_PNG);
+    console.log("Passed Mark save before visiting Choices and slotted Star on first visit", engine, browser.version());
 
     const checkCards = async state => {
       const cards = await tab.workers()[0].evaluate(() => {
