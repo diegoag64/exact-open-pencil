@@ -27,6 +27,7 @@ const { values } = parseArgs({ args, options: {
   "write-variable-group-filter-visual": { type: "string" },
   "write-variable-filtered-reorder-visual": { type: "string" },
   "write-variable-type-filter-visual": { type: "string" },
+  "write-variable-description-visual": { type: "string" },
 } });
 const { chromium, webkit } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const useWebKit = process.env.PORT_VALUES_BROWSER === "webkit";
@@ -64,6 +65,7 @@ try {
     window.modeValueRequests = [];
     window.collectionDraftRequests = [];
     window.variableRenameRequests = [];
+    window.variableDescriptionRequests = [];
     window.variableRemoveRequests = [];
     window.variableDuplicateRequests = [];
     window.variableReorderRequests = [];
@@ -87,6 +89,7 @@ try {
         window.collectionDraftRequests.push(message.intent.kind);
       if (message?.op === "browseVariable") window.collectionDraftRequests.push(message.op);
       if (message?.intent?.kind === "variableRename") window.variableRenameRequests.push(message.intent);
+      if (message?.intent?.kind === "variableDescription") window.variableDescriptionRequests.push(message.intent);
       if (message?.intent?.kind === "variableRemove")
         window.variableRemoveRequests.push({ intent: message.intent, effectInput: message.effectInput });
       if (message?.intent?.kind === "variableDuplicate") window.variableDuplicateRequests.push(message.intent);
@@ -1235,6 +1238,150 @@ try {
   assert.deepEqual(await renameRequests(), [], "collection removal drops its queued rename");
   assert.equal(await renameField.count(), 0);
   console.log("Variable name matched pinned Core through keyboard history and Save Copy/reopen; stable ID, unchanged raster and width, guards and drafts checked");
+
+  await openAddFixture("rename-variables.fig");
+  const coreDescription = JSON.parse(await readFile(join(work, "variable-description.json"), "utf8"));
+  const descriptionField = tab.getByRole("textbox", { name: "Description", exact: true });
+  const descriptionRequests = () => tab.evaluate(() => window.variableDescriptionRequests);
+  assert.equal(await descriptionField.count(), 0, "no description field before opening a variable");
+  await browseForRename(coreDescription.id);
+  assert.equal(await descriptionField.count(), 1, "opened variable description field is available");
+  assert.equal(await descriptionField.getAttribute("rows"), "2");
+  assert.ok(await descriptionField.isEditable());
+  await browseForRename("920:3");
+  assert.ok(await descriptionField.isDisabled(), "library-owned variable description is read-only");
+  assert.equal(await descriptionField.inputValue(), "Managed by the library.");
+  await browseForRename("920:7");
+  assert.ok(await descriptionField.isEditable(), "file-owned variable in a library collection is editable");
+  await tab.evaluate(async () => {
+    await workspace.ask(workspace.worker, { op: "widgetMode", mode: "read" });
+    await workspace.apply({ kind: "select", ids: [] });
+  });
+  assert.ok(await descriptionField.isDisabled(), "read-only view cannot edit local variable descriptions");
+
+  await openAddFixture("rename-variables.fig");
+  await select("Child");
+  await browseForRename(coreDescription.id);
+  const initialDescriptionState = await tokenState();
+  const initialDescriptionPicture = await snapshot();
+  const beforeUnloadPrevented = () => tab.evaluate(() => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  assert.equal(await descriptionField.inputValue(), "");
+  await descriptionField.focus();
+  assert.equal(await beforeUnloadPrevented(), false, "an unchanged description does not warn on reload");
+  await descriptionField.fill("Stale draft");
+  assert.equal(await beforeUnloadPrevented(), true, "a description draft warns on reload in a clean document");
+  await tab.evaluate(() => workspace.apply(null, { op: "browseVariable", id: "910:7", revision: workspace.state.revision }));
+  assert.equal(await descriptionField.inputValue(), "");
+  await descriptionField.blur();
+  assert.deepEqual(await descriptionRequests(), [], "a draft cannot edit the newly browsed variable");
+  assert.equal(await beforeUnloadPrevented(), false, "a discarded draft does not warn on reload");
+  await browseForRename(coreDescription.id);
+  await tab.evaluate(async () => {
+    window.descriptionTab = workspace.active;
+    const data = await (await fetch("/rename-variables.fig")).arrayBuffer();
+    window.otherDescriptionTab = await workspace.open(new File([data], "Other description.fig"));
+  });
+  await browseForRename(coreDescription.id);
+  await tab.evaluate(() => workspace.activate(window.descriptionTab, true));
+  await descriptionField.fill("Draft from the other tab");
+  await tab.evaluate(() => workspace.activate(window.otherDescriptionTab, true));
+  assert.equal(await descriptionField.inputValue(), "", "switching tabs resets the draft even for the same variable ID");
+  await descriptionField.blur();
+  assert.deepEqual(await descriptionRequests(), []);
+  await tab.evaluate(() => workspace.activate(window.descriptionTab, true));
+  await descriptionField.fill(coreDescription.description.split("\n")[0]);
+  await descriptionField.press("Enter");
+  await tab.keyboard.insertText(coreDescription.description.split("\n")[1]);
+  assert.equal(await descriptionField.inputValue(), coreDescription.description, "Enter inserts a newline");
+  const holdDescriptionRefresh = () => tab.evaluate(() => {
+    const ask = workspace.ask.bind(workspace);
+    workspace.ask = async (worker, message) => {
+      if (message.op === "automationSnapshot") {
+        workspace.ask = ask;
+        await new Promise(resolve => { window.releaseDescriptionRefresh = resolve; });
+      }
+      return ask(worker, message);
+    };
+    workspace.refreshAutomationTab(workspace.active, workspace.tabs.get(workspace.active));
+  });
+  await holdDescriptionRefresh();
+  const releaseDescriptionRefresh = () => tab.evaluate(() => {
+    const release = window.releaseDescriptionRefresh;
+    delete window.releaseDescriptionRefresh;
+    release();
+  });
+  await tab.waitForFunction(() => !!window.releaseDescriptionRefresh);
+  assert.ok(await descriptionField.isEditable(), "room refresh does not disable the focused description");
+  await releaseDescriptionRefresh();
+  await tab.waitForFunction(() => !workspace.tabs.get(workspace.active).automationRefresh && !workspace.busy);
+  assert.equal(await descriptionField.inputValue(), coreDescription.description, "room refresh keeps the draft");
+  assert.ok(await descriptionField.evaluate(input => input.matches(":focus")), "room refresh keeps editing focus");
+  assert.deepEqual(await descriptionRequests(), [], "typing does not send an edit");
+  await holdDescriptionRefresh();
+  await tab.waitForFunction(() => !!window.releaseDescriptionRefresh);
+  await descriptionField.blur();
+  assert.deepEqual(await descriptionRequests(), [], "a commit waits for the room refresh");
+  assert.equal(await beforeUnloadPrevented(), true, "a queued description commit warns on reload");
+  await releaseDescriptionRefresh();
+  await settled();
+  const descriptionEdit = { kind: "variableDescription", variableId: coreDescription.id, description: coreDescription.description };
+  const checkDescription = async (description, revision, undo, redo) => {
+    assert.deepEqual(await tokenState(), { ...initialDescriptionState, revision, undo, redo,
+      browsedVariable: { ...initialDescriptionState.browsedVariable, description } });
+    assert.deepEqual(await snapshot(), { ...initialDescriptionPicture, revision });
+    assert.equal(await descriptionField.inputValue(), description);
+  };
+  const descriptionStep = "Update variable token";
+  const clearDescriptionEdit = { ...descriptionEdit, description: "" };
+  assert.deepEqual(await descriptionRequests(), [descriptionEdit]);
+  await checkDescription(coreDescription.description, 1, descriptionStep, null);
+  if (values["write-variable-description-visual"]) {
+    await descriptionField.evaluate(input => input.scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-variable-description-visual"] });
+  }
+  await descriptionField.dispatchEvent("change");
+  assert.deepEqual(await descriptionRequests(), [descriptionEdit], "unchanged text does not send an edit");
+  await descriptionField.fill("");
+  await descriptionField.blur();
+  await settled();
+  assert.deepEqual(await descriptionRequests(), [descriptionEdit, clearDescriptionEdit]);
+  await checkDescription("", 2, descriptionStep, null);
+  await tab.evaluate(() => workspace.activeCanvas().focus());
+  await tab.keyboard.press("Control+z");
+  await settled();
+  await checkDescription(coreDescription.description, 3, descriptionStep, descriptionStep);
+  await tab.keyboard.press("Control+Shift+z");
+  await settled();
+  await checkDescription("", 4, descriptionStep, null);
+  await tab.keyboard.press("Control+z");
+  await settled();
+  await reopenFig("variable description");
+  await select("Child");
+  await browseForRename(coreDescription.id);
+  await checkDescription(coreDescription.description, 0, null, null);
+  await descriptionField.fill("");
+  await descriptionField.blur();
+  await settled();
+  await reopenFig("cleared variable description");
+  await select("Child");
+  await browseForRename(coreDescription.id);
+  await checkDescription("", 0, null, null);
+
+  await delayRenameNeighbour();
+  await removeCollection("Theme").click();
+  await descriptionField.fill("Removed draft");
+  await descriptionField.blur();
+  assert.deepEqual(await tab.evaluate(() => workspace.pendingEdits.map(edit => edit.variableDescription)),
+    [{ ...descriptionEdit, description: "Removed draft" }]);
+  await releaseRenameNeighbour();
+  assert.deepEqual(await descriptionRequests(), [descriptionEdit, clearDescriptionEdit, clearDescriptionEdit],
+    "collection removal drops its queued description edit");
+  assert.equal(await descriptionField.count(), 0);
+  console.log("Variable description matched pinned Core through history and FIG reopen; unchanged raster, guards and drafts checked");
 
   const removeVariable = tab.getByRole("button", { name: "Remove variable", exact: true });
   const removeRequests = () => tab.evaluate(() => window.variableRemoveRequests);

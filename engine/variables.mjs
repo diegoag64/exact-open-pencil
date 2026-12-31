@@ -318,6 +318,7 @@ function projectVariableValue(graph, variable, live) {
   let targets;
   return {
     id, name: variable.name, type: variable.type, collectionName: collection.name,
+    description: variable.description ?? "",
     readOnly, libraryCollection,
     modes: collection.modes.map(({ modeId, name }) => {
       const value = variable.valuesByMode[modeId];
@@ -496,6 +497,11 @@ export function variableRenameError(graph, { variableId, name }) {
   return variableTargetError(graph, variableId) ?? (validName(name) ? null : "invalid");
 }
 
+export function variableDescriptionError(graph, { variableId, description }) {
+  return variableTargetError(graph, variableId) ??
+    (typeof description === "string" && text(description) ? null : "invalid");
+}
+
 export function variableMoveToGroupError(graph, { variableIds, group }) {
   if (!Array.isArray(variableIds) || !variableIds.length || typeof group !== "string" || !text(group))
     return "invalid";
@@ -623,6 +629,8 @@ export function editCollection(editor, { kind, collectionId, modeId, name, type 
 export function unchangedVariable(graph, intent) {
   if (intent.kind === "variableRename")
     return graph.variables.get(intent.variableId).name === intent.name.trim();
+  if (intent.kind === "variableDescription")
+    return (graph.variables.get(intent.variableId).description ?? "") === intent.description;
   if (intent.kind === "variableMoveToGroup") return variableGroupNames(graph, intent).length === 0;
   if (intent.kind === "variableReorder") {
     const order = graph.variableCollections.get(intent.collectionId).variableIds;
