@@ -9611,13 +9611,26 @@ class Workspace {
   duplicateVariableIntent(variable, copyName) {
     return { kind: "variableDuplicate", variableId: variable.id, name: copyName.replace("{name}", () => variable.name) };
   }
-  variableReorderIntent({ collectionId, variableId, targetId, offset }, state = this.state) {
+  variableOrderMatches(name, collectionName, path, term) {
+    return (path === null || name?.startsWith(path + "/")) &&
+      (!term || (name !== undefined && `${collectionName} / ${name}`.normalize().toLocaleLowerCase(this.language).includes(term)));
+  }
+  variableReorderIntent({ collectionId, variableId, targetId, offset, path, term }, state = this.state) {
     const collection = state?.variableCollections?.find(({ id }) => id === collectionId);
-    if (state?.access !== "edit" || !collection || collection.readOnly || (offset !== -1 && offset !== 1)) return;
+    if (state?.access !== "edit" || !collection || collection.readOnly || !targetId ||
+        (offset !== -1 && offset !== 1)) return;
     const order = collection.variableIds;
-    const from = order.indexOf(variableId), index = from + offset;
-    if (from < 0 || !targetId || order[index] !== targetId) return;
-    return { kind: "variableReorder", collectionId, variableId, index };
+    const from = order.indexOf(variableId);
+    if (from < 0) return;
+    const names = path !== null || term ? new Map(state.variableCatalog.map(({ id, name }) => [id, name])) : null;
+    const shown = id => !names || this.variableOrderMatches(names.get(id), collection.name, path, term);
+    if (!shown(variableId)) return;
+    for (let index = from + offset; index >= 0 && index < order.length; index += offset) {
+      if (!shown(order[index])) continue;
+      if (order[index] !== targetId) return;
+      return { kind: "variableReorder", collectionId, variableId, index,
+        ...(index !== from + offset ? { swap: true } : {}) };
+    }
   }
   variableGroupPath() {
     const destination = this.variableGroupDestination.value;
@@ -9659,19 +9672,20 @@ class Workspace {
     this.variableGroupMove.textContent = move;
     this.variableGroupMove.disabled = disabled || !this.variableGroupIds.size || this.variableGroupPath() == null;
   }
-  filterVariableOrder(ids, names, collection) {
+  inspectVariableOrderFilter(ids, names, collection) {
     const select = this.variableGroupFilter;
     const context = collection && !collection.readOnly ? JSON.stringify([this.active, collection.id]) : "";
     if (select.dataset.context !== context) {
       select.dataset.context = context;
       this.variableGroupFilterPath = null;
     }
-    const paths = new Map(), counts = new Map();
+    const counts = new Map();
+    let total = 0;
     for (const id of ids) {
       const name = names.get(id);
       if (name === undefined) continue;
       const path = name.slice(0, Math.max(0, name.lastIndexOf("/")));
-      paths.set(id, path);
+      total++;
       if (!path) continue;
       const segments = path.split("/");
       for (let i = 1; i <= segments.length; i++) {
@@ -9684,19 +9698,16 @@ class Workspace {
     select.disabled = this.busy;
     const [label, all] = variableGroupFilterLabels[this.language] ?? variableGroupFilterLabels.en;
     select.previousElementSibling.textContent = label;
-    const key = JSON.stringify([this.language, paths.size, [...counts]]);
+    const key = JSON.stringify([this.language, total, [...counts]]);
     if (select.dataset.options !== key) {
       const number = new Intl.NumberFormat(this.language);
       select.dataset.options = key;
-      select.replaceChildren(new Option(`${all} (${number.format(paths.size)})`, ""),
+      select.replaceChildren(new Option(`${all} (${number.format(total)})`, ""),
         ...[...counts].map(([path, count]) => new Option(`${path} (${number.format(count)})`, "path:" + path)));
     }
-    const path = this.variableGroupFilterPath;
-    select.value = path === null ? "" : "path:" + path;
-    if (path === null) return ids;
-    return ids.filter(id => paths.get(id) === path || paths.get(id)?.startsWith(path + "/"));
+    select.value = this.variableGroupFilterPath === null ? "" : "path:" + this.variableGroupFilterPath;
   }
-  inspectVariableOrder(names, browsed, collection, order, ids, disabled, empty) {
+  inspectVariableOrder(names, browsed, collection, order, ids, term, disabled, empty) {
     const group = this.variableOrder, [heading, , list, status] = group.children;
     const filtered = this.variableGroupFilterPath !== null;
     group.hidden = order.length < 2 && this.variableGroupFilter.parentElement.hidden;
@@ -9720,9 +9731,10 @@ class Workspace {
         const button = document.createElement("button");
         button.type = "button";
         button.onclick = () => {
-          if (button.disabled) return;
+          if (button.disabled || this.textSelection) return;
           const edit = { collectionId: row.dataset.collectionId, variableId: row.dataset.variableId,
-            targetId: button.dataset.targetId, offset };
+            targetId: button.dataset.targetId, offset, path: this.variableGroupFilterPath,
+            term: button.dataset.term };
           const intent = this.variableReorderIntent(edit);
           if (!intent) return;
           this.activeCanvas().focus({ preventScroll: true });
@@ -9733,7 +9745,7 @@ class Workspace {
       }
       return row;
     }, () => this.cancelVariableRowFocus());
-    const message = filtered && !ids.length ? empty : "";
+    const message = !group.hidden && (filtered || term) && !ids.length ? empty : "";
     status.hidden = !message;
     if (status.textContent !== message) status.textContent = message;
     if (group.hidden) return;
@@ -9753,8 +9765,8 @@ class Workspace {
         button.textContent = direction;
         button.setAttribute("aria-label", `${direction}: ${label}`);
         button.dataset.targetId = targetId ?? "";
-        button.hidden = filtered;
-        button.disabled = filtered || disabled || !targetId;
+        button.dataset.term = term;
+        button.disabled = disabled || !targetId;
       }
     });
   }
@@ -9789,12 +9801,12 @@ class Workspace {
     const term = normalize(query.trim());
     const matches = label => normalize(label).includes(term);
     const order = collection && !collection.readOnly ? collection.variableIds : [];
-    let ids = this.filterVariableOrder(order, names, collection);
-    if (this.variableGroupFilterPath !== null && term)
-      ids = ids.filter(id => matches([collection.name, names.get(id)].join(" / ")));
+    this.inspectVariableOrderFilter(order, names, collection);
+    const path = this.variableGroupFilterPath;
+    const ids = order.filter(id => this.variableOrderMatches(names.get(id), collection.name, path, term));
     const groupableIds = (collection?.readOnly ? collection.variableIds : ids).filter(id => names.has(id));
     this.inspectVariableGroup(collection, browsed, new Set(groupableIds), this.variableRemove.disabled || this.busy);
-    this.inspectVariableOrder(names, browsed, collection, order, ids, this.variableRemove.disabled, empty);
+    this.inspectVariableOrder(names, browsed, collection, order, ids, term, this.variableRemove.disabled, empty);
     if (!catalog.length) return;
     this.variableSearch.previousElementSibling.textContent = search;
     this.variablePicker.previousElementSibling.textContent = picker;
@@ -9808,7 +9820,7 @@ class Workspace {
       if (match) found = true;
       if (match || id === selected) options.push([label, id]);
     }
-    const status = found || this.variableGroupFilterPath !== null ? "" : empty;
+    const status = found || (!this.variableOrder.hidden && (path !== null || term)) ? "" : empty;
     if (this.variableBrowser.lastElementChild.textContent !== status)
       this.variableBrowser.lastElementChild.textContent = status;
     const key = JSON.stringify(options);

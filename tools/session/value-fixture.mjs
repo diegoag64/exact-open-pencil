@@ -5,6 +5,7 @@ import { figFormat } from "@open-pencil/core/io";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { createShaderEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { defaultVariableValue } from "@open-pencil/scene-graph/variables";
+import { reorderedVariableIds } from "./src/app/editor/tokens/model.ts";
 
 const [, work] = process.argv;
 const graph = new SceneGraph();
@@ -113,6 +114,18 @@ for (const [id, name] of [["910:4", "Brand/Base"], ["910:5", "Brand/Primary/Acce
   ["910:6", "Brand/Primary/Spacing/CardWidth"], ["910:7", "Brand/Secondary/Shown"],
   ["910:9", "Branding/Radius"]]) reorderEditor.renameVariable(id, name);
 await Bun.write(join(work, "filter-variable-groups.fig"), (await figFormat.writeDocument(reorderGraph)).data);
+
+const base = brand, shown = "910:10";
+reorderEditor.renameVariable("910:7", "Shown");
+reorderEditor.renameVariable(shown, "Brand/Secondary/Shown");
+const filteredOrder = reorderGraph.variableCollections.get(theme).variableIds;
+await Bun.write(join(work, "reorder-filtered-variables.fig"), (await figFormat.writeDocument(reorderGraph)).data);
+const beforeFilteredReorder = reorderRows(reorderGraph);
+reorderEditor.setVariableOrder(theme, reorderedVariableIds(filteredOrder, [base, accent, width, shown], shown, 2));
+const afterGroupReorder = reorderRows(reorderGraph);
+reorderEditor.setVariableOrder(theme, reorderedVariableIds(afterGroupReorder.map(([id]) => id), [accent, width], width, 0));
+await Bun.write(join(work, "reorder-filtered-variables.json"),
+  JSON.stringify([beforeFilteredReorder, afterGroupReorder, reorderRows(reorderGraph)]));
 
 const { graph: removalGraph } = await figFormat.readDocument({ name: "Remove.fig", data });
 const removalEditor = createEditor({ graph: removalGraph });
