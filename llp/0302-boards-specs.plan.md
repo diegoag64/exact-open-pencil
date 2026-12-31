@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/boards.mjs`, `engine/session.mjs`, `engine/specs.mjs`, `tools/session/boards.mjs`, `tools/session/specs.mjs`, `tools/session/suite.mjs`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/Engine.swift`, `app/modules/workspace/macos/ScopedFiles.swift`, `app/modules/workspace/macos/Workspace.swift`, `tools/file/board-workspace.mjs`, `tools/native.py`, `tools/native/BoardSpecWitness.swift`, `tools/parity/board-mode.py`, `tools/parity/board-mode.spec.ts`
+**Governs:** `engine/boards.mjs`, `engine/session.mjs`, `engine/specs.mjs`, `tools/session/boards.mjs`, `tools/session/specs.mjs`, `tools/session/suite.mjs`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/Engine.swift`, `app/modules/workspace/macos/ScopedFiles.swift`, `app/modules/workspace/macos/Workspace.swift`, `tools/file/board-workspace.mjs`, `tools/native.py`, `tools/native/BoardSpecWitness.swift`, `tools/parity/board-mode.py`, `tools/parity/board-mode.spec.ts`, `tools/board-workspace.py`, `tools/parity/spec-tokens.md`, `tools/parity/spec-tokens.mjs`
 **Source:** `packages/scene-graph/src/figjam`, `packages/core/src/editor/connectors`, `packages/core/src/specs`, `packages/comark/src`, `tests/e2e/canvas/board`, `tests/e2e/tools/spec`, `packages/core/tests/specs`
 **Related:** LLP 0200, LLP 0207, LLP 0208
 
@@ -45,4 +45,6 @@
 
 [Step 11 evidence](../evidence/0302.md#step-11-broken-references-and-unsafe-links-offline) compares missing references, a valid HTTPS reference and an unsafe link offline after editing and reopening a FIG. OpenPencil, web and AppKit agree on generated text and link ranges. Exact preserves the recorded Markdown where the pinned Code panel rewrites untouched runs. The captures, baseline failure, four new negative controls and Exact verification gaps are recorded there.
 
-`0302/boards-specs` remains `unmeasured`. Next compare resolving a missing token and refreshing its token table through undo and FIG reopen.
+[Step 12 evidence](../evidence/0302.md#step-12-resolve-a-token-and-refresh-its-table) traces a missing color, variable creation and a value change through undo, redo and FIG reopen. The FIG reader now treats the default blend mode on an inherited token swatch as implicit when comparing generated runs. This preserves the original brace reference. The trace checks character bindings, both swatches, table cells, block identities and history.
+
+`0302/boards-specs` remains `unmeasured`. Next compare exported Markdown and spec bundle tokens and tables after reopening the FIG.

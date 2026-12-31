@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
+import { tokenSnapshot } from "./spec-tokens.mjs";
 
 const html = `<!doctype html><style>html,body,#mount { margin:0; height:100% }</style>
 <div hidden><div id="workspace-tabs"></div></div><div id="mount"></div>
@@ -144,6 +145,39 @@ try {
   const [linksWorker] = await Promise.all([page.waitForEvent("worker"), reopen(".fig")]);
   assert.deepEqual(await recordLinks("reopen", linksWorker), editedLinks);
   if (process.env.LINKS_SCREENSHOT) await page.screenshot({ path: process.env.LINKS_SCREENSHOT });
+
+  const apply = intent => page.evaluate(intent => workspace.apply(intent), intent).then(idle);
+  await apply({ kind: "variableCollectionAdd", name: "Theme" });
+  const tokens = await readFile("spec-tokens.md", "utf8");
+  await press("Enter");
+  await dialog.locator("textarea").fill(tokens);
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await idle();
+  async function recordTokens(phase, worker = linksWorker) {
+    const markdown = await source(spec);
+    const { undo, redo } = await snapshot();
+    const data = await worker.evaluate(tokenSnapshot, spec);
+    console.log("0302 T " + JSON.stringify({ phase, markdown, undo: undo ?? "", redo: redo ?? "", data }));
+    assert.equal(markdown, tokens);
+    return data;
+  }
+  const { collectionId, modeId } = await recordTokens("missing");
+  await apply({ kind: "variableAdd", collectionId, type: "COLOR", name: "colors/accent",
+    value: { r: 0, g: 0.4, b: 1, a: 1 } });
+  const { variableId } = await recordTokens("resolved");
+  await press("ControlOrMeta+z");
+  await recordTokens("undo-add");
+  await press("ControlOrMeta+Shift+z");
+  await recordTokens("redo-add");
+  await apply({ kind: "variableValue", id: variableId, modeId, value: { r: 0.6, g: 0.2, b: 1, a: 1 } });
+  await recordTokens("changed");
+  await press("ControlOrMeta+z");
+  await recordTokens("undo-change");
+  await press("ControlOrMeta+Shift+z");
+  const changed = await recordTokens("redo-change");
+  const [tokensWorker] = await Promise.all([page.waitForEvent("worker"), reopen(".fig")]);
+  assert.deepEqual(await recordTokens("reopen", tokensWorker), changed);
+  if (process.env.TOKENS_SCREENSHOT) await page.screenshot({ path: process.env.TOKENS_SCREENSHOT });
 
   await page.evaluate(() => workspace.command("newBoard"));
   await idle();
