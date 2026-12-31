@@ -1504,6 +1504,8 @@ extension Board {
         }
         try await checkTabHistory(tab, document, card, revision, x, y,
                                   undo: x == 40 ? undone.undo : "Move", redo: redo)
+        // The snapshot request can yield to a refresh that disables chat controls.
+        try await wait(prefix + suffix + " controls") { !pair.acting && panel.again.isEnabled }
         try expect(chat === panel && xField.doubleValue == Double(x) && pairBridge.opens == opens &&
                    panel.stop.isHidden && pair.state?.preview == nil,
                    "Wrong reply state after " + suffix)

@@ -1498,7 +1498,7 @@ def verify_scoped_file_races(product, capture):
 def verify_agents(product, folder, visual_out):
     (folder / "welcome.done").touch()
     shutil.copy(ROOT / "tools/agents/companion.py", folder)
-    output = launch(product, folder, "agents", "wait:45000", "light", timeout=60,
+    output = launch(product, folder, "agents", "wait:75000", "light", timeout=90,
                     environment={"WITNESS_PYTHON": sys.executable})
     assert "agent replay passed" in output, next(
         (line for line in output.splitlines() if line.startswith("agent replay failed")), output)
