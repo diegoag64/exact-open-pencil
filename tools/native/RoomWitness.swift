@@ -168,6 +168,25 @@ extension Board {
     try await untilRoom("Canvas zoom did not finish") { !busy && (state?.paneCameras?.first ?? nil)?.zoom ?? 1 > 1 }
     let zoomed = tip(on: self, at: moved)
     guard zoomed != beforeZoom, try hasPin(self, tip: zoomed) else { throw Failure("Zoom did not move a fixed-size pin") }
+    let canvas = panes.isEmpty ? singlePane.bounds : panes[0].bounds
+    let overlap = CGPoint(x: canvas.midX - zoomed.x, y: canvas.minY + 35 - zoomed.y)
+    let avatar = CGRect(x: canvas.midX + 15, y: canvas.minY + 11, width: 2, height: 2)
+    func rulerSampleIsColorful() throws -> Bool {
+      needsDisplay = true
+      let bitmap = try capture(self, avatar)
+      guard let pixel = bitmap.colorAt(x: 0, y: 0)?.usingColorSpace(.sRGB) else {
+        throw Failure("Missing ruler overlap pixel")
+      }
+      return max(pixel.redComponent, pixel.greenComponent, pixel.blueComponent) -
+        min(pixel.redComponent, pixel.greenComponent, pixel.blueComponent) > 0.16
+    }
+    panDrag = (0, overlap, false)
+    guard rulersVisible, try !rulerSampleIsColorful() else { throw Failure("Native pin painted over the ruler") }
+    hiddenRulers.insert(active)
+    let uncoveredPin = try rulerSampleIsColorful()
+    hiddenRulers.remove(active)
+    guard uncoveredPin else { throw Failure("Ruler witness did not place the pin under the ruler") }
+    print("PASS native ruler stayed above the pin during live pan")
     let pan = CGPoint(x: 60, y: 42)
     panDrag = (0, pan, false)
     needsDisplay = true

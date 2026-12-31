@@ -4760,6 +4760,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let pins = roomPins(in: pane, page: page, pan: pan)
     guard !pins.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return }
     context.saveGState()
+    context.translateBy(x: -pan.x, y: -pan.y)
     context.clip(to: pane.bounds)
     for pin in pins {
       let box = pin.frame
@@ -5059,16 +5060,16 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         if let area { line(in: area, dashed: false) }
         line(in: pane.bounds, dashed: area != nil)
       }
+      let page = state.panePages?[index].page ?? state.page
+      if !state.tour { drawRoomPins(in: pane, page: page, pan: delta) }
       if rulersVisible {
         drawRulers(in: pane, delta: delta, selection: selectedBounds)
         if index == (state.activePane ?? 0), !hiddenGuides.contains(active) {
           drawGuidePositions(in: pane, delta: delta, state: state)
         }
       }
-      let page = state.panePages?[index].page ?? state.page
       drawRoomCursors(in: pane, page: page)
       NSGraphicsContext.restoreGraphicsState()
-      if !state.tour { drawRoomPins(in: pane, page: page, pan: delta) }
       if let view = overview(pane, index, state) { drawOverview(view, index, state) }
     }
     if panelsHidden || state.tour {
