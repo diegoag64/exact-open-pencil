@@ -1472,6 +1472,7 @@ extension Board {
       case stopRegeneration = "pair-stop-"
       case regenerateAfterStop = "pair-resend-"
       case stopFreshPreview = "pair-cancel-"
+      case deliverBetweenRedos = "pair-between-"
     }
     func twoMoveReply(_ action: PartialReplyAction) async throws {
       mode = "pair"
@@ -1557,6 +1558,10 @@ extension Board {
                          "Stopped lookup opened a child or changed the reply")
             }
           }
+          func redoFirstAfterStop() async throws {
+            history("redo")
+            try await checkStopped(9, "first-redo", firstOnly, 180, 80)
+          }
           try await checkStopped(8, "stopped", neither, 96, 40)
           if action == .stopRegeneration {
             let transcript = panel.transcript.string
@@ -1569,7 +1574,7 @@ extension Board {
             let retry = try await pendingRegeneration(card, pair, pairBridge, panel, lookup, document,
                                                       prefix: prefix, stopped: fresh)
             try await runRegeneration(card, pair, pairBridge, panel, lookup, document, retry,
-                                      prefix: prefix, stopped: fresh, holdCommit: action == .stopFreshPreview)
+                                      prefix: prefix, stopped: fresh, holdCommit: action != .regenerateAfterStop)
             if action == .regenerateAfterStop { return }
             guard let held = pairBridge.held, held.id == retry.id, let child = children.last, child.isRunning,
                   panel.stop.isEnabled, !panel.stop.isHidden else { throw Failure("Missing fresh commit or Stop") }
@@ -1579,18 +1584,23 @@ extension Board {
             }
             discardedID = retry.id
             try await checkStopped(8, "cancelled", neither, 96, 40)
+            if action == .deliverBetweenRedos { try await redoFirstAfterStop() }
+            let deliveryRevision = action == .deliverBetweenRedos ? 9 : 8
             let transcript = panel.transcript.string
             pairBridge.observed = nil
             try await held.deliver()
             try await wait("fresh commit after abort") { pairBridge.observed != nil && !pair.acting }
             let receipt = pairBridge.observed
             try expect(receipt?["id"] as? Int == retry.id && receipt?["callId"] as? String == "two" &&
-                       receipt?["x"] as? Int == 340 && receipt?["revision"] as? Int == 8 &&
+                       receipt?["x"] as? Int == 340 && receipt?["revision"] as? Int == deliveryRevision &&
                        panel.transcript.string == transcript, "Wrong held commit receipt or transcript")
-            try await checkStopped(8, "delivered", neither, 96, 40)
+            if action == .deliverBetweenRedos {
+              try await checkStopped(9, "delivered", firstOnly, 180, 80)
+            } else {
+              try await checkStopped(8, "delivered", neither, 96, 40)
+            }
           }
-          history("redo")
-          try await checkStopped(9, "first-redo", firstOnly, 180, 80)
+          if action != .deliverBetweenRedos { try await redoFirstAfterStop() }
           history("redo")
           try await checkStopped(10, "edit-redo", firstOnly, 320, 80, redo: nil)
           return
@@ -1620,5 +1630,6 @@ extension Board {
     try await twoMoveReply(.stopRegeneration)
     try await twoMoveReply(.regenerateAfterStop)
     try await twoMoveReply(.stopFreshPreview)
+    try await twoMoveReply(.deliverBetweenRedos)
   }
 }

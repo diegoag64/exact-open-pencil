@@ -1222,9 +1222,12 @@ async function run(engine, origin) {
       return { ...retry, checkStopped };
     }
 
-    async function redoBoth(checkStopped, stops) {
+    async function redoFirstAfterStop(checkStopped, stops) {
       await byId("redo").click();
       await checkStopped(9, "first-redo", firstOnly, 180, 80, "Move", stops);
+    }
+
+    async function redoReplacement(checkStopped, stops) {
       await byId("redo").click();
       await checkStopped(10, "edit-redo", firstOnly, 320, 80, null, stops);
     }
@@ -1236,7 +1239,8 @@ async function run(engine, origin) {
       assert.deepEqual(await next("Q", "observed"), { type: "observed", id: pending.id, revision: 8 });
       assert.deepEqual(await state(pair.tab.id), stopped);
       await checkStopped(8, "late", neither, 96, 40);
-      await redoBoth(checkStopped, [stoppedLookup]);
+      await redoFirstAfterStop(checkStopped, [stoppedLookup]);
+      await redoReplacement(checkStopped, [stoppedLookup]);
       assert.deepEqual(await page.evaluate(() => window.providers.Q.received.map(message => message.type)),
         ["credential", "credential", "open", "credential", "abort", "observed"]);
     }
@@ -1265,25 +1269,32 @@ async function run(engine, origin) {
     assert.deepEqual(await page.evaluate(() => window.providers.R.received.map(message => message.type)), resendMessages);
     console.log("Only the fresh lookup opened after Stop, committed X 340 once and undid to X 96");
 
-    async function stopFreshPreview() {
-      const prefix = "pair-cancel-";
-      const retry = await regenerateAfterStop("S", prefix);
+    async function stopFreshPreview(key, prefix, deliveryRevision) {
+      const retry = await regenerateAfterStop(key, prefix);
       const { pair, checkStopped } = retry;
-      const { fresh, destination } = await previewRegeneration("S", prefix, retry);
+      const { fresh, destination } = await previewRegeneration(key, prefix, retry);
       await button("Stop").click();
-      assert.equal((await next("S", "abort")).id, fresh.open.id);
+      assert.equal((await next(key, "abort")).id, fresh.open.id);
       const stops = [stoppedLookup, discarded];
       await checkStopped(8, "cancelled", neither, 96, 40, "Move", stops);
+      if (deliveryRevision === 9) await redoFirstAfterStop(checkStopped, stops);
       const transcript = await state(pair.tab.id);
-      await observeCommit("S", fresh, "two", destination, 8);
+      await observeCommit(key, fresh, "two", destination, deliveryRevision);
       assert.deepEqual(await state(pair.tab.id), transcript);
-      await checkStopped(8, "delivered", neither, 96, 40, "Move", stops);
-      await redoBoth(checkStopped, stops);
-      assert.deepEqual(await page.evaluate(() => window.providers.S.received.map(message => message.type)),
+      if (deliveryRevision === 9) {
+        await checkStopped(9, "delivered", firstOnly, 180, 80, "Move", stops);
+      } else {
+        await checkStopped(8, "delivered", neither, 96, 40, "Move", stops);
+        await redoFirstAfterStop(checkStopped, stops);
+      }
+      await redoReplacement(checkStopped, stops);
+      assert.deepEqual(await page.evaluate(key => window.providers[key].received.map(message => message.type), key),
         [...resendMessages, "abort", "observed"]);
     }
-    await stopFreshPreview();
+    await stopFreshPreview("S", "pair-cancel-", 8);
     console.log("Stop cleared the fresh preview and the late commit preserved both document Redos");
+    await stopFreshPreview("T", "pair-between-", 9);
+    console.log("Late commit between Redos preserved the partial reply at X 180 and the manual move to X 320");
 
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");
