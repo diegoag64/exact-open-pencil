@@ -1350,7 +1350,9 @@ def verify_agents(product, folder, visual_out):
                  "agent-regenerate-manual-redo-stopped.png", "agent-regenerate-manual-redo-edit.png",
                  "agent-regenerate-manual-redo-fresh.png", "agent-regenerate-manual-redo-undo.png",
                  "agent-regenerate-manual-branch.png", "agent-regenerate-manual-branch-undo.png",
-                 "agent-regenerate-manual-branch-redo.png"):
+                 "agent-regenerate-manual-branch-redo.png", "agent-regenerate-manual-branch-lookup.png",
+                 "agent-regenerate-manual-branch-preview.png", "agent-regenerate-manual-branch-commit.png",
+                 "agent-regenerate-manual-branch-reverted.png"):
         assert (folder / name).stat().st_size > 0
         if visual_out:
             visual_out.mkdir(parents=True, exist_ok=True)

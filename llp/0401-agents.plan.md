@@ -63,6 +63,8 @@
 
 **Step 30.** At X 216 after Step 29, move the card manually to X 288. Check that this clears Redo. Undo and redo the new edit, checking the history step IDs and the regenerated reply's Undone state.
 
+**Step 31.** Choose Regenerate again at X 288. Hold the lookup open, then preview X 400 using the previous call ID. Check that the manual edit survives both waits. Deliver the commit twice, undo the new reply and check the manual step ID again.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -125,4 +127,6 @@
 
 [Step 30 evidence](../evidence/0401.md#step-30-manual-move-after-undo-reply) shows the manual edit clearing Redo in Chromium, WebKit and background AppKit. Undo restores X 216 and Redo restores X 288 with the regenerated call still Undone. The host catches four faults, including loss of the preceding move despite a correct X value. Exact host checks passed. Hostless verification and ownership diagnostics matched the base.
 
-Next, regenerate again at X 288. Check that the manual edit survives the lookup and that Undo reply after a new commit returns to X 288. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 31 evidence](../evidence/0401.md#step-31-regenerate-after-manual-redo) extends the manual branch through a second Regenerate. Chromium, WebKit and background AppKit retain X 288 through lookup and preview, commit X 400 once and restore X 288 with Undo reply. The new host checks caught five faults that passed Step 30. Exact host checks passed. Hostless verification and ownership findings matched the base.
+
+Next, redo the X 400 move with document Redo. Verify that only the newest reply regains Undo reply, the X 340 call stays Undone and undoing the new reply again restores X 288. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
