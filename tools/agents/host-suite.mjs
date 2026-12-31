@@ -816,15 +816,31 @@ async function regenerateOnBranch(retry, previousId, manualStep, discardedStep) 
   assert.equal(f.state.published.preview, null);
   assert.equal(f.state.published.canUndo, true);
 
-  await f.host.control("undo");
-  const restored = f.canvas.sync(-1);
-  assert.deepEqual([restored.rows, restored.revision, restored.undo, restored.redo, f.canvas.undoStep()],
-    [branch.rows, branch.revision + 2, branch.undo, moved.undo, manualStep]);
-  assert.deepEqual(f.turns(), [...prior, { state: "completed", calls: ["undone"] }]);
-  assert.equal(f.state.published.canUndo, false);
-  await f.host.control("undo");
-  assert.deepEqual(f.canvas.sync(-1), restored);
+  async function undoLatest(expectedRevision, expectedChanges) {
+    await f.host.control("undo");
+    const restored = f.canvas.sync(-1);
+    assert.deepEqual([restored.rows, restored.revision, restored.undo, restored.redo, f.canvas.undoStep()],
+      [branch.rows, expectedRevision, branch.undo, moved.undo, manualStep]);
+    assert.deepEqual(f.turns(), [...prior, { state: "completed", calls: ["undone"] }]);
+    assert.equal(f.state.published.canUndo, false);
+    assert.equal(f.state.published.preview, null);
+    const chat = f.state.published;
+    await f.host.control("undo");
+    assert.deepEqual(f.canvas.sync(-1), restored);
+    assert.deepEqual(f.state.published, chat);
+    assert.equal(f.state.changes, expectedChanges);
+  }
+
+  const committed = f.state.published;
+  await undoLatest(branch.revision + 2, changes + 2);
+  f.canvas.apply(f.canvas.request({ kind: "redo" }));
+  await f.host.control("snapshot");
+  const redone = f.canvas.sync(-1);
+  assert.deepEqual([redone.rows, redone.revision, redone.undo, redone.redo, f.canvas.undoStep()],
+    [moved.rows, branch.revision + 3, moved.undo, null, step]);
+  assert.deepEqual(f.state.published, committed);
   assert.equal(f.state.changes, changes + 2);
+  await undoLatest(branch.revision + 4, changes + 3);
   assert.deepEqual(retry.opened(), [...opened, lookup.id]);
 }
 
