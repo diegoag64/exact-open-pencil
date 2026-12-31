@@ -860,17 +860,28 @@ def verify_rooms_pins(product, folder, bun, negative, visual_out, *, threads=Fal
     (folder / "welcome.done").touch()
     subprocess.run([bun, "-e", """
       import { SceneGraph } from "@open-pencil/scene-graph";
+      import { writeComments } from "@open-pencil/scene-graph/comments";
       import { figFormat } from "@open-pencil/core/io";
       const graph = new SceneGraph();
       const first = graph.getPages()[0];
       first.name = "Anchor review";
       const second = graph.addPage("Second page");
+      if (process.argv[2] === "threads") {
+        const note = { author: "Ada", resolved: false, replies: [], x: 720, y: -240 };
+        const start = "2026-01-01T00:00:00Z", later = "2026-01-02T00:00:00Z";
+        writeComments(graph, [
+          { ...note, id: "other", text: "Check margins", pageId: second.id, pageName: "Former name",
+            createdAt: later, updatedAt: later },
+          { ...note, id: "gone", text: "Deleted note", pageId: first.id, deleted: true,
+            createdAt: start, updatedAt: later },
+        ]);
+      }
       for (const page of [first, second]) {
         graph.createNode("RECTANGLE", page.id, { name: "Anchor layer", x: 80, y: 80, width: 260, height: 190,
           fills: [{ type: "SOLID", color: { r: 0.08, g: 0.15, b: 0.23, a: 1 }, opacity: 1, visible: true }] });
       }
       await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
-    """, folder / "Room pins.fig"], cwd=SOURCE, check=True)
+    """, folder / "Room pins.fig", "threads" if threads else "pins"], cwd=SOURCE, check=True)
     relay = native_room_relay()
     try:
         environment = json.loads(relay.stdout.readline())
@@ -971,6 +982,7 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
     assert "PASS native Share combined search with remote resolution and Show resolved" in lines, "\n".join(lines)
     assert "PASS native Only my threads followed names, live replies, search and resolution locally" in lines, "\n".join(lines)
     assert "PASS native Share sorted by start time with stable ties, filters, live replies and local drafts" in lines, "\n".join(lines)
+    assert "PASS native Share kept document numbers across pages, deletion, filters and sorts" in lines, "\n".join(lines)
     assert "PASS overlap, toggle, pin switches and remote resolution preserved independent drafts" in lines, "\n".join(lines)
     assert "PASS ruler blocked the pin click; hiding it made the same point clickable" in lines, "\n".join(lines)
     assert "PASS inactive-pane pin activated its own page and focused Reply with its draft" in lines, "\n".join(lines)
@@ -983,23 +995,34 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { figFormat } from "@open-pencil/core/io";
-      import { readComments } from "@open-pencil/scene-graph/comments";
+      import { byCreatedAt, commentThreadNumbers, readComments } from "@open-pencil/scene-graph/comments";
       async function read(path) {
         const { graph } = await figFormat.readDocument({ name: "Pins.fig", data: await Bun.file(path).arrayBuffer() });
-        const threads = readComments(graph).toSorted((a, b) => a.text.localeCompare(b.text));
-        assert.ok(threads.every(thread => thread.pageId === graph.getPages()[0].id && !thread.deleted));
-        assert.deepEqual(threads.map(({ text, resolved, replies }) =>
-          [text, resolved, replies.map(({ author, text, deleted }) => [author, text, !!deleted])]), [
-          ["Check spacing", false, []],
-          ["Check the anchor", true, [["Native Amber", "Native reply from canvas", false],
-                                      ["Peer Indigo", "Adjusted the layout", false]]],
+        const threads = readComments(graph).toSorted(byCreatedAt);
+        const numbers = commentThreadNumbers(threads);
+        const [first, second] = graph.getPages();
+        // The pinned schema drops unknown fields, so check the stored JSON for UI metadata.
+        const entry = graph.getNode(graph.rootId).pluginData.find(
+          item => item.pluginId === "open-pencil" && item.key === "comments");
+        const stored = JSON.parse(entry.value);
+        assert.equal(stored.length, threads.length);
+        assert.ok(stored.every(thread => !("number" in thread) && !("displayPageName" in thread)));
+        assert.deepEqual(threads.map(({ id, text, pageId, deleted, resolved, replies }) =>
+          [numbers.get(id), text, pageId, !!deleted, resolved, replies.map(({ author, text, deleted }) =>
+            [author, text, !!deleted])]), [
+          [1, "Deleted note", first.id, true, false, []],
+          [2, "Check margins", second.id, false, false, []],
+          [3, "Check the anchor", first.id, false, true, [["Native Amber", "Native reply from canvas", false],
+                                                        ["Peer Indigo", "Adjusted the layout", false]]],
+          [4, "Check spacing", first.id, false, false, []],
         ]);
         return threads;
       }
       assert.deepEqual(await read(process.argv[1]), await read(process.argv[2]));
       console.log("PASS decoded scoped FIGs: both peers kept the pin reply under its resolved thread");
     """, folder / "native-pin-threads-copy.fig", folder / "peer-pin-threads-copy.fig"], cwd=SOURCE, check=True)
-    for step, name in [(38, "pin-threads"), (42, "share-thread"), (43, "search"), (44, "my-threads"), (45, "thread-sort")]:
+    for step, name in [(38, "pin-threads"), (42, "share-thread"), (43, "search"), (44, "my-threads"),
+                       (45, "thread-sort"), (46, "thread-numbers")]:
         png = (folder / f"native-rooms-{name}.png").read_bytes()
         assert png.startswith(b"\x89PNG\r\n\x1a\n")
         if visual_out:

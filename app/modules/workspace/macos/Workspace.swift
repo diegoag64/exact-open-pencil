@@ -59,7 +59,7 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
   private var replyRequests: [ReplyTarget: UUID] = [:]
   private var resolutionRequests: [ReplyTarget: UUID] = [:]
   private var resolutionFailure: String?
-  private var replyChoices: [String] = []
+  private var replyChoices: [(id: String, number: Int)] = []
   private var commentRoom: String?
   private var commentTab: String?
   private var commentPage: String?
@@ -316,7 +316,8 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
         contains(thread.nodeName ?? "") || thread.replies.contains { contains($0.text) || contains($0.author) }
     }
     let body = matches.map { thread in
-      (["\u{2068}\(thread.author)\u{2069}: \(thread.text)"] + thread.replies.map {
+      let place = "#\(thread.number) · \u{2068}\(thread.displayPageName ?? "")\u{2069}"
+      return (["\(place)   \u{2068}\(thread.author)\u{2069}: \(thread.text)"] + thread.replies.map {
         "    \u{2068}\($0.author)\u{2069}: \($0.text)"
       }).joined(separator: "\n")
     }.joined(separator: "\n\n")
@@ -327,27 +328,28 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     let page = room.flatMap { room in
       room.hasDocument && openTabIds.contains(tab) ? board.roomCommentPage.map { ReplyPage(tab: tab, room: room.id, page: $0) } : nil
     }
-    let choices = threads.map(\.id)
-    if replyChoices != choices {
+    // An earlier thread arriving on another page can change numbers without changing these IDs.
+    let choices = threads.map { (id: $0.id, number: $0.number) }
+    if !replyChoices.elementsEqual(choices, by: ==) {
       replyChoices = choices
       replyThread.removeAllItems()
       replyThread.addItem(withTitle: labels["reply"] ?? "Reply")
       for thread in threads {
         let excerpt = String((thread.text.split(whereSeparator: \.isNewline).first ?? "").prefix(48))
-        let item = NSMenuItem(title: "\u{2068}\(thread.author)\u{2069}: \u{2068}\(excerpt)\u{2069}",
+        let item = NSMenuItem(title: "#\(thread.number) \u{2068}\(thread.author)\u{2069}: \u{2068}\(excerpt)\u{2069}",
                               action: nil, keyEquivalent: "")
         replyThread.menu?.addItem(item)
       }
     }
     // List filters narrow the menu without changing the selected pin or its reply target.
     let visible = Set(matches.map(\.id))
-    for (item, id) in zip(replyThread.itemArray.dropFirst(), choices) {
-      item.isHidden = !visible.contains(id)
+    for (item, choice) in zip(replyThread.itemArray.dropFirst(), choices) {
+      item.isHidden = !visible.contains(choice.id)
     }
     let lostFocus = window?.firstResponder === resolveThread ||
       (replyInput.currentEditor().map { window?.firstResponder === $0 } ?? false)
     let previousTarget = replyTarget
-    if let page, let thread = selectedThreads[page], let index = choices.firstIndex(of: thread) {
+    if let page, let thread = selectedThreads[page], let index = choices.firstIndex(where: { $0.id == thread }) {
       replyThread.selectItem(at: index + 1)
       setReplyTarget(ReplyTarget(page: page, thread: thread))
     } else {
@@ -400,7 +402,7 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
 
   @objc private func selectReplyThread() {
     let index = replyThread.indexOfSelectedItem - 1
-    let thread = replyChoices.indices.contains(index) ? replyChoices[index] : nil
+    let thread = replyChoices.indices.contains(index) ? replyChoices[index].id : nil
     // Showing Reply can reduce a height-fitted pane's scale.
     let zoom = board.scale
     selectThread(thread)

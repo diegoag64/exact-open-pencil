@@ -850,7 +850,9 @@ extension Board {
           searchIndex > 0, controls.stops[searchIndex - 1] === sort, let sortMenu = sort.menu else {
       throw Failure("Missing native Share thread sorting")
     }
-    func checkOrder(_ expected: [String]) throws {
+    // The deleted first thread and a live thread on the other page precede both posts.
+    let numbers = ["Check margins": 2, first.text: 3, second.text: 4, "Zulu": 5, "Alpha": 6]
+    func checkOrder(_ expected: [String], pageName: String = "Anchor review") throws {
       let rows = list.string.components(separatedBy: "\n\n")
       let options = picker.itemArray.dropFirst().filter { !$0.isHidden }
       guard rows.count == expected.count, options.count == expected.count,
@@ -858,17 +860,40 @@ extension Board {
             zip(options, expected).allSatisfy({ $0.title.contains($1) }) else {
         throw Failure("Wrong Share list or Reply order for " + expected.joined(separator: ", "))
       }
+      for (index, text) in expected.enumerated() {
+        let row = rows[index], item = options[index]
+        guard let number = numbers[text], row.hasPrefix("#\(number) · \u{2068}\(pageName)\u{2069}"),
+              item.title.hasPrefix("#\(number) ") else {
+          throw Failure("Wrong Share number or page for \(text): \(row) / \(item.title)")
+        }
+      }
     }
     try checkOrder([second.text, first.text])
     // Exercise equal start times without depending on two real posts sharing a millisecond.
     let savedComments = native.room?.comments
-    let tied = ["Zulu", "Alpha"].map { title -> [String: Any] in
-      ["id": title, "pageId": page, "author": "Ada", "text": title, "createdAt": "9999-01-01T00:00:00.000Z",
+    let tied = ["Zulu", "Alpha"].enumerated().map { index, title -> [String: Any] in
+      ["id": title, "pageId": page, "number": 5 + index, "displayPageName": "Anchor review",
+       "author": "Ada", "text": title, "createdAt": "9999-01-01T00:00:00.000Z",
        "x": 0, "y": 0, "fill": ["r": 1, "g": 0, "b": 0, "a": 1], "resolved": false, "replies": []]
     }
-    let extra = try JSONDecoder().decode([RoomComment].self, from: JSONSerialization.data(withJSONObject: tied))
-    native.room?.comments = .init(threads: roomComments + extra)
+    let original = roomComments
+    func appendTies(_ records: [[String: Any]]) throws {
+      let data = try JSONSerialization.data(withJSONObject: records)
+      let extra = try JSONDecoder().decode([RoomComment].self, from: data)
+      native.room?.comments = .init(threads: original + extra)
+    }
+    try appendTies(tied)
     try checkOrder(["Zulu", "Alpha", second.text, first.text])
+    // An intervening off-page start shifts both late numbers, leaving the picker IDs in place.
+    var shifted = tied
+    shifted[0]["number"] = 6
+    shifted[1]["number"] = 7
+    try appendTies(shifted)
+    guard list.string.hasPrefix("#6 · "), picker.item(at: 1)?.title.hasPrefix("#6 ") == true,
+          picker.item(at: 2)?.title.hasPrefix("#7 ") == true else {
+      throw Failure("Reply retained stale numbers for the same thread IDs")
+    }
+    try appendTies(tied)
     sortMenu.performActionForItem(at: 1)
     try checkOrder([first.text, second.text, "Zulu", "Alpha"])
     native.room?.comments = savedComments
@@ -975,7 +1000,9 @@ extension Board {
     try click("room-only-mine")
     try checkOrder([first.text, second.text])
     guard let peerSort = find(peerControls, "room-comment-sort") as? NSPopUpButton,
-          peerSort.indexOfSelectedItem == 0, peerList.string.components(separatedBy: "\n\n").first?.contains(second.text) == true,
+          peerSort.indexOfSelectedItem == 0, peerList.string.hasPrefix("#4 · "),
+          peerList.string.components(separatedBy: "\n\n").first?.contains(second.text) == true,
+          peerList.string.contains("\n\n#3 · "),
           picker.selectedItem?.title.contains(first.text) == true, input.stringValue == "Keep anchor draft" else {
       throw Failure("Peer reply reordered Share or lost the selected thread")
     }
@@ -996,6 +1023,7 @@ extension Board {
     }
     guard list.string == "No comments match." else { throw Failure("Search included a hidden resolved reply") }
     try click("room-show-resolved")
+    try checkOrder([first.text])
     guard list.string.contains(first.text), !list.string.contains(second.text) else {
       throw Failure("Show resolved ignored the active search")
     }
@@ -1008,6 +1036,7 @@ extension Board {
     guard list.string == "No comments match." else { throw Failure("Clearing search cleared Only my threads") }
     try click("room-only-mine")
     print("PASS native Only my threads followed names, live replies, search and resolution locally")
+    try checkOrder([second.text])
     guard list.string.contains(second.text), !list.string.contains(first.text) else {
       throw Failure("Clearing search did not restore the open list")
     }
@@ -1055,9 +1084,16 @@ extension Board {
     }
     changePage(next: true)
     try await untilRoom("Split panes did not show separate pages") { !busy && state?.page != page }
+    try checkOrder(["Check margins"], pageName: "Second page")
     guard window.makeFirstResponder(search), let otherPage = search.currentEditor() as? NSTextView else {
       throw Failure("Could not search the second page")
     }
+    type("Former name", in: otherPage)
+    try checkOrder(["Check margins"], pageName: "Second page")
+    content.layoutSubtreeIfNeeded()
+    guard let pagePNG = try capture(content, content.bounds).representation(using: .png, properties: [:])
+    else { throw Failure("Missing second page Share PNG") }
+    try pagePNG.write(to: folder.appendingPathComponent("native-rooms-thread-numbers.png"))
     type("spacing", in: otherPage)
     guard list.string == "No comments match.", picker.isHidden else {
       throw Failure("Search leaked a thread from the other page")
@@ -1074,6 +1110,8 @@ extension Board {
     guard search.stringValue == "spacing", list.string.contains(second.text) else {
       throw Failure("Search did not follow the active page")
     }
+    try checkOrder([second.text])
+    print("PASS native Share kept document numbers across pages, deletion, filters and sorts")
     guard window.makeFirstResponder(search), let restored = search.currentEditor() as? NSTextView else {
       throw Failure("Could not clear the first page search")
     }
