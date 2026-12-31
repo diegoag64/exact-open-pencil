@@ -50,7 +50,7 @@ def package(work, out, test, scoped_files=False, automation=False, vectors=False
             icon_picker=False, icon_picker_negative_control=False,
             photo_picker=False, photo_picker_negative_control=False,
             nested_placement=False, shift_resize=False, alt_duplicate=False,
-            app_id=None, launch_control=False, file_associations=False, rooms=False):
+            app_id=None, launch_control=False, file_associations=False, rooms=False, rooms_rejoin_control=False):
     app = work / "app"
     shutil.copytree(ROOT / "app", app)
     if app_id or file_associations:
@@ -372,6 +372,10 @@ window.exchange = async message => {
         provider = module / "Workspace.swift"
         if rooms:
             source = engine.read_text()
+            if rooms_rejoin_control:
+                policy = "config.preferences.inactiveSchedulingPolicy = .none"
+                assert source.count(policy) == 1
+                source = source.replace(policy, "config.preferences.inactiveSchedulingPolicy = .suspend")
             csp = re.search(r"connect-src pencil:.*?;", source, re.S).group()
             request = "    var message = request"
             assert source.count(csp) == source.count(request) == 1
@@ -601,12 +605,15 @@ def native_room_relay():
     """], cwd=ROOT / "tools/rooms", stdout=subprocess.PIPE, text=True)
 
 
-def verify_rooms(product, folder, bun, negative, visual_out):
+def verify_rooms(product, folder, bun, negative, visual_out, rejoin_control=False):
     (folder / "welcome.done").touch()
     relay = native_room_relay()
     try:
         environment = json.loads(relay.stdout.readline())
-        output = launch(product, folder, "native-rooms-negative" if negative else "native-rooms",
+        trial = "native-rooms-negative" if negative else "native-rooms"
+        if rejoin_control:
+            trial = "native-rooms-rejoin-control"
+        output = launch(product, folder, trial,
                         "wait:60000", "light", timeout=75, environment=environment)
     finally:
         relay.terminate()
@@ -616,6 +623,12 @@ def verify_rooms(product, folder, bun, negative, visual_out):
         assert "PASS negative-control baseline retained the original component" in output, output
         assert "FAIL native rooms: peer instance swap did not reach native" in output, output
         raise SystemExit("Negative control: blocked Yjs update left the native instance linked to the original component")
+    if rejoin_control:
+        assert "PASS native Share, copy link, invalid join, new tab and edit to peer" in output, output
+        assert "PASS native leave retained the swapped component while the peer reverted; scoped save acknowledged" in output, output
+        assert "PASS negative control: second join opened a room tab" in output, output
+        assert "FAIL native rooms: Second join did not reopen the room" in output.splitlines(), output
+        raise SystemExit("Negative control: suspended WebKit prevented the second native room join")
     assert "PASS native leave retained the swapped component while the peer reverted; scoped save acknowledged" in output, output
     assert "PASS room Save Copy retained the destination after a peer edit" in output, output
     assert "PASS room Save and Close wrote the copy after a peer edit and closed the tab" in output, output
@@ -645,6 +658,11 @@ def verify_rooms(product, folder, bun, negative, visual_out):
     if visual_out:
         visual_out.mkdir(parents=True, exist_ok=True)
         capture = visual_out / "0402-step30-native-rooms.png"
+        capture.write_bytes(png)
+        print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
+        png = (folder / "native-rooms-rejoin.png").read_bytes()
+        assert png.startswith(b"\x89PNG\r\n\x1a\n")
+        capture = visual_out / "0402-step33-native-rooms-rejoin.png"
         capture.write_bytes(png)
         print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
 
@@ -4043,7 +4061,11 @@ if __name__ == "__main__":
     mode.add_argument("--build", type=Path, help="publish an interactive app to a new folder")
     parser.add_argument("--visual-out", type=Path, help="copy verified PNG captures to this directory")
     parser.add_argument("--negative-control", action="store_true", help="mutate disposable tool dispatch to verify failure detection")
+    parser.add_argument("--rooms-rejoin-negative-control", action="store_true",
+                        help="restore WebKit suspension in the disposable --rooms witness")
     args = parser.parse_args()
+    if args.rooms_rejoin_negative_control and (not args.rooms or args.negative_control):
+        parser.error("--rooms-rejoin-negative-control requires --rooms without --negative-control")
     FOREGROUND = args.foreground or args.check_panel
     out = args.build
     automation = (args.automation or args.automation_negative_control or args.automation_projection_control
@@ -4080,12 +4102,14 @@ if __name__ == "__main__":
                           icon_picker=icon_picker, icon_picker_negative_control=args.icon_picker_negative_control,
                           photo_picker=photo_picker, photo_picker_negative_control=args.photo_picker_negative_control,
                           nested_placement=args.nested_placement, shift_resize=args.shift_resize,
-                          alt_duplicate=args.alt_duplicate, rooms=rooms)
+                          alt_duplicate=args.alt_duplicate, rooms=rooms,
+                          rooms_rejoin_control=args.rooms_rejoin_negative_control)
         if not out:
             folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
             print("Capture", folder, flush=True)
             if args.rooms:
-                verify_rooms(product, folder, bun, args.negative_control, args.visual_out)
+                verify_rooms(product, folder, bun, args.negative_control, args.visual_out,
+                             rejoin_control=args.rooms_rejoin_negative_control)
             elif args.rooms_interop:
                 verify_rooms_interop(product, folder, bun, args.negative_control, args.visual_out)
             elif args.rooms_presence:
