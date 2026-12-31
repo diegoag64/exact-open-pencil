@@ -1315,7 +1315,6 @@ async function projection(index = chapter, prepared) {
     state.variableValues = single ? layerVariableValues(graph, single, state.variableBindings) : [];
     state.variableCatalog = documentVariableCatalog(graph);
     state.browsedVariable = browsedVariableId === null ? null :
-      state.variableValues.find(variable => variable.id === browsedVariableId) ??
       documentVariableValue(graph, browsedVariableId) ?? null;
     browsedVariableId = state.browsedVariable?.id ?? null;
     state.sharedStyles = single ? layerSharedStyles(graph, single) : [];

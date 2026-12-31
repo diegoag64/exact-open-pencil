@@ -70,8 +70,20 @@ def bundle_web_helpers(folder):
                     "--bundle", "--format=esm", "--outfile=" + str(folder / "shaders.mjs")],
                    cwd=SOURCE, check=True)
     bundle_palette(folder / "palette.mjs")
-    # The pinned token editor's preset order, translated names and curve math.
     locales = SOURCE / "packages/vue/src/i18n/locales"
+    # TokenInspector's paste parser, browser validator and translated field messages.
+    css_labels = {}
+    for path in sorted(locales.glob("*/variables/panel.json")):
+        messages = json.loads(path.read_text())
+        css_labels[path.parent.parent.name] = {key: messages[key] for key in ("cssName", "cssNameHint", "cssNameInvalid")}
+    subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
+                    "--outfile=" + str(folder / "variable-css.mjs")], cwd=SOURCE, check=True, text=True,
+                   input=('export { parseCSSName } from "./packages/dom-css/src/tokens/names.ts";'
+                          'import { createTokenValidator, parseWithBrowser } from "./packages/dom-css/src/tokens/validate.ts";'
+                          'import { variablesMessageDefaults } from "./packages/vue/src/i18n/messages/variables/panel.ts";'
+                          'export const validator = createTokenValidator(parseWithBrowser);'
+                          'export const cssLabels = { en: variablesMessageDefaults, ...' + json.dumps(css_labels) + ' };'))
+    # The pinned token editor's preset order, translated names and curve math.
     translations = {path.parent.parent.name: json.loads(path.read_text())
                     for path in sorted(locales.glob("*/variables/easing.json"))}
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
