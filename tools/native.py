@@ -4384,6 +4384,7 @@ def verify_fig_preparations(product, folder, visual_out):
     replay("enable", None)
     assert log.read_bytes() == previous and preference.read_text() == "true"
     replay("recent", "completed")
+    replay("launch", "completed")
     replay("cancel", "cancelled")
     fixture.write_bytes(unsupported.read_bytes())
     replay("layout", "failed", "populating-page", "layout-failed")
@@ -4398,7 +4399,7 @@ def verify_fig_preparations(product, folder, visual_out):
     assert "unexpected diagnostics request" not in output
     texts = json.loads((work / (trial + ".json")).read_text())["texts"]
     assert not any("PRIVATE_" in text or "Find Source" in text for text in texts)
-    assert texts.count("Open document") == 5 and "Completed · 1–5 s" in texts
+    assert texts.count("Open document") == 6 and "Completed · 1–5 s" in texts
     for label in ("Cancelled: tab-closed", "Failed: layout-failed", "Failed: render-failed"):
         assert any(text.startswith(label + " · ") for text in texts), label
     assert ("kind: document-open · outcome: failed · failureCode: render-failed · terminalPhase: preparing-render"

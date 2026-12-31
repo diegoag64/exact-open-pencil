@@ -5841,13 +5841,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   private func load(_ path: URL?, name: String, tour: Bool = false, board: Bool = false) {
-    run { [self] in
-      beginFIGPreparation(path)
-      try await loadDocument(path, name: name, tour: tour, board: board)
-    }
+    run { [self] in try await loadDocument(path, name: name, tour: tour, board: board) }
   }
   private func loadDocument(_ path: URL?, name: String, tour: Bool = false, bytes: Data? = nil,
                             draftId: String? = nil, rememberFile: Bool = true, board: Bool = false) async throws {
+    // Launch and drop batches call this directly. Recents already started
+    // timing before reading the supplied bytes through the bookmark.
+    if bytes == nil { beginFIGPreparation(path) }
     let next = documentEngine()
     pending = next
     defer {

@@ -311,7 +311,12 @@ extension Board {
         return
       }
       let name = trial == "welcome-diagnostics-jam" ? "PRIVATE_NAME.jam" : "PRIVATE_NAME.fig"
-      open(folder.appendingPathComponent(name))
+      let file = folder.appendingPathComponent(name)
+      if trial == "welcome-diagnostics-preparation-launch" {
+        openLaunch("1:" + file.absoluteString)
+      } else {
+        open(file)
+      }
       return
     }
     if trial.hasPrefix("commands-panel-"), state != nil {
