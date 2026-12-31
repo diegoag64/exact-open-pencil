@@ -1240,6 +1240,15 @@ try {
     assert.equal(await dayCss.inputValue(), `calc(32px ${sign} var(--computed-width))`);
     assert.equal(await cssPreview(dayCss).textContent(), sign === "+" ? "48px" : "16px");
   }
+  for (const key of ["Shift+ArrowUp", "Shift+ArrowDown"]) {
+    await dayCss.fill("calc(\nmi\n)");
+    await dayCss.evaluate(input => input.setSelectionRange(8, 8));
+    await dayCss.press("Control+Space");
+    assert.equal(await completions.count(), 1);
+    await dayCss.press(key);
+    assert.equal(await completions.count(), 0);
+    assert.ok(await dayCss.evaluate(input => input.selectionStart < input.selectionEnd), key);
+  }
   await dayCss.fill("");
   await dayCss.pressSequentially("mi");
   await dayCss.press("ArrowLeft");

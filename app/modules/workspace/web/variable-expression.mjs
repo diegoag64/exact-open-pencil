@@ -339,7 +339,9 @@ export function showCssExpression(row, variable, mode, catalog, language, disabl
       return trigger.click();
     }
     if (!picker.hidden && search.hidden) {
-      if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return close();
+      const vertical = event.key === "ArrowUp" || event.key === "ArrowDown";
+      if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) ||
+          (vertical && (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey))) return close();
       navigate(event);
       if (event.defaultPrevented) return;
     }
