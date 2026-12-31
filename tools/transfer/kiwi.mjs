@@ -1623,7 +1623,7 @@ async function blurClipboard(type, progressive = false) {
       await copy([plain]);
       const clipboard = written;
       for (const extra of [
-        { type: "BACKGROUND_BLUR", blurOpType: "PROGRESSIVE" }, { type: "NOISE" }, { type: "TEXTURE" },
+        { type: "BACKGROUND_BLUR", blurOpType: "PROGRESSIVE" }, { type: "NOISE", count: 1 }, { type: "TEXTURE" },
         { type: "GLASS", count: 1 },
         { type: "FOREGROUND_BLUR", progressive: defaultRamp },
         { blurOpType: "PROGRESSIVE" }, { startRadius: 0 },
@@ -1702,7 +1702,7 @@ async function blurClipboard(type, progressive = false) {
       };
       const before = view.snapshot(), beforeNodes = structuredClone([...target.nodes]);
       for (const [patch, code = "UNSUPPORTED_CONTENT"] of [
-        [{ type: "FOREGROUND_BLUR", blurOpType: "PROGRESSIVE" }], [{ type: "NOISE" }], [{ type: "GRAIN" }],
+        [{ type: "FOREGROUND_BLUR", blurOpType: "PROGRESSIVE" }], [{ type: "NOISE", clipToShape: false }], [{ type: "GRAIN" }],
         [{ type: "GLASS", bevelSize: 2 }],
         [{ blurOpType: "NORMAL", startRadius: 0 }], [{ blurOpType: "NORMAL", startOffset: { x: 0, y: 0 } }],
         [{ blurOpType: "NORMAL", endOffset: { x: 0, y: 1 } }], [{ radiusVar: {} }], [{ count: 1 }],
@@ -1872,6 +1872,178 @@ async function glassClipboard() {
   console.log("PASS GLASS Kiwi exchange, Cut/Paste, Undo/Redo, FIG reopen and atomic refusals");
 }
 
+async function noiseClipboard() {
+  const source = new SceneGraph();
+  source.documentColorSpace = "display-p3";
+  const [page] = source.getPages();
+  const defaults = { color: BLACK, offset: { x: 0, y: 0 }, radius: 0, spread: 0,
+    visible: true, blendMode: "NORMAL", showShadowBehindNode: true };
+  const color = { r: 0.875, g: 0.25, b: 0.125, a: 0.75 };
+  const secondaryColor = { r: 0.125, g: 0.625, b: 0.875, a: 0.5 };
+  const grain = { noiseSize: { x: 2.5, y: 7 }, density: 0.625, seed: 0xffffffff };
+  const dual = { ...defaults, type: "NOISE", color, visible: false, blendMode: "MULTIPLY",
+    noise: { ...grain, noiseType: "DUOTONE", secondaryColor } };
+  const effects = [
+    { ...defaults, type: "DROP_SHADOW", radius: 4 },
+    { ...defaults, type: "NOISE", color, noise: { ...grain, noiseType: "MONOTONE", seed: 0 } },
+    { ...defaults, type: "FOREGROUND_BLUR", radius: 2 },
+    dual,
+    { ...defaults, type: "GLASS" },
+    { ...defaults, type: "NOISE", noise: { ...grain, noiseType: "MULTITONE", opacity: 0.5 } },
+    ...Array.from({ length: 3 }, () => ({ ...defaults, type: "NOISE" })),
+  ];
+  const createRoots = () => [
+    source.createNode("RECTANGLE", page.id, { name: "Plain", width: 80, height: 70 }),
+    source.createNode("RECTANGLE", page.id, { name: "Grained", x: 100, width: 80, height: 70, effects }),
+  ];
+  const roots = createRoots();
+  const layers = graph => graph.getChildren(graph.getPages()[0].id);
+  const emptyGrain = { noiseType: "MONOTONE", noiseSize: { x: 1, y: 1 }, density: 0 };
+  const initialEffects = effects.map(effect => effect.type === "GLASS"
+    ? { ...effect, glass: { refraction: 0, depth: 1, lightAngle: 0, lightIntensity: 0, dispersion: 0 } }
+    : effect.type === "NOISE" && !effect.noise ? { ...effect, noise: emptyGrain } : effect);
+  const omittedEffects = [
+    ...initialEffects.slice(0, -2),
+    { ...defaults, type: "NOISE", color, noise: { ...emptyGrain, noiseType: "DUOTONE", secondaryColor: color } },
+    { ...defaults, type: "NOISE", noise: { ...emptyGrain, noiseType: "MULTITONE", opacity: 1 } },
+  ];
+  const verify = (nodes, profile, expected = initialEffects) => {
+    assert.deepEqual(nodes.map(node => node.name), ["Plain", "Grained"]);
+    assert.deepEqual(nodes[0].effects, []);
+    assert.deepEqual(nodes[1].effects.map(effect => effect.type), expected.map(effect => effect.type));
+    const verifyColor = (actual, original) => {
+      const wanted = convertColor(original, "display-p3", profile, "map");
+      for (const channel of ["r", "g", "b", "a"])
+        assert.ok(Math.abs(actual[channel] - wanted[channel]) < 1e-6, `NOISE ${profile} ${channel}`);
+    };
+    for (const [index, { color, noise, ...fields }] of nodes[1].effects.entries()) {
+      const { color: originalColor, noise: originalNoise, ...originalFields } = expected[index];
+      assert.deepEqual(fields, originalFields);
+      verifyColor(color, originalColor);
+      if (originalNoise?.secondaryColor) {
+        const { secondaryColor, ...grain } = noise;
+        const { secondaryColor: originalSecondary, ...originalGrain } = originalNoise;
+        assert.deepEqual(grain, originalGrain);
+        verifyColor(secondaryColor, originalSecondary);
+      } else assert.deepEqual(noise, originalNoise);
+    }
+  };
+  const external = await buildFigmaClipboardHTML(roots, source);
+  const archive = await archiveOf();
+  try {
+    const target = archive.graph;
+    await withClipboard(source, target, async ({ copy, cut, paste, view }) => {
+      const trials = [];
+      for (const [action, run] of [["Copy", () => copy(roots)], ["Cut", () => cut(roots)],
+        ["Paste", () => paste(external)]]) {
+        try {
+          trials.push(await run());
+        } catch (error) {
+          trials.push(error);
+          console.error(`NOISE ${action}: ${error.code} ${error.message}`);
+        }
+      }
+      const failure = trials.find(trial => trial instanceof Error);
+      if (failure) throw failure;
+      for (const html of trials.slice(0, 2)) {
+        const { nodes, blobs } = await parseFigmaClipboard(html);
+        const wire = nodes.find(node => node.name === "Grained").effects;
+        assert.deepEqual(wire.map(effect => effect.type), effects.map(effect => effect.type));
+        const { noiseType, noiseSize, density, seed, color, secondaryColor } = wire[3];
+        assert.deepEqual({ noiseType, noiseSize, density, seed, color, secondaryColor }, { ...dual.noise, color: dual.color });
+        const { graph, rootIds } = materializeFigFragment(nodes, blobs);
+        assert.equal(graph.documentColorSpace, "display-p3");
+        verify(rootIds.map(id => graph.getNode(id)), "display-p3");
+      }
+      assert.deepEqual(layers(source), []);
+      const rejected = createRoots();
+      const clipboard = written;
+      for (const [patch, code = "UNSUPPORTED_CONTENT"] of [
+        [{ boundVariables: { "effects/3/color": "variable" } }],
+        [{ effectStyleId: "9:1" }],
+        [{ effects: [{ ...dual, type: "TEXTURE" }] }],
+        [{ effects: [{ ...dual, type: "SHADER" }] }],
+        [{ effects: [{ ...dual, noise: { ...dual.noise, clipToShape: false } }] }],
+        [{ effects: [{ ...dual, noise: { ...dual.noise, noiseType: "UNKNOWN" } }] }],
+        [{ effects: [{ ...dual, noise: { ...dual.noise, seed: 0x100000000 } }] }, "MALFORMED_PAYLOAD"],
+        [{ effects: [{ ...dual, noise: null }] }, "MALFORMED_PAYLOAD"],
+      ]) {
+        source.updateNode(rejected[1].id, { effects, boundVariables: {}, effectStyleId: null });
+        source.updateNode(rejected[1].id, patch);
+        const before = structuredClone([...source.nodes]);
+        await assert.rejects(copy(rejected), { code }, `NOISE Copy: ${JSON.stringify(patch)}`);
+        await assert.rejects(cut(rejected), { code }, `NOISE Cut: ${JSON.stringify(patch)}`);
+        assert.deepEqual([...source.nodes], before);
+        assert.equal(written, clipboard);
+      }
+
+      assert.equal(target.documentColorSpace, "srgb");
+      const history = kind => assert.equal(view.apply(view.request({ kind })).reason, undefined);
+      verify(layers(target), "srgb");
+      assert.equal(view.snapshot().undo, "Paste");
+      history("undo");
+      assert.deepEqual(layers(target), []);
+      await paste(trials[1]);
+      verify(layers(target), "srgb");
+      const pastedIds = layers(target).map(node => node.id);
+      history("undo");
+      assert.deepEqual(layers(target), []);
+      history("redo");
+      verify(layers(target), "srgb");
+      assert.deepEqual(layers(target).map(node => node.id), pastedIds);
+      history("undo");
+
+      const { meta, binary } = decodeFigmaHtmlPayload(external);
+      const [schema, data] = parseFigKiwiChunks(binary);
+      const codec = compileSchemaTables(decodeBinarySchema(inflateSync(schema)), undefined, { preserveUnknownEnums: true });
+      const definition = codec.definition("Message");
+      const message = codec.decode(definition, new ByteBuffer(decompressFigKiwiData(data)));
+      const encode = mutate => {
+        const input = structuredClone(message);
+        mutate(input.nodeChanges.find(node => node.name === "Grained"));
+        const buffer = new ByteBuffer();
+        codec.encode(definition, input, buffer);
+        return wrapFigmaClipboardHtml({ meta, binary: buildFigKiwi(schema, buffer.toUint8Array()) });
+      };
+      const before = view.snapshot(), nodes = structuredClone([...target.nodes]);
+      const refuse = async (mutate, code = "UNSUPPORTED_CONTENT") => {
+        await assert.rejects(paste(encode(mutate), undefined, false, "No fallback"), { code });
+        assert.deepEqual(view.snapshot(), before);
+        assert.deepEqual([...target.nodes], nodes);
+      };
+      for (const [patch, code] of [
+        [{ noiseType: 99 }], [{ opacity: 0.5 }], [{ clipToShape: false }], [{ colorVar: {} }], [{ densityVar: {} }],
+        [{ secondaryAuthoredColor: {} }], [{ type: "GRAIN" }], [{ type: "CUSTOM" }],
+        [{ density: 1.25 }, "MALFORMED_PAYLOAD"], [{ noiseSize: { x: 101, y: 1 } }, "MALFORMED_PAYLOAD"],
+        [{ secondaryColor: { ...dual.noise.secondaryColor, r: NaN } }, "MALFORMED_PAYLOAD"],
+      ]) await refuse(node => Object.assign(node.effects[3], patch), code);
+      await refuse(node => { node.effects[5].opacity = Infinity; }, "MALFORMED_PAYLOAD");
+      await refuse(node => { node.styleIdForEffect = { assetRef: { key: "noise-style" } }; });
+      await paste(encode(node => {
+        node.effects[6] = { type: "NOISE" };
+        node.effects[7] = { type: "NOISE", noiseType: "DUOTONE", color };
+        node.effects[8] = { type: "NOISE", noiseType: "MULTITONE" };
+      }));
+      verify(layers(target), "srgb", omittedEffects);
+    });
+    const reopened = await openArchive((await archive.save()).data);
+    try {
+      const { graph } = reopened;
+      verify(layers(graph), "srgb", omittedEffects);
+      await withClipboard(graph, new SceneGraph(), async ({ copy }) => {
+        const { nodes, blobs } = await parseFigmaClipboard(await copy(layers(graph)));
+        const { graph: copied, rootIds } = materializeFigFragment(nodes, blobs);
+        verify(rootIds.map(id => copied.getNode(id)), "srgb", omittedEffects);
+      });
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    archive.close();
+  }
+  console.log("PASS NOISE Kiwi exchange, both colors, Cut/Paste, Undo/Redo, FIG reopen and atomic refusals");
+}
+
 async function importedEffectRefusal() {
   const seed = new SceneGraph();
   const [page] = seed.getPages();
@@ -1899,21 +2071,27 @@ async function importedEffectRefusal() {
   seedLayer("Glass with unresolved style", 800, [glass], { styleIdForEffect: style });
   seedLayer("Glass with unresolved binding", 900, [{ ...glass, refractionRadiusVar: radiusVar }]);
   seedLayer("Glass with nonstandard bevel", 1000, [{ ...glass, bevelSize: 2 }]);
+  const noise = { type: "NOISE", noiseType: "MONOTONE", density: 0.5 };
+  seedLayer("Noise with unresolved style", 1100, [noise], { styleIdForEffect: style });
+  seedLayer("Noise with unresolved binding", 1200, [{ ...noise, radiusVar }]);
+  seedLayer("Noise with texture clipping field", 1300, [{ ...noise, clipToShape: false }]);
   const archive = await archiveOf(seed);
   try {
     const graph = archive.graph;
     const [plain, ...layers] = graph.getChildren(graph.getPages()[0].id);
     const rawTypes = node => node.source.fig.rawNodeFields.effects.map(effect => effect.type);
     const expectedRawTypes = [["REPEAT", "DROP_SHADOW"], ["REPEAT"], ["BACKGROUND_BLUR", "FOREGROUND_BLUR"],
-      ["INNER_SHADOW"], ["INNER_SHADOW"], ["BACKGROUND_BLUR"], ["BACKGROUND_BLUR"], ["GLASS"], ["GLASS"], ["GLASS"]];
+      ["INNER_SHADOW"], ["INNER_SHADOW"], ["BACKGROUND_BLUR"], ["BACKGROUND_BLUR"], ["GLASS"], ["GLASS"], ["GLASS"],
+      ["NOISE"], ["NOISE"], ["NOISE"]];
     assert.deepEqual(layers.map(node => node.effects.map(effect => effect.type)),
       expectedRawTypes.map(types => types.filter(type => type !== "REPEAT")));
     const verifyRawEffects = nodes => {
       assert.deepEqual(nodes.map(rawTypes), expectedRawTypes);
-      for (const index of [3, 5, 7]) assert.deepEqual(nodes[index].source.fig.rawNodeFields.styleIdForEffect, style);
-      for (const index of [4, 6]) assert.deepEqual(nodes[index].source.fig.rawNodeFields.effects[0].radiusVar, radiusVar);
+      for (const index of [3, 5, 7, 10]) assert.deepEqual(nodes[index].source.fig.rawNodeFields.styleIdForEffect, style);
+      for (const index of [4, 6, 11]) assert.deepEqual(nodes[index].source.fig.rawNodeFields.effects[0].radiusVar, radiusVar);
       assert.deepEqual(nodes[8].source.fig.rawNodeFields.effects[0].refractionRadiusVar, radiusVar);
       assert.equal(nodes[9].source.fig.rawNodeFields.effects[0].bevelSize, 2);
+      assert.equal(nodes[12].source.fig.rawNodeFields.effects[0].clipToShape, false);
     };
     assert.equal(layers[5].effectStyleId, null);
     assert.deepEqual(layers[6].boundVariables, {});
@@ -2442,6 +2620,7 @@ await blurClipboard("FOREGROUND_BLUR");
 await blurClipboard("BACKGROUND_BLUR");
 await blurClipboard("BACKGROUND_BLUR", true);
 await glassClipboard();
+await noiseClipboard();
 await importedEffectRefusal();
 await vectorAndIconClipboard();
 await booleanClipboard();

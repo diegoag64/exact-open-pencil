@@ -171,7 +171,7 @@ try {
   else if (mode === "--boolean") await verifyBoolean();
   else if (mode === "--strokes") await verifyStrokes();
   else if (["--drop-shadow", "--inner-shadow", "--foreground-blur", "--background-blur",
-    "--progressive-background-blur", "--glass"].includes(mode))
+    "--progressive-background-blur", "--glass", "--noise"].includes(mode))
     await verifyEffect(mode.slice(2));
   else if (mode === "--shapes") await verifyShapes();
   else if (mode === "--groups") await verifyGroups();
@@ -630,17 +630,22 @@ try {
     const inner = kind === "inner-shadow", blur = kind === "foreground-blur";
     const progressive = kind === "progressive-background-blur";
     const glass = kind === "glass";
+    const noise = kind === "noise";
     const backdrop = glass || progressive || kind === "background-blur";
+    const inFrame = backdrop || noise;
     const name = `${kind}.fig`;
-    const layerName = glass ? "Glass rectangle" : blur || backdrop ? "Blurred rectangle" : "Shadowed rectangle";
+    const layerName = noise ? "Noise rectangle" : glass ? "Glass rectangle" :
+      blur || backdrop ? "Blurred rectangle" : "Shadowed rectangle";
     const input = resolve(`.parity/${name}`);
     execFileSync(process.env.BUN || "bun", ["-e", `
       import { figFormat } from "@open-pencil/core/io";
       import { SceneGraph } from "@open-pencil/scene-graph";
       const graph = new SceneGraph();
       const [page] = graph.getPages();
-      const host = ${backdrop} ? graph.createNode("FRAME", page.id, {
+      const white = [{ type: "SOLID", color: { r: 1, g: 1, b: 1, a: 1 }, visible: true, opacity: 1 }];
+      const host = ${inFrame} ? graph.createNode("FRAME", page.id, {
         name: "Backdrop", width: ${glass ? 256 : 220}, height: ${glass ? 256 : 180},
+        ...(${noise} ? { fills: white } : {}),
       }) : page;
       if (${backdrop}) {
         const stripes = ${glass}
@@ -656,14 +661,15 @@ try {
       graph.createNode("RECTANGLE", host.id, {
         name: "${layerName}", x: ${glass ? 28 : 40}, y: ${glass ? 28 : 40},
         width: ${glass ? 200 : 140}, height: ${glass ? 200 : 100},
-        fills: ${glass} ? [] : [{ type: "SOLID", color: { r: ${backdrop ? 1 : 0}, g: ${backdrop ? 1 : 0.5}, b: 1, a: 1 },
+        fills: ${glass} ? [] : ${noise} ? white : [{ type: "SOLID", color: { r: ${backdrop ? 1 : 0}, g: ${backdrop ? 1 : 0.5}, b: 1, a: 1 },
           visible: true, opacity: ${backdrop ? 0.01 : 1} }],
         effects: [{ type: "${glass ? "GLASS" : backdrop ? "BACKGROUND_BLUR" : kind.toUpperCase().replace("-", "_")}",
-          color: { r: 0.875, g: 0.125, b: 0.25, a: 1 }, offset: { x: ${inner || blur || backdrop ? 0 : 24},
-            y: ${blur || backdrop ? 0 : 20} },
-          radius: ${glass ? 0 : progressive ? 26 : blur || backdrop ? 16 : 4}, spread: 0, visible: true, blendMode: "NORMAL",
+          color: ${noise} ? { r: 0, g: 0, b: 0, a: 1 } : { r: 0.875, g: 0.125, b: 0.25, a: 1 },
+          offset: { x: ${inner || blur || inFrame ? 0 : 24}, y: ${blur || inFrame ? 0 : 20} },
+          radius: ${glass || noise ? 0 : progressive ? 26 : blur || backdrop ? 16 : 4}, spread: 0, visible: true, blendMode: "NORMAL",
           showShadowBehindNode: false,
           ...(${glass} ? { glass: { refraction: 1, depth: 40, lightAngle: 0, lightIntensity: 0, dispersion: 0 } } : {}),
+          ...(${noise} ? { noise: { noiseType: "MONOTONE", noiseSize: { x: 1, y: 1 }, density: 1, seed: 23 } } : {}),
           ...(${progressive} ? { progressive: { startRadius: 0, startOffset: { x: 0.5, y: 0.25 },
             endOffset: { x: 0.5, y: 0.75 } } } : {}) }],
       });
@@ -671,13 +677,31 @@ try {
     `, input], { cwd: source, stdio: "inherit" });
     await drop([{ name, bytes: await readFile(input, "base64") }]);
     await page.locator("#workspace-tabs").getByRole("button", { name: new RegExp(`^${kind}\\.fig`, "i") }).waitFor();
-    if (backdrop) await expect(page.locator("button[data-layer]").filter({ hasText: "Backdrop" })).toHaveCount(1);
+    if (inFrame) await expect(page.locator("button[data-layer]").filter({ hasText: "Backdrop" })).toHaveCount(1);
     const initial = await snapshot(0);
-    const frame = backdrop ? initial.children : null;
+    const frame = inFrame ? initial.children : null;
     const layer = id => page.locator(`button[data-layer="${id}"]`);
-    const original = backdrop
+    const original = inFrame
       ? await page.locator("button[data-layer]").filter({ hasText: layerName }).getAttribute("data-layer")
       : initial.children;
+    const noisePixels = () => canvas.evaluate(element => {
+      const ctx = element.getContext("2d");
+      const origin = new DOMPoint(68, 66).matrixTransform(ctx.getTransform());
+      const data = ctx.getImageData(Math.round(origin.x), Math.round(origin.y), 64, 48).data;
+      return Array.from({ length: data.length / 4 }, (_, i) => data[i * 4]);
+    });
+    let originalGrain;
+    if (noise) await expect.poll(async () => {
+      originalGrain = await noisePixels();
+      const average = originalGrain.reduce((sum, value) => sum + value, 0) / originalGrain.length;
+      return average > 90 && average < 165 && new Set(originalGrain).size > 8;
+    }).toBe(true);
+    const verifyBareNoise = () => expect.poll(async () =>
+      (await noisePixels()).every(red => red === 255)).toBe(true);
+    const verifyNoise = () => expect.poll(async () => {
+      const pixels = await noisePixels();
+      return pixels.every((red, index) => red === originalGrain[index]);
+    }).toBe(true);
     await layer(original).click();
     await expect(board).toHaveAttribute("data-selection", original);
     await canvas.press(mod + "+c");
@@ -715,36 +739,40 @@ try {
       return [topRight - topLeft > 220, bottomRight - bottomLeft < 180 && bottomRight > bottomLeft,
         outsideLeft === 0 && outsideRight === 255];
     }).toEqual([true, true, true]);
-    if (backdrop) {
+    if (inFrame) {
       if (glass) await expect.poll(glassPixels).toEqual(bareStripes);
+      else if (noise) await verifyBareNoise();
       else await expect.poll(backdropPixels).toEqual(sharpBackdrop);
       await layer(frame).click();
       await expect(board).toHaveAttribute("data-selection", frame);
     }
-    await canvas.press(mod + (backdrop ? "+Shift+v" : "+v"));
+    await canvas.press(mod + (inFrame ? "+Shift+v" : "+v"));
     const pasted = await snapshot(2);
     const replacement = pasted.selection;
     assert.ok(replacement && replacement !== original);
     assert.deepEqual([pasted.children, pasted.undo], [frame ?? replacement, "Paste"]);
-    if (backdrop) await expect(layer(replacement)).toHaveAttribute("data-parent", frame);
-    if (glass) {
+    if (inFrame) await expect(layer(replacement)).toHaveAttribute("data-parent", frame);
+    if (glass || noise) {
       await canvas.press("Escape");
       await expect(board).toHaveAttribute("data-selection", "");
-      await verifyGlass();
+      if (noise) await verifyNoise();
+      else await verifyGlass();
     }
     if (progressive) await verifyProgressiveBackdrop();
     await canvas.press(mod + "+z");
     assert.equal((await snapshot(3)).children, frame ?? "");
     await expect(layer(replacement)).toHaveCount(0);
     if (glass) await expect.poll(glassPixels).toEqual(bareStripes);
+    if (noise) await verifyBareNoise();
     if (progressive) await expect.poll(backdropPixels).toEqual(sharpBackdrop);
     await canvas.press(mod + "+Shift+z");
     assert.equal((await snapshot(4)).selection, replacement);
-    const [x, y] = backdrop ? [] : await Promise.all(["X", "Y"].map(name =>
+    const [x, y] = inFrame ? [] : await Promise.all(["X", "Y"].map(name =>
       page.getByLabel(name, { exact: true }).inputValue()));
     await canvas.press("Escape");
     await expect(board).toHaveAttribute("data-selection", "");
     if (glass) await verifyGlass();
+    else if (noise) await verifyNoise();
     else if (progressive) await verifyProgressiveBackdrop();
     else if (backdrop) {
       await expect.poll(async () => {
