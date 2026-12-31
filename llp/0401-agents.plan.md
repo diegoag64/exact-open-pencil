@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/agents.mjs`, `engine/agent-process.mjs`, `engine/agent-edits.mjs`, `engine/agent-host.mjs`, `engine/redact.mjs`, `app/modules/workspace/web/chat.mjs`, `app/modules/workspace/macos/NativeAgent.swift`, `tools/agents.py`, `tools/agents/`, `tools/native/AgentWitness.swift`
+**Governs:** `engine/agents.mjs`, `engine/agent-process.mjs`, `engine/agent-edits.mjs`, `engine/agent-host.mjs`, `engine/redact.mjs`, `app/modules/workspace/web/chat.mjs`, `app/modules/workspace/macos/NativeAgent.swift`, `app/modules/workspace/macos/AgentChat.swift`, `tools/agents.py`, `tools/agents/`, `tools/native/AgentWitness.swift`
 **Source:** `packages/core/src/ai`, `src/app/ai/agents/process.ts`, `src/app/ai/transports`, `src/app/ai/skills`, `packages/harness/src`, `desktop/src/agents`, `desktop/src/host`, `tests/e2e/chat`, `packages/harness/tests`, `tests/e2e/native/agents.spec.ts`
 **Related:** LLP 0400, LLP 0201
 
@@ -39,4 +39,6 @@
 
 [Step 8 evidence](../evidence/0401.md#step-8-native-host-replay) covers an offline companion double attached to a single AppKit document. Background replay checks preview state, parked commits, Stop, regeneration, undo, failure, rotation, revocation and tab closure. Removing the refresh leaves the parked document stale.
 
-Next, expose the native replay controls and move preview in the macOS workspace with the same double. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 9 evidence](../evidence/0401.md#step-9-native-chat-and-move-preview) covers the AppKit composer, transcript, move overlay and reply controls with the offline companion double. Drafts belong to the attached document. The active pane draws the proposal until it becomes stale or the turn ends.
+
+Next, exercise the native process boundary with an offline fixture that exits mid-turn, then reconnect and retry. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
