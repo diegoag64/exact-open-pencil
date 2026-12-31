@@ -3,6 +3,17 @@
   "bun": "1.5.0",
   "tests": [
     {
+      "id": "workspace.diagnostics-details",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/app/diagnostics/summary.test.ts::lists the recorded fields and keeps the stack apart",
+      "owner": "0404",
+      "expected": "Expanding a local event shows every field and a separate multiline stack when present. Both wrap and scroll by keyboard in narrow web settings.",
+      "evidence": "evidence/0404.md#step-13-long-fields-and-stack-traces",
+      "target": "node tools/diagnostics.mjs --workspace",
+      "result": "matched"
+    },
+    {
       "id": "workspace.diagnostics-filters",
       "host": "web",
       "mode": "browser",

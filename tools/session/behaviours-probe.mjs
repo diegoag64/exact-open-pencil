@@ -190,6 +190,19 @@ assert.equal(unbound.sampleGraph().preview.content.visible, true);
 assert.equal(unbound.reset().controls[0].open, false);
 console.log("PASS Popover activation, dismissal, disabled, unbound content and reset");
 
+const dialog = { ...tooltip, kind: "dialog" };
+const modal = previewOverlay(dialog);
+assert.equal(modal.reason, undefined, "Dialog alone enables playback");
+assert.equal(modal.trigger("Hint", "Enter").open, true);
+assert.equal(modal.trigger("Hint", "click").open, true, "Dialog activation never toggles closed");
+assert.equal(modal.sampleGraph().preview.override.variants.Open, "On");
+assert.equal(modal.trigger("Hint", "closePopover").reason, "invalid");
+assert.equal(pop.trigger("Hint", "closeDialog").reason, "invalid");
+assert.equal(modal.trigger("Hint", "closeDialog").open, false);
+assert.equal(modal.sampleGraph().preview.content.visible, false);
+assert.equal(previewOverlay({ ...dialog, booleans: { disabled: bound(true) } }).trigger("Hint", "Space").open, false);
+console.log("PASS Dialog activation, repeated click, disabled trigger and explicit dismissal");
+
 assert.equal(trigger("Group/Switch", "click").checked, true);
 view.busy = true;
 assert.equal(play.sample().reason, "spec-busy");

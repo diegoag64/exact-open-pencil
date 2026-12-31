@@ -24,6 +24,7 @@
 | `0404/recent-diagnostics` | Web General settings lists the newest 20 local FIG failures first. Users can expand a row to inspect recorded fields. Cancel and failed deletion preserve the details. Confirmed Clear removes rows and details in both open panels. (Step 10) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/diagnostics-paging` | Show more reveals up to 20 older FIG failures at a time in web settings and preserves the expanded event. Successful Clear resets both open panels to the first 20 on refill. (Step 11) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/diagnostics-filters` | Web settings filters mixed local events by level and category. Either change starts at the newest 20 matches. Category choices, count and size reflect the full log. (Step 12) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
+| `0404/diagnostics-details` | Expanding a web diagnostic shows the complete recorded fields and any stack separately. Both wrap and scroll by keyboard in a 390 px viewport. Collapsing or choosing a stackless event removes the stack. (Step 13) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -158,5 +159,15 @@ capture shows an expanded warning and the full log size. Exact
 Contract, web, macOS and test passed. Hostless verify retained the
 Step 11 findings. Recording still covers local FIG failures on web.
 
-Next open step: check long fields and separate stack traces in expanded
-local events, including keyboard access and narrow settings (Step 13).
+Step 13, [Long fields and stack traces](../evidence/0404.md#step-13-long-fields-and-stack-traces),
+loads details on expansion outside the bounded summary rows. Chromium
+previously showed 242 of 585 field characters and dropped the stack.
+Chromium and WebKit now reach the end of both fields and a separate
+4,000-character stack by keyboard. Truncation, missing stack and
+skipped focus each failed the replay. The 390 px capture shows the
+focused stack. Exact Contract, web, macOS and test passed. Hostless
+verify retained the Step 12 findings. The runtime event was synthetic.
+
+Next open step: check local web runtime error recording against the
+pinned scrubbing rules and recording preference with a silent request
+sink (Step 14).
