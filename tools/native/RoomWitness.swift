@@ -3918,6 +3918,63 @@ extension Board {
     try await save("pages-shown", capturePNG: true)
     try checkVisit(updated, visit: visit, zoom: 1.5, pageDraft: "Native page draft", replyDraft: "Keep native reply")
     print("PASS hidden native Share kept picker focus and restored Reply independently")
+
+    // Keep #3 visible on both guests while the other guest changes the menu action.
+    try button("room-show-resolved").performClick(nil)
+    var pinMenu: NSMenu?
+    let present = presentRoomPinMenu
+    presentRoomPinMenu = { captured, _, _ in pinMenu = captured }
+    defer { presentRoomPinMenu = present }
+    func openMenu(_ title: String) throws -> NSMenuItem {
+      pinMenu = nil
+      try mouse(.rightMouseDown, layer)
+      guard let item = pinMenu?.items.first, item.title == title, item.isEnabled,
+            window.firstResponder === self else { throw Failure("Missing native pin menu " + title) }
+      return item
+    }
+    func dispatch(_ item: NSMenuItem) throws {
+      guard let selector = item.action, NSApp.sendAction(selector, to: item.target, from: item)
+      else { throw Failure("Could not dispatch native pin " + item.title) }
+    }
+    func checkMenu(_ stage: String, resolved: Bool) async throws {
+      guard let previous = revision else { throw Failure("Missing saved revision before " + stage) }
+      try await untilRoom("Native pin did not converge: " + stage) {
+        !busy && state?.revision == previous + 1 && state?.dirty == true &&
+          roomComments.first?.resolved == resolved
+      }
+      let marks = roomPins(in: singlePane, index: 0, page: updated.pageId, pan: .zero)
+      let title = resolved ? "Reopen" : "Resolve"
+      guard showResolvedRoomComments, marks.pins.count == 1, let mark = marks.pins.first, mark.selected,
+            mark.thread.id == updated.id, mark.thread.resolved == resolved, mark.thread.replies == updated.replies,
+            listedRoomComments == [mark.thread, folio], action.title == title, pinMenu?.items.first?.title == title,
+            window.firstResponder === self, !reply.isHiddenOrHasHiddenAncestor,
+            reply.stringValue == "Keep native reply", composer.stringValue == "Native page draft"
+      else { throw Failure("Native pin menu lost action, focus or drafts: " + stage) }
+      guard let state, state.page == updated.pageId, state.visit == visit, state.selection.isEmpty,
+            state.paneCameras == [PaneCamera(x: layer.x, y: layer.y, zoom: 1.5)],
+            state.undo == clean.undo, state.redo == clean.redo
+      else { throw Failure("Native pin menu changed view or history: " + stage) }
+      try await save(stage, capturePNG: true)
+    }
+    _ = try await waitForMarker("browser-holding-resolve.txt")
+    try dispatch(openMenu("Resolve"))
+    try await checkMenu("menu-native-resolved", resolved: true)
+    try dispatch(openMenu("Reopen"))
+    try await checkMenu("menu-native-reopened", resolved: false)
+
+    let held = try openMenu("Resolve")
+    try writeMarker("native-holding-resolve.txt")
+    try await checkMenu("menu-browser-resolved", resolved: true)
+    guard held.menu == nil, let replacement = pinMenu?.items.first
+    else { throw Failure("Browser Resolve left the native action attached") }
+    try writeMarker("native-saw-reopen.txt")
+    try await checkMenu("menu-browser-reopened", resolved: false)
+    guard replacement.menu == nil else { throw Failure("Browser Reopen left its old native action attached") }
+    try dispatch(held)
+    guard !busy, state?.dirty == false, state?.revision == clean.revision + 4,
+          room?.comments?.threads == [updated, folio], window.firstResponder === self
+    else { throw Failure("Stale native Resolve survived the browser round trip") }
+    print("PASS native pin menu followed browser changes and rejected stale Resolve")
     _ = try await waitForMarker("interop-done.txt")
     print("PASS native-to-browser room interop, reconnect convergence, and reverse join")
   }

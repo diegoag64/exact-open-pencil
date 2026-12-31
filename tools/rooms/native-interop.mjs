@@ -632,6 +632,64 @@ async function checkConversation(page, panel) {
   await expect(pin).toHaveCount(0);
   await openAcrossPages(folio, 1.25, origin.visit + 4, "Browser folio reply", "Keep folio draft", "pages-shown", true);
   console.error("PASS hidden browser Share kept result focus and restored Reply independently");
+
+  await show.check();
+  await action("Browser Indigo: Move this pin").press("Enter");
+  await expect(draft).toBeFocused();
+  await expect(draft).toHaveValue("Browser layer reply");
+  const beforeMenu = { ...origin, page: updated.pageId, visit: origin.visit + 5,
+    cameras: [{ x: updated.x, y: updated.y, zoom: 2 }] };
+  await expect.poll(snapshot).toEqual(beforeMenu);
+  const menu = page.locator(".comment-menu:popover-open");
+  const item = name => menu.getByRole("menuitem", { name, exact: true });
+  async function openMenu(name) {
+    await pin.click({ button: "right" });
+    await page.keyboard.press("Home");
+    await expect(item(name)).toBeFocused();
+  }
+  async function checkMenu(stage, resolved) {
+    await expect.poll(snapshot, { message: stage, timeout }).toEqual({
+      ...beforeMenu, revision: revision + 1, dirty: true, comments: [{ ...updated, resolved }, folio],
+    });
+    await expect(pin).toHaveAttribute("aria-expanded", "true");
+    if (resolved) await expect(pin).toHaveAttribute("data-resolved", "");
+    else await expect(pin).not.toHaveAttribute("data-resolved", "");
+    await expect(draft).toHaveValue("Browser layer reply");
+    await expect(card.getByRole("button", { name: resolved ? "Reopen" : "Resolve", exact: true })).toBeVisible();
+    if (stage.startsWith("menu-native-")) {
+      await expect(item(resolved ? "Reopen" : "Resolve")).toBeFocused();
+    } else {
+      await expect(menu).toHaveCount(0);
+      await expect(pin).toBeFocused();
+    }
+    await save(stage, true);
+  }
+
+  // Releasing the old Resolve must not activate the replacement Reopen.
+  await openMenu("Resolve");
+  const held = await item("Resolve").elementHandle();
+  await item("Resolve").hover();
+  await page.mouse.down();
+  await writeMarker("browser-holding-resolve.txt");
+  await expect(item("Reopen")).toBeFocused({ timeout });
+  assert.equal(await held.evaluate(button => button.isConnected), false);
+  await held.dispose();
+  await page.mouse.up();
+  await checkMenu("menu-native-resolved", true);
+  await checkMenu("menu-native-reopened", false);
+
+  await waitForMarker("native-holding-resolve.txt");
+  await item("Resolve").press("Enter");
+  await checkMenu("menu-browser-resolved", true);
+  await waitForMarker("native-saw-reopen.txt");
+  await openMenu("Reopen");
+  await item("Reopen").click();
+  await checkMenu("menu-browser-reopened", false);
+  await share.click();
+  await expect(pageDraft).toHaveValue("Keep browser draft");
+  await expect(show).toBeChecked();
+  assert.deepEqual(await snapshot(), { ...beforeMenu, revision: beforeMenu.revision + 4 });
+  console.error("PASS browser pin menu followed native changes and cancelled a held Resolve");
 }
 
 const server = createServer(serveWorkspace);
