@@ -38,6 +38,7 @@
 | `0402/webkit-room-convergence` | Separate headless WebKit profiles discover a room through a loopback relay and exchange edits over WebRTC. After a partition with zero peers, both peers reconnect on new WebRTC connections and save both offline edits in their FIGs without external requests. (Step 29) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/native-rooms` | The native workspace shares and copies an edit link, joins a room in a new tab without changing the original file, exchanges live edits including an instance swap, and saves the detached copy as a scoped FIG without applying later peer edits. (Step 30) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms` | holds |
 | `0402/native-browser-rooms` | Native macOS and browser peers share and join each other's room links in both directions, exchange live edits, survive a WebRTC partition with concurrent offline edits, reconnect on a new WebRTC connection and converge, and save matching detached FIG copies isolated from later peer edits. (Step 31) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
+| `0402/native-room-presence` | Native room peers exchange guest names, cursors and page/viewport presence; following tracks the peer until unfollow, local navigation or disconnect. Presence never enters the FIG or undo history. (Step 32) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-presence` | holds |
 
 ## Implementation
 
@@ -293,5 +294,15 @@ edits; after a forced WebRTC partition with concurrent offline edits, both peers
 reconnect on a new WebRTC connection, converge, and save matching detached FIGs
 isolated from post-leave edits with zero external browser requests. Dropping a
 WebRTC `yjs-update` leaves native missing the browser edit and fails the witness.
-Next, qualify native presence, comments or voice controls. Cloud and S3 remain
-deferred to LLP 0403.
+Cloud and S3 remain deferred to LLP 0403.
+
+[Step 32 evidence](../evidence/0402.md#step-32-native-room-presence) records
+native guest names, the live peer list and cursor rendering, and following a
+peer's page and viewport. The background AppKit witness checks page
+synchronization when unfollow interrupts a page switch, cursor movement during
+a rectangle drag, and compares the detached
+scoped FIG with the original. Blocking outbound awareness after join failed
+the peer-name check as expected. The existing native room check passed on
+retest, but the second join has also timed out on the same code. Resolve the
+intermittent second join before qualifying native room comments. Cloud and
+S3 remain deferred to LLP 0403.
