@@ -1232,6 +1232,14 @@ try {
   await dayCss.press("Enter");
   assert.equal(await dayCss.inputValue(), "clamp(1rem, 4vw, 2rem)");
   assert.deepEqual(await range(dayCss), [true, 6, 6]);
+  for (const sign of ["+", "-"]) {
+    await dayCss.fill("calc(32px )");
+    await dayCss.evaluate(input => input.setSelectionRange(10, 10));
+    await dayCss.pressSequentially(sign);
+    await completions.getByRole("option", { name: /^--computed-width / }).click();
+    assert.equal(await dayCss.inputValue(), `calc(32px ${sign} var(--computed-width))`);
+    assert.equal(await cssPreview(dayCss).textContent(), sign === "+" ? "48px" : "16px");
+  }
   await dayCss.fill("");
   await dayCss.pressSequentially("mi");
   await dayCss.press("ArrowLeft");

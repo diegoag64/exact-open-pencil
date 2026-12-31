@@ -50,6 +50,16 @@ function completionRange(input, explicit) {
   if (caret !== selectionEnd) return;
   const tokens = cssValueTokens(value.slice(0, caret));
   const last = tokens.at(-1);
+  // A minus after an operand is subtraction, not the start of a property.
+  // CSS math requires whitespace on both sides of a binary sign.
+  const sign = value[caret - 1];
+  if ((sign === "+" || sign === "-") && (last?.kind === "number" || last?.kind === "operator")) {
+    const left = cssValueTokens(value.slice(0, caret - 1)).at(-1);
+    if (left?.kind === "number" || left?.kind === "reference" || left?.text === ")") {
+      const prefix = left.to === caret - 1 ? " " + sign + " " : sign + " ";
+      return { caret, term: "", from: caret - 1, to: caret, variablesOnly: false, prefix };
+    }
+  }
   const typed = last?.to === caret &&
     (last.kind === "property" || last.kind === "keyword" || last.text === "-");
   const paren = tokens.at(typed ? -2 : -1);
@@ -151,7 +161,7 @@ function showReferences(editor, references, catalog, labels, modeLabel) {
   function choose(option) {
     if (!option || input.disabled || picker.hidden) return;
     if (moved()) return close();
-    const { insert } = option.dataset;
+    const insert = (completion?.prefix ?? "") + option.dataset.insert;
     const from = completion?.from ?? input.selectionStart;
     let to = completion?.to ?? input.selectionEnd;
     if (completion?.term && insert.endsWith("(") && input.value[to] === "(") to++;
