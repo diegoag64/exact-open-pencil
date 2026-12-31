@@ -15709,8 +15709,10 @@ class Workspace {
         return;
       }
       const row = management ? entry.firstElementChild : entry;
-      if (management && type === "BOOLEAN")
-        this.renderPropertyPickers(row.nextElementSibling, target, kind, property.linkable?.length ? [property] : []);
+      if (management && type === "BOOLEAN") {
+        const hasLayers = property.linkable?.length || property.detachable?.length;
+        this.renderPropertyPickers(row.nextElementSibling, target, kind, hasLayers ? [property] : []);
+      }
       const input = row.querySelector("input,textarea");
       const description = row.querySelector("span");
       description.firstElementChild.textContent = name;

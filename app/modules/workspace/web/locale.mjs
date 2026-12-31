@@ -2643,18 +2643,18 @@ export const variantLabels = {
 };
 
 export const propertyManagementLabels = {
-  "en": ["Instance swap properties", "Rename property", "Delete property", "Create swap property", "Link layer"],
-  "ar": ["خصائص تبديل النسخة", "إعادة تسمية الخاصية", "حذف الخاصية", "إنشاء خاصية تبديل", "ربط طبقة"],
-  "de": ["Eigenschaften zum Instanztausch", "Eigenschaft umbenennen", "Eigenschaft löschen", "Tauscheigenschaft erstellen", "Ebene verknüpfen"],
-  "es": ["Propiedades de intercambio de instancias", "Renombrar propiedad", "Eliminar propiedad", "Crear propiedad de intercambio", "Vincular capa"],
-  "fr": ["Propriétés de permutation d’instance", "Renommer la propriété", "Supprimer la propriété", "Créer une propriété de permutation", "Lier un calque"],
-  "it": ["Proprietà di sostituzione delle istanze", "Rinomina proprietà", "Elimina proprietà", "Crea proprietà di sostituzione", "Collega livello"],
-  "ja": ["インスタンス交換プロパティ", "プロパティ名を変更", "プロパティを削除", "交換プロパティを作成", "レイヤーをリンク"],
-  "ko": ["인스턴스 교체 속성", "속성 이름 바꾸기", "속성 삭제", "교체 속성 만들기", "레이어 연결"],
-  "pl": ["Właściwości zamiany instancji", "Zmień nazwę właściwości", "Usuń właściwość", "Utwórz właściwość zamiany", "Połącz warstwę"],
-  "pt-BR": ["Propriedades de troca de instância", "Renomear propriedade", "Excluir propriedade", "Criar propriedade de troca", "Vincular camada"],
-  "ru": ["Свойства замены экземпляра", "Переименовать свойство", "Удалить свойство", "Создать свойство замены", "Связать слой"],
-  "zh-CN": ["实例交换属性", "重命名属性", "删除属性", "创建交换属性", "关联图层"],
+  "en": ["Instance swap properties", "Rename property", "Delete property", "Create swap property", "Link layer", "Detach property"],
+  "ar": ["خصائص تبديل النسخة", "إعادة تسمية الخاصية", "حذف الخاصية", "إنشاء خاصية تبديل", "ربط طبقة", "فصل الخاصية"],
+  "de": ["Eigenschaften zum Instanztausch", "Eigenschaft umbenennen", "Eigenschaft löschen", "Tauscheigenschaft erstellen", "Ebene verknüpfen", "Eigenschaft trennen"],
+  "es": ["Propiedades de intercambio de instancias", "Renombrar propiedad", "Eliminar propiedad", "Crear propiedad de intercambio", "Vincular capa", "Separar propiedad"],
+  "fr": ["Propriétés de permutation d’instance", "Renommer la propriété", "Supprimer la propriété", "Créer une propriété de permutation", "Lier un calque", "Dissocier la propriété"],
+  "it": ["Proprietà di sostituzione delle istanze", "Rinomina proprietà", "Elimina proprietà", "Crea proprietà di sostituzione", "Collega livello", "Scollega proprietà"],
+  "ja": ["インスタンス交換プロパティ", "プロパティ名を変更", "プロパティを削除", "交換プロパティを作成", "レイヤーをリンク", "プロパティを解除"],
+  "ko": ["인스턴스 교체 속성", "속성 이름 바꾸기", "속성 삭제", "교체 속성 만들기", "레이어 연결", "속성 분리"],
+  "pl": ["Właściwości zamiany instancji", "Zmień nazwę właściwości", "Usuń właściwość", "Utwórz właściwość zamiany", "Połącz warstwę", "Odłącz właściwość"],
+  "pt-BR": ["Propriedades de troca de instância", "Renomear propriedade", "Excluir propriedade", "Criar propriedade de troca", "Vincular camada", "Desvincular propriedade"],
+  "ru": ["Свойства замены экземпляра", "Переименовать свойство", "Удалить свойство", "Создать свойство замены", "Связать слой", "Отвязать свойство"],
+  "zh-CN": ["实例交换属性", "重命名属性", "删除属性", "创建交换属性", "关联图层", "分离属性"],
 };
 
 export const nestedInstanceLabels = {

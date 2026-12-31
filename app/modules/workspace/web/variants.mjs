@@ -89,6 +89,20 @@ export function propertyPicker(property, language, kind, apply) {
   const fields = document.createDocumentFragment();
   const visibility = property.type === "BOOLEAN";
   if (!visibility) fields.append(instanceSwapPicker(property, language, kind, apply));
+  const [, , , , linkLabel, detachLabel] = propertyManagementLabels[language];
+  for (const layer of property.detachable ?? []) {
+    const row = document.createElement("div");
+    row.className = "property-binding";
+    const path = document.createElement("bdi");
+    path.textContent = layer.name;
+    const detach = document.createElement("button");
+    detach.type = "button";
+    detach.textContent = detachLabel;
+    detach.setAttribute("aria-label", detachLabel + ": " + layer.name);
+    detach.onclick = () => apply({ kind: "componentVisibilityUnbind", propertyId: property.id, layerId: layer.id });
+    row.append(path, detach);
+    fields.append(row);
+  }
   if (!property.linkable?.length) return fields;
   const link = document.createElement("select");
   const prompt = new Option(visibilityPropertyLabels[language][2], "");
@@ -101,7 +115,7 @@ export function propertyPicker(property, language, kind, apply) {
     if (property.linkable.some(layer => layer.id === layerId))
       apply({ kind: visibility ? "componentVisibilityBind" : "componentSwapBind", propertyId: property.id, layerId });
   };
-  fields.append(field(propertyManagementLabels[language][4] + ": " + property.name, link));
+  fields.append(field(linkLabel + ": " + property.name, link));
   return fields;
 }
 
