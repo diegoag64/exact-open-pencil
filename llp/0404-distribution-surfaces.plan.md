@@ -28,7 +28,8 @@
 | `0404/runtime-diagnostics` | The web workspace scrubs window errors and unhandled rejections before local storage, suppresses duplicates for two seconds and respects opt-out across windows and reload. The request sink stays silent. (Step 14) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/preparation-diagnostics` | Local FIG open, draft recovery, page switching and font retry record only classified preparation outcomes, terminal phase and bucketed duration in web Settings. Supersession and teardown finish once. Opt-out works across windows and reload and the workspace request sink stays silent. (Step 15) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/document-diagnostics` | A failed canvas SVG drop and failed inspector exports show only classified document fields in web Settings. Opt-out survives reload, cancelled exports and successful retry add no failures, and the workspace request sink stays silent. (Step 16) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
-| `0404/chat-diagnostics` | A failed synthetic web chat turn records one classified error without private conversation or provider data. Opt-out works across windows and reload. Repeated snapshots, Stop and successful retry add nothing. The workspace request sink stays silent. (Step 17) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
+| `0404/chat-diagnostics` | A failed synthetic web chat turn records one classified error without private conversation or provider data. Opt-out works across windows and reload. Repeated snapshots, Stop and successful retry add no errors. The workspace request sink stays silent. (Step 17) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
+| `0404/chat-outcomes` | Stopping and completing synthetic web replies each record one local AI info event without private fields. Late messages, repeated snapshots and opt-out add no events. The workspace request sink stays silent. (Step 18) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -216,6 +217,16 @@ the replay. Exact Contract, web, macOS and test passed.
 Hostless verify retained the Step 16 findings. Native diagnostics
 remain open.
 
-Next open step: compare stopped and completed web chat turns with
-the pinned AI recorder using synthetic replies. Check late events,
-opt-out and request silence (Step 18).
+Step 18, [Stopped and completed chat turns](../evidence/0404.md#step-18-stopped-and-completed-chat-turns),
+adds the two missing local AI events. Chromium and WebKit recorded
+one Stop and one completion between two failures, as shown in Settings.
+The worker supplies no finish reason, so completion records null.
+Delayed replies, repeated snapshots and opt-out left the log intact.
+The replay rejected wrong outcomes, private fields, duplicate events,
+ignored opt-out, misrouted late messages and a ping. Exact Contract,
+web, macOS and test passed. Hostless verify retained the Step 17
+findings. Live providers and native diagnostics remain unmeasured.
+
+Next open step: compare the native local diagnostics preference with
+the pinned default and opt-out behavior. Check persistence across a
+background AppKit relaunch and keep sharing off (Step 19).
