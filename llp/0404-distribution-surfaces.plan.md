@@ -243,7 +243,8 @@ adds a local event for failed engine opens of FIG files. The old
 host reported the error without an event. The background replay
 now matches the pinned fields, preserves the first event through
 opt-out and relaunch, records again after re-enable and leaves
-the log intact on successful retry. The HTTP sink stayed silent.
+the log intact on a failed FigJam open and a successful FIG retry.
+The HTTP sink stayed silent.
 Both headless browsers and Exact Contract, web, macOS and test
 passed. Hostless verify retained the Step 19 findings.
 
