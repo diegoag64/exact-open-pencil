@@ -1173,18 +1173,25 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
     assert "PASS native Share synchronized Resolve and Reopen in both directions" in output, output
     assert "PASS mixed room Delete reply in both directions with native draft intact" in output, output
     assert "PASS mixed room Cancel and whole-thread Delete in both directions" in output, output
+    assert "PASS mixed room pin previews, Escape, both drops and stale release" in output, output
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { figFormat } from "@open-pencil/core/io";
-      import { readComments } from "@open-pencil/scene-graph/comments";
+      import { commentAnchor, readComments } from "@open-pencil/scene-graph/comments";
       const folder = process.argv[1];
       const ids = await Bun.file(folder + "/conversation.json").json();
-      async function readThreads(side, stage) {
+      async function readThreads(side, stage, drop) {
         const name = `${side}-${stage}.fig`;
         const data = await Bun.file(folder + "/" + name).arrayBuffer();
         const { graph } = await figFormat.readDocument({ name, data });
         const threads = readComments(graph);
         for (const thread of threads) assert.equal(thread.pageId, graph.getPages()[0].id, name);
+        if (drop) {
+          const thread = threads.at(-1);
+          const anchor = commentAnchor(graph, thread.pageId, drop);
+          assert.equal(anchor.nodeName, drop.nodeName, name);
+          assert.deepEqual(thread, { ...thread, ...anchor }, name);
+        }
         return threads;
       }
       async function read(side, stage) {
@@ -1261,6 +1268,29 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
         deleted.push(removed);
       }
       console.log("PASS twelve mixed room FIGs preserved cancellations, thread tombstones and replies");
+      async function pinPair(stage, drop) {
+        const threads = await readThreads("native", stage, drop);
+        assert.deepEqual(threads, await readThreads("browser", stage, drop), stage);
+        assert.deepEqual(threads.slice(0, -1), deleted, stage);
+        return threads.at(-1);
+      }
+      const origin = { x: 80, y: 110, nodeName: "Browser host layer" };
+      const target = await Bun.file(folder + "/pin-target.json").json();
+      const start = await pinPair("pin-start", origin);
+      assert.ok(start.id && !deleted.some(t => t.id === start.id) && !start.deleted && !start.resolved);
+      assert.deepEqual([start.id, start.createdAt], [target.id, target.createdAt]);
+      assert.deepEqual([start.author, start.text, start.offsetX, start.offsetY, start.replies],
+        ["Browser Indigo", "Move this pin", 40, 30, []]);
+      assert.deepEqual(await pinPair("pin-cancel", origin), start);
+      const canvas = await pinPair("pin-canvas", { x: 140, y: 160, nodeName: null });
+      assert.ok(canvas.updatedAt > start.updatedAt);
+      assert.deepEqual(canvas, { ...start, x: 140, y: 160, nodeId: null, nodeName: null,
+        offsetX: 0, offsetY: 0, updatedAt: canvas.updatedAt });
+      const layer = await pinPair("pin-layer", { x: 180, y: 100, nodeName: "Native guest edit" });
+      assert.ok(layer.updatedAt > canvas.updatedAt && layer.nodeId && layer.nodeId !== start.nodeId);
+      assert.deepEqual(layer, { ...start, x: 180, y: 100, nodeId: layer.nodeId, nodeName: "Native guest edit",
+        offsetX: 20, offsetY: 20, updatedAt: layer.updatedAt });
+      console.log("PASS eight mixed room FIGs preserved pin cancellation, canvas and layer anchors");
     """, folder], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
@@ -1292,7 +1322,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
         print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
         for side in ("native", "browser"):
             stages = ["native-resolved", "native-reopened", "both-replies", "native-deleted", "browser-deleted",
-                      "native-cancel", "native-removed", "browser-cancel", "browser-removed"]
+                      "native-cancel", "native-removed", "browser-cancel", "browser-removed",
+                      "pin-start", "pin-canvas", "pin-layer"]
             if side == "browser":
                 stages.append("confirm")
             for stage in stages:
@@ -1302,6 +1333,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                     capture = visual_out / f"0402-step55-{side}-{stage.removeprefix('native-')}.png"
                 elif stage in ("both-replies", "native-deleted", "browser-deleted"):
                     capture = visual_out / f"0402-step56-{side}-{stage}.png"
+                elif stage.startswith("pin-"):
+                    capture = visual_out / f"0402-step58-{side}-{stage}.png"
                 else:
                     capture = visual_out / f"0402-step57-{side}-{stage}.png"
                 capture.write_bytes(png)
