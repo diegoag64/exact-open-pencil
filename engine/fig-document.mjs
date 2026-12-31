@@ -2773,7 +2773,8 @@ async function applyComponent(request, current, intent) {
   // The chosen component can live on a different page with no instance here yet.
   const swap = propertySwapId(graph, intent);
   const componentId = definition?.id ?? set ?? swap ?? intent.componentId;
-  const roots = swap && intent.kind === "componentPropertyDefault" ? swapDefaultRoots(intent.id) : new Set();
+  // Linking another variant also applies the current default to that layer.
+  const roots = swap && intent.kind !== "instancePropertySet" ? swapDefaultRoots(intent.id) : new Set();
   const ids = [page, ...targets, ...(owner ? [owner.id] : []), ...(componentId ? [componentId] : []), ...roots];
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: ids });
   const trial = bindDocument(crypto.randomUUID(), preview);
