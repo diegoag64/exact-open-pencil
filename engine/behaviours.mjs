@@ -25,8 +25,8 @@ function values(control, state) {
   return { disabled, invalid, interaction: shown, value: mapped?.[shown] ?? states?.rest };
 }
 
-function isOverlay(kind) {
-  return kind === "tooltip" || kind === "popover";
+export function isOverlay(kind) {
+  return kind === "tooltip" || kind === "popover" || kind === "dialog";
 }
 
 function playableControl({ kind, parts, openParts = parts }) {
@@ -101,6 +101,7 @@ function describe(control, state) {
   const parts = state.open && control.openParts ? control.openParts : control.parts;
   return { path: control.path, kind: control.kind, ...values(control, state),
     ...(isOverlay(control.kind) && { open: state.open, trigger: parts.trigger, content: parts.content }),
+    ...(control.kind === "dialog" && { title: parts.title, description: parts.description }),
     ...(control.kind === "switch" && { checked: state.checked }) };
 }
 
@@ -209,7 +210,7 @@ export function createBehaviourSession(graph, rootId, resolvers) {
       const refusal = reason();
       if (refusal) return { reason: refusal };
       const overlay = type === "openTooltip" || type === "closeTooltip" ? "tooltip"
-        : type === "closePopover" ? "popover" : null;
+        : type === "closePopover" ? "popover" : type === "closeDialog" ? "dialog" : null;
       if (typeof path !== "string" || (!activation.has(type) && !interaction.has(type) && !overlay)) return { reason: "invalid" };
       const control = controls.get(path);
       if (!control) return { reason: "unknown-control" };
@@ -224,10 +225,11 @@ export function createBehaviourSession(graph, rootId, resolvers) {
       let activated = activation.has(type);
       if (activated) {
         const { disabled, invalid } = values(control, state);
-        const blocked = disabled || (invalid && control.kind !== "popover");
+        const blocked = disabled || (invalid && control.kind !== "popover" && control.kind !== "dialog");
         if (blocked) activated = false;
         if (activated && control.kind === "switch") nextState.checked = !state.checked;
         if (activated && control.kind === "popover") nextState.open = !state.open;
+        if (activated && control.kind === "dialog") nextState.open = true;
       } else {
         Object.assign(nextState, interaction.get(type));
       }

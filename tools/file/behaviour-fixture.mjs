@@ -98,11 +98,15 @@ function popoverDocument(generateId, fixture) {
   const root = graph.createNode("FRAME", page.id, {
     name: "Popover stage", width: 440, height: 280, fills: solid(245, 247, 255),
   });
-  if (replacedChild || fixture === "stacked-popover") {
+  if (replacedChild || fixture === "stacked-popover" || fixture === "stacked-dialog") {
     const parent = graph.createNode("COMPONENT_SET", page.id, {
       name: "Account", y: 1010, width: 600, height: 280,
       componentPropertyDefinitions: set.componentPropertyDefinitions, pluginData: graph.getNode(set.id).pluginData,
     });
+    if (fixture === "stacked-dialog") graph.updateNode(parent.id, { pluginData: withBehaviour(parent, {
+      kind: "dialog", booleans: { open: { propertyId: "Open", off: "Off", on: "On" } },
+      parts: { trigger: "target", content: "panel" }, texts: {}, numbers: {},
+    }) });
     for (const value of ["Off", "On"]) {
       const layout = graph.createNode("COMPONENT", parent.id, {
         name: `Open=${value}, Interaction=Default`, width: 280, height: 260, x: value === "On" ? 300 : 0,
@@ -140,6 +144,67 @@ function popoverDocument(generateId, fixture) {
     const sibling = graph.createInstance(toggle[1].id, root.id, { name: "Sibling", x: 228, y: 148 });
     graph.updateNode(sibling.id, { layoutPositioning: "ABSOLUTE" });
   }
+  return graph;
+}
+
+function dialogDocument(generateId, empty) {
+  const graph = new SceneGraph(generateId);
+  const [page] = graph.getPages();
+  const slot = propertyId => [{ field: "SLOT_CONTENT", propertyId }];
+  function label(parent, text, size = 16) {
+    graph.createNode("TEXT", parent.id, {
+      name: "Label", text, fontFamily: "Inter", fontSize: size, width: parent.width, height: parent.height,
+      textAlignHorizontal: "CENTER", textAlignVertical: "CENTER", fills: solid(255, 255, 255),
+    });
+  }
+  const toggles = variants(graph, page, "switch", 380, "Checked", {
+    Off: [90, 100, 114], On: [30, 175, 112],
+  }, { booleans: { value: { propertyId: "Checked", off: "Off", on: "On" } } });
+  toggles.forEach((variant, index) => label(variant, index ? "On" : "Off"));
+  const set = graph.createNode("COMPONENT_SET", page.id, {
+    name: "Dialog", y: 500, width: 720, height: 296,
+    componentPropertyDefinitions: [{ id: "Open", name: "Open", type: "VARIANT",
+      defaultValue: "Off", variantOptions: ["Off", "On"] }],
+  });
+  graph.updateNode(set.id, { pluginData: withBehaviour(set, {
+    kind: "dialog", booleans: { open: { propertyId: "Open", off: "Off", on: "On" } },
+    parts: { trigger: "launch", content: "panel", title: "heading", description: "summary" },
+    texts: {}, numbers: {},
+  }) });
+  const [closed] = ["Off", "On"].map((value, index) => {
+    const component = graph.createNode("COMPONENT", set.id, {
+      name: "Open=" + value, x: 12 + index * 356, y: 12, width: 336, height: 268,
+      componentPropertyValues: { Open: value },
+    });
+    const trigger = graph.createNode("FRAME", component.id, {
+      name: "Trigger", x: 96, width: 144, height: 48, cornerRadius: 10,
+      componentPropertyReferences: slot("launch"), fills: solid(72, 66, 210),
+    });
+    label(trigger, "Connections");
+    if (!index) return component;
+    const panel = graph.createNode("FRAME", component.id, {
+      name: "Panel", y: 64, width: 336, height: empty ? 96 : 204, cornerRadius: 16,
+      componentPropertyReferences: slot("panel"), fills: solid(28, 35, 60), visible: false,
+    });
+    label(graph.createNode("FRAME", panel.id, { name: "Title", y: 14, width: 336, height: 32,
+      componentPropertyReferences: slot("heading") }), "Network", 22);
+    label(graph.createNode("FRAME", panel.id, { name: "Description", y: 46, width: 336, height: 26,
+      componentPropertyReferences: slot("summary") }), "Choose your connections");
+    if (!empty) {
+      for (const [i, name] of ["Wi-Fi", "Bluetooth"].entries()) {
+        const y = 82 + i * 56;
+        label(graph.createNode("FRAME", panel.id, { name, y, width: 176, height: 48 }), name);
+        graph.createInstance(toggles[0].id, panel.id, { name, x: 202, y });
+      }
+    }
+    return component;
+  });
+  const root = graph.createNode("FRAME", page.id, {
+    name: "Dialog stage", width: 540, height: 340, fills: solid(245, 247, 255),
+  });
+  graph.createInstance(closed.id, root.id, { x: 102, y: 32 });
+  // The later sibling must paint behind the panel and cannot receive a backdrop press.
+  if (!empty) graph.createInstance(toggles[0].id, root.id, { name: "Behind", x: 36, y: 178 });
   return graph;
 }
 
@@ -235,6 +300,8 @@ if (mode === "compare") {
     console.log("PASS", browser, "open Popover copy retains the authored panel and Switch");
     assert.deepEqual(await projection(browser + "-stacked-popover"), await projection("stacked-popover"),
       browser + " stacked Popover FIG");
+    assert.deepEqual(await projection(browser + "-dialog"), await projection("dialog"), browser + " open Dialog FIG");
+    console.log("PASS", browser, "open Dialog copy retains the authored panel and switches");
   }
 } else {
   let localId = 0;
@@ -260,9 +327,13 @@ if (mode === "compare") {
   await Bun.write(file("transition"), (await figFormat.writeDocument(timed.graph)).data);
   const tooltip = tooltipDocument(() => `2:${++localId}`);
   await Bun.write(file("tooltip"), (await figFormat.writeDocument(tooltip)).data);
+  for (const fixture of ["dialog", "empty-dialog"]) {
+    const dialog = dialogDocument(() => `2:${++localId}`, fixture === "empty-dialog");
+    await Bun.write(file(fixture), (await figFormat.writeDocument(dialog)).data);
+  }
   for (const fixture of ["popover", "nested-popover", "open-popover", "unbound-popover",
     "replacement-popover", "panel-only-popover", "overflow-popover", "unreachable-popover",
-    "replaced-child-popover", "stacked-popover"]) {
+    "replaced-child-popover", "stacked-popover", "stacked-dialog"]) {
     const popover = popoverDocument(() => `2:${++localId}`, fixture);
     await Bun.write(file(fixture), (await figFormat.writeDocument(popover)).data);
   }
