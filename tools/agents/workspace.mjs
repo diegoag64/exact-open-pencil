@@ -243,10 +243,46 @@ async function run(engine, origin) {
     await checkRevision(4);
     assert.equal((await card(b.id)).x, 96);
     await shot("stale-refused");
-    await byId("undo").click();
+
+    await button("Regenerate").click();
+    current = await turn("B");
+    assert.equal(current.open.prompt, "Stop after one move");
+    const fresh = move(b, 320, 160);
+    await current.preview("replacement", fresh);
+    const latest = chat.getByRole("article").last();
+    await expect(latest).toContainText("Preview at X 320, Y 160");
+    await expect.poll(previewPixels).toBeGreaterThan(100);
+    await checkRevision(4);
+    assert.equal((await state(b.id)).preview.revision, 4);
+    assert.equal((await card(b.id)).x, 96);
+    await shot("fresh-preview");
+    await current.commit("replacement", fresh);
+    await current.commit("replacement", fresh);
+    await current.done();
+    assert.deepEqual((await settled(b.id, 3)).slice(-2), [
+      { state: "completed", calls: ["refused"] },
+      { state: "completed", calls: ["committed"] },
+    ]);
     await checkRevision(5);
+    await expect.poll(previewPixels).toBe(0);
+    await expect(latest).toContainText("Move · Committed");
+    await expect(button("Undo reply")).toBeEnabled();
+    await expect(x).toHaveValue("320");
+    assert.deepEqual([(await card(b.id)).x, (await card(b.id)).y], [320, 160]);
+    await shot("fresh-commit");
+    await button("Undo reply").click();
+    await checkRevision(6);
+    await expect(latest).toContainText("Move · Undone");
+    await expect(chat).toContainText("Move · Refused · Stale");
+    await expect(button("Undo reply")).toHaveCount(0);
+    await expect(x).toHaveValue("96");
+    assert.deepEqual([(await card(b.id)).x, (await card(b.id)).y], [96, 40]);
+    assert.equal((await card(a.id)).x, 300);
+    await shot("fresh-undo");
+    await byId("undo").click();
+    await checkRevision(7);
     assert.equal((await card(b.id)).x, 40);
-    console.log("Stale replacement refused at x=96, document Undo restored x=40");
+    console.log("Retry after stale refusal moved once to x=320, Undo reply restored x=96, document Undo restored x=40");
 
     await control(b.id, "send", "Close me");
     await turn("B");
