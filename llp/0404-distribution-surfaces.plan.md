@@ -32,6 +32,7 @@
 | `0404/chat-outcomes` | Stopping and completing synthetic web replies each record one local AI info event without private fields. Late messages, repeated snapshots and opt-out add no events. The workspace request sink stays silent. (Step 18) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/native-diagnostics-preference` | Native Settings defaults local diagnostics on, remembers opt-out and re-enable across background relaunches, reports a refused re-enable and sends no HTTP requests through the witness sink. (Step 19) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-fig-diagnostics` | A malformed local FIG records one classified native failure. Opt-out preserves it across relaunch, re-enable resumes recording and a valid retry leaves the log intact. The HTTP sink stays silent. (Step 20) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
+| `0404/native-diagnostics-stats` | Native Settings shows the local event count and rounded compact JSON size, including the empty log and retained events after opt-out and relaunch. It leaves malformed logs intact. (Step 21) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -248,6 +249,16 @@ The HTTP sink stayed silent.
 Both headless browsers and Exact Contract, web, macOS and test
 passed. Hostless verify retained the Step 19 findings.
 
-Next open step: show the count and size of the local log in
-native Settings. Compare empty, recorded and opted-out states
-across relaunch with sharing off (Step 21).
+Step 21, [Native diagnostics count and size](../evidence/0404.md#step-21-native-diagnostics-count-and-size),
+adds the missing summary below the local diagnostics hint. The
+background captures show one retained event after opt-out and two
+after re-enable. Empty logs show 1 KB. Counting UTF-8 bytes or Unicode
+scalars failed the boundary comparison. The HTTP sink stayed silent.
+Both headless browsers and Exact Contract, web, macOS and test passed.
+Hostless verify retained the Step 20 findings. The replay uses synthetic
+stores and covers one process at a time.
+
+Next open step: confirm or cancel clearing the native log. Check
+that the count survives cancellation and failed deletion, and that
+successful clearing preserves the recording preference across relaunch
+(Step 22).
