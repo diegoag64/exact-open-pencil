@@ -273,7 +273,9 @@ function dialogDocument(generateId, fixture) {
     label(graph.createNode("FRAME", panel.id, { name: "Description", y: 46, width: 336, height: 26,
       componentPropertyReferences: slot("summary") }), picker ? "Connect to Wi-Fi" : "Choose your connections");
     if (picker) {
+      if (initiallyOpen) graph.createInstance(toggles[0].id, panel.id, { name: "Before", x: 0, y: 8 });
       graph.createInstance(picker.id, panel.id, { name: "Wi-Fi network", x: 48, y: 76 });
+      if (initiallyOpen) graph.createInstance(toggles[0].id, panel.id, { name: "After", x: 240, y: 8 });
     } else if (!empty) {
       for (const [i, name] of ["Wi-Fi", "Bluetooth"].entries()) {
         const y = 82 + i * 56;

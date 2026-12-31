@@ -11111,7 +11111,15 @@ class Workspace {
       event.preventDefault();
       event.stopPropagation();
       const targets = this.dialogTargets(run.dialog);
-      const index = targets.indexOf(run.overlay.getRootNode().activeElement);
+      const active = run.overlay.getRootNode().activeElement;
+      // An option is programmatically focused, outside the tab sequence.
+      // Resume just after its trigger, including a delegated Button.
+      if (run.dialog.children.has(active?.parentNode)) {
+        const picker = [...run.overlays.values()].find(layer => layer.content === active.parentNode);
+        const trigger = targets.findLastIndex(target => picker.targets.includes(target));
+        if (trigger >= 0) targets.splice(trigger + 1, 0, active);
+      }
+      const index = targets.indexOf(active);
       const next = event.shiftKey ? (index <= 0 ? targets.length - 1 : index - 1) : (index + 1) % targets.length;
       (targets[next] ?? run.overlay).focus({ preventScroll: true });
       return;

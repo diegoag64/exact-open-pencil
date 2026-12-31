@@ -697,6 +697,18 @@ async function check(browser, name) {
       await stop.click();
       assert.deepEqual(await state(), selectState);
       await startDialog("open-dialog-select");
+      await expect(dialog.getByRole("switch", { name: "Before" })).toBeFocused();
+      await page.keyboard.press(tab);
+      await expect(picker).toBeFocused();
+      await page.keyboard.press("ArrowDown");
+      await expect(studio).toBeFocused();
+      await page.keyboard.press(tab);
+      await expect(dialog.getByRole("switch", { name: "After" })).toBeFocused();
+      await page.keyboard.press("Shift+" + tab);
+      await expect(picker).toBeFocused();
+      await page.keyboard.press("ArrowDown");
+      await expect(studio).toBeFocused();
+      await page.keyboard.press("Shift+" + tab);
       await expect(picker).toBeFocused();
       await page.keyboard.press("ArrowDown");
       await expect(studio).toBeFocused();
