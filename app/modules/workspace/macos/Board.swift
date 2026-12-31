@@ -617,6 +617,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   var selected: ((String, Bool) -> Void)?
   var unsaved: ((String) -> Void)?
   private var pendingClose: (id: String, revision: Int, owner: String)?
+  // Keep companion writes out of the gap between a storage acknowledgement
+  // in WebKit and AppKit retiring the tab or presenting the saved revision.
+  private var finishingDocument: String?
   var onAutomationConsent: ((String) -> Void)?
   private var pendingAutomationConsent: (tabId: String, reply: ([String: Any]) -> Void)?
   private var automationCalls = Set<String>()
@@ -5521,7 +5524,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let targetEngine = pending.id == active ? engine : tabs[pending.id]?.engine
     guard target?.dirty == true else { return }
     if choice == "discard", target?.revision == pending.revision, let engine = targetEngine {
-      run(onSuccess: { [weak self] in self?.removeTab(at: index) }) {
+      run(onSuccess: { [weak self] in self?.removeTab(at: index) }) { [self] in
+        finishingDocument = pending.id
+        defer { finishingDocument = nil }
         let _: Bool = try await engine.request(["op": "scopedDiscard"])
       }
     }
@@ -5675,11 +5680,20 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return reply
   }
 
+  func agent(in id: String) -> NativeAgent? {
+    guard !closed, order.contains(id) else { return nil }
+    return (active == id ? engine : tabs[id]?.engine)?.agent
+  }
+
   private func awaitingAutomation(_ id: String) -> Bool {
-    automationCalls.contains(id) || automationRefreshes.contains(id)
+    automationCalls.contains(id) || automationRefreshes.contains(id) || agent(in: id)?.acting == true
   }
 
   private func bindEngine(_ target: Engine, tabId: String) {
+    target.agent.canEdit = { [weak self, weak target] in
+      guard let self, let target else { return false }
+      return self.agent(in: tabId) === target.agent && pendingClose?.id != tabId && finishingDocument != tabId
+    }
     target.onAutomationConsent = { [weak self, weak target] prompt, reply in
       guard let self, let target, !closed, order.contains(tabId), pendingAutomationConsent == nil,
             pendingClose == nil, window?.attachedSheet == nil, let onAutomationConsent,
@@ -6249,6 +6263,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         self.closeTab()
       }
     }) { [self] in
+      finishingDocument = id
+      defer { finishingDocument = nil }
       let grant = ScopedFile(url, access: .create)
       engine.scopedFiles.grant(grant)
       defer { engine.scopedFiles.revoke(grant.id) }
