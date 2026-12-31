@@ -14,19 +14,31 @@ def move(action, call, x=340, y=160):
     return json.dumps({"type": "event", "event": event})
 
 
+def wait_for(path):
+    deadline = time.monotonic() + 15
+    while not Path(path).exists():
+        if time.monotonic() >= deadline:
+            raise TimeoutError("No retry acknowledgement")
+        time.sleep(0.02)
+
+
 call = "one"
 if mode == "partial":
     print(move("commit", call, 180, 80))
     call = "two"
+if mode == "delayed":
+    print(move("preview", call, 240))
+    # The witness holds this complete event at the native reply boundary.
+    print(move("commit", call, 240), flush=True)
+    time.sleep(15)
+    sys.exit()
+if mode == "resume":
+    print(move("preview", call, 300), flush=True)
+    wait_for("late.sent")
 print(move("preview", call), flush=True)
-if mode == "gated":
-    # Let AppKit check the undo boundary before the replacement commit.
-    deadline = time.monotonic() + 15
-    while not Path("retry.ready").exists():
-        if time.monotonic() >= deadline:
-            raise TimeoutError("No retry acknowledgement")
-        time.sleep(0.02)
-if mode in ("retry", "gated"):
+if mode in ("gated", "resume"):
+    wait_for("retry.ready")
+if mode in ("retry", "gated", "resume"):
     print(move("commit", call))
     print(move("commit", call))
     print('{"type":"done"}', flush=True)
