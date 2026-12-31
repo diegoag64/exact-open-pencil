@@ -53,6 +53,8 @@
 
 **Step 25.** Commit the replacement's first move and cancel close while its second call previews. Discard the owner, check the stream abort and deliver the second commit while another tab previews a move with the same request and call IDs. Check the live move through duplicate delivery, Undo reply and document Undo. Redo the stopped tab's manual move independently.
 
+**Step 26.** Keep the owner open and stop the replacement while its second move previews. Deliver the held commit after the abort. Check that Undo reply reverses the first move once and document Undo reverses the preceding manual move.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -105,4 +107,6 @@
 
 [Step 25 evidence](../evidence/0401.md#step-25-discard-during-the-second-preview) extends the discard trial past a committed move to X 180. The host catches a misnumbered abort and a misrouted second commit that escaped Step 24. The live retry keeps its X 340 preview, commits once and undoes to X 96.
 
-Next, stop the replacement during its second preview with the tab still open. Deliver the held second commit and check Undo reply reverses only the first move before document Undo reverses the manual edit. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 26 evidence](../evidence/0401.md#step-26-stop-during-the-second-preview) covers the stopped reply that survives in the open tab. Chromium, WebKit and background AppKit keep X 180 after late delivery, then restore X 96 and X 40 in order. The new probes catch lost undo history, a false Completed status and a late write. Exact host checks passed with the same hostless and ownership findings as the base.
+
+Next, use Regenerate on that stopped reply before Undo reply. Check that it rolls the first move back to X 96 once, then deliver the stopped request's second commit during the fresh preview and check both undo boundaries after the fresh commit. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.

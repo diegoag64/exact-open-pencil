@@ -1002,6 +1002,25 @@ extension Board {
                closingBridge.observed == nil && newBridge.observed == nil, "Late result reopened a retry")
     try capture("close-redo")
 
+    func holdPreview(partial: Bool) async throws
+      -> (Layer, NativeAgent, DelayedCompanion, AgentChat, DelayedCompanion.Commit, Engine, Process) {
+      let initialChildren = children.count
+      let callID = partial ? "two" : "one"
+      mode = partial ? "delayed-second" : "delayed"
+      let (oldLayer, oldAgent, oldBridge, oldChat, oldLookup) = try await holdRetry()
+      oldBridge.holdCall = callID
+      try await oldLookup.reply(["type": "credential", "credential": current])
+      try await wait("commit held behind owner preview") {
+        oldBridge.held != nil && oldAgent.state?.preview?.intent.x == 240 && !oldAgent.acting
+      }
+      guard let commit = oldBridge.held, commit.id == oldLookup.id, oldBridge.previewCall == callID,
+            let oldEngine = engine,
+            children.count == initialChildren + 1, let child = children.last, child.isRunning else {
+        throw Failure("Missing owner child or delayed commit")
+      }
+      return (oldLayer, oldAgent, oldBridge, oldChat, commit, oldEngine, child)
+    }
+
     // Keep the stopped tab's manual Redo while another child reaches its preview.
     try await selectTab(newTab)
     func discardPreview(partial: Bool, survivorRevision: Int) async throws {
@@ -1013,19 +1032,8 @@ extension Board {
       }
       let initialChildren = children.count
       let callID = partial ? "two" : "one"
-      mode = partial ? "delayed-second" : "delayed"
-      let (oldLayer, oldAgent, oldBridge, oldChat, oldLookup) = try await holdRetry()
+      let (oldLayer, oldAgent, oldBridge, oldChat, discardedCommit, oldEngine, child) = try await holdPreview(partial: partial)
       let oldTab = active
-      oldBridge.holdCall = callID
-      try await oldLookup.reply(["type": "credential", "credential": current])
-      try await wait("commit held behind owner preview") {
-        oldBridge.held != nil && oldAgent.state?.preview?.intent.x == 240 && !oldAgent.acting
-      }
-      guard let discardedCommit = oldBridge.held, discardedCommit.id == oldLookup.id, oldBridge.previewCall == callID,
-            let oldEngine = engine,
-            children.count == initialChildren + 1, let child = children.last, child.isRunning else {
-        throw Failure("Missing owner child or delayed commit")
-      }
       closeTab { _ in }
       try expect(pendingClose?.id == oldTab, "Missing preview close prompt")
       resolveClose("cancel")
@@ -1110,5 +1118,52 @@ extension Board {
     history("undo")
     try await wait("restore stopped tab Redo") { state?.revision == 5 }
     try await discardPreview(partial: true, survivorRevision: 5)
+
+    func stopSecondPreview() async throws {
+      let (card, client, bridge, panel, second, document, child) = try await holdPreview(partial: true)
+      defer { client.close() }
+      let tab = active
+      try await checkTabHistory(tab, document, card, 3, 180, 80, undo: "Move", redo: nil)
+      try expect(client.state?.conversation.map(\.state) == ["failed", "streaming"] &&
+                 client.state?.conversation.last?.calls.map(\.state) == ["committed", "preview"] &&
+                 client.state?.preview?.revision == 3 && client.state?.preview?.intent.id == card.id &&
+                 client.state?.preview?.intent.y == 160 && panel.stop.isEnabled && panel.undo.isHidden,
+                 "Expected a second preview over the committed move")
+      try capture("stop-second-preview", preview: true, previewX: 240)
+      panel.stop.performClick(nil)
+      try await wait("stop during second preview") {
+        !child.isRunning && panel.status.stringValue == "Stopped" && panel.undo.isEnabled && !client.acting
+      }
+      func checkStopped(_ firstCall: String, canUndo: Bool) throws {
+        try expect(active == tab && chat === panel && bridge.abortsAtClose == nil &&
+                   bridge.opens == [second.id] && bridge.aborts == [second.id] &&
+                   client.state?.conversation.map(\.state) == ["failed", "stopped"] &&
+                   client.state?.conversation.last?.calls.map(\.state) == [firstCall, "discarded"] &&
+                   client.state?.preview == nil && client.state?.canUndo == canUndo &&
+                   panel.undo.isHidden == !canUndo && panel.again.isEnabled && !panel.again.isHidden &&
+                   panel.status.stringValue == "Stopped", "Wrong stopped retry or controls")
+      }
+      try checkStopped("committed", canUndo: true)
+      let stoppedTranscript = panel.transcript.string
+      try await second.deliver()
+      try await wait("second commit at the stopped host") { bridge.observed != nil && !client.acting }
+      try expect(bridge.observed?["id"] as? Int == second.id && bridge.observed?["callId"] as? String == "two" &&
+                 bridge.observed?["x"] as? Int == 240 && bridge.observed?["revision"] as? Int == 3 &&
+                 panel.transcript.string == stoppedTranscript, "Late second commit changed the reply or document")
+      try checkStopped("committed", canUndo: true)
+      try await checkTabHistory(tab, document, card, 3, 180, 80, undo: "Move", redo: nil)
+      try capture("stop-second-late", previewX: 240)
+      panel.undo.performClick(nil)
+      try await wait("undo the stopped reply") { state?.revision == 4 && panel.undo.isHidden && !client.acting }
+      try checkStopped("undone", canUndo: false)
+      try await checkTabHistory(tab, document, card, 4, 96, 40, undo: "Move", redo: "Move")
+      try capture("stop-second-undo", previewX: 240)
+      history("undo")
+      try await wait("undo the preceding manual move") { state?.revision == 5 }
+      try checkStopped("undone", canUndo: false)
+      try await checkTabHistory(tab, document, card, 5, 40, 40, undo: undone.undo, redo: "Move")
+      try capture("stop-second-document", previewX: 240)
+    }
+    try await stopSecondPreview()
   }
 }

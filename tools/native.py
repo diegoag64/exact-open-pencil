@@ -1272,7 +1272,9 @@ def verify_agents(product, folder, visual_out):
                  "agent-close-pending.png", "agent-close-late.png", "agent-close-redo.png",
                  "agent-discard-preview.png", "agent-discard-late.png", "agent-discard-commit.png",
                  "agent-discard-undo.png", "agent-discard-second-preview.png", "agent-discard-second-late.png",
-                 "agent-discard-second-commit.png", "agent-discard-second-undo.png"):
+                 "agent-discard-second-commit.png", "agent-discard-second-undo.png",
+                 "agent-stop-second-preview.png", "agent-stop-second-late.png",
+                 "agent-stop-second-undo.png", "agent-stop-second-document.png"):
         assert (folder / name).stat().st_size > 0
         if visual_out:
             visual_out.mkdir(parents=True, exist_ok=True)
