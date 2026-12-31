@@ -133,4 +133,6 @@ Review checked an inherited destination after FIG import. Core and the session p
 
 Locked layers and owners cannot accept links. The FIG worker rejects an auto-width layer whose overridden text would overflow an instance frame on an unopened page. Negative controls caught an incorrect width and an omitted instance check. Chromium and WebKit reopened the linked copy. The Chromium captures show the second line taking the first line’s value. Packaged Exact checks passed with the existing hostless gaps. Native component editing and live Figma remain open. The full `0301/components` claim stays `unmeasured`.
 
+Review found that linking imported path lettering could drop the path and its glyphs. The new action excludes path text. A direct request now leaves the original path intact through FIG reopen.
+
 Next, detach just one of two layers from a Text property. Compare the default, the surviving link and the overridden instance with Core before and after FIG import. Check locks, bounds, Undo and FIG reopen.
