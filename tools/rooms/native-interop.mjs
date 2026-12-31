@@ -325,6 +325,39 @@ async function checkConversation(page, panel) {
   await expect(pin).toBeFocused();
   await share.click();
   await expect(inlineReply).toHaveValue("Browser pin draft");
+  const search = panel.getByRole("searchbox", { name: "Search comments" });
+  const empty = panel.getByText("No comments match.", { exact: true });
+  async function checkSearch(name) {
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue(name);
+    await expect(inlineReply).toHaveValue("Browser pin draft");
+    await expect(pin).toHaveAccessibleName("Browser Indigo: Move this pin");
+    await checkTip(0, 0);
+    assert.deepEqual(await snapshot(), centered, "Search changed the browser view or document");
+  }
+  async function checkOldLayer() {
+    await expect(thread).toHaveCount(0);
+    await expect(empty).toBeVisible();
+    await checkSearch("Browser host layer");
+  }
+  await search.fill("Browser host layer");
+  await checkOldLayer();
+  await writeMarker("browser-filtered.txt");
+  await save("search-old", true);
+
+  // Native Share now lists the pin while this guest still filters by the old layer.
+  await waitForMarker("native-search-new.txt");
+  await checkOldLayer();
+  await search.fill("Native guest edit");
+  await expect(empty).toHaveCount(0);
+  await expect(thread).toHaveCount(1);
+  await expect(open).toBeVisible();
+  await expect(open).toBeEnabled();
+  await expect(open).toHaveAttribute("data-thread", start.id);
+  await expect(open).toContainText("#3 ·");
+  await checkSearch("Native guest edit");
+  await save("search-new", true);
+  console.error("PASS browser Share found the moved pin only by its new layer");
   await panel.getByRole("button", { name: "Cancel reply" }).click();
   await expect(pageDraft).toHaveValue("Browser page draft");
   assert.deepEqual(await snapshot(), centered);

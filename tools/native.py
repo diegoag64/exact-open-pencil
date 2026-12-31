@@ -1179,10 +1179,11 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
     assert "PASS mixed room Cancel and whole-thread Delete in both directions" in output, output
     assert "PASS mixed room pin previews, Escape, both drops and stale release" in output, output
     assert "PASS native Share centered the moved pin at 150% and retained the local draft" in output, output
+    assert "PASS native Share found the moved pin only by its new layer" in output, output
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { figFormat } from "@open-pencil/core/io";
-      import { commentAnchor, readComments } from "@open-pencil/scene-graph/comments";
+      import { commentAnchor, listCommentThreads, readComments } from "@open-pencil/scene-graph/comments";
       const folder = process.argv[1];
       const ids = await Bun.file(folder + "/conversation.json").json();
       async function readThreads(side, stage, drop) {
@@ -1196,6 +1197,11 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
           const anchor = commentAnchor(graph, thread.pageId, drop);
           assert.equal(anchor.nodeName, drop.nodeName, name);
           assert.deepEqual(thread, { ...thread, ...anchor }, name);
+          for (const query of ["Browser host layer", "Native guest edit"]) {
+            const results = listCommentThreads(threads, { query, pageId: thread.pageId, author: "",
+              onlyPage: false, onlyMine: false, showResolved: false, sort: "newest" });
+            assert.deepEqual(results.map(t => t.id), query === drop.nodeName ? [thread.id] : [], name);
+          }
         }
         return threads;
       }
@@ -1299,6 +1305,10 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
       console.log("PASS eight mixed room FIGs preserved pin cancellation, canvas and layer anchors");
       assert.deepEqual(await pinPair("share-moved", destination), layer, "Share changed the saved thread");
       console.log("PASS both Share FIGs kept the moved layer anchor and conversation unchanged");
+      for (const stage of ["search-old", "search-new"]) {
+        assert.deepEqual(await pinPair(stage, destination), layer, stage);
+      }
+      console.log("PASS four search FIGs kept the moved thread and matched only the destination layer");
     """, folder], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
@@ -1331,7 +1341,7 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
         for side in ("native", "browser"):
             stages = ["native-resolved", "native-reopened", "both-replies", "native-deleted", "browser-deleted",
                       "native-cancel", "native-removed", "browser-cancel", "browser-removed",
-                      "pin-start", "pin-canvas", "pin-layer", "share-moved"]
+                      "pin-start", "pin-canvas", "pin-layer", "share-moved", "search-old", "search-new"]
             if side == "browser":
                 stages.append("confirm")
             for stage in stages:
@@ -1345,6 +1355,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                     capture = visual_out / f"0402-step58-{side}-{stage}.png"
                 elif stage == "share-moved":
                     capture = visual_out / f"0402-step59-{side}-{stage}.png"
+                elif stage.startswith("search-"):
+                    capture = visual_out / f"0402-step60-{side}-{stage}.png"
                 else:
                     capture = visual_out / f"0402-step57-{side}-{stage}.png"
                 capture.write_bytes(png)

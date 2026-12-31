@@ -3653,18 +3653,54 @@ extension Board {
             pane.scale == 1.5, let mark = marks.pins.first, mark.selected, mark.thread.id == pin.id,
             mark.frame.minX == at.x, mark.frame.maxY == at.y
       else { throw Failure("Native Share did not center the moved pin at 150%") }
-      guard composer.stringValue == "Native page draft", (reply.currentEditor() as? NSTextView)?.string == "Native pin draft",
+      guard composer.stringValue == "Native page draft", reply.stringValue == "Native pin draft",
             let state, !busy, !state.dirty, state.revision == dropped, roomComments == [movedPin],
             state.page == saved.page, state.visit == saved.visit, state.selection == saved.selection,
             state.undo == saved.undo, state.redo == saved.redo
-      else { throw Failure("Share lost native Reply focus or draft, or changed the document") }
+      else { throw Failure("Share lost a native draft or changed the document") }
     }
-    try checkOpenedPin()
+    func checkReplyFocus() throws {
+      try checkOpenedPin()
+      guard (reply.currentEditor() as? NSTextView)?.string == "Native pin draft"
+      else { throw Failure("Share lost native Reply focus") }
+    }
+    try checkReplyFocus()
     try writeMarker("native-opened.txt")
     _ = try await waitForMarker("browser-opened.txt")
-    try checkOpenedPin()
+    try checkReplyFocus()
     try await save("share-moved", capturePNG: true)
     print("PASS native Share centered the moved pin at 150% and retained the local draft")
+
+    _ = try await waitForMarker("browser-filtered.txt")
+    try checkReplyFocus()
+    guard let search = find(controls, "room-comment-search") as? NSSearchField,
+          search.accessibilityLabel() == "Search comments", !search.isHiddenOrHasHiddenAncestor,
+          search.stringValue.isEmpty, list.string.contains(pin.text),
+          window.makeFirstResponder(search), let query = search.currentEditor() as? NSTextView
+    else { throw Failure("Missing native Share search after the move") }
+    func searchLayer(_ name: String, matches: Bool) throws {
+      query.selectAll(nil)
+      query.insertText(name, replacementRange: query.selectedRange())
+      content.layoutSubtreeIfNeeded()
+      try checkOpenedPin()
+      guard window.firstResponder === query, query.string == name,
+            picker.selectedItem?.title.contains(pin.text) == true, !reply.isHiddenOrHasHiddenAncestor
+      else { throw Failure("Native search lost focus or its Reply target") }
+      let options = picker.itemArray.dropFirst().filter { !$0.isHidden }
+      if matches {
+        guard list.string.hasPrefix("#3 · "), list.string.contains(pin.text), options.count == 1,
+              options.first === picker.selectedItem, picker.isEnabled
+        else { throw Failure("Missing moved pin in native layer search") }
+      } else {
+        guard list.string == "No comments match.", options.isEmpty
+        else { throw Failure("Old layer still finds the native pin") }
+      }
+    }
+    try searchLayer("Browser host layer", matches: false)
+    try await save("search-old", capturePNG: true)
+    try searchLayer("Native guest edit", matches: true)
+    try await save("search-new", capturePNG: true)
+    print("PASS native Share found the moved pin only by its new layer")
     _ = try await waitForMarker("interop-done.txt")
     print("PASS native-to-browser room interop, reconnect convergence, and reverse join")
   }
