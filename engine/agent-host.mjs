@@ -84,6 +84,7 @@ export function createAgentHost({ view, visible, enqueue, ready, publish, change
 
   let pending;
   const owner = createAgentEdits({
+    historyLimit: 8,
     view: {
       ...view,
       apply: message => ready() ? view.apply(message) : { reason: "busy" },
