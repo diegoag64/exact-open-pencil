@@ -182,7 +182,9 @@ actor ScopedFileRecords {
   private func recentDiagnostics(_ events: [[String: Any]]) -> [DiagnosticRow] {
     guard let ordered = try? orderedDiagnostics(events) else { return [] }
     var seen = Set<String>()
-    return ordered.suffix(20).reversed().compactMap { entry in
+    // Keep only the safe projection for paging. Contract can hold one full
+    // retention window, even when a smaller requested limit failed to prune.
+    return ordered.suffix(Self.retentionRange.upperBound).reversed().compactMap { entry in
       // UUID parsing alone accepts a NUL followed by arbitrary text.
       guard entry.id.utf8.count == 36, UUID(uuidString: entry.id) != nil, seen.insert(entry.id).inserted,
             abs(entry.timestamp) <= 8.64e15,

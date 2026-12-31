@@ -36,6 +36,7 @@
 | `0404/native-clear-diagnostics` | Native Settings confirms Clear. Cancel, Escape and failed deletion retain local events. Retry clears only the log and preserves the recording preference across relaunch. (Step 22) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-diagnostics-retention` | Native Settings keeps the newest events at the chosen limit through relaunch and later FIG failures. Invalid or refused edits preserve the log and limit. Failed pruning offers Retry even after relaunch. (Step 23) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-recent-diagnostics` | Native Settings lists the newest 20 local FIG failures first. Cancel and refused deletion preserve expanded fields. Confirmed Clear removes the rows and details through relaunch. (Step 24) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
+| `0404/native-diagnostics-paging` | Show more adds up to 20 older native FIG failures, focuses the first added event and keeps expansion and failure status. Successful Clear resets the open panel to 20 on refill. (Step 25) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -290,5 +291,16 @@ browsers and Exact Contract, web, macOS and test passed. Hostless
 verify retained the Step 23 findings. The replay uses synthetic stores
 and accessibility presses. Native keyboard activation remains unverified.
 
-Next open step (Step 25) is older native events. Compare Show more,
-expansion across pages and reset after Clear with Step 11.
+Step 25, [Older native events](../evidence/0404.md#step-25-older-native-events),
+extends Step 24's first page through Show more. AppKit captures
+show an expanded save at 40 of 50 and the last page. Focus moved
+to rows 21 and 41. Failed pruning kept Retry and failed deletion
+kept the error. Clear and immediate refill showed 20 of 21. Controls
+caught repeated IDs, hidden fields, a private name and stale paging.
+Both headless browsers and Exact Contract, web, macOS and test passed.
+Hostless verify retained Step 24's findings. The background replay
+uses synthetic stores and accessibility presses in one panel at a time.
+
+Next open step (Step 26) is native level and category filtering.
+Compare choices, full totals and first-page reset with Step 12
+using classified synthetic events.

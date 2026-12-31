@@ -102,6 +102,10 @@ extension Board {
   func testFieldTraversal() {
     if trial.hasPrefix("welcome-diagnostics-") {
       precondition(DiagnosticsSink.registered)
+      if trial == "welcome-diagnostics-refill" {
+        NotificationCenter.default.addObserver(self, selector: #selector(refillDiagnostics),
+                                               name: ScopedFileRecords.diagnosticsChanged, object: nil)
+      }
       return
     }
     guard trial.hasPrefix("welcome-rtl-home-event-"), let count = Int(trial.suffix(1)), (1...4).contains(count) else { return }
@@ -116,6 +120,15 @@ extension Board {
         try? await Task.sleep(for: .milliseconds(150))
       }
       print("field traversal finished")
+    }
+  }
+
+  @objc private func refillDiagnostics(_ change: Notification) {
+    NotificationCenter.default.removeObserver(self, name: ScopedFileRecords.diagnosticsChanged, object: nil)
+    Task {
+      let records = ScopedFileRecords.shared
+      guard await records.diagnosticsSnapshot().stats?.count == 0 else { return }
+      for _ in 0..<21 { try await records.recordFIGOpenFailure() }
     }
   }
 
