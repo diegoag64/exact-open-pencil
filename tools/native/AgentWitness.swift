@@ -401,13 +401,16 @@ extension Board {
     // Cover the failed move with a user edit on the same card before retrying.
     try FileManager.default.removeItem(at: release)
     let failedChild = try await interruptReply(at: 10, captureName: "manual-partial")
-    guard state?.selection == [target.id], xField.isEnabled,
-          window.makeFirstResponder(xField), let editor = xField.currentEditor() else {
-      throw Failure("Cannot edit the failed reply's card")
+    func editCardX(_ value: String) throws {
+      guard state?.selection == [target.id], xField.isEnabled,
+            window.makeFirstResponder(xField), let editor = xField.currentEditor() else {
+        throw Failure("Cannot edit the selected card")
+      }
+      editor.selectAll(nil)
+      editor.insertText(value)
+      window.makeFirstResponder(self)
     }
-    editor.selectAll(nil)
-    editor.insertText("72")
-    window.makeFirstResponder(self)
+    try editCardX("72")
     try await wait("manual edit above failed reply") {
       state?.revision == 11 && controls.undo.isHidden && client.state?.canUndo == false
     }
@@ -459,5 +462,46 @@ extension Board {
     history("redo")
     try await checkHistory(18, 340, 160, failedMove: "committed", retry: "committed")
     try expect(state?.redo == nil, "Extra history after retry")
+
+    // Regenerate again, but edit after the child has proposed its replacement.
+    try FileManager.default.removeItem(at: release)
+    controls.again.performClick(nil)
+    try await wait("replacement preview after rollback") {
+      state?.revision == 19 && client.state?.preview?.revision == 19 &&
+        processCalls() == ["preview"] && !client.acting
+    }
+    try checkCard(19, 72, 80)
+    try expect(children.count == 8 && children[7].isRunning &&
+               controls.transcript.string.contains("Preview at X 340, Y 160"),
+               "Missing live replacement proposal")
+    try capture("stale-preview", preview: true)
+    try editCardX("96")
+    try await wait("manual edit hides the replacement") {
+      state?.revision == 20 && client.state?.preview == nil && !client.acting
+    }
+    try checkCard(20, 96, 80)
+    try expect(children[7].isRunning && controls.status.stringValue == "Streaming" &&
+               !controls.transcript.string.contains("Preview at X"), "Edit ended the turn or left a stale proposal")
+    try capture("stale-edit")
+    try Data().write(to: release)
+    try await wait("replacement child finished") {
+      !children[7].isRunning && controls.status.stringValue == "Completed" && !client.acting
+    }
+    try checkCard(20, 96, 80)
+    let recent = client.state?.conversation.suffix(2)
+    try expect(recent?.first?.calls.map(\.state) == ["undone"] && processCalls() == ["refused"] &&
+               recent?.last?.calls.first?.reason == "stale" && client.state?.preview == nil &&
+               controls.transcript.string.contains("Move · Refused · Stale") &&
+               controls.undo.isHidden && controls.again.isEnabled && !controls.again.isHidden &&
+               state?.redo == nil, "Stale replacement changed reply history or controls")
+    try capture("stale-refused")
+    history("undo")
+    try await wait("undo intervening edit") { state?.revision == 21 }
+    try checkCard(21, 72, 80)
+    history("redo")
+    try await wait("redo intervening edit") { state?.revision == 22 }
+    try checkCard(22, 96, 80)
+    try expect(state?.redo == nil && active == owner && children.count == 8 &&
+               processCalls() == ["refused"] && controls.undo.isHidden, "Unexpected history after stale commit")
   }
 }

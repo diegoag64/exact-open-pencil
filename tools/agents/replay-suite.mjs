@@ -274,6 +274,41 @@ await check(async () => {
 
 await check(async () => {
   const f = fixture(async function* (id) {
+    yield commit("first", move(id, 10));
+  }, async function* (id) {
+    yield proposal("replacement", move(id, 20));
+    assert.equal(f.owner.snapshot().preview.intent.x, 20);
+    assert.equal(f.editor.apply(f.editor.request(move(id, 30))).reason, undefined);
+    assert.equal(f.owner.snapshot().preview, null);
+    yield commit("replacement", move(id, 20));
+    yield commit("replacement", move(id, 20));
+  });
+  await f.owner.send("Move the card");
+  await f.owner.regenerate();
+  const turns = [reply("completed", [call("undone")]), reply("completed", [call("refused", "stale")])];
+  f.expect(30, turns);
+  assert.equal(f.owner.undo(), false);
+  f.editor.apply(f.editor.request({ kind: "undo" }));
+  f.expect(0, turns, { redo: "Move" });
+});
+
+await check(async () => {
+  const f = fixture(async function* (id) {
+    yield proposal("first", move(id, 10));
+    f.editor.apply(f.editor.request(move(id, 30)));
+    yield commit("second", move(id, 20));
+    yield proposal("first", move(id, 15));
+    assert.equal(f.owner.snapshot().preview, null);
+    yield commit("first", move(id, 15));
+  });
+  await f.owner.send("Update a stale proposal after another call commits");
+  f.expect(20, [reply("completed", [call("refused", "stale"), call("committed")])]);
+  assert.equal(f.owner.undo(), true);
+  f.expect(30, [reply("completed", [call("refused", "stale"), call("undone")])], { redo: "Move" });
+});
+
+await check(async () => {
+  const f = fixture(async function* (id) {
     yield proposal("first", move(id, 10));
     yield commit("second", move(id, 20));
     yield commit("first", move(id, 10));

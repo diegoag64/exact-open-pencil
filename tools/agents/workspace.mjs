@@ -225,6 +225,29 @@ async function run(engine, origin) {
     await button("Undo reply").click();
     await checkRevision(3);
     assert.equal((await card(b.id)).x, 40);
+
+    await button("Regenerate").click();
+    current = await turn("B");
+    await current.preview("replacement", move(b, 240));
+    await expect.poll(previewPixels).toBeGreaterThan(100);
+    const x = page.getByRole("spinbutton", { name: "X", exact: true });
+    await x.fill("96");
+    await x.press("Enter");
+    await checkRevision(4);
+    await expect.poll(previewPixels).toBe(0);
+    await current.commit("replacement", move(b, 240));
+    await current.done();
+    assert.deepEqual((await settled(b.id, 2)).at(-1), { state: "completed", calls: ["refused"] });
+    await expect(chat).toContainText("Move · Refused · Stale");
+    await expect(button("Undo reply")).toHaveCount(0);
+    await checkRevision(4);
+    assert.equal((await card(b.id)).x, 96);
+    await shot("stale-refused");
+    await byId("undo").click();
+    await checkRevision(5);
+    assert.equal((await card(b.id)).x, 40);
+    console.log("Stale replacement refused at x=96, document Undo restored x=40");
+
     await control(b.id, "send", "Close me");
     await turn("B");
     await byId("close").click();

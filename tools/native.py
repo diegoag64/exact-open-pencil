@@ -1194,7 +1194,8 @@ def verify_agents(product, folder, visual_out):
                  "agent-process.png", "agent-exit.png", "agent-retry.png",
                  "agent-partial.png", "agent-partial-exit.png", "agent-parked-retry.png",
                  "agent-parked-undo.png", "agent-manual-partial.png", "agent-manual-partial-exit.png",
-                 "agent-manual.png", "agent-manual-preview.png", "agent-manual-retry.png", "agent-manual-undo.png"):
+                 "agent-manual.png", "agent-manual-preview.png", "agent-manual-retry.png", "agent-manual-undo.png",
+                 "agent-stale-preview.png", "agent-stale-edit.png", "agent-stale-refused.png"):
         assert (folder / name).stat().st_size > 0
         if visual_out:
             visual_out.mkdir(parents=True, exist_ok=True)
@@ -4068,7 +4069,7 @@ def verify_board_specs(product, folder, visual_out):
     output = launch(product, folder, "board-specs", "wait:25000", "light")
     assert "Passed background macOS boards and Markdown specs" in output, output
     for name in ("0302-macos-board.png", "0302-macos-spec.png", "0302-macos-links.png",
-                 "0302-macos-tokens.png", "0302-macos-design-r.png", "0302-macos-board-r.png",
+                 "0302-macos-tokens.png", "0302-macos-design-md.png", "0302-macos-design-r.png", "0302-macos-board-r.png",
                  "0302-macos-connected.png", "0302-macos-moved.png",
                  "0302-macos-deleted.png", "0302-macos-restored.png",
                  "0302-macos-jam-reopen.png", "0302-macos-jam-moved.png", "0302-macos-jam-resaved.png",
