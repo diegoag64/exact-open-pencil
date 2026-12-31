@@ -298,7 +298,68 @@ extension Board {
     }
   }
 
+  private func testPagePreparations() async throws {
+    try await settle()
+    guard let engine, state?.pageName == "Find Source", window?.makeFirstResponder(self) == true else {
+      throw Failure("Expected the first page")
+    }
+    try await page(false)
+    if trial.hasSuffix("-resume") {
+      precondition(!diagnosticsEnabled)
+      engine.witnessNativeReply = { [weak self] request in
+        guard request["op"] as? String == "nextPage" else { return }
+        precondition(self?.figPreparation == nil)
+        self?.diagnosticsEnabled = true
+      }
+      try await page(true)
+      guard diagnosticsEnabled, state?.pageName == "Find Destination" else { throw Failure("Disabled switch") }
+      engine.witnessNativeReply = { [weak self] request in
+        if request["op"] as? String == "previousPage" { self?.dispose() }
+      }
+      try await page(false)
+      guard closed else { throw Failure("Expected teardown during Page Up") }
+    } else {
+      engine.witnessNativeReply = { [weak self] request in
+        guard request["op"] as? String == "nextPage" else { return }
+        precondition(self?.figPreparation?.kind == .pageSwitch)
+        try? await Task.sleep(for: .seconds(1))
+      }
+      try await page(true)
+      engine.witnessNativeReply = nil
+      guard state?.pageName == "Find Destination" else { throw Failure("Page Down") }
+      let visit = state?.visit
+      try await page(true)
+      guard state?.pageName == "Find Destination", state?.visit == visit,
+            notice.stringValue == "This page has unsupported layers." else { throw Failure("Unsupported page") }
+      try await page(false)
+      guard state?.pageName == "Find Source" else { throw Failure("Page Up") }
+      engine.witnessNativeReply = { [weak self] request in
+        guard request["op"] as? String == "nextPage" else { return }
+        self?.diagnosticsEnabled = false
+        self?.diagnosticsEnabled = true
+      }
+      try await page(true)
+      guard state?.pageName == "Find Destination" else { throw Failure("Switch during toggle") }
+      engine.witnessNativeReply = { [weak self] request in
+        if request["op"] as? String == "previousPage" { self?.diagnosticsEnabled = false }
+      }
+      try await page(false)
+      guard state?.pageName == "Find Source", state?.dirty == false, state?.revision == 0 else {
+        throw Failure("Switch during disable")
+      }
+    }
+    print("page preparations settled")
+  }
+
   func testOpen() {
+    if trial.hasPrefix("welcome-diagnostics-pages-") {
+      open(folder.appendingPathComponent("PRIVATE_NAME.fig"))
+      Task {
+        do { try await testPagePreparations() }
+        catch { print("page preparation failed", error) }
+      }
+      return
+    }
     if trial.hasPrefix("welcome-diagnostics-runtime-") {
       run { [self] in
         try await loadDocument(nil, name: "Synthetic")
