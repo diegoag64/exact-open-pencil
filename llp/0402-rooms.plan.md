@@ -52,6 +52,7 @@
 | `0402/native-comment-search` | Native Share filters the current page's list and picker by text, author, live replies and stored page or layer name. Search respects Show resolved and preserves pins, drafts and search focus across incoming replies. (Step 43) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-my-threads` | Only my threads keeps threads the current guest started or replied to in native Share's list and picker. It follows renames and live replies, combines with search and Show resolved, and restores the local preference. Other peers, canvas pins and drafts stay independent. (Step 44) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-thread-sort` | Native Share lists current-page threads and Reply choices newest first by start time and restores oldest first locally. Ties keep input order. Sorting preserves the selected pin and drafts through filters and live replies. Peers choose independently. (Step 45) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
+| `0402/native-thread-numbers` | Native Share labels current-page threads with the live page name and document-wide creation number. Reply uses the same numbers. Deleted threads reserve slots across pages, filters, both sort directions and scoped FIG saves. (Step 46) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 
 ## Implementation
 
@@ -414,5 +415,15 @@ The earlier app lacked a sort menu. Reversing the room array swapped
 tied starts and failed the witness. The signed Exact build passed.
 Hostless verification repeated the baseline findings. Background AppKit
 restored the preference on a new board. Foreground navigation and a
-full relaunch remain open. Next, qualify native Share thread numbers
-across pages, deletions and sort directions.
+full relaunch remain open.
+
+[Step 46 evidence](../evidence/0402.md#step-46-native-share-thread-numbers)
+shows #2 on Second page and #3 and #4 on Anchor review. The earlier
+list and Reply picker showed only authors and excerpts. Both now use
+the pinned document numbers in either order. Counting only live threads
+changed #4 to #3. Checking only IDs left stale Reply numbers. Both
+mutations failed the witness. The signed Exact build passed.
+Hostless verification repeated the baseline findings. Background
+AppKit used a seeded deletion and simulated late numbering updates.
+Next, qualify native Share listing and opening threads across pages
+with Only current page and draft retention as in Step 21.
