@@ -864,6 +864,7 @@ if __name__ == "__main__":
     mode.add_argument("--viewport", action="store_true", help="run only browser viewport tests on Chromium and WebKit")
     mode.add_argument("--authoring", action="store_true", help="check shape, component and library authoring on Chromium and WebKit")
     mode.add_argument("--motion", action="store_true", help="check web workspace motion scrubbing")
+    mode.add_argument("--behaviours", action="store_true", help="check web Button and Switch interaction playback")
     mode.add_argument("--motion-negative-control", action="store_true", help="run the frozen-clock motion control")
     mode.add_argument("--help-menu", action="store_true", help="run only Help and menu keyboard tests on Chromium and WebKit")
     mode.add_argument("--find", action="store_true", help="check workspace Find on Chromium and WebKit")
@@ -940,6 +941,15 @@ if __name__ == "__main__":
                 shutil.copyfile(capture / "chromium-find.png", os.environ["PENCIL_FIND_PNG"])
             if "PENCIL_FIND_REPLACE_PNG" in os.environ:
                 shutil.copyfile(capture / "chromium-find-replace.png", os.environ["PENCIL_FIND_REPLACE_PNG"])
+        elif options.behaviours:
+            capture = work / "behaviours"
+            capture.mkdir()
+            fixture = (ROOT / "tools/file/behaviour-fixture.mjs").read_text()
+            subprocess.run([bun, "-e", fixture, "--", capture], cwd=SOURCE, check=True)
+            subprocess.run(["node", ROOT / "tools/file/behaviour.mjs", SOURCE, dist, capture], check=True)
+            subprocess.run([bun, "-e", fixture, "--", capture, "compare"], cwd=SOURCE, check=True)
+            if "BEHAVIOUR_SCREENSHOT" in os.environ:
+                shutil.copyfile(capture / "chromium-preview.png", os.environ["BEHAVIOUR_SCREENSHOT"])
         elif options.motion or options.motion_negative_control:
             capture = work / "motion"
             capture.mkdir()
