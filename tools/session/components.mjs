@@ -1741,7 +1741,7 @@ function sharedSwapState({ graph, set, rows }) {
   };
 }
 
-export async function sharedSwapBindingArchiveCase(equal, ids, send, destination) {
+export async function sharedSwapBindingArchiveCase(equal, ids, send, destination, workspaceNames = false) {
   const { openArchive } = await import("../../engine/archive.mjs");
   const moving = destination !== "detach";
   for (const assignFirst of [true, false]) {
@@ -1749,6 +1749,10 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
     const fixture = () => {
       const nodes = sharedSwapFixture(ids(), true);
       const { graph, rows: [light, dark], custom, premium, set } = nodes;
+      if (workspaceNames) {
+        for (const row of nodes.rows) graph.updateNode(row.layer.id, { name: "Badge" });
+        graph.updateNode(light.member.childIds[1], { name: "Second" });
+      }
       const editor = createEditor({ graph });
       const id = editor.exposeComponentProperty(light.layer.id, "INSTANCE_SWAP", "Badge");
       const other = moving && editor.exposeComponentProperty(dark.layer.id, "INSTANCE_SWAP", "Other");
@@ -1772,6 +1776,7 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
     const [first, second] = member.childIds;
     const properties = design => design.getNode(set.id).componentPropertyDefinitions.filter(def => def.type === "INSTANCE_SWAP");
     const owners = [member, inherited, explicit, dark.member, dark.inherited, dark.explicit];
+    const instances = [inherited, explicit, dark.inherited, dark.explicit];
     const read = design => {
       const defs = properties(design);
       const name = id => defs.find(def => def.id === id)?.name;
@@ -1779,7 +1784,8 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
         properties: defs.map(def => [def.name, def.defaultValue]),
         links: [first, second, dark.layer.id].map(id => design.getNode(id).componentPropertyReferences
           .map(ref => [ref.field, name(ref.propertyId)])),
-        assignments: [inherited, explicit, dark.inherited, dark.explicit].map(node =>
+        members: instances.map(node => design.getNode(node.id).componentId),
+        assignments: instances.map(node =>
           Object.entries(design.getNode(node.id).componentPropertyAssignments).map(([key, value]) => [name(key), value]).sort()),
         children: owners.map(node => design.getChildren(node.id).map(child => child.componentId)),
       };
@@ -1794,7 +1800,7 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
         : { kind: "componentSwapUnbind", id: set.id, propertyId: badge.id, layerId: second };
       const childIds = design => owners.map(node => [...design.getNode(node.id).childIds]);
       const originalIds = childIds(reference);
-      const compare = async linked => {
+      const compare = async (linked, switched) => {
         editor.flushComponentSync();
         const { undo, redo } = writer.snapshot();
         equal([undo, redo], [editor.undo.undoLabel, editor.undo.redoLabel]);
@@ -1803,15 +1809,20 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
         const otherLink = moving ? [["INSTANCE_SWAP", "Other"]] : [];
         const pair = [basic.id, moving && !linked ? premium.id : basic.id];
         const otherChild = [moving ? premium.id : custom.id];
+        const current = switched?.member ?? member.id;
+        const badges = switched?.badges ?? [custom.id, assignFirst ? pair[1] : custom.id];
         equal(expected, {
           properties: moving ? [["Badge", basic.id], ["Other", premium.id]] : [["Badge", basic.id]],
           links: [link, linked ? link : otherLink, otherLink],
+          members: [member.id, current, dark.member.id, dark.member.id],
           assignments: [[], special ? [["Badge", custom.id], ["Other", special.id]] : [["Badge", custom.id]], [], []],
-          children: [pair, pair, [custom.id, assignFirst ? pair[1] : custom.id], otherChild, otherChild, otherChild],
+          children: [pair, pair, badges, otherChild, otherChild, otherChild],
         });
         equal(read(port), expected);
-        equal(childIds(reference), originalIds);
-        equal(childIds(port), originalIds);
+        const expectedIds = originalIds.slice();
+        if (current === dark.member.id) expectedIds[owners.indexOf(explicit)] = [`I${explicit.id};${dark.layer.id}`];
+        equal(childIds(reference), expectedIds);
+        equal(childIds(port), expectedIds);
         const reopened = await parseFigFile((await figFormat.writeDocument(reference)).data);
         const copy = await openArchive((await figFormat.writeDocument(port)).data);
         try {
@@ -1875,6 +1886,31 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
         editor.undo.redo();
         equal(send(writer, redo).revision, 3);
         await compare(false);
+        if (!moving) return;
+
+        // Core matches layers by name. Dark's Badge follows Light's Badge
+        // in the workspace, but follows Second with the fixture's default names.
+        const secondBadge = assignFirst ? premium.id : custom.id;
+        const darkBadge = workspaceNames ? custom.id : secondBadge;
+        const returnedBadge = workspaceNames ? premium.id : secondBadge;
+        const onDark = { member: dark.member.id, badges: [special?.id ?? darkBadge] };
+        const returned = { member: member.id, badges: [custom.id, special?.id ?? returnedBadge] };
+        const axis = design => design.getNode(set.id).componentPropertyDefinitions.find(def => def.type === "VARIANT").id;
+        let revision = 3;
+        const switchTo = async (value, before, after) => {
+          editor.setInstanceComponentProperty(explicit.id, axis(reference), value);
+          const change = { kind: "instancePropertySet", id: explicit.id, propertyId: axis(port), value };
+          equal(send(writer, change).revision, ++revision);
+          await compare(false, after);
+          editor.undo.undo();
+          equal(send(writer, undo).revision, ++revision);
+          await compare(false, before);
+          editor.undo.redo();
+          equal(send(writer, redo).revision, ++revision);
+          await compare(false, after);
+        };
+        await switchTo("Dark", undefined, onDark);
+        await switchTo("Light", onDark, returned);
       } finally {
         session.close();
         editor.dispose();

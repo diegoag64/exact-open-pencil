@@ -407,11 +407,14 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await select("Light explicit");
     await shared.selectOption({ label: "Custom" });
     await ready(4);
+    await save(4);
+    await downloadCopy("before-move");
     await select("Cards");
     const binding = property => swaps.getByRole("combobox", {
       name: "Link layer: State=Light / Second (" + property + ")", exact: true,
     });
-    const checkMove = async moved => {
+    const checkMove = async (moved, card) => {
+      const { state = "Light", other, badges = ["Custom", "Custom"] } = card ?? {};
       const result = await tab.workers()[0].evaluate(() => {
         const graph = self.viewportTestGraph();
         const roots = graph.getChildren(graph.getPages()[0].id);
@@ -425,8 +428,9 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
           defaults: defs.map(def => [def.name, name(def.defaultValue)]),
           links: [light, dark].flatMap(node => graph.getChildren(node.id).slice(1)
             .map(layer => layer.componentPropertyReferences.map(ref => property(ref.propertyId)))),
+          states: instances.map(node => graph.getNode(node.componentId).componentPropertyValues.State),
           assignments: instances.map(node => Object.entries(node.componentPropertyAssignments)
-            .map(([id, value]) => [property(id), name(value)])),
+            .map(([id, value]) => [property(id), name(value)]).sort()),
           children: [light, ...instances, dark].map(node => graph.getChildren(node.id).slice(1)
             .map(child => name(child.componentId))),
         };
@@ -436,10 +440,11 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       assert.deepEqual(result, {
         defaults: [["Badge", "Basic"], ["Other", "Premium"]],
         links: [["Badge"], [property], ["Other"]],
-        assignments: [[], [["Badge", "Custom"]]],
-        children: [pair, pair, ["Custom", "Custom"], ["Premium"]],
+        states: ["Light", state],
+        assignments: [[], other ? [["Badge", "Custom"], ["Other", other]] : [["Badge", "Custom"]]],
+        children: [pair, pair, badges, ["Premium"]],
       });
-      await expect(binding(property).locator("option:checked")).toHaveText(property);
+      if (!card) await expect(binding(property).locator("option:checked")).toHaveText(property);
     };
     await checkMove(false);
     await detach("Second").press(engine === "webkit" ? "Alt+Tab" : "Tab");
@@ -461,8 +466,58 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await binding("Other").scrollIntoViewIfNeeded();
     if (engine === "chromium" && process.env.PENCIL_SWAP_MOVED_PNG)
       await tab.screenshot({ path: process.env.PENCIL_SWAP_MOVED_PNG });
-    await tab.getByTestId("close").click();
     console.log("Passed shared swap move, assignments, history and FIG reopen", engine, browser.version());
+
+    const otherPicker = swaps.getByRole("combobox", { name: /^Other / });
+    for (const other of [undefined, "Basic"]) {
+      if (other) {
+        await open(copyName("before-move"));
+        await select("Light explicit");
+        await otherPicker.selectOption({ label: other });
+        await ready(1);
+        await select("Cards");
+        await binding("Badge").selectOption({ label: "Other" });
+        await ready(2);
+        await reopen(2, "moved-explicit");
+      }
+      const checkCard = async ({ state, badges }) => {
+        await checkMove(true, { state, badges, other });
+        await select("Light explicit");
+        await expect(menu("State")).toHaveValue(state);
+        await expect(shared).toHaveAccessibleName("Badge Override");
+        await expect(shared.locator("option:checked")).toHaveText("Custom");
+        await expect(otherPicker).toHaveAccessibleName(other ? "Other Override" : "Other Inherited");
+        await expect(otherPicker.locator("option:checked")).toHaveText(other ?? "Premium");
+      };
+      let previous = { state: "Light", badges: ["Custom", "Custom"] };
+      await checkCard(previous);
+      // Dark matches the first Badge by name. On return, Second takes
+      // Other's default or its explicit assignment.
+      for (const next of [
+        { state: "Dark", badges: [other ?? "Custom"] },
+        { state: "Light", badges: ["Custom", other ?? "Premium"] },
+      ]) {
+        await menu("State").selectOption(next.state);
+        await ready(1);
+        await checkCard(next);
+        await tab.getByTestId("undo").click();
+        await ready(2);
+        await checkCard(previous);
+        await tab.getByTestId("redo").click();
+        await ready(3);
+        await checkCard(next);
+        await reopen(3, "moved-" + (other ?? "inherited") + "-" + next.state);
+        await checkCard(next);
+        previous = next;
+        const capturePath = next.state === "Dark" ? process.env.PENCIL_MOVED_DARK_PNG : process.env.PENCIL_MOVED_LIGHT_PNG;
+        if (other && engine === "chromium" && capturePath) {
+          await swaps.scrollIntoViewIfNeeded();
+          await tab.screenshot({ path: capturePath });
+        }
+      }
+      await tab.getByTestId("close").click();
+    }
+    console.log("Passed moved swap switches with inherited and explicit Other, history and FIG reopen", engine, browser.version());
 
     await open(copyName("shared-swap"));
     const switched = {};
