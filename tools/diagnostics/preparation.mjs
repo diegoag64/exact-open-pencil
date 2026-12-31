@@ -150,6 +150,12 @@ export async function exercisePreparations(context, origin, expect, archive, cap
       let rejectRead;
       file.arrayBuffer = () => new Promise((resolve, reject) => { rejectRead = reject; });
       const opening = original.call(this, file);
+      // UI commands serialize. Drive the controller directly to overlap
+      // two preparations on the same worker while the new open is pending.
+      const first = this.beginPreparation("page-switch", "populating-page", this.worker);
+      const second = this.beginPreparation("font-retry", "reading", this.worker);
+      first.complete();
+      window.finishRetry = () => second.fail("font-failed");
       window.finishRead = async () => {
         this.destroy();
         rejectRead(Error("PRIVATE_LATE_FAILURE"));
@@ -160,10 +166,17 @@ export async function exercisePreparations(context, origin, expect, archive, cap
   }, (await module).url());
   await open();
   await page.waitForFunction(() => !!window.finishRead);
+  const superseded = await read(page);
+  assert.equal(superseded.length, 6);
+  check(superseded[5], "page-switch", "cancelled", "populating-page", superseded[5].attributes.durationBucket, null, "superseded");
+  await toggle.click();
+  await page.evaluate(() => window.finishRetry());
+  assert.deepEqual(await read(page), superseded);
+  await toggle.click();
   await page.evaluate(() => window.finishRead());
   const cancelled = await read(page);
-  assert.equal(cancelled.length, 6);
-  check(cancelled[5], "document-open", "cancelled", "decoding", cancelled[5].attributes.durationBucket, null, "tab-closed");
-  await expect(rows).toHaveCount(6);
+  assert.equal(cancelled.length, 7);
+  check(cancelled[6], "document-open", "cancelled", "decoding", cancelled[6].attributes.durationBucket, null, "tab-closed");
+  await expect(rows).toHaveCount(7);
   await expect(rows.first()).toContainText("Cancelled: tab-closed");
 }
