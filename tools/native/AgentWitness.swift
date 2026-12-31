@@ -1175,26 +1175,45 @@ extension Board {
       try expect(bridge.opens == [second.id, fresh.id] && client.state?.preview == nil, "Unexpected fresh stream")
       try await checkTabHistory(tab, document, card, 5, 340, 160, undo: "Move", redo: nil)
       try capture(prefix + "-commit")
-      panel.undo.performClick(nil)
-      try await wait("undo fresh reply") { state?.revision == 6 && panel.undo.isHidden && !client.acting }
-      try checkReply("completed", calls: ["undone"], stoppedCall: firstCall)
-      try await checkTabHistory(tab, document, card, 6, baseX, baseY, undo: "Move", redo: "Move")
-      try capture(prefix + "-undo")
-      func documentUndo(_ revision: Int, _ x: CGFloat, _ y: CGFloat, stoppedCall: String, suffix: String) async throws {
-        history("undo")
-        try await wait("document Undo to X \(x)") {
+      func checkHistory(_ revision: Int, _ x: CGFloat, _ y: CGFloat, stoppedCall: String,
+                        suffix: String, canUndoReply: Bool = false) async throws {
+        try await wait("history to X \(x) at revision \(revision)") {
           let stopped = client.state?.conversation.first { $0.state == "stopped" }
-          return state?.revision == revision && stopped?.calls.first?.state == stoppedCall && !client.acting
+          return state?.revision == revision && stopped?.calls.first?.state == stoppedCall &&
+            client.state?.canUndo == canUndoReply && !client.acting
         }
-        try checkReply("completed", calls: ["undone"], stoppedCall: stoppedCall)
-        try await checkTabHistory(tab, document, card, revision, x, y, undo: x == 40 ? undone.undo : "Move", redo: "Move")
+        try checkReply("completed", calls: [canUndoReply ? "committed" : "undone"],
+                       canUndo: canUndoReply, stoppedCall: stoppedCall)
+        try expect(client.state?.preview == nil && (!canUndoReply || panel.undo.isEnabled),
+                   "Unexpected preview or disabled Undo reply at revision \(revision)")
+        try await checkTabHistory(tab, document, card, revision, x, y, undo: x == 40 ? undone.undo : "Move",
+                                  redo: canUndoReply ? nil : "Move")
         try capture(prefix + suffix)
       }
+      panel.undo.performClick(nil)
+      try await checkHistory(6, baseX, baseY, stoppedCall: firstCall, suffix: "-undo")
       if manualMove {
-        try await documentUndo(7, 180, 80, stoppedCall: "committed", suffix: "-stopped")
-        try await documentUndo(8, 96, 40, stoppedCall: "undone", suffix: "-original")
+        history("undo")
+        try await checkHistory(7, 180, 80, stoppedCall: "committed", suffix: "-stopped")
+        history("undo")
+        try await checkHistory(8, 96, 40, stoppedCall: "undone", suffix: "-original")
       }
-      try await documentUndo(manualMove ? 9 : 7, 40, 40, stoppedCall: "undone", suffix: "-document")
+      history("undo")
+      try await checkHistory(manualMove ? 9 : 7, 40, 40, stoppedCall: "undone", suffix: "-document")
+      if manualMove {
+        history("redo")
+        try await checkHistory(10, 96, 40, stoppedCall: "undone", suffix: "-redo-original")
+        history("redo")
+        try await checkHistory(11, 180, 80, stoppedCall: "committed", suffix: "-redo-stopped")
+        history("redo")
+        try await checkHistory(12, 216, 80, stoppedCall: "committed", suffix: "-redo-edit")
+        history("redo")
+        try await checkHistory(13, 340, 160, stoppedCall: "committed", suffix: "-redo-fresh", canUndoReply: true)
+        panel.undo.performClick(nil)
+        try await checkHistory(14, 216, 80, stoppedCall: "committed", suffix: "-redo-undo")
+        try expect(bridge.opens == [second.id, fresh.id] && children.count == before + 1,
+                   "History opened another stream or child")
+      }
     }
 
     enum AfterStop: String {
