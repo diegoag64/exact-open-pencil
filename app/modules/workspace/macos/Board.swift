@@ -8515,21 +8515,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     NSMenu.popUpContextMenu($0, with: $1, for: $2)
   }
 
-  private struct PinResolution {
+  private struct PinMenuTarget {
     let pin: RoomPinSelection
     let visit, paneCount: Int
     let resolved: Bool
   }
   private weak var roomPinMenu: NSMenu?
 
-  private func insertResolution(_ target: PinResolution, in menu: NSMenu) {
+  private func insertResolution(_ target: PinMenuTarget, in menu: NSMenu) {
     let title = target.resolved ? roomLabels["reopen"] ?? "Reopen" : roomLabels["resolve"] ?? "Resolve"
     let item = menu.insertItem(withTitle: title, action: #selector(resolvePin(_:)), keyEquivalent: "", at: 0)
     item.target = self
     item.representedObject = target
   }
 
-  private func menuThread(_ target: PinResolution) -> RoomComment? {
+  private func menuThread(_ target: PinMenuTarget) -> RoomComment? {
     let pin = target.pin
     guard !closed, !hideRoomComments, active == pin.tab, room?.id == pin.room, let state, !state.tour,
           (state.paneSelections?.count ?? 1) == target.paneCount,
@@ -8540,7 +8540,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   private func refreshRoomPinMenu() {
     guard let menu = roomPinMenu, let item = menu.items.first,
-          let target = item.representedObject as? PinResolution else { return }
+          let target = item.representedObject as? PinMenuTarget else { return }
     guard let thread = menuThread(target) else {
       menu.cancelTracking()
       menu.removeAllItems()
@@ -8550,12 +8550,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     // Never turn a held Resolve into Reopen on mouse-up.
     if menu.highlightedItem === item { menu.cancelTracking() }
     menu.removeItem(item)
-    insertResolution(PinResolution(pin: target.pin, visit: target.visit, paneCount: target.paneCount,
+    insertResolution(PinMenuTarget(pin: target.pin, visit: target.visit, paneCount: target.paneCount,
                                    resolved: thread.resolved), in: menu)
   }
 
   @objc private func resolvePin(_ item: NSMenuItem) {
-    guard let menu = roomPinMenu, item === menu.items.first, let target = item.representedObject as? PinResolution,
+    guard let menu = roomPinMenu, item === menu.items.first, let target = item.representedObject as? PinMenuTarget,
           let engine else { return }
     let apply = { [weak self, weak engine] in
       guard let self, let engine, self.engine === engine,
@@ -8570,6 +8570,21 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     // The peer's reply can reach Share before the canvas snapshot arrives.
     if busy && afterEdit == nil { afterEdit = apply }
     else { afterInspector(apply) }
+  }
+
+  @objc private func copyPinText(_ item: NSMenuItem) {
+    guard let menu = roomPinMenu, item.menu === menu,
+          let target = item.representedObject as? PinMenuTarget,
+          let thread = menuThread(target) else { return }
+    let text = thread.text
+    let body = NSPasteboardItem()
+    guard body.setString(text, forType: .string) else { return }
+    let clipboard = canvasClipboard()
+    let claim = clipboard.clearContents()
+    // Retry a refused item as plain text only while we still own the pasteboard.
+    if !clipboard.writeObjects([body]), clipboard.changeCount == claim {
+      clipboard.setString(text, forType: .string)
+    }
   }
 
   @objc private func hidePins() {
@@ -8603,8 +8618,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if let menuEvent {
       let menu = NSMenu()
       roomPinMenu = menu
-      insertResolution(PinResolution(pin: selection, visit: state.paneVisits?[index] ?? state.visit,
-                                     paneCount: surfaces.count, resolved: pin.thread.resolved), in: menu)
+      let target = PinMenuTarget(pin: selection, visit: state.paneVisits?[index] ?? state.visit,
+                                 paneCount: surfaces.count, resolved: pin.thread.resolved)
+      insertResolution(target, in: menu)
+      let copy = menu.addItem(withTitle: roomLabels["copyText"] ?? "Copy text",
+                              action: #selector(copyPinText(_:)), keyEquivalent: "")
+      copy.target = self
+      copy.representedObject = target
       menu.addItem(withTitle: roomLabels["hideComments"] ?? "Hide comments",
                    action: #selector(hidePins), keyEquivalent: "").target = self
       presentRoomPinMenu(menu, menuEvent, self)

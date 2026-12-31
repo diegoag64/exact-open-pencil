@@ -1,4 +1,17 @@
 @MainActor let roomWitnessPasteboard = NSPasteboard.withUniqueName()
+private enum CopyFault { case stage, write, lostOwnership }
+@MainActor private var copyFault: CopyFault?
+@MainActor private func refuseRoomCopy(_ fault: CopyFault) -> Bool {
+  if fault == .write, copyFault == .lostOwnership {
+    roomWitnessPasteboard.clearContents()
+    roomWitnessPasteboard.setString("New owner", forType: .string)
+    copyFault = nil
+    return true
+  }
+  guard copyFault == fault else { return false }
+  copyFault = nil
+  return true
+}
 
 extension Board {
   private static var roomSavePanel: ((URL?) -> Void)?
@@ -1160,9 +1173,9 @@ extension Board {
     func pinItem(_ title: String) throws -> NSMenuItem {
       menu = nil
       try roomMouse(.rightMouseDown, at: point(second))
-      guard let menu, menu.items.map(\.title) == [title, "Hide comments"], let item = menu.items.first,
-            item.isEnabled, roomPinPress == nil else {
-        throw Failure("Missing native pin menu \(title) before Hide comments")
+      guard let menu, menu.items.map(\.title) == [title, "Copy text", "Hide comments"], let item = menu.items.first,
+            menu.items.allSatisfy(\.isEnabled), roomPinPress == nil else {
+        throw Failure("Missing Copy text between \(title) and Hide comments")
       }
       return item
     }
@@ -1170,6 +1183,53 @@ extension Board {
       guard let action = item.action, NSApp.sendAction(action, to: item.target, from: item) else {
         throw Failure("Missing pin action \(item.title)")
       }
+    }
+    let clipboard = roomWitnessPasteboard
+    defer { clipboard.releaseGlobally() }
+    func copyItem() throws -> NSMenuItem {
+      guard let item = menu?.item(withTitle: "Copy text") else { throw Failure("Missing pin Copy text") }
+      return item
+    }
+    func checkCopy(resolved: Bool, fault: CopyFault? = nil, liveBody: String? = nil) throws {
+      guard let before = state, let comments = native.room?.comments,
+            let thread = comments.threads.first(where: { $0.id == second.id }), thread.resolved == resolved else {
+        throw Failure("Wrong thread before Copy text")
+      }
+      _ = try pinItem(resolved ? "Reopen" : "Resolve")
+      let copy = try copyItem()
+      // Imported bodies can be empty or contain whitespace that posting would trim.
+      // Change the projection after opening the menu to catch a captured excerpt.
+      if let liveBody {
+        let updated = RoomComment(id: thread.id, pageId: thread.pageId, author: thread.author, text: liveBody,
+          createdAt: thread.createdAt, number: thread.number, pageName: thread.pageName,
+          displayPageName: thread.displayPageName, nodeName: thread.nodeName, x: thread.x, y: thread.y,
+          fill: thread.fill, resolved: thread.resolved, replies: thread.replies)
+        native.room?.comments = .init(threads: comments.threads.map { $0.id == thread.id ? updated : $0 })
+      }
+      defer { if liveBody != nil { native.room?.comments = comments } }
+      let prior = native.room?.comments
+      clipboard.clearContents()
+      guard clipboard.setString("Previous", forType: .string) else { throw Failure("Could not seed test clipboard") }
+      let change = clipboard.changeCount
+      copyFault = fault
+      try sendPinAction(copy)
+      let expected: String
+      switch fault {
+      case .stage: expected = "Previous"
+      case .lostOwnership: expected = "New owner"
+      default: expected = liveBody ?? thread.text
+      }
+      guard copyFault == nil, (clipboard.changeCount == change) == (fault == .stage),
+            clipboard.string(forType: .string)?.utf8.elementsEqual(expected.utf8) == true,
+            clipboard.pasteboardItems?.count == 1, clipboard.pasteboardItems?.first?.types == [.string] else {
+        throw Failure("Wrong plain text or clipboard change after pin Copy text (fault: \(String(describing: fault)))")
+      }
+      guard let after = state, !busy, after.revision == before.revision, after.dirty == before.dirty,
+            after.undo == before.undo, after.redo == before.redo, after.activePane == before.activePane,
+            after.paneSelections == before.paneSelections, after.paneCameras == before.paneCameras,
+            native.room?.comments == prior, selectedRoomPin?.thread == second.id, window.firstResponder === self,
+            !input.isHiddenOrHasHiddenAncestor, input.stringValue == "Keep spacing draft",
+            pageInput.stringValue == "Page draft" else { throw Failure("Pin copy changed focus, drafts or document") }
     }
     func waitForResolution(_ resolved: Bool, after revision: Int) async throws {
       try await untilRoom("Pin resolution did not converge") {
@@ -1203,10 +1263,14 @@ extension Board {
     guard !busy else { throw Failure("A held Resolve survived the peer round trip") }
     try click("room-show-resolved")
     _ = try pinItem("Resolve")
+    let staleCopy = try copyItem()
+    let change = clipboard.changeCount
     try await peerResolves(true)
     guard menu?.items.isEmpty == true, selectedRoomPin == nil, input.isHiddenOrHasHiddenAncestor,
           window.firstResponder === self else { throw Failure("Remote Resolve left a hidden pin menu or draft open") }
     try await peerResolves(false)
+    try sendPinAction(staleCopy)
+    guard clipboard.changeCount == change else { throw Failure("Dismissed pin copied after peer Reopen") }
     try press(point(second))
     guard editor(second)?.string == "Keep spacing draft" else { throw Failure("Remote Resolve lost the draft") }
     print("PASS peer resolution replaced stale pin actions and dismissed the hidden menu")
@@ -1255,6 +1319,20 @@ extension Board {
     guard editor(second)?.string == "Keep spacing draft", let resolvedState = state else {
       throw Failure("Menu Resolve lost the reply draft")
     }
+    try checkCopy(resolved: true)
+    guard window.makeFirstResponder(search), let field = search.currentEditor() as? NSTextView,
+          field.readSelection(from: clipboard), field.string == second.text else {
+      throw Failure("Could not paste resolved pin text into Search")
+    }
+    content.layoutSubtreeIfNeeded()
+    guard let copyPNG = try capture(content, content.bounds).representation(using: .png, properties: [:])
+    else { throw Failure("Missing copied pin PNG") }
+    try copyPNG.write(to: folder.appendingPathComponent("native-rooms-pin-copy.png"))
+    field.selectAll(nil)
+    field.deleteBackward(nil)
+    try checkCopy(resolved: true, fault: .stage)
+    try checkCopy(resolved: true, fault: .write)
+    try checkCopy(resolved: true, fault: .lostOwnership)
     let reopen = try pinItem("Reopen")
     guard let resolvedPNG = try capture(content, content.bounds).representation(using: .png, properties: [:])
     else { throw Failure("Missing resolved pin PNG") }
@@ -1278,6 +1356,10 @@ extension Board {
       }
     }
     print("PASS both native pin thread peers saved scoped FIG copies")
+    try checkCopy(resolved: false)
+    try checkCopy(resolved: false, liveBody: "  **Ship it**\r\n[Proof](/details)  ")
+    try checkCopy(resolved: false, liveBody: "")
+    print("PASS native Copy text kept open and resolved pin bodies exact, drafts and focus through refusal")
 
     // Follow the peer offscreen in the right pane. Share should navigate
     // this pane, even though the left pane already shows the chosen pin.
