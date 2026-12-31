@@ -1410,15 +1410,20 @@ extension Board {
       return fresh
     }
 
-    func completeRegeneration(_ card: Layer, _ pair: NativeAgent, _ pairBridge: DelayedCompanion,
-                              _ panel: AgentChat, _ lookup: DelayedCompanion.Lookup,
-                              _ document: Engine, _ fresh: DelayedCompanion.Lookup,
-                              prefix: String, stopped: DelayedCompanion.Lookup? = nil) async throws {
+    func runRegeneration(_ card: Layer, _ pair: NativeAgent, _ pairBridge: DelayedCompanion,
+                         _ panel: AgentChat, _ lookup: DelayedCompanion.Lookup,
+                         _ document: Engine, _ fresh: DelayedCompanion.Lookup,
+                         prefix: String, stopped: DelayedCompanion.Lookup? = nil, holdCommit: Bool = false) async throws {
       let tab = active
       let before = children.count
       let prior = stopped == nil ? ["failed", "completed"] : ["failed", "completed", "stopped"]
-      try FileManager.default.removeItem(at: release)
-      mode = "gated-second"
+      if holdCommit {
+        pairBridge.holdCall = "two"
+        mode = "hold-retry"
+      } else {
+        try FileManager.default.removeItem(at: release)
+        mode = "gated-second"
+      }
       func checkRetry(_ status: String, _ calls: [String]) throws {
         guard let snapshot = pair.state else { throw Failure("Missing regenerated pair") }
         try expect(pairBridge.opens == [lookup.id, fresh.id] && pairBridge.opened?.id == fresh.id &&
@@ -1432,7 +1437,7 @@ extension Board {
       }
       try await fresh.reply(["type": "credential", "credential": current])
       try await wait("preview after replacing the second move") {
-        pair.state?.preview?.intent.x == 340 && !pair.acting
+        pair.state?.preview?.intent.x == 340 && !pair.acting && (!holdCommit || pairBridge.held != nil)
       }
       try checkRetry("streaming", ["preview"])
       try expect(pair.state?.preview?.revision == 8 && pair.state?.preview?.intent.id == card.id &&
@@ -1440,6 +1445,7 @@ extension Board {
                  "Wrong preview after rollback")
       try await checkTabHistory(tab, document, card, 8, 96, 40, undo: "Move", redo: "Move")
       try capture(prefix + "preview", preview: true)
+      if holdCommit { return }
       try Data().write(to: release)
       try await wait("commit after replacing the second move") {
         state?.revision == 9 && panel.status.stringValue == "Completed" && panel.undo.isEnabled && !pair.acting
@@ -1465,6 +1471,7 @@ extension Board {
       case regenerateAfterReplacement = "pair-retry-"
       case stopRegeneration = "pair-stop-"
       case regenerateAfterStop = "pair-resend-"
+      case stopFreshPreview = "pair-cancel-"
     }
     func twoMoveReply(_ action: PartialReplyAction) async throws {
       mode = "pair"
@@ -1478,8 +1485,16 @@ extension Board {
       let firstOnly = ["committed", "undone"]
       let neither = ["undone", "undone"]
       func checkPair(_ revision: Int, _ suffix: String, _ calls: [String], _ x: CGFloat, _ y: CGFloat,
-                     canUndo: Bool, canRestore: Bool, redo: String? = "Move", stopped: Bool = false) async throws {
-        let states = stopped ? ["failed", "completed", "stopped"] : ["failed", "completed"]
+                     canUndo: Bool, canRestore: Bool, redo: String? = "Move", stopped: Bool = false,
+                     discardedID: Int? = nil) async throws {
+        var states = stopped ? ["failed", "completed", "stopped"] : ["failed", "completed"]
+        var labels = calls
+        var opens = [lookup.id]
+        if let discardedID {
+          states.append("stopped")
+          labels.append("discarded")
+          opens.append(discardedID)
+        }
         try await wait("two moves " + suffix) {
           state?.revision == revision && panel.status.stringValue == (stopped ? "Stopped" : "Completed") && !pair.acting &&
             pair.state?.conversation.map(\.state) == states && pair.state?.conversation[1].calls.map(\.state) == calls &&
@@ -1488,7 +1503,7 @@ extension Board {
         }
         try await checkTabHistory(tab, document, card, revision, x, y,
                                   undo: x == 40 ? undone.undo : "Move", redo: redo)
-        try expect(chat === panel && xField.doubleValue == Double(x) && pairBridge.opens == [lookup.id] &&
+        try expect(chat === panel && xField.doubleValue == Double(x) && pairBridge.opens == opens &&
                    panel.stop.isHidden && pair.state?.preview == nil,
                    "Wrong reply state after " + suffix)
         for (button, shown) in [(panel.undo, canUndo), (panel.restore, canRestore), (panel.again, true)] {
@@ -1501,14 +1516,14 @@ extension Board {
           }
         }
         let moves = panel.transcript.string.components(separatedBy: "\n").filter { $0.hasPrefix("Move · ") }
-        try expect(moves == calls.map { "Move · " + $0.capitalized }, "Wrong call labels after " + suffix)
+        try expect(moves == labels.map { "Move · " + $0.capitalized }, "Wrong call labels after " + suffix)
         let counts = panel.transcript.string.components(separatedBy: "\n").filter { $0.hasSuffix("changes undone") }
         try expect(counts == (calls == firstOnly ? ["1 of 2 changes undone"] : []), "Wrong partial Undo count after " + suffix)
         if calls == firstOnly {
           try expect(panel.transcript.visibleRect.maxY >= panel.transcript.bounds.maxY - 2,
                      "Partial count scrolled out of view after " + suffix)
         }
-        try capture(prefix + suffix, previewX: 240, scroll: false)
+        try capture(prefix + suffix, previewX: discardedID == nil ? 240 : 340, scroll: false)
       }
       try await checkPair(4, "committed", both, 240, 160, canUndo: true, canRestore: false, redo: nil)
       history("undo")
@@ -1522,32 +1537,58 @@ extension Board {
           let before = children.count
           let fresh = try await pendingRegeneration(card, pair, pairBridge, panel, lookup, document, prefix: prefix)
           if action == .regenerateAfterReplacement {
-            try await completeRegeneration(card, pair, pairBridge, panel, lookup, document, fresh, prefix: prefix)
+            try await runRegeneration(card, pair, pairBridge, panel, lookup, document, fresh, prefix: prefix)
             return
           }
           panel.stop.performClick(nil)
           try await wait("abort regenerated lookup") { pairBridge.aborts == [fresh.id] && !pair.acting }
+          var discardedID: Int?
           func checkStopped(_ revision: Int, _ suffix: String, _ calls: [String], _ x: CGFloat, _ y: CGFloat,
                             redo: String? = "Move") async throws {
             try await checkPair(revision, suffix, calls, x, y, canUndo: false, canRestore: false,
-                                redo: redo, stopped: true)
-            try expect(pair.state?.conversation.last?.calls.isEmpty == true && pairBridge.aborts == [fresh.id] &&
-                       children.count == before, "Stopped lookup opened a child or changed the reply")
+                                redo: redo, stopped: true, discardedID: discardedID)
+            try expect(pair.state?.conversation[2].calls.isEmpty == true, "Stopped lookup gained a call")
+            if let discardedID {
+              try expect(pairBridge.aborts == [fresh.id, discardedID] && children.count == before + 1 &&
+                         pair.state?.conversation.last?.calls.map(\.state) == ["discarded"],
+                         "Wrong abort, child count or discarded preview")
+            } else {
+              try expect(pairBridge.aborts == [fresh.id] && children.count == before,
+                         "Stopped lookup opened a child or changed the reply")
+            }
           }
           try await checkStopped(8, "stopped", neither, 96, 40)
-          if action == .regenerateAfterStop {
+          if action == .stopRegeneration {
+            let transcript = panel.transcript.string
+            try await fresh.reply(["type": "credential", "credential": current, "witness": true])
+            try await wait("late regenerated lookup receipt") { pairBridge.observed != nil && !pair.acting }
+            try expect(pairBridge.observed?["id"] as? Int == fresh.id && pairBridge.observed?["revision"] as? Int == 8 &&
+                       panel.transcript.string == transcript, "Wrong late lookup receipt or transcript")
+            try await checkStopped(8, "late", neither, 96, 40)
+          } else {
             let retry = try await pendingRegeneration(card, pair, pairBridge, panel, lookup, document,
                                                       prefix: prefix, stopped: fresh)
-            try await completeRegeneration(card, pair, pairBridge, panel, lookup, document, retry,
-                                           prefix: prefix, stopped: fresh)
-            return
+            try await runRegeneration(card, pair, pairBridge, panel, lookup, document, retry,
+                                      prefix: prefix, stopped: fresh, holdCommit: action == .stopFreshPreview)
+            if action == .regenerateAfterStop { return }
+            guard let held = pairBridge.held, held.id == retry.id, let child = children.last, child.isRunning,
+                  panel.stop.isEnabled, !panel.stop.isHidden else { throw Failure("Missing fresh commit or Stop") }
+            panel.stop.performClick(nil)
+            try await wait("abort fresh preview") {
+              pairBridge.aborts == [fresh.id, retry.id] && !child.isRunning && !pair.acting
+            }
+            discardedID = retry.id
+            try await checkStopped(8, "cancelled", neither, 96, 40)
+            let transcript = panel.transcript.string
+            pairBridge.observed = nil
+            try await held.deliver()
+            try await wait("fresh commit after abort") { pairBridge.observed != nil && !pair.acting }
+            let receipt = pairBridge.observed
+            try expect(receipt?["id"] as? Int == retry.id && receipt?["callId"] as? String == "two" &&
+                       receipt?["x"] as? Int == 340 && receipt?["revision"] as? Int == 8 &&
+                       panel.transcript.string == transcript, "Wrong held commit receipt or transcript")
+            try await checkStopped(8, "delivered", neither, 96, 40)
           }
-          let transcript = panel.transcript.string
-          try await fresh.reply(["type": "credential", "credential": current, "witness": true])
-          try await wait("late regenerated lookup receipt") { pairBridge.observed != nil && !pair.acting }
-          try expect(pairBridge.observed?["id"] as? Int == fresh.id && pairBridge.observed?["revision"] as? Int == 8 &&
-                     panel.transcript.string == transcript, "Wrong late lookup receipt or transcript")
-          try await checkStopped(8, "late", neither, 96, 40)
           history("redo")
           try await checkStopped(9, "first-redo", firstOnly, 180, 80)
           history("redo")
@@ -1578,5 +1619,6 @@ extension Board {
     try await twoMoveReply(.regenerateAfterReplacement)
     try await twoMoveReply(.stopRegeneration)
     try await twoMoveReply(.regenerateAfterStop)
+    try await twoMoveReply(.stopFreshPreview)
   }
 }
