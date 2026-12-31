@@ -237,7 +237,7 @@ actor ScopedFileRecords {
       case document(String)
       case preparation(FIGPreparation)
       case runtime(String)
-      case toolFailure(String, Int?)
+      case tool(String, Int?, failed: Bool)
       case chatCompleted(String)
       case chatStopped
       case chatFailed
@@ -336,8 +336,14 @@ actor ScopedFileRecords {
         let knownReasons = ["stop", "length", "content-filter", "tool-calls", "error", "other", "unknown"]
         if knownReasons.contains(reason) { return row(.chatCompleted(reason), "finishReason: \(reason)") }
         return row(.chatCompleted(""), "category: ai · level: info")
-      case ("ai", "warning", "tool.completed"):
-        guard let failed = attributes["failed"] as? NSNumber, CFGetTypeID(failed) == CFBooleanGetTypeID(),
+      case ("ai", _, "tool.completed"):
+        if attributes["tool"] as? String == "move" {
+          guard let move = MoveDiagnostic(level: level, attributes: attributes) else { return nil }
+          var fields = "tool: move · durationMs: \(move.durationMs) · mutates: true · failed: \(move.failed)"
+          if let errorName = move.errorName { fields += " · errorName: \(errorName)" }
+          return row(.tool("move", move.durationMs, failed: move.failed), fields)
+        }
+        guard level == "warning", let failed = attributes["failed"] as? NSNumber, CFGetTypeID(failed) == CFBooleanGetTypeID(),
               failed.boolValue else { return nil }
         // Tool names can come from external providers. Only show known local names.
         let tool = attributes["tool"] as? String == "get_selection" ? "get_selection" : "?"
@@ -347,7 +353,7 @@ actor ScopedFileRecords {
         if let mutates = attributes["mutates"] as? NSNumber, CFGetTypeID(mutates) == CFBooleanGetTypeID() {
           fields += " · mutates: \(mutates.boolValue)"
         }
-        return row(.toolFailure(tool, ms), fields + " · failed: true")
+        return row(.tool(tool, ms, failed: true), fields + " · failed: true")
       case ("renderer", "debug", "renderer.sample"):
         return row(.rendererSample, "category: renderer · level: debug")
       default:
@@ -403,6 +409,43 @@ actor ScopedFileRecords {
       "operation": operation, "format": format, "errorName": "Error",
       "errorCode": NSNull(), "retryable": NSNull()
     ])
+  }
+
+  // Validate the same closed set at the WebKit boundary and on log read.
+  // A failed fetch and an internal fault can both be TypeError.
+  struct MoveDiagnostic: Sendable {
+    let level: String
+    let durationMs: Int
+    let errorName: String?
+    var failed: Bool { level != "info" }
+
+    init?(level: String, attributes: [String: Any]) {
+      guard attributes["tool"] as? String == "move",
+            let ms = attributes["durationMs"] as? NSNumber, CFGetTypeID(ms) != CFBooleanGetTypeID(),
+            let duration = Int(exactly: ms.doubleValue), duration >= 0,
+            let mutates = attributes["mutates"] as? NSNumber, CFGetTypeID(mutates) == CFBooleanGetTypeID(), mutates.boolValue,
+            let failed = attributes["failed"] as? NSNumber, CFGetTypeID(failed) == CFBooleanGetTypeID(),
+            failed.boolValue == (level != "info") else { return nil }
+      let name = attributes["errorName"] as? String
+      guard attributes["errorName"] == nil || name != nil else { return nil }
+      switch (level, name) {
+      case ("info", nil), ("warning", nil), ("warning", "Error"), ("warning", "TypeError"),
+           ("warning", "UnknownError"), ("error", "TypeError"), ("error", "RangeError"),
+           ("error", "ReferenceError"): break
+      default: return nil
+      }
+      self.level = level
+      durationMs = duration
+      errorName = name
+    }
+  }
+
+  func recordMove(_ move: MoveDiagnostic) async throws {
+    var attributes: [String: Any] = [
+      "tool": "move", "durationMs": move.durationMs, "mutates": true, "failed": move.failed
+    ]
+    attributes["errorName"] = move.errorName
+    try await appendDiagnostic(category: "ai", name: "tool.completed", level: move.level, attributes: attributes)
   }
 
   enum ChatOutcome: String, Sendable { case stopped, completed, failed }

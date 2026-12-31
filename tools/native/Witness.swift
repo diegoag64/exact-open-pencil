@@ -495,6 +495,65 @@ extension Board {
       let actual = await ScopedFileRecords.shared.diagnosticsSnapshot().stats?.count
       guard actual == count else { throw Failure("Expected \(count) after \(status), got \(actual ?? -1)") }
     }
+    func move(_ reply: DiagnosticsCompanion.Reply, _ call: String, _ id: String, preview: Bool = false) async throws {
+      let intent: [String: Any] = ["kind": "move", "id": id, "x": 180, "y": 80]
+      let event: [String: Any] = ["type": preview ? "preview" : "commit", "callId": call,
+                                  "intent": intent, "args": "PRIVATE_ARGS", "result": "PRIVATE_RESULT"]
+      try await reply(["type": "event", "event": event])
+    }
+    func calls() -> [String] { agent.state?.conversation.last?.calls.map(\.state) ?? [] }
+    if trial.hasSuffix("-tools") {
+      insert()
+      try await settle()
+      guard let id = state?.rows.first?.id, state?.revision == 1, let web = agent.web else {
+        throw Failure("Missing tool target")
+      }
+      let stream = try await start(panel.send)
+      try await move(stream, "PRIVATE_MOVE", id, preview: true)
+      try await wait("preview") { agent.state?.preview?.intent.id == id }
+      for _ in 0..<2 { try await move(stream, "PRIVATE_MOVE", id) }
+      try await wait("commit") { state?.revision == 2 && calls() == ["committed"] && !busy }
+      try await move(stream, "PRIVATE_NO_CHANGE", id)
+      for _ in 0..<2 { try await move(stream, "PRIVATE_CALL", "PRIVATE_MISSING") }
+      try await move(stream, "PRIVATE_DISCARD", id, preview: true)
+      try await wait("unchanged and refused") { calls() == ["committed", "unchanged", "refused", "preview"] }
+      try await agent.control("snapshot")
+      let count = await ScopedFileRecords.shared.diagnosticsSnapshot().stats?.count
+      guard count == 7 else { throw Failure("Expected 7 after moves, got \(count ?? -1)") }
+      panel.stop.performClick(nil)
+      try await wait("discard") { calls().last == "discarded" && panel.undo.isEnabled }
+      try await move(stream, "PRIVATE_LATE", id)
+      panel.undo.performClick(nil)
+      try await wait("undo") {
+        state?.revision == 3 && state?.rows.first?.x == 16 && calls().first == "undone" && panel.restore.isEnabled
+      }
+      panel.restore.performClick(nil)
+      try await wait("restore") {
+        state?.revision == 4 && state?.rows.first?.x == 180 && calls().first == "committed" && panel.again.isEnabled
+      }
+      try await agent.control("snapshot")
+      guard await ScopedFileRecords.shared.diagnosticsSnapshot().stats?.count == 8 else {
+        throw Failure("Expected only Stop after moves")
+      }
+      // Regenerate reverses the restored edit before the next stream.
+      let faults = try await start(panel.again)
+      try await wait("regenerate") { state?.revision == 5 && state?.rows.first?.x == 16 }
+      _ = try await web.callAsyncJavaScript("""
+        const errors = [Object.assign(Error("PRIVATE_NODE"), {name: "PRIVATE_NAME"}), TypeError("Failed to fetch"),
+          TypeError("PRIVATE_MESSAGE"), RangeError("PRIVATE_RANGE"), ReferenceError("PRIVATE_REF"), "PRIVATE_VALUE"];
+        window.testMoveValidation = () => { throw errors.shift(); };
+        """, in: nil, contentWorld: .page)
+      for index in 0..<6 {
+        for _ in 0..<2 { try await move(faults, "PRIVATE_EXCEPTION_\(index)", id) }
+      }
+      try await faults(completion)
+      try await wait("exceptions") { panel.status.stringValue == "Completed" }
+      guard calls() == Array(repeating: "refused", count: 6), state?.revision == 5 else {
+        throw Failure("Unexpected exception outcomes")
+      }
+      print("tool diagnostics settled")
+      return
+    }
     let first = try await start(panel.send)
     try await first(failure)
     try await check("Failed", count: 1)
@@ -502,6 +561,8 @@ extension Board {
     for status in ["Stopped", "Completed", "Failed"] {
       let reply = try await start(panel.again)
       if !resume { diagnosticsEnabled = false }
+      try await move(reply, "PRIVATE_CALL", "PRIVATE_MISSING")
+      try await wait("disabled refusal") { calls() == ["refused"] }
       if status == "Stopped" { panel.stop.performClick(nil) }
       else { try await reply(status == "Completed" ? completion : failure) }
       try await check(status, count: 1)

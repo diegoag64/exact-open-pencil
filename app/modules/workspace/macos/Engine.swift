@@ -1293,6 +1293,11 @@ struct CanvasTransferReply: Decodable {
       }
     } else if message.name == "automationChanged" {
       engine.onAutomationChanged?()
+    } else if message.name == "agentTool" {
+      guard engine.diagnosticsEnabled?() == true, let body = message.body as? [String: Any],
+            let level = body["level"] as? String, let attributes = body["attributes"] as? [String: Any],
+            let move = ScopedFileRecords.MoveDiagnostic(level: level, attributes: attributes) else { return }
+      Task { try? await ScopedFileRecords.shared.recordMove(move) }
     } else {
       // Snapshots repeat, including after opt-in. Count only the transition out of streaming.
       let wasStreaming = engine.agent.state?.conversation.last?.state == "streaming"
@@ -1381,7 +1386,7 @@ struct RoomStatus: Decodable, Equatable {
     config.userContentController.add(automation, name: "figPreparationPhase")
     config.userContentController.addScriptMessageHandler(automation, contentWorld: .page, name: "agentBegin")
     config.userContentController.addScriptMessageHandler(automation, contentWorld: .page, name: "runtimeDiagnostics")
-    for name in ["agentRequest", "agentState", "agentEnd"] {
+    for name in ["agentRequest", "agentState", "agentEnd", "agentTool"] {
       config.userContentController.add(automation, name: name)
     }
     config.userContentController.addScriptMessageHandler(FontStore(), contentWorld: .page, name: "fontStore")
