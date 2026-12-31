@@ -1022,8 +1022,9 @@ await check(async () => {
   assert.equal(f.canvas.sync(-1).redo, null);
 });
 
-await check(async () => {
-  const { f, agent, manual, first, second, replacement } = await undoManualReplacement();
+async function regenerateAfterReplacement() {
+  const pair = await undoManualReplacement();
+  const { f, agent, manual, first, replacement } = pair;
   // Observe dispatch itself. By the time the other port receives the request a late rollback could pass.
   const post = agent.host.postMessage.bind(agent.host);
   let atLookup;
@@ -1039,6 +1040,11 @@ await check(async () => {
   const old = { state: "completed", calls: ["undone", "undone"] };
   assert.deepEqual(f.turns(), [old, { state: "streaming", calls: [] }]);
   assert.equal(f.state.published.preview, null);
+  return { ...pair, lookup, old };
+}
+
+await check(async () => {
+  const { f, agent, manual, first, second, replacement, lookup, old } = await regenerateAfterReplacement();
   const baseline = f.canvas.sync(-1);
   const turn = await agent.resolveLookup(lookup.id, "branch fixture");
   assert.equal(turn.open.prompt, "Move twice");
@@ -1068,6 +1074,43 @@ await check(async () => {
   await f.host.control("restore");
   assert.equal(f.canvas.undoStep(), fresh);
   assert.equal(f.canvas.sync(-1).redo, null);
+});
+
+await check(async () => {
+  const { f, agent, manual, first, replacement, lookup, old, edit, partial, edited } =
+    await regenerateAfterReplacement();
+  const baseline = f.canvas.sync(-1);
+  const stopped = { state: "stopped", calls: [] };
+  function checkStopped(revision, x, step, calls) {
+    assert.deepEqual([f.canvas.sync(-1).revision, f.x(), f.canvas.undoStep()], [revision, x, step]);
+    assert.deepEqual(f.turns(), [{ ...old, calls }, stopped]);
+    const { canUndo, canRestore, preview } = f.state.published;
+    assert.deepEqual([canUndo, canRestore, preview, f.state.changes], [false, false, null, 3]);
+  }
+
+  await f.host.control("stop");
+  assert.equal((await agent.next("abort")).id, lookup.id);
+  checkStopped(8, 5, manual, old.calls);
+  assert.ok(f.canvas.ownsRedoPrefix([first, replacement]));
+  const transcript = f.state.published;
+  await agent.lateCredential(lookup.id);
+  await f.host.control("snapshot");
+  assert.deepEqual(f.state.published, transcript);
+  assert.deepEqual(f.canvas.sync(-1), baseline);
+  checkStopped(8, 5, manual, old.calls);
+  assert.ok(f.canvas.ownsRedoPrefix([first, replacement]));
+
+  edit({ kind: "redo" });
+  await f.host.control("snapshot");
+  checkStopped(9, 10, first, partial);
+  assert.ok(f.canvas.ownsRedoPrefix([replacement]));
+  edit({ kind: "redo" });
+  await f.host.control("snapshot");
+  checkStopped(10, 30, replacement, partial);
+  assert.deepEqual(f.canvas.sync(-1).rows, edited.rows);
+  assert.equal(f.canvas.sync(-1).redo, null);
+  assert.deepEqual(agent.received.map(message => message.type),
+    ["credential", "open", "credential", "abort", "observed"]);
 });
 
 for (const port of open) port.close();
