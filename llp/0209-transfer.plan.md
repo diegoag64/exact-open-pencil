@@ -304,10 +304,15 @@ Paste imports editable local variables across collections and preserves
 their modes. Same-document Paste reuses live variables and restores an
 editable copy if the radius or its source was deleted after Cut. Edits
 survive Undo, Redo and FIG reopen.
-Unresolved aliases and scaled bindings still refuse the whole batch.
 
-Step 43 will measure scaled local shadow radii, including edits after
-Paste and refusal of unsupported expressions.
+[Step 43 scaled shadow radii](../evidence/0209.md#step-43) preserves
+products of one local FLOAT alias and nonnegative constants. Editing
+the variable or switching modes updates both drop and inner shadows
+at their own scales. Unsupported expressions, unresolved aliases and
+overflow in the destination mode refuse the batch.
+
+Step 44 will measure local shadow offset bindings, including signed
+values and independent edits to each axis after Paste.
 
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service

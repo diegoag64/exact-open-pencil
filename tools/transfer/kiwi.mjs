@@ -2380,6 +2380,12 @@ async function shadowRadiusBindings() {
   seed.bindVariable(card("Inset", 240, {
     effects: [shadow, { ...shadow, type: "INNER_SHADOW" }], variableModes: { [collection.id]: high },
   }).id, "effects/1/radius", radius.id);
+  const scales = { "effects/0/radius": 2, "effects/1/radius": 0.5 };
+  card("Scaled", 360, {
+    effects: [{ ...shadow, radius: 12 }, { ...shadow, type: "INNER_SHADOW", radius: 3 }],
+    boundVariables: { "effects/0/radius": radius.id, "effects/1/radius": radius.id },
+    variableBindingScales: scales,
+  });
   const source = await archiveOf(seed);
   const target = await archiveOf();
   const layers = graph => graph.getChildren(graph.getPages()[0].id);
@@ -2394,6 +2400,10 @@ async function shadowRadiusBindings() {
     assert.deepEqual(inset.boundVariables, { "effects/1/radius": variable.id });
     assert.equal(inset.variableModes[modes.id], modes.modes.find(mode => mode.name === "High").modeId);
     assert.deepEqual([plain, drop, inset].map(node => node.effects.map(effect => effect.radius)), [[6], [value], [6, 12]]);
+    const scaled = layers(graph).find(node => node.name === "Scaled");
+    assert.deepEqual(scaled.boundVariables, { "effects/0/radius": variable.id, "effects/1/radius": variable.id });
+    assert.deepEqual(scaled.variableBindingScales, scales);
+    assert.deepEqual(scaled.effects.map(effect => effect.radius), [2 * value, value / 2]);
     return { id: variable.id, modeId: modes.defaultModeId };
   };
   try {
@@ -2406,7 +2416,32 @@ async function shadowRadiusBindings() {
     const alias = wire.effects[0].radiusVar;
     assert.equal(alias.dataType, "ALIAS");
     assert.equal(alias.resolvedDataType, "FLOAT");
+    const scaled = nodes.find(node => node.name === "Scaled");
+    const expression = scaled.effects[0].radiusVar;
+    const [factor, reference] = expression.value.expressionValue.expressionArguments;
+    assert.equal(expression.value.expressionValue.expressionFunction, "MULTIPLY");
+    assert.equal(factor.value.floatValue, 2);
+    assert.deepEqual(reference, alias);
+    const product = (...expressionArguments) => ({ ...expression,
+      value: { expressionValue: { expressionFunction: "MULTIPLY", expressionArguments } } });
+    const sum = { ...expression, value: {
+      expressionValue: { expressionFunction: "ADDITION", expressionArguments: [alias, factor] },
+    } };
     check(materializeFigFragment(nodes, blobs).graph, 6);
+    const invalid = new SceneGraph();
+    const plain = invalid.createNode("RECTANGLE", invalid.getPages()[0].id, { width: 70, height: 80 });
+    const unsupported = invalid.createNode("RECTANGLE", plain.parentId, { width: 70, height: 80, effects: [shadow] });
+    unsupported.source.fig.rawNodeFields = { effects: [{ ...shadow, radiusVar: sum }] };
+    await withClipboard(invalid, invalid, async ({ copy, cut, view }) => {
+      await copy([plain]);
+      const before = view.snapshot(), clipboard = written;
+      for (const action of [copy, cut]) {
+        await assert.rejects(action([plain, unsupported]), { code: "UNSUPPORTED_CONTENT" });
+        assert.equal(written, clipboard);
+        assert.deepEqual(view.snapshot(), before);
+        assert.deepEqual(layers(invalid), [plain, unsupported]);
+      }
+    });
     const doc = target.graph;
     let refuse = true;
     await withClipboard(source.graph, doc, async ({ copy, paste, view }) => {
@@ -2428,6 +2463,13 @@ async function shadowRadiusBindings() {
         { ...alias, value: { alias: { guid: { sessionID: 9, localID: 77 } } } },
         { ...alias, value: { alias: { assetRef: { key: "missing" } } } },
         { ...alias, value: { alias: { assetRef: { ...alias.value.alias.assetRef, version: "9:77" } } } },
+        sum, product(alias, alias), product(factor, factor), product(alias, sum),
+        { ...expression, value: { expressionValue: { expressionFunction: "KEYFRAME", expressionArguments: [alias, factor] } } },
+        product({ ...alias, resolvedDataType: "COLOR" }, factor),
+        product(alias, { ...factor, value: { floatValue: -1 } }),
+        product(alias, { ...factor, value: { floatValue: 1e38 } }),
+        product(factor, { ...alias, value: { alias: { guid: { sessionID: 9, localID: 77 } } } }),
+        { ...expression, value: { ...expression.value, alias: alias.value.alias } },
       ]) {
         const changes = nodes.map(node => node === wire
           ? { ...wire, effects: [{ ...wire.effects[0], radiusVar }] } : node);
@@ -2436,10 +2478,17 @@ async function shadowRadiusBindings() {
         unchanged();
       }
       const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
-      await paste(html);
-      check(doc, 6);
-      send({ kind: "undo" });
-      assert.equal(layers(doc).length + doc.variables.size + doc.variableCollections.size, 0);
+      const reversed = structuredClone(nodes);
+      const [outer, inner] = reversed.find(node => node.name === "Scaled").effects;
+      outer.radiusVar = product(alias, factor);
+      const half = inner.radiusVar.value.expressionValue.expressionArguments[0];
+      inner.radiusVar = product(product(alias, half), factor, half);
+      for (const incoming of [html, encodeFigmaClipboard(reversed, blobs, 43)]) {
+        await paste(incoming);
+        check(doc, 6);
+        send({ kind: "undo" });
+        assert.equal(layers(doc).length + doc.variables.size + doc.variableCollections.size, 0);
+      }
       // A previous non-effect Paste can already own a read-only copy of the temporary asset key.
       const corner = source.graph.createNode("RECTANGLE", source.graph.getPages()[0].id, {
         name: "Corner", width: 20, height: 20, cornerRadius: 6,
@@ -2463,6 +2512,13 @@ async function shadowRadiusBindings() {
       assert.equal(layers(doc).length + doc.variables.size + doc.variableCollections.size, 0);
       send({ kind: "redo" });
       assert.deepEqual(check(doc, 6), binding);
+      const scaledLayer = layers(doc).find(node => node.name === "Scaled");
+      const elevation = doc.variableCollections.get(doc.variables.get(binding.id).collectionId);
+      send({ kind: "variableMode", id: scaledLayer.id, collectionId: elevation.id,
+        modeId: elevation.modes.find(mode => mode.name === "High").modeId });
+      assert.deepEqual(scaledLayer.effects.map(effect => effect.radius), [24, 6]);
+      send({ kind: "undo" });
+      check(doc, 6);
       send({ kind: "variableValue", ...binding, value: 18 });
       check(doc, 18);
       send({ kind: "undo" });
@@ -2476,8 +2532,13 @@ async function shadowRadiusBindings() {
     await withClipboard(doc, doc, async ({ cut, paste, view }) => {
       const binding = check(doc, 18);
       const drop = layers(doc).find(node => node.name === "Drop");
-      const payload = await cut([drop]);
+      const payload = await cut([drop, layers(doc).find(node => node.name === "Scaled")]);
       assert.equal(doc.getNode(drop.id), undefined);
+      assert.equal(view.apply(view.request({ kind: "variableValue", ...binding, value: 2e38 })).reason, undefined);
+      const before = view.snapshot();
+      await assert.rejects(paste(payload), { code: "UNSUPPORTED_CONTENT" });
+      assert.deepEqual(view.snapshot(), before);
+      assert.deepEqual(layers(doc).map(node => node.name), ["Plain", "Inset"]);
       assert.equal(view.apply(view.request({ kind: "variableValue", ...binding, value: 24 })).reason, undefined);
       await paste(payload);
       assert.deepEqual(check(doc, 24), binding);
@@ -2538,7 +2599,7 @@ async function shadowRadiusBindings() {
     source.close();
     target.close();
   }
-  console.log("PASS direct shadow radius aliases: pinned Kiwi, modes, rollback, Undo/Redo, edits, Cut/Paste and FIG reopen");
+  console.log("PASS direct and scaled shadow radii: pinned Kiwi, modes, rollback, Undo/Redo, edits, Cut/Paste and FIG reopen");
 }
 
 async function deletedShadowCollection() {
@@ -2594,7 +2655,7 @@ async function effectDependencyIsolation() {
   });
   style.source.id = "1:500";
   const token = seed.createVariable("Shadow radius", "FLOAT", seed.createCollection("Effects").id, 3);
-  const field = "effects/0/radius";
+  const field = "effects/0/offsetX";
   const libraryStyle = { assetRef: { key: "missing-effect-style" } };
   const libraryAlias = {
     dataType: "ALIAS", resolvedDataType: "FLOAT", value: { alias: { assetRef: { key: "missing-shadow-radius" } } },
@@ -2604,7 +2665,7 @@ async function effectDependencyIsolation() {
     ["Unbound", {}],
     ["Local style", { effectStyleId: style.source.id }],
     ["Missing style", {}, { styleIdForEffect: libraryStyle }],
-    ["Local binding", { boundVariables: { [field]: token.id }, variableBindingScales: { [field]: 2 } }],
+    ["Local offset binding", { boundVariables: { [field]: token.id }, variableBindingScales: { [field]: 2 } }],
     ["Missing binding", {}, { effects: [rawEffect] }],
   ];
   for (const [i, [name, props, raw]] of cases.entries()) {
@@ -2640,7 +2701,7 @@ async function effectDependencyIsolation() {
     assert.deepEqual(snapshot.styleDefinitions.map(node => node.name), [style.name]);
     const reference = await parseFigmaClipboard(html);
     const wireStyle = reference.nodes.find(node => node.name === styled.name).styleIdForEffect;
-    const wireBinding = reference.nodes.find(node => node.name === bound.name).effects[0].radiusVar;
+    const wireBinding = reference.nodes.find(node => node.name === bound.name).effects[0].xVar;
     assert.ok(wireStyle?.guid);
     assert.deepEqual(reference.nodes.find(node => node.styleType === "EFFECT").guid, wireStyle.guid);
     assert.equal(wireBinding?.dataType, "EXPRESSION");
@@ -2652,7 +2713,7 @@ async function effectDependencyIsolation() {
     const wireCases = [
       [styled.name, { styleIdForEffect: wireStyle }],
       [missingStyle.name, { styleIdForEffect: libraryStyle }],
-      [bound.name, { effects: [{ ...ordinary.effects[0], radiusVar: wireBinding }] }],
+      [bound.name, { effects: [{ ...ordinary.effects[0], xVar: wireBinding }] }],
       [missingBinding.name, { effects: [{ ...ordinary.effects[0], radiusVar: libraryAlias }] }],
     ];
     await withClipboard(graph, graph, async ({ copy, cut, paste, view }) => {
