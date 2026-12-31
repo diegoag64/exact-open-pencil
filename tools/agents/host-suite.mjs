@@ -255,7 +255,7 @@ async function checkLateCommit(rotate) {
 await check(() => checkLateCommit(false));
 await check(() => checkLateCommit(true));
 
-async function checkLookupRetry(outcome) {
+async function checkLookupRetry(outcome, lateDelivery) {
   const f = fixture(), agent = f.connect();
   f.canvas.apply(f.canvas.request(f.move(20)));
   const revision = f.canvas.sync(-1).revision;
@@ -271,25 +271,29 @@ async function checkLookupRetry(outcome) {
     assert.deepEqual(failure.diagnostics, ["stream_failed"]);
     assert.equal(failure.canUndo, false);
     assert.equal(failure.preview, null);
-    await agent.lateCredential(first.id);
-    await f.host.control("snapshot");
-    assert.deepEqual(f.state.published, failure);
-    assert.deepEqual([f.x(), f.state.changes, f.canvas.sync(-1).revision], [20, 0, revision]);
+    if (lateDelivery === "before retry") {
+      await agent.lateCredential(first.id);
+      await f.host.control("snapshot");
+      assert.deepEqual(f.state.published, failure);
+      assert.deepEqual([f.x(), f.state.changes, f.canvas.sync(-1).revision], [20, 0, revision]);
+    }
   } else {
     await f.host.control("stop");
     assert.equal((await agent.next("abort")).id, first.id);
     assert.deepEqual(f.turns(), [original]);
   }
 
+  const prior = f.state.published.conversation[0];
   await f.host.control("rotateCredential");
   await f.host.control("regenerate");
   const replacement = await agent.next("credential");
   assert.notEqual(replacement.id, first.id);
-  if (outcome === "stopped") await agent.lateCredential(first.id);
+  if (lateDelivery === "during retry") await agent.lateCredential(first.id);
   await f.host.control("snapshot");
   const opened = () => agent.received.filter(message => message.type === "open").map(message => message.id);
   assert.deepEqual(opened(), []);
   assert.deepEqual(f.turns(), [original, { state: "streaming", calls: [] }]);
+  assert.equal(f.state.published.canUndo, false);
   assert.equal(f.state.published.preview, null);
   assert.deepEqual([f.x(), f.state.changes, f.canvas.sync(-1).revision], [20, 0, revision]);
 
@@ -307,12 +311,14 @@ async function checkLookupRetry(outcome) {
   assert.deepEqual([f.x(), f.state.changes, f.canvas.sync(-1).revision], [50, 1, revision + 1]);
   await f.host.control("undo");
   assert.deepEqual(f.turns(), [original, { state: "completed", calls: ["undone"] }]);
+  assert.deepEqual(f.state.published.conversation[0], prior);
   assert.equal(f.state.published.canUndo, false);
   assert.deepEqual([f.x(), f.state.changes, f.canvas.sync(-1).revision], [20, 2, revision + 2]);
 }
 
-await check(() => checkLookupRetry("stopped"));
-await check(() => checkLookupRetry("failed"));
+await check(() => checkLookupRetry("stopped", "during retry"));
+await check(() => checkLookupRetry("failed", "before retry"));
+await check(() => checkLookupRetry("failed", "during retry"));
 
 await check(async () => {
   const { f, agent, stopped, live, revision, refused, discarded } = await retryAfterStop();

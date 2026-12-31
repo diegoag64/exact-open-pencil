@@ -41,6 +41,8 @@
 
 **Step 19.** Fail the live offline credential lookup before stream open. Deliver a late success on the failed ID and wait for its receipt. Require Failed with Regenerate available, zero new streams or children and no document change. Regenerate on a fresh ID and undo the one move produced by duplicate commits.
 
+**Step 20.** Regenerate after a failed lookup. While the new request waits on the same port, deliver the failed ID's late success. Check its receipt before answering the new request. Only the fresh ID and value may open a stream. Undo reply must preserve the failure and the manual move.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -81,4 +83,6 @@
 
 [Step 19 evidence](../evidence/0401.md#step-19-failure-before-stream-open) extends the stopped lookup trial to a live failure. Three controls escaped Step 18 and failed the new host case. Chromium, WebKit and background AppKit showed Failed through late delivery and restored X 96 on Undo reply. Exact host checks passed. Hostless verification and ownership diagnostics matched the base.
 
-Next, deliver the failed lookup's late success while the fresh lookup is pending. Check that only the new value can start its stream and that the earlier failure survives Undo reply. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 20 evidence](../evidence/0401.md#step-20-late-success-during-the-replacement-lookup) covers the interval between Regenerate and the fresh answer. Four controls passed Step 19 and failed the new host case.
+
+Next, revoke access during a pending retry lookup. Deliver its late success and check the abort, absence of a new stream or child, and document Undo of the manual move. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
