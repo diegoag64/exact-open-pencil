@@ -371,5 +371,6 @@ shows a 40 point preview in an inactive 200% pane beside a 100% pane
 with a different visit. The previous board opened Share on press.
 Release now moves the anchor 20 document units on each axis. Escape,
 window resignation and a peer reply discard the preview. Dropping the
-update left the peer at the original tip. Next, qualify centering a
-native thread from Share.
+update left the peer at the original tip. A click preserves peer
+following. A peer zoom during a drag waits until release to update
+the camera. Next, qualify centering a native thread from Share.

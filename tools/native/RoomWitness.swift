@@ -421,22 +421,46 @@ extension Board {
 
     guard let peerID = room?.peers.first?.peerId else { throw Failure("Missing peer to follow") }
     followRoomPeer(peerID)
-    func followZoom(_ zoom: CGFloat) async throws {
+    func peerZoom(_ zoom: CGFloat) async throws {
       guard let current = peer.state else { throw Failure("Missing peer camera") }
       let result: Snapshot = try await remote.request(["op": "zoomPane", "index": 0,
         "revision": current.revision, "visit": current.visit, "camera": ["x": moved.x, "y": moved.y, "zoom": zoom]])
       peer.anchors.removeAll()
       try peer.show(result)
+    }
+    func awaitZoom(_ zoom: CGFloat) async throws {
       try await untilRoom("Peer camera did not reach the pin pane") {
         !busy && room?.followedPeerId == peerID && (state?.paneCameras?.first ?? nil)?.zoom == zoom
       }
     }
-    try await followZoom(1.25)
+    try await peerZoom(1.25)
+    try await awaitZoom(1.25)
     let pin = tip(on: self, at: moved)
     try pressRoomCanvas(CGPoint(x: pin.x + 8, y: pin.y - 8))
     guard selectedRoomPin == nil, !stoppingRoomFollow else { throw Failure("Closing the pin interrupted follow") }
-    try await followZoom(1.5)
+    try await peerZoom(1.5)
+    try await awaitZoom(1.5)
     print("PASS pin click preserved peer following")
+
+    let start = tip(on: self, at: moved)
+    let end = tip(on: self, at: initial)
+    let drop = CGPoint(x: end.x + 8, y: end.y - 8)
+    try roomMouse(.leftMouseDown, at: CGPoint(x: start.x + 8, y: start.y - 8))
+    try roomMouse(.leftMouseDragged, at: drop)
+    try await peerZoom(1.75)
+    try await untilRoom("Peer zoom did not arrive during drag") {
+      room?.peers.first?.presence.viewport?.zoom == 1.75 && roomPresenceTask == nil && !busy
+    }
+    guard panes[0].scale == 1.5, try hasPin(self, tip: end) else {
+      throw Failure("Peer zoom interrupted the pin drag")
+    }
+    try roomMouse(.leftMouseUp, at: drop)
+    try await awaitZoom(1.75)
+    try await untilRoom("Followed drag did not move the pin on both boards") {
+      try !busy && !peer.busy && hasPin(self, tip: tip(on: self, at: initial)) &&
+        hasPin(peer, tip: tip(on: peer, at: initial))
+    }
+    print("PASS peer zoom waited for pin release")
   }
 
   private func testRoomsPins(threads: Bool = false, clusters: Bool = false, drag: Bool = false) async throws {

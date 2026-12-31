@@ -707,7 +707,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   private var roomPinPress: RoomPinPress? {
-    didSet { if oldValue?.preview != roomPinPress?.preview { needsDisplay = true } }
+    didSet {
+      if oldValue?.preview != roomPinPress?.preview { needsDisplay = true }
+      if oldValue != nil, roomPinPress == nil { scheduleRoomPresence() }
+    }
   }
   private var selectedRoomPin: RoomPinSelection? {
     didSet { if oldValue != selectedRoomPin { needsDisplay = true } }
@@ -850,7 +853,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         if newCamera { publish["viewport"] = ["x": camera.x, "y": camera.y, "zoom": camera.zoom] }
         sendRoomAction(publish)
       }
-      guard !busy, start == nil, resizing == nil, !hasMarkedText(), !inspectorFocused, !stoppingRoomFollow,
+      guard !busy, start == nil, resizing == nil, roomPinPress == nil,
+            !hasMarkedText(), !inspectorFocused, !stoppingRoomFollow,
             let peer = room.peers.first(where: { $0.peerId == room.followedPeerId }),
             peer.presence.pageId != nil || peer.presence.viewport != nil else { return }
       if let appliedRoomFollow, appliedRoomFollow.peerId == peer.peerId,
