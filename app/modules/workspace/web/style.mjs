@@ -439,6 +439,12 @@ input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums
 .variable-browser label,.variable-browser select {display:block}
 .variable-browser label + label,.variable-browser select {margin-top:4px}
 .variable-browser select {text-overflow:ellipsis}
+.variable-css-name {position:relative}
+.variable-css-name [aria-hidden] {position:absolute;left:8px;bottom:8px;font:13px monospace;direction:ltr;pointer-events:none}
+.variable-css-name input {font:13px monospace;padding-left:26px}
+.variable-css-name input[aria-invalid=true] {outline:2px solid var(--error)}
+#variable-css-error {color:var(--error)}
+#variable-css-error,#variable-css-hint {display:block;margin-block-start:4px;overflow-wrap:anywhere}
 .variable-description textarea {box-sizing:border-box;display:block;width:100%;margin-top:4px;resize:vertical;font:inherit;color:var(--surface);background:var(--field);border:0;border-radius:6px;padding:8px}
 .variable-scopes {border:0;padding:0;margin:8px 0;min-inline-size:0;overflow-wrap:anywhere}
 .variable-scopes legend {padding:0;margin-block-end:4px}

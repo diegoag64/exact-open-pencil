@@ -41,7 +41,7 @@ import { easingPosition, resolvedRunBindings } from "@open-pencil/scene-graph/va
 import { bindingError, collectionEdits, collectionError, editCollection, importedTokenIds, losesPathLettering, modeError, moveVariablesToGroup, needsTextMeasurer,
   onPage, planDesignTokens, remapVariableValue, reorderVariable, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, validDesignTokenFiles,
   variableDefinition, variableTargetError, variableRenameError, variableDescriptionError, variablePublishingVisibilityError,
-  variableScopeError, toggleVariableScope,
+  variableCssNameError, setVariableCssName, variableScopeError, toggleVariableScope,
   variableMoveToGroupError, variableDuplicateError, variableReorderError } from "./variables.mjs";
 import { editStyle, styleEdits, styleError, unchangedStyle } from "./styles.mjs";
 import { editStatus, projectStatuses, statusEdits, statusError, statusReview, unchangedStatus } from "./statuses.mjs";
@@ -304,7 +304,7 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-const variableTokenEdits = new Set(["variableDescription", "variablePublishingVisibility", "variableScope"]);
+const variableTokenEdits = new Set(["variableDescription", "variableCssName", "variablePublishingVisibility", "variableScope"]);
 export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "variableRename", ...variableTokenEdits, "variableMoveToGroup", "variableDuplicate", "variableReorder", "variableRemove", "designTokensImport", ...collectionEdits, ...styleEdits]);
 const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "slideAddFirst", "slideAdd", "slideDuplicate", "slideDelete", "slideResize", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
@@ -1419,6 +1419,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return variableRenameError(graph, intent);
       case "variableDescription":
         return variableDescriptionError(graph, intent);
+      case "variableCssName":
+        return variableCssNameError(graph, intent);
       case "variablePublishingVisibility":
         return variablePublishingVisibilityError(graph, intent);
       case "variableScope":
@@ -2250,6 +2252,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         break;
       case "variableDescription":
         editor.updateVariableToken(intent.variableId, { description: intent.description });
+        break;
+      case "variableCssName":
+        setVariableCssName(editor, intent);
         break;
       case "variablePublishingVisibility":
         editor.updateVariableToken(intent.variableId, { hiddenFromPublishing: intent.hiddenFromPublishing });
