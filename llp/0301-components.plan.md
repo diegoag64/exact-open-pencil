@@ -75,4 +75,6 @@ Before accepting components in the FIG worker, test propagation across panes. Du
 
 [Step 24 evidence](../evidence/0301.md#step-24-swap-an-exposed-instance-property) covers the missing Badge picker on exposed instances. Chromium and WebKit switched one nested badge to a preferred component from another loaded page. Its custom text, variable mode and slot child opacity survived undo, redo and FIG reopen. The session accepts overrides on unlocked library occurrences, rejects local locks, unexposed siblings and cycles, and remaps a newly created choice during replay.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next, verify creating an instance swap property on a definition and editing the choice on a page-level instance through FIG reopen. Native workspace parity remains open.
+[Step 25 evidence](../evidence/0301.md#step-25-create-a-swap-property-and-edit-a-page-instance) covers creating Accessory on Card’s Secondary layer and overriding it on one page-level instance. The inspector previously omitted both controls. The worker checks the binding, default, assignment and children through undo, redo and FIG reopen. Locked instances and circular choices refuse edits.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next, edit the swap default on a definition and verify inheritance alongside an explicit override through FIG reopen. Native workspace parity remains open.

@@ -70,9 +70,9 @@ type EditorCommand = { id: string, group: string, label: string, keys: string, e
 type CommandMenu = { id: string, title: string, items: EditorCommand[], enabled: string[] }
 
 type DocumentTab = { id: string, label: string, status: string, query: string, picker: bool }
-type DiagnosticRow = { id: string, clock: string, level: string, label: string, detail: string, fields: string }
+type DiagnosticRow = { id: string, clock: string, level: string, label: string, detail: string }
 fn diagnosticPart(parts: string[], index: number) -> string = match parts.at(index) { case some(value) => value, case none => "" }
-fn diagnosticRow(parts: string[]) -> DiagnosticRow = DiagnosticRow(id=diagnosticPart(parts, 0), clock=diagnosticPart(parts, 1), level=diagnosticPart(parts, 2), label=diagnosticPart(parts, 3), detail=diagnosticPart(parts, 4), fields=diagnosticPart(parts, 5))
+fn diagnosticRow(parts: string[]) -> DiagnosticRow = DiagnosticRow(id=diagnosticPart(parts, 0), clock=diagnosticPart(parts, 1), level=diagnosticPart(parts, 2), label=diagnosticPart(parts, 3), detail=diagnosticPart(parts, 4))
 type DiagnosticOption = { id: string, label: string }
 fn diagnosticOption(parts: string[]) -> DiagnosticOption = DiagnosticOption(id=diagnosticPart(parts, 0), label=diagnosticPart(parts, 1))
 
@@ -216,8 +216,22 @@ component App:
   state pendingDiagnostics: DiagnosticRow[20000] = []
   state pendingExpansion = false
   state expandedDiagnostic = ""
+  state diagnosticFields = ""
+  state diagnosticStack = ""
+  action receiveDiagnosticFields(value: string):
+    diagnosticFields = value
+  action receiveDiagnosticStack(value: string):
+    diagnosticStack = value
+  action collapseDiagnostic():
+    expandedDiagnostic = ""
+    diagnosticFields = ""
+    diagnosticStack = ""
   action inspectDiagnostic(id: string):
-    expandedDiagnostic = expandedDiagnostic == id ? "" : id
+    let reveal = expandedDiagnostic != id
+    collapseDiagnostic()
+    if reveal:
+      expandedDiagnostic = id
+      drawing-view.inspectDiagnostic(target="board", id=id)
   action showMoreDiagnostics():
     if diagnosticsLog != "busy":
       drawing-view.showMoreDiagnostics(target="board")
@@ -248,7 +262,7 @@ component App:
           pendingDiagnostics = []
           pendingExpansion = false
           if !preserved:
-            expandedDiagnostic = ""
+            collapseDiagnostic()
   derive diagnosticsProgress = part(diagnosticsLabels, 15).split("{shown}").join(`${diagnosticRows.length}`).split("{total}").join(part(diagnosticsStats, 3))
   derive diagnosticsSummary = part(diagnosticsStats, 1) == "" ? "" : part(diagnosticsLabels, 13).split("{count}").join(part(diagnosticsStats, 1)).split("{size}").join(part(diagnosticsStats, 2))
   derive canClearDiagnostics = diagnosticsLog == "ready" || diagnosticsLog == "failed" || diagnosticsLog == "overflow"
@@ -379,7 +393,7 @@ component App:
     drawing-view.watchFontCache(target="board", shown=false)
     drawing-view.watchDiagnostics(target="board", shown=false)
     diagnosticRows = []
-    expandedDiagnostic = ""
+    collapseDiagnostic()
     revealTabButton(dialogTab == "" || returnToCommands ? destinationTab : dialogTab)
     if settingsOpener != "" && browsing && !pendingSearchFocus:
       focus(settingsOpener)
@@ -1452,7 +1466,7 @@ component App:
                     if diagnosticRows.length == 0:
                       text(part(diagnosticsLabels, 22), role="status", color="muted", font-size=14, white-space="normal", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
                   if diagnosticRows.length > 0:
-                    column(max-height=240, overflow="auto", gap=6):
+                    column(max-height=(expandedDiagnostic == "" ? 240 : 400), overflow="auto", gap=6):
                       for entry in diagnosticRows key=entry.id:
                         column(gap=6, flex-shrink=0):
                           button(tabindex=0, style=[Tool], flex-direction=(mirrored ? "row-reverse" : "row"), height="auto", padding-top=8, padding-bottom=8, gap=8, aria-expanded=(expandedDiagnostic == entry.id), press=inspectDiagnostic(entry.id), keydown=guardActivationRepeat, id=`diagnostic-${entry.id}`, testId="diagnostics-event"):
@@ -1463,7 +1477,12 @@ component App:
                             text(entry.clock, color="muted", font-weight=400)
                             text(expandedDiagnostic == entry.id ? "−" : "+", aria-hidden=true, color="muted", font-size=16)
                           if expandedDiagnostic == entry.id:
-                            text(entry.fields, testId="diagnostics-fields", padding-left=12, padding-right=12, white-space="normal", overflow-wrap="anywhere", color="surface", font-size=13, direction="ltr", text-align=(mirrored ? "right" : "left"))
+                            if diagnosticFields != "":
+                              column(tabindex=0, role="group", aria-label=entry.label, testId="diagnostics-fields", max-height=120, overflow="auto", padding-left=12, padding-right=12):
+                                text(diagnosticFields, flex-shrink=0, white-space="pre-wrap", overflow-wrap="anywhere", color="surface", font-size=13, direction="ltr")
+                            if diagnosticStack != "":
+                              column(tabindex=0, role="group", aria-label=`${entry.label} · stack`, testId="diagnostics-stack", max-height=160, overflow="auto", padding=10, background-color="input", border-radius=8, border-width=1, border-color="border", border-style="solid"):
+                                text(diagnosticStack, flex-shrink=0, white-space="pre-wrap", overflow-wrap="anywhere", color="surface", font-size=13, direction="ltr")
                     if part(diagnosticsStats, 3) != "":
                       row(flex-direction=(mirrored ? "row-reverse" : "row"), flex-wrap="wrap", align-items="center", gap=8):
                         text(diagnosticsProgress, role="status", id="diagnostics-progress", flex-grow=1, color="muted", font-size=14, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
@@ -1737,4 +1756,4 @@ component App:
                       text(recentDetail(entry, recentLocation), direction=(language == "ar" && part(entry, 2) == "" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"), overflow-wrap="anywhere", color="muted", font-size=13)
                   button(tabindex=0, style=[Card], id=`actions-${part(entry, 0)}`, width=44, height=44, padding-left=0, padding-right=0, justify-content="center", aria-haspopup="menu", popovertarget="recent-actions", press=aimActions(part(entry, 0)), keydown=guardActivationRepeat, aria-label=`${recentActions.split("{name}").join(part(entry, 1))} (${recentDetail(entry, recentLocation)})`, testId=`file-actions-${index}`):
                     text("⋯", font-size=20, color="muted")
-      drawing-view(launch=`${launchCount}:${launchCount == 0 ? searchParam(top(nav), "source") : launchURL}`, canvasAidLabels=setCanvasAidLabels, canvasAids=setCanvasAids, hasSelection=setLayersSelected, hasLayers=setPageHasLayers, selectLabels=setSelectLabels, commandKey=setCommandKey, shortcut=runShortcut, modalIsolation=setModalIsolation, tabOverflow=setTabOverflow, minimapLabel=setMinimapLabel, minimapShown=setMinimapShown, toggleLabel=setToggleLabel, toggleAvailable=setToggleAvailable, scaleLabels=setScaleLabels, interfaceScale=receiveScale, zoomSpeedLabels=setZoomSpeedLabels, zoomSpeed=receiveZoomSpeed, onlineFontLabels=setOnlineFontLabels, onlineFonts=receiveOnlineFonts, systemFontLabels=setSystemFontLabels, fontCache=receiveFontCache, fontRetention=receiveFontRetention, fallbackLabels=setFallbackLabels, fallbackStatus=receiveFallbackStatus, fontCacheLabels=setFontCacheLabels, systemFonts=receiveSystemFonts, diagnosticsLabels=setDiagnosticsLabels, diagnosticsState=receiveDiagnostics, diagnosticsRetention=receiveDiagnosticsRetention, diagnosticsLog=receiveDiagnosticsLog, motionLabels=setMotionLabels, themeLabels=setThemeLabels, theme=receiveTheme, motion=receiveMotion, mobileCommand=runMobileCommand, tabFocus=focusActiveTab, footerError=setFooterError, ranked=ranked, unsaved=askClose, automationConsent=askAutomationConsent, menuUnsaved=askFileClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, mirror=receiveMirror, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, reportContext=setReportContext, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, boardMode=setBoardMode, homeBoardLabel=setHomeBoardLabel, polygonLabel=setPolygonLabel, starLabel=setStarLabel, vectorLabels=setVectorLabels, componentLabels=setComponentLabels, componentCommands=setComponentCommands, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentView=receiveRecentView, recentViews=setRecentViews, recentActions=setRecentActions, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, toolbarFocus=focusToolbar, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", savedTab=savedTab, dirtyTab=dirtyTab, tourTab=tourTab, tabLabels=setTabLabels, selected=selectTab, removed=removeTab, removedKeepingFocus=forgetTab, history=historyChanged, webHistory=webHistoryChanged, width="100%", height=(browsing ? (footerError ? "120px" : "56px") : "calc(100vh - 58px)"))
+      drawing-view(launch=`${launchCount}:${launchCount == 0 ? searchParam(top(nav), "source") : launchURL}`, canvasAidLabels=setCanvasAidLabels, canvasAids=setCanvasAids, hasSelection=setLayersSelected, hasLayers=setPageHasLayers, selectLabels=setSelectLabels, commandKey=setCommandKey, shortcut=runShortcut, modalIsolation=setModalIsolation, tabOverflow=setTabOverflow, minimapLabel=setMinimapLabel, minimapShown=setMinimapShown, toggleLabel=setToggleLabel, toggleAvailable=setToggleAvailable, scaleLabels=setScaleLabels, interfaceScale=receiveScale, zoomSpeedLabels=setZoomSpeedLabels, zoomSpeed=receiveZoomSpeed, onlineFontLabels=setOnlineFontLabels, onlineFonts=receiveOnlineFonts, systemFontLabels=setSystemFontLabels, fontCache=receiveFontCache, fontRetention=receiveFontRetention, fallbackLabels=setFallbackLabels, fallbackStatus=receiveFallbackStatus, fontCacheLabels=setFontCacheLabels, systemFonts=receiveSystemFonts, diagnosticsLabels=setDiagnosticsLabels, diagnosticsState=receiveDiagnostics, diagnosticsRetention=receiveDiagnosticsRetention, diagnosticsLog=receiveDiagnosticsLog, diagnosticFields=receiveDiagnosticFields, diagnosticStack=receiveDiagnosticStack, motionLabels=setMotionLabels, themeLabels=setThemeLabels, theme=receiveTheme, motion=receiveMotion, mobileCommand=runMobileCommand, tabFocus=focusActiveTab, footerError=setFooterError, ranked=ranked, unsaved=askClose, automationConsent=askAutomationConsent, menuUnsaved=askFileClose, canSplit=updateSplit, picker=pick, language=receiveLanguage, mirror=receiveMirror, homeNewLabel=setHomeNewLabel, homeOpenLabel=setHomeOpenLabel, homeSettingsLabel=setHomeSettingsLabel, homeTourLabel=setHomeTourLabel, tourLabels=setTourLabels, welcomeLabels=setWelcomeLabels, closeLabels=setCloseLabels, settingsLabels=setSettingsLabels, paletteLabels=setPaletteLabels, fileLabels=setFileLabels, reportContext=setReportContext, viewLabels=setViewLabels, rectangleLabel=setRectangleLabel, boardMode=setBoardMode, homeBoardLabel=setHomeBoardLabel, polygonLabel=setPolygonLabel, starLabel=setStarLabel, vectorLabels=setVectorLabels, componentLabels=setComponentLabels, componentCommands=setComponentCommands, undoLabel=setUndoLabel, redoLabel=setRedoLabel, closeTabLabel=setCloseTabLabel, homeTabLabel=setHomeTabLabel, homeTitle=setHomeTitle, pickerTitle=setPickerTitle, homeHint=setHomeHint, searchLabel=setSearchLabel, clearLabel=setClearLabel, noMatchLabel=setNoMatchLabel, recentHeading=setRecentHeading, recentEmpty=setRecentEmpty, recentHint=setRecentHint, recentView=receiveRecentView, recentViews=setRecentViews, recentActions=setRecentActions, recentRemove=setRecentRemove, recentLocation=setRecentLocation, searchFocus=focusSearch, toolbarFocus=focusToolbar, welcome=welcome, recentLimit=receiveLimit, recents=listRecent, id="board", savedTab=savedTab, dirtyTab=dirtyTab, tourTab=tourTab, tabLabels=setTabLabels, selected=selectTab, removed=removeTab, removedKeepingFocus=forgetTab, history=historyChanged, webHistory=webHistoryChanged, width="100%", height=(browsing ? (footerError ? "120px" : "56px") : "calc(100vh - 58px)"))

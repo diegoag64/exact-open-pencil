@@ -114,6 +114,9 @@ module:
     event diagnosticsRetention(value: string)
     command setDiagnosticsRetention(value: string) once
     event diagnosticsLog(value: string)
+    event diagnosticFields(value: string)
+    event diagnosticStack(value: string)
+    command inspectDiagnostic(id: string) once
     command watchDiagnostics(shown: bool) once
     command filterDiagnostics(level: string, category: string) once
     command showMoreDiagnostics() once
