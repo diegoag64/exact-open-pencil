@@ -6972,7 +6972,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if next < 0 { window.makeFirstResponder(self) }
     else if next < stops.count {
       window.makeFirstResponder(stops[next])
-      if chatStops.contains(stops[next]) { inspectorContent.revealInspectorControl(stops[next]) }
+      if chatStops.contains(stops[next]) {
+        let stop = stops[next]
+        inspectorContent.revealInspectorControl((stop as? NSTextView)?.enclosingScrollView ?? stop)
+      }
     }
     else { focusToolbar?(active) }
     return true

@@ -28,6 +28,13 @@ extension AgentState.Preview {
 
 // Kept with the engine while a tab is parked. Only the active inspector mounts it.
 final class AgentChat: NSView, NSTextViewDelegate {
+  final class Transcript: NSTextView {
+    weak var chat: AgentChat?
+    override func keyDown(with event: NSEvent) {
+      if chat?.board?.traverseStops(event, from: self) != true { super.keyDown(with: event) }
+    }
+  }
+
   final class Composer: NSTextView {
     weak var chat: AgentChat?
     private let edits = UndoManager()
@@ -59,8 +66,8 @@ final class AgentChat: NSView, NSTextViewDelegate {
   private weak var agent: NativeAgent?
   private let heading = NSTextField(labelWithString: "Chat")
   let status = NSTextField(labelWithString: "")
-  private let history = NSTextView.scrollableTextView()
-  lazy var transcript = history.documentView as! NSTextView
+  private let history = Transcript.scrollableTextView()
+  lazy var transcript = history.documentView as! Transcript
   private let editor = NSScrollView()
   let input = Composer()
   let send = Button(title: "Send", target: nil, action: nil)
@@ -73,7 +80,8 @@ final class AgentChat: NSView, NSTextViewDelegate {
   override var isFlipped: Bool { true }
 
   var stops: [NSView] {
-    var views: [NSView] = input.isEditable ? [input] : []
+    var views: [NSView] = [transcript]
+    if input.isEditable { views.append(input) }
     for button in [send, stop, undo, again, revoke] where !button.isHidden && button.isEnabled {
       views.append(button)
     }
@@ -94,6 +102,7 @@ final class AgentChat: NSView, NSTextViewDelegate {
     status.frame = CGRect(x: 42, y: 2, width: 130, height: 18)
     history.frame = CGRect(x: 0, y: 24, width: 172, height: 100)
     history.drawsBackground = false
+    transcript.chat = self
     transcript.drawsBackground = false
     transcript.isEditable = false
     transcript.setAccessibilityLabel("Recent replies")

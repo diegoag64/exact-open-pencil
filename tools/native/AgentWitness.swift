@@ -112,7 +112,7 @@ extension Board {
                "Missing Send button role or label")
     try expect(window.makeFirstResponder(panel.input), "Cannot focus composer")
     func press(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
-      let text = code == 48 ? "\t" : "\r"
+      let text = code == 48 ? "\t" : code == 115 ? "\u{F729}" : "\r"
       let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
         context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
@@ -194,6 +194,15 @@ extension Board {
     try await wait("reply undo") { positioned(state, 7, 40) && calls() == ["undone"] && panel.undo.isHidden }
     try capture("undone")
 
+    try expect(window.makeFirstResponder(panel.input) && panel.transcript.visibleRect.minY > 0,
+               "Missing scrollable replies")
+    press(48, .shift)
+    try expect(window.firstResponder === panel.transcript, "Shift-Tab skipped chat history")
+    press(115) // Home
+    try await wait("older replies") { panel.transcript.visibleRect.minY == 0 }
+    press(48)
+    try expect(window.firstResponder === panel.input, "Tab did not leave chat history")
+
     try await wait("draft ready") { panel.send.isEnabled }
     panel.send.performClick(nil)
     let failed = try await companion.open(revision: 1)
@@ -222,6 +231,7 @@ extension Board {
     try expect(host.state?.granted == false && companion.requests.isEmpty && !panel.input.isEditable &&
                panel.send.isHidden && panel.revoke.isHidden && panel.status.stringValue == "Access revoked",
                "Reused revoked grant")
+    try expect(panel.stops == [panel.transcript], "Lost keyboard access to revoked history")
 
     guard let other = agent(in: b) else { throw Failure("Missing second agent") }
     let parked = ReplayCompanion()
