@@ -3733,6 +3733,75 @@ extension Board {
     defer { restored.dispose() }
     guard restored.onlyMyThreads else { throw Failure("Native Only my threads was not restored") }
     print("PASS native Only my threads matched the filtered pin after replying")
+
+    guard let sort = find(controls, "room-comment-sort") as? NSPopUpButton,
+          sort.accessibilityLabel() == "Filter and sort", sort.isEnabled, !sort.isHiddenOrHasHiddenAncestor,
+          let menu = sort.menu, let baseline = state, let older = roomComments.first,
+          window.makeFirstResponder(reply), let pending = reply.currentEditor() as? NSTextView
+    else { throw Failure("Missing native sort or selected Reply") }
+    pending.insertText("Keep native reply", replacementRange: pending.selectedRange())
+    guard window.makeFirstResponder(search), let filter = search.currentEditor() as? NSTextView
+    else { throw Failure("Missing native sort search") }
+    func filterBy(_ text: String) {
+      filter.selectAll(nil)
+      filter.insertText(text, replacementRange: filter.selectedRange())
+    }
+    filterBy("Browser Indigo")
+    try writeMarker("native-sort-ready.txt")
+    try await untilRoom("Missing newer browser thread") { !busy && roomComments.count == 2 }
+    guard let newer = roomComments.last, newer.text == "Check margins", newer.author == "Browser Indigo",
+          newer.createdAt > older.createdAt, older.number == 3, newer.number == 4,
+          roomComments == [older, newer], mine.state == .on
+    else { throw Failure("Wrong room order before sorting") }
+
+    func checkOrder(_ expected: [RoomComment], oldest: Bool, edits: Int, dirty: Bool) throws {
+      content.layoutSubtreeIfNeeded()
+      let rows = list.string.components(separatedBy: "\n\n")
+      let choices = picker.itemArray.dropFirst().filter { !$0.isHidden }
+      guard sort.indexOfSelectedItem == (oldest ? 1 : 0),
+            rows.count == expected.count, choices.count == expected.count,
+            zip(rows, expected).allSatisfy({ $0.hasPrefix("#\($1.number) · ") && $0.contains($1.text) }),
+            zip(choices, expected).allSatisfy({ $0.title.hasPrefix("#\($1.number) ") && $0.title.contains($1.text) })
+      else { throw Failure("Wrong native Share or Reply order: " + list.string) }
+      let marks = roomPins(in: singlePane, index: 0, page: baseline.page, pan: .zero)
+      guard marks.pins.count == 2, marks.pins.contains(where: { $0.selected && $0.thread.id == older.id }),
+            picker.selectedItem?.title.contains(older.text) == true, !reply.isHiddenOrHasHiddenAncestor,
+            reply.stringValue == "Keep native reply", composer.stringValue == "Native page draft",
+            let state, !busy, state.revision == baseline.revision + edits, state.dirty == dirty,
+            state.page == baseline.page, state.visit == baseline.visit, state.selection == baseline.selection,
+            state.paneCameras == baseline.paneCameras, state.undo == baseline.undo, state.redo == baseline.redo
+      else { throw Failure("Native sort lost a draft, pin, view or history") }
+    }
+    try checkOrder([older], oldest: false, edits: 1, dirty: true)
+    mine.performClick(nil)
+    guard mine.state == .off else { throw Failure("Native participation filter stayed on") }
+    try checkOrder([newer, older], oldest: false, edits: 1, dirty: true)
+    try await save("sort-before", capturePNG: true)
+
+    let liveID = try await waitForMarker("sort-reply.txt")
+    try await untilRoom("Missing live browser reply while sorting") {
+      !busy && roomComments.first?.replies.last?.id == liveID
+    }
+    guard let updated = roomComments.first, updated.id == older.id, updated.createdAt == older.createdAt,
+          updated.replies == older.replies + [.init(id: liveID, author: "Browser Indigo", text: "Browser pin draft")],
+          roomComments == [updated, newer], list.string.contains("Browser pin draft"),
+          window.firstResponder === filter, filter.string == "Browser Indigo"
+    else { throw Failure("Browser reply changed the native search or wrong thread") }
+    try checkOrder([newer, updated], oldest: false, edits: 2, dirty: true)
+    try await save("sort-replied", capturePNG: true)
+
+    filterBy("margins")
+    try checkOrder([newer], oldest: false, edits: 2, dirty: false)
+    menu.performActionForItem(at: 1)
+    try checkOrder([newer], oldest: true, edits: 2, dirty: false)
+    filterBy("Browser Indigo")
+    try checkOrder([updated, newer], oldest: true, edits: 2, dirty: false)
+    try await save("sort-swapped", capturePNG: true)
+    try checkOrder([updated, newer], oldest: true, edits: 2, dirty: false)
+    let reopened = Board(frame: .zero)
+    defer { reopened.dispose() }
+    guard reopened.oldestCommentsFirst else { throw Failure("Native sort preference was not restored") }
+    print("PASS native Share and Reply kept independent start order through a live reply and filters")
     _ = try await waitForMarker("interop-done.txt")
     print("PASS native-to-browser room interop, reconnect convergence, and reverse join")
   }
