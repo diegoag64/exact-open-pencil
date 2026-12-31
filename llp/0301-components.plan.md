@@ -167,4 +167,8 @@ Controls caught a skipped reset, a lost assignment and a stale child. Chromium a
 
 Controls caught a skipped edit, stale or forced children and missing assignments. Chromium and WebKit reopened both copies. The captures show inherited Custom and explicit Basic on Light and Dark. Packaged Exact checks and eight background AppKit shape checks passed with fresh document folders per launch. Hostless findings persist. Native component editing and live Figma remain open. The full `0301/components` claim stays `unmeasured`.
 
-Next, change Other’s default to Basic to match an explicit swap. Reopen the FIG and change the default again. Compare assignments and children on Light and Dark through Undo, Redo and FIG reopen.
+[Step 52 evidence](../evidence/0301.md#step-52-match-an-explicit-swap-and-change-the-default-after-reopen) follows Other from Custom to Basic and then to Premium after FIG reopen. On Light and Dark the explicit Basic assignments survive the first reopen, which drops the matching child swap overrides. Changing the default makes those children show Premium. Undo restores Basic and Redo shows Premium again. Reopening the Redo restores the assigned Basic children. The 24 fresh and imported paths match pinned Core.
+
+Controls caught a skipped edit, missing assignments and incorrect children both live and after reopen. Chromium and WebKit passed both paths. Chromium captures show Premium alongside Other Override = Basic, then Basic after reopen. Packaged Exact and eight background AppKit shape checks passed with fresh document folders per launch. Hostless findings persist. Native component editing and live Figma remain open. The full `0301/components` claim stays `unmeasured`.
+
+Next, use Reset instance while the inspector still says Basic and the live child shows Premium. Compare Light and Dark assignments, children and swap overrides against Core through Undo, Redo and FIG reopen.
