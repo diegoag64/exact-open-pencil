@@ -110,7 +110,9 @@ Hostless verify retained the Step 6 findings. Native recording remains open.
 [Diagnostics retention](../evidence/0404.md#step-8-diagnostics-retention)
 adds the missing presets and custom limit to web General settings.
 Chromium and WebKit kept timestamps 53–102 through reload after a
-failed prune and retry. Skipping pruning or dropping the newest entries
+failed prune and retry. Reset discarded an uncommitted lower limit
+without deleting events after custom commits moved to Enter or Apply.
+Skipping pruning or dropping the newest entries
 failed the replay. The capture shows the persisted limit of 50.
 Exact Contract, web, macOS and test passed. Hostless verify retained
 the Step 7 findings.

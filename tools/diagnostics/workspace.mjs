@@ -123,6 +123,15 @@ async function retention(settings, writer, failure, expect, capture) {
   await expect.poll(() => events(settings)).toEqual(initial.slice(-100));
   await select(settings).selectOption("custom");
   await expect(field).toBeFocused();
+  await field.fill("50");
+  await settings.getByRole("button", { name: /Reset.*Diagnostics retention/ }).click();
+  await expect(select(writer)).toHaveValue("500");
+  await expect(select(settings)).toHaveValue("500");
+  // Wait for any pruning started by the field or reset before checking the log.
+  await settings.evaluate(() => navigator.locks.request("open-pencil-diagnostics", () => {}));
+  assert.deepEqual(await events(settings), initial.slice(-100));
+  await select(settings).selectOption("100");
+  await select(settings).selectOption("custom");
   for (const invalid of ["49", "20001", "50.5", "0x32", ""]) {
     await field.fill(invalid);
     await field.press("Enter");
@@ -131,6 +140,10 @@ async function retention(settings, writer, failure, expect, capture) {
   }
   await field.fill("20000");
   await field.press("Tab");
+  const apply = settings.getByRole("button", { name: /Apply.*Diagnostics retention/ });
+  await expect(apply).toBeFocused();
+  assert.equal(await stored(), "100");
+  await apply.press("Space");
   await expect.poll(stored).toBe("20000");
   assert.deepEqual(await events(settings), initial.slice(-100));
   await rejectPreference(settings, retentionKey);
