@@ -204,6 +204,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     themedContent?.appearance = scheme
   }
   @objc private func lostMoveWindow(_ notification: Notification) {
+    roomPinPress = nil
     cancelLayerPress()
     cancelPaintSample()
     resetCaretBlink()
@@ -219,6 +220,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    roomPinPress = nil
     hand = false
     zoomKey = nil
     holdingDragEscape = false
@@ -690,6 +692,22 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let tab, room, page, thread: String
     let pane: Int
   }
+  private struct RoomPinPress {
+    let pin: RoomPinSelection
+    let revision, visit: Int
+    let pane: Pane
+    let start, origin: CGPoint
+    var preview: CGPoint?
+
+    mutating func track(_ point: CGPoint) {
+      let dx = point.x - start.x, dy = point.y - start.y
+      guard preview != nil || hypot(dx, dy) >= 3 else { return }
+      preview = CGPoint(x: origin.x + dx / pane.scale, y: origin.y + dy / pane.scale)
+    }
+  }
+  private var roomPinPress: RoomPinPress? {
+    didSet { if oldValue?.preview != roomPinPress?.preview { needsDisplay = true } }
+  }
   private var selectedRoomPin: RoomPinSelection? {
     didSet { if oldValue != selectedRoomPin { needsDisplay = true } }
   }
@@ -782,6 +800,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   private func roomPresenceChanged() {
+    if let press = roomPinPress, room?.id != press.pin.room ||
+       !roomComments(on: press.pin.page).contains(where: { $0.id == press.pin.thread }) {
+      roomPinPress = nil
+    }
     guard let room else {
       sentRoomPresence = nil
       appliedRoomFollow = nil
@@ -916,6 +938,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var filename = ""
   private(set) var state: Snapshot? {
     didSet {
+      roomPinPress = nil
       if let resize = resizeDraft, state?.selection != [resize.layer.id] ||
          state?.revision != resize.revision || state?.visit != resize.visit ||
          state?.page != resize.page || (state?.activePane ?? 0) != resize.index {
@@ -4834,12 +4857,22 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       guard pane.bounds.intersects(box) else { return nil }
       return RoomCount(page: page, ids: Set(cluster.members.map { threads[$0].id }), frame: box)
     }
-    let pins = threads.indices.compactMap { i -> RoomPin? in
+    // Cluster the resting tips. A captured pin can pass over another pin
+    // without becoming a count or disappearing behind it during the drag.
+    var moving: RoomPin?
+    var pins = threads.indices.compactMap { i -> RoomPin? in
       guard !grouped.contains(i) else { return nil }
+      if let press = roomPinPress, press.pin.pane == index, press.pin.thread == threads[i].id,
+         let at = press.preview {
+        let box = frame(CGPoint(x: at.x * pane.scale + 16, y: at.y * pane.scale - 16), size: 32)
+        moving = RoomPin(thread: threads[i], frame: box, selected: i == selected)
+        return nil
+      }
       let box = frame(centers[i], size: 32)
       guard pane.bounds.intersects(box) else { return nil }
       return RoomPin(thread: threads[i], frame: box, selected: i == selected)
     }
+    if let moving { pins.append(moving) }
     return (pins, counts)
   }
 
@@ -7050,6 +7083,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   override func resignFirstResponder() -> Bool {
+    roomPinPress = nil
     cancelLayerPress()
     finishMarkedInput()
     clearSelectedText()
@@ -7274,6 +7308,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   override func keyDown(with event: NSEvent) {
     if event.keyCode == 53 {
+      if roomPinPress != nil {
+        roomPinPress = nil
+        holdingDragEscape = true
+        return
+      }
       followRoomPeer(nil)
       if layerPress != nil { cancelLayerPress(); return }
       if holdingDragEscape && event.isARepeat { return }
@@ -7992,7 +8031,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   private func queueNavigation(at point: CGPoint, dx: CGFloat = 0, dy: CGFloat = 0,
                                shift: Bool = false, zoom: CGFloat? = nil, world: CGPoint? = nil) {
-    guard !closed, state?.tour == false, start == nil, resizing == nil,
+    guard !closed, state?.tour == false, start == nil, resizing == nil, roomPinPress == nil,
           !busy || wheelCommitPending || (sendingWheel && afterEdit == nil && resumeWheelLabel == nil),
           !inspectorFocused else { return }
     layoutSubtreeIfNeeded()
@@ -8113,7 +8152,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   private func beginPan(_ event: NSEvent, middle: Bool) {
-    guard !closed, state?.tour == false, !busy, start == nil, resizing == nil,
+    guard !closed, state?.tour == false, !busy, start == nil, resizing == nil, roomPinPress == nil,
           !inspectorFocused else { return }
     layoutSubtreeIfNeeded()
     let point = convert(event.locationInWindow, from: nil)
@@ -8295,7 +8334,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   private func pressRoomPin(at point: CGPoint) -> Bool {
-    guard let state, !state.tour, let room, room.hasDocument, let engine,
+    guard let state, !state.tour, let room, room.hasDocument,
           start == nil, resizing == nil, panDrag == nil, drawTool == nil, !hand, zoomKey == nil else { return false }
     layoutSubtreeIfNeeded()
     let surfaces = panes.isEmpty ? [singlePane] : panes
@@ -8315,12 +8354,36 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       return true
     }
     let selection = RoomPinSelection(tab: active, room: room.id, page: page, thread: pin.thread.id, pane: index)
+    guard window?.makeFirstResponder(self) == true else { return true }
+    clearHover()
+    followRoomPeer(nil)
+    roomPinPress = RoomPinPress(pin: selection, revision: state.revision,
+      visit: state.paneVisits?[index] ?? state.visit, pane: pane, start: point,
+      origin: CGPoint(x: pin.thread.x, y: pin.thread.y))
+    return true
+  }
+
+  private func releaseRoomPin(_ press: RoomPinPress) {
+    roomPinPress = nil
+    let selection = press.pin, index = selection.pane, page = selection.page
+    guard let engine else { return }
     afterInspector { [weak self, weak engine] in
       guard let self, let engine, self.engine === engine, active == selection.tab, self.room?.id == selection.room,
             let current = self.state, index < (current.paneSelections?.count ?? 1),
             (current.panePages?[index].page ?? current.page) == page,
             roomComments(on: page).contains(where: { $0.id == selection.thread }) else { return }
-      clearHover()
+      if let at = press.preview {
+        let panes = self.panes.isEmpty ? [singlePane] : self.panes
+        guard at != press.origin, current.revision == press.revision,
+              (current.paneVisits?[index] ?? current.visit) == press.visit,
+              panes.indices.contains(index), panes[index] == press.pane else { return }
+        run(keepingLabel: true) {
+          let _: Bool = try await engine.request(["op": "roomMoveComment", "roomId": selection.room,
+            "pageId": page, "threadId": selection.thread, "pane": index, "revision": press.revision,
+            "visit": press.visit, "x": at.x, "y": at.y])
+        }
+        return
+      }
       func openPin() {
         guard !closed, self.engine === engine, active == selection.tab, self.room?.id == selection.room,
               self.state?.page == page, (self.state?.activePane ?? 0) == index,
@@ -8339,10 +8402,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         }
       }
     }
-    return true
   }
 
   private func canvasPress(_ event: NSEvent, secondary: Bool) {
+    roomPinPress = nil
     let point = convert(event.locationInWindow, from: nil)
     guard inspectorScroll.isHidden || !inspectorScroll.frame.contains(point) else { return }
     if !secondary && samplePaint(at: point) { return }
@@ -8796,6 +8859,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   override func mouseDragged(with event: NSEvent) {
     roomPointer = event.locationInWindow
     scheduleRoomPresence()
+    if roomPinPress != nil {
+      roomPinPress?.track(convert(event.locationInWindow, from: nil))
+      return
+    }
     if labelDrag != nil { extendLabelDrag(event); return }
     if hoverLocation != nil {
       clearHover()
@@ -9023,6 +9090,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   override func mouseUp(with event: NSEvent) {
+    if var press = roomPinPress {
+      press.track(convert(event.locationInWindow, from: nil))
+      releaseRoomPin(press)
+      return
+    }
     if labelDrag != nil {
       extendLabelDrag(event)
       labelDrag = nil
@@ -9251,6 +9323,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     else { commit() }
   }
   override func cancelOperation(_ sender: Any?) {
+    roomPinPress = nil
     if layerPress != nil { cancelLayerPress(); return }
     if imageCropDraft != nil, let responder = window?.firstResponder,
        responder === imageCropButton || responder === imageCropApply || responder === imageCropCancel {
