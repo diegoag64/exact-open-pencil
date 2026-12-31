@@ -385,8 +385,9 @@ Step 33, [Native document failure diagnostics](../evidence/0404.md#step-33-nativ
 extends the FIG-only Settings projection to SVG and mixed drops
 and inspector SVG exports. The same failures previously left no
 local log. The Swift probe rejected invalid combinations and
-scrubbed private fields. The background capture shows the export
-fields and four retained failures. Opt-out survived relaunch,
+scrubbed private fields. A review control caught a queued design
+being ignored in a mixed drop. The background capture shows the
+export fields and five retained failures. Opt-out survived relaunch,
 and cancellation, retry and teardown added nothing. Step 16 and
 the pinned recorder passed in both browsers. Exact Contract, web,
 macOS and test passed. Hostless verify and governs retained Step
