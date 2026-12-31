@@ -34,11 +34,14 @@ function provider() {
       const { id } = await this.next("credential");
       port2.postMessage({ id, type: "credential", credential });
       const open = await this.next("open");
+      assert.equal(open.id, id);
+      assert.ok(open.credential === credential, "Wrong credential for this request");
       return {
         open,
         preview: (callId, intent) => port2.postMessage({ id, type: "event", event: { type: "preview", callId, intent } }),
         commit: (callId, intent) => port2.postMessage({ id, type: "event", event: { type: "commit", callId, intent } }),
         say: text => port2.postMessage({ id, type: "event", event: { type: "text", text } }),
+        diagnostic: text => port2.postMessage({ id, type: "event", event: { type: "diagnostic", text } }),
         done: () => port2.postMessage({ id, type: "done" }),
         fail: () => port2.postMessage({ id, type: "error" }),
       };
@@ -161,7 +164,7 @@ await check(async () => {
   assert.equal(f.x(layer), 60);
 });
 
-async function retryAfterStop() {
+async function retryAfterStop(rotate = false) {
   const f = fixture(), agent = f.connect();
   await f.host.control("send", "Move the card");
   const original = await agent.turn();
@@ -179,6 +182,13 @@ async function retryAfterStop() {
   const stopped = await agent.turn();
   stopped.preview("one", f.move(30));
   await until(() => f.state.published.preview?.intent.x === 30, "the retry preview");
+  assert.equal(stopped.open.credentialRevision, 0);
+  if (rotate) {
+    const before = f.state.published;
+    await f.host.control("rotateCredential");
+    assert.deepEqual(f.state.published, before);
+    assert.deepEqual([f.x(), f.state.changes, f.canvas.sync(-1).revision], [20, 0, revision]);
+  }
   await f.host.control("stop");
   assert.equal((await agent.next("abort")).id, stopped.open.id);
   const discarded = { state: "stopped", calls: ["discarded"] };
@@ -187,7 +197,8 @@ async function retryAfterStop() {
   assert.equal(f.state.published.canUndo, false);
 
   await f.host.control("regenerate");
-  const live = await agent.turn();
+  const live = await agent.turn(rotate ? "rotated secret" : undefined);
+  assert.equal(live.open.credentialRevision, rotate ? 1 : 0);
   assert.notEqual(live.open.id, stopped.open.id);
   assert.equal(live.open.prompt, original.open.prompt);
   live.preview("one", f.move(40));
@@ -195,9 +206,14 @@ async function retryAfterStop() {
   return { f, agent, stopped, live, revision, refused, discarded };
 }
 
-await check(async () => {
-  const { f, stopped, live, revision, refused, discarded } = await retryAfterStop();
+async function checkLateCommit(rotate) {
+  const { f, stopped, live, revision, refused, discarded } = await retryAfterStop(rotate);
   stopped.commit("one", f.move(30));
+  if (rotate) {
+    const echo = `Previous ${stopped.open.credential}, current ${live.open.credential}`;
+    live.say(echo);
+    live.diagnostic(echo);
+  }
   // The next preview on the same port proves we passed the late commit.
   live.preview("one", f.move(50));
   await until(() => f.state.published.preview?.intent.x === 50 || f.state.changes, "the preview update");
@@ -209,6 +225,13 @@ await check(async () => {
   live.commit("one", f.move(50));
   live.done();
   await f.settled(3, "the live commit");
+  if (rotate) {
+    const published = JSON.stringify(f.state.published);
+    assert.ok(!published.includes(stopped.open.credential) && !published.includes(live.open.credential));
+    const redacted = "Previous [redacted], current [redacted]";
+    assert.equal(f.state.published.conversation.at(-1).text, redacted);
+    assert.equal(f.state.published.diagnostics.at(-1), redacted);
+  }
   assert.deepEqual([f.x(), f.state.changes, f.state.published.canUndo], [50, 1, true]);
   assert.equal(f.canvas.sync(-1).revision, revision + 1);
   await f.host.control("undo");
@@ -216,7 +239,10 @@ await check(async () => {
   assert.deepEqual([f.x(), f.state.changes, f.state.published.canUndo], [20, 2, false]);
   assert.equal(f.canvas.sync(-1).revision, revision + 2);
   assert.deepEqual(f.turns(), [refused, discarded, { state: "completed", calls: ["undone"] }]);
-});
+}
+
+await check(() => checkLateCommit(false));
+await check(() => checkLateCommit(true));
 
 await check(async () => {
   const { f, agent, stopped, live, revision, refused, discarded } = await retryAfterStop();
