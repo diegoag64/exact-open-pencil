@@ -73,26 +73,31 @@ try {
     const instance = async id => [layer(id).componentId, await painted(id)];
     try {
       const swapBounds = [];
-      for (const file of ["swap-bounds", "swap-width"]) for (const visited of [true, false]) {
+      for (const file of ["swap-bounds", "swap-width", "swap-bind"]) for (const visited of [true, false]) {
         start();
         await send("open", { name: "Bounds.fig", data: await (await fetch("/" + file + ".fig")).arrayBuffer() });
         if (visited) {
           await send("nextPage");
           await send("previousPage");
         }
-        const [small, large, medium, card] = state.rows;
-        await select(card.id);
-        const propertyId = state.componentPropertyDefinitions[0].id;
-        const overflow = await ask("apply", { intent: {
-          kind: "componentPropertyDefault", id: card.id, propertyId, value: large.id,
+        const [small, large, medium, card, cards] = state.rows;
+        const linking = file === "swap-bind";
+        const id = linking ? cards.id : card.id;
+        await select(id);
+        const swap = () => state.componentPropertyControls.properties.find(property => property.type === "INSTANCE_SWAP");
+        const propertyId = swap().id;
+        const bind = linking && { kind: "componentSwapBind", id, propertyId, layerId: swap().linkable[0].id };
+        const overflow = await ask("apply", { intent: bind || {
+          kind: "componentPropertyDefault", id, propertyId, value: large.id,
         } });
         if (overflow.result) throw Error(file + " accepted an oversized swap");
         await send("refreshImages");
-        const unchanged = state.componentPropertyDefinitions[0].defaultValue === small.id;
+        const unchanged = linking ? swap().linkable[0].id === bind.layerId : swap().value === small.id;
         await send("nextPage");
         const refused = [overflow.error, state.revision, unchanged, await painted(state.rows[0].id)];
         await send("previousPage");
-        await apply("componentPropertyDefault", { id: card.id, propertyId, value: medium.id });
+        await apply("componentPropertyDefault", { id, propertyId, value: medium.id });
+        if (linking) await send("apply", { intent: bind });
         await send("nextPage");
         swapBounds.push({ file, refused, revision: state.revision, size: await painted(state.rows[0].id) });
       }
@@ -847,7 +852,7 @@ try {
   for (const { file, refused, revision, size } of trace.swapBounds) {
     const initialWidth = file === "swap-width" ? 8064 : 8032;
     assert.deepEqual(refused, ["Unsupported page contents", 0, true, [initialWidth, 32]]);
-    assert.deepEqual([revision, size], [1, [8064, 32]]);
+    assert.deepEqual([revision, size], [file === "swap-bind" ? 2 : 1, [8064, 32]]);
   }
   assert.deepEqual(trace.empty, []);
   assert.equal(trace.invalid, "unknown-component");

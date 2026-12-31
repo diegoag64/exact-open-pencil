@@ -42,11 +42,11 @@ const slotEdits = new Set(["slotCreate", "slotUpdate", "slotRemove", ...slotCont
 export const componentEdits = new Set([
   ...variantEdits, ...slotEdits,
   "componentCreate", "componentSetCreate", "instanceCreate", "instanceDetach", "instanceReset", "instanceSwap",
-  "componentPropertyExpose", "componentPropertyDefault", "componentPropertyRename", "componentPropertyDelete",
+  "componentPropertyExpose", "componentSwapBind", "componentPropertyDefault", "componentPropertyRename", "componentPropertyDelete",
   "instancePropertySet", "instanceExposureSet",
 ]);
 
-const propertyEdits = new Set([...variantEdits, "componentPropertyExpose", "componentPropertyDefault", "componentPropertyRename",
+const propertyEdits = new Set([...variantEdits, "componentPropertyExpose", "componentSwapBind", "componentPropertyDefault", "componentPropertyRename",
   "componentPropertyDelete", "instancePropertySet", "instanceExposureSet"]);
 const propertyTypes = new Set(["BOOLEAN", "TEXT"]);
 
@@ -494,12 +494,14 @@ export function switchedVariant(graph, { kind, id, propertyId, value }) {
 
 // Only swap values are component IDs. Text can literally contain the same string.
 export function propertySwapId(graph, { kind, id, propertyId, value }) {
-  if (kind !== "instancePropertySet" && kind !== "componentPropertyDefault") return;
+  if (kind !== "instancePropertySet" && kind !== "componentPropertyDefault" && kind !== "componentSwapBind") return;
   const node = graph.getNode(id);
   if (!node) return;
-  const definitions = kind === "componentPropertyDefault"
-    ? node.componentPropertyDefinitions : componentPropertyDefinitions(graph, node);
-  if (definitions.some(def => def.id === propertyId && def.type === "INSTANCE_SWAP")) return value;
+  const definitions = kind === "instancePropertySet"
+    ? componentPropertyDefinitions(graph, node) : node.componentPropertyDefinitions;
+  const def = definitions.find(item => item.id === propertyId && item.type === "INSTANCE_SWAP");
+  if (!def) return;
+  return kind === "componentSwapBind" ? resolveComponentPropertyValue(graph, def.defaultValue)?.id : value;
 }
 
 // Core can record the assignment even if one of the linked layers refuses the swap.
@@ -544,6 +546,13 @@ function propertyError(graph, page, intent) {
   }
   if (variantEdits.has(kind)) return variantError(graph, node, intent);
   if (typeof propertyId !== "string") return "invalid";
+  if (kind === "componentSwapBind") {
+    const layer = typeof intent.layerId === "string" && graph.getNode(intent.layerId);
+    if (node.type !== "COMPONENT_SET" || !layer || propertyTargetError(graph, page, layer) ||
+        propertyExposureOwner(graph, layer, "INSTANCE_SWAP")?.id !== id) return "invalid";
+    const target = propertySwapId(graph, intent);
+    return target && allowedSwap(graph, [layer.parentId], graph.getNode(target)) ? null : "invalid";
+  }
   if (kind === "componentPropertyDefault" || kind === "componentPropertyRename" || kind === "componentPropertyDelete") {
     if (node.type !== "COMPONENT" && node.type !== "COMPONENT_SET") return "invalid";
     const def = node.componentPropertyDefinitions.find(item => item.id === propertyId);
@@ -784,6 +793,13 @@ export function projectPropertyControls(graph, page, node, projected) {
     if (!fields.length) return [];
     return [{ id: source.id, name: layerPath(graph, source, owner.id), fields }];
   });
+  if (type === "COMPONENT_SET" && projected.access === "edit") {
+    for (const property of properties) {
+      if (property.type !== "INSTANCE_SWAP") continue;
+      property.linkable = sources.filter(source => source.fields.includes("INSTANCE_SWAP") &&
+        !propertyError(graph, page, { kind: "componentSwapBind", id, propertyId: property.id, layerId: source.id }));
+    }
+  }
   if (slots || variants || swaps.length || properties.length || sources.length || nestedInstances.length || exposedGroups.length)
     return { id, kind, properties, sources, nestedInstances, exposedGroups, variants, slots, swaps };
 }
@@ -849,6 +865,23 @@ export function unchangedComponent(graph, intent, selection) {
   return intent.kind === "instanceSwap" && graph.getNode(intent.id).componentId === intent.componentId;
 }
 
+function bindSwapLayer(editor, { layerId, propertyId }) {
+  const { graph } = editor;
+  const { component } = componentAuthoringContext(graph, layerId);
+  editor.recordEdit({ label: "Link component property", selection: "keep" }, () => {
+    editor.bindComponentProperty(layerId, "INSTANCE_SWAP", propertyId);
+    // Sync keeps swaps by layer path. An earlier assignment has no entry for this new path.
+    for (const instance of graph.getInstances(component.id)) {
+      const value = instance.componentPropertyAssignments[propertyId];
+      if (value === undefined) continue;
+      const target = resolveComponentPropertyValue(graph, value);
+      const copy = findComponentPropertyTargets(graph, instance, propertyId)
+        .find(item => item.source.id === layerId)?.node;
+      if (target && copy) graph.swapInstanceComponent(copy.id, target.id);
+    }
+  });
+}
+
 export function editComponent(editor, page, intent) {
   const { kind, id, componentId, x, y } = intent;
   if (slotContentEdits.has(kind)) {
@@ -875,6 +908,9 @@ export function editComponent(editor, page, intent) {
       break;
     case "componentPropertyExpose":
       return editor.exposeComponentProperty(id, intent.field ?? "VISIBLE", intent.name);
+    case "componentSwapBind":
+      bindSwapLayer(editor, intent);
+      break;
     case "componentPropertyDefault":
       editor.setComponentPropertyDefault(id, intent.propertyId, intent.value);
       break;
@@ -945,7 +981,7 @@ export function editComponent(editor, page, intent) {
 
 export function remapComponent(intent, ids, graph) {
   const next = { ...intent };
-  for (const field of ["id", "componentId", "propertyId"]) {
+  for (const field of ["id", "componentId", "propertyId", "layerId"]) {
     const id = next[field];
     if (ids.has(id)) next[field] = ids.get(id);
     else if (field === "id" && typeof id === "string") {
