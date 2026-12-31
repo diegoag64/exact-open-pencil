@@ -21,7 +21,7 @@ struct AgentState: Decodable {
     let bounds: Bounds?
     let revision: Int
   }
-  let granted, canUndo: Bool
+  let granted, canUndo, canRestore: Bool
   let conversation: [Turn]
   let preview: Preview?
 

@@ -74,6 +74,7 @@ final class AgentChat: NSView, NSTextViewDelegate {
   let stop = Button(title: "Stop", target: nil, action: nil)
   let revoke = Button(title: "Revoke access", target: nil, action: nil)
   let undo = Button(title: "Undo reply", target: nil, action: nil)
+  let restore = Button(title: "Restore reply", target: nil, action: nil)
   let again = Button(title: "Regenerate", target: nil, action: nil)
   private var pending = false
   private var failed = false
@@ -82,7 +83,7 @@ final class AgentChat: NSView, NSTextViewDelegate {
   var stops: [NSView] {
     var views: [NSView] = [transcript]
     if input.isEditable { views.append(input) }
-    for button in [send, stop, undo, again, revoke] where !button.isHidden && button.isEnabled {
+    for button in [send, stop, undo, restore, again, revoke] where !button.isHidden && button.isEnabled {
       views.append(button)
     }
     return views
@@ -121,7 +122,7 @@ final class AgentChat: NSView, NSTextViewDelegate {
     input.setAccessibilityLabel("Message")
     editor.documentView = input
     for view in [heading, status, history, editor] as [NSView] { addSubview(view) }
-    for button in [send, stop, revoke, undo, again] {
+    for button in [send, stop, revoke, undo, restore, again] {
       button.chat = self
       button.controlSize = .small
       button.bezelStyle = .rounded
@@ -132,6 +133,7 @@ final class AgentChat: NSView, NSTextViewDelegate {
     revoke.toolTip = "End agent access for this document until it closes"
     send.bezelColor = .controlAccentColor
     undo.frame = CGRect(x: -3, y: 128, width: 88, height: 26)
+    restore.frame = CGRect(x: -3, y: 128, width: 94, height: 26)
     again.frame = CGRect(x: 84, y: 128, width: 91, height: 26)
     revoke.frame = CGRect(x: -3, y: 214, width: 110, height: 26)
     send.frame = CGRect(x: 108, y: 214, width: 67, height: 26)
@@ -161,6 +163,7 @@ final class AgentChat: NSView, NSTextViewDelegate {
     case stop: perform("stop")
     case revoke: perform("revoke")
     case undo: perform("undo")
+    case restore: perform("restore")
     case again: perform("regenerate")
     default: break
     }
@@ -206,8 +209,16 @@ final class AgentChat: NSView, NSTextViewDelegate {
     send.isHidden = streaming || !snapshot.granted
     again.isHidden = !snapshot.granted || streaming || last == nil
     undo.isHidden = again.isHidden || !snapshot.canUndo
+    restore.isHidden = again.isHidden || !snapshot.canRestore
+    // A partially undone reply can offer both directions.
+    let both = !undo.isHidden && !restore.isHidden
+    history.frame.size.height = both ? 74 : 100
+    undo.frame.origin.y = both ? 102 : 128
+    again.frame.origin.x = restore.isHidden ? 84 : 90
+    again.frame.size.width = restore.isHidden ? 91 : 85
     again.isEnabled = !pending && board?.busy == false && last?.page == document.page
     undo.isEnabled = again.isEnabled
+    restore.isEnabled = again.isEnabled
     syncSend()
   }
 

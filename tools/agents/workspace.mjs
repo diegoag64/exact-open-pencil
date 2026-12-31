@@ -1006,6 +1006,10 @@ async function run(engine, origin) {
         const replies = chat.getByRole("article");
         async function checkBranch(revision, expected, suffix, options = {}) {
           await checkHistory(revision, expected, earlier, "-branch-" + suffix, options);
+          const canRestore = options.canRestore ?? !options.applied;
+          assert.equal((await state(ownerTab.id)).canRestore, canRestore);
+          if (canRestore) await expect(button("Restore reply")).toBeEnabled();
+          else await expect(button("Restore reply")).toHaveCount(0);
           await expect(x).toHaveValue(String(expected.rows[0].x));
           await expect(replies.nth(2)).toContainText("Move · Undone");
           await expect(replies.nth(3)).toContainText(options.applied ? "Move · Committed" : "Move · Undone");
@@ -1029,6 +1033,27 @@ async function run(engine, origin) {
         await checkBranch(24, committed, "edit-undo", { applied: true });
         await button("Undo reply").click();
         await checkBranch(25, manual, "reply-undo");
+        await button("Restore reply").click();
+        await checkBranch(26, committed, "restored", { applied: true });
+        await byId("redo").click();
+        await checkBranch(27, edited, "manual-redo", { applied: true, canUndoReply: false, redo: null });
+        await byId("undo").click();
+        await checkBranch(28, committed, "manual-undo", { applied: true });
+        await button("Undo reply").click();
+        await checkBranch(29, manual, "before-replace");
+        await x.fill("320");
+        await x.press("Enter");
+        const replacement = { ...manual, rows: [{ id: ownerTab.layer, x: 320, y: 80 }] };
+        await checkBranch(30, replacement, "replaced", { canRestore: false, redo: null });
+        const beforeRestore = await page.evaluateHandle(id => window.testAgentState(id), ownerTab.id);
+        await control(ownerTab.id, "restore");
+        await page.waitForFunction(({ id, before }) => window.testAgentState(id) !== before,
+          { id: ownerTab.id, before: beforeRestore });
+        assert.deepEqual(await state(ownerTab.id), await beforeRestore.jsonValue());
+        await beforeRestore.dispose();
+        assert.deepEqual(await projection(ownerTab.id), { ...replacement, revision: 30, redo: null });
+        await byId("undo").click();
+        await checkBranch(31, manual, "replacement-undo", { canRestore: false });
         messages.push("credential", "open");
       }
       assert.deepEqual(await page.evaluate(key => window.providers[key].received.map(message => message.type), key), messages);
@@ -1036,7 +1061,7 @@ async function run(engine, origin) {
     await regenerateStoppedReply("L", false);
     console.log("Regenerate rolled back to X 96, ignored the old second commit and preserved both undo boundaries");
     await regenerateStoppedReply("M", true);
-    console.log("Redo restored only the X 400 reply and Undo reply returned to manual X 288");
+    console.log("Restore reply returned to X 400, kept manual Redo to X 448 and closed after a new edit");
 
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");

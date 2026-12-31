@@ -1247,12 +1247,18 @@ extension Board {
         try capture(prefix + "-branch-preview", preview: true, previewX: 400)
 
         func checkBranch(_ revision: Int, applied: Bool, suffix: String,
-                         manualX: CGFloat? = nil, redo: String? = nil) async throws {
+                         manualX: CGFloat? = nil, redo: String? = nil, replaced: Bool = false) async throws {
           let canUndo = applied && manualX == nil
+          let canRestore = !applied && !replaced
           let x = manualX ?? (applied ? 400 : 288)
           try await wait("branch " + suffix) {
             state?.revision == revision && panel.status.stringValue == "Completed" &&
-              panel.undo.isHidden == !canUndo && (!canUndo || panel.undo.isEnabled) && !client.acting
+              panel.undo.isHidden == !canUndo && (!canUndo || panel.undo.isEnabled) &&
+              panel.restore.isHidden == !canRestore && client.state?.canRestore == canRestore && !client.acting
+          }
+          if canRestore {
+            try expect(panel.restore.title == "Restore reply" && panel.stops.contains(panel.restore),
+                       "Restore reply missing from enabled chat controls")
           }
           try checkReply("completed", calls: [applied ? "committed" : "undone"],
                          canUndo: canUndo, stoppedCall: "committed", onBranch: true)
@@ -1263,7 +1269,7 @@ extension Board {
                      bridge.opens == [second.id, fresh.id, branch.id], "Unexpected preview or stream after " + suffix)
           try expect(xField.doubleValue == Double(x), "Wrong inspector X after " + suffix)
           try await checkTabHistory(tab, document, card, revision, x, applied ? 160 : 80,
-                                    undo: "Move", redo: applied ? redo : "Move")
+                                    undo: "Move", redo: canRestore ? "Move" : redo)
           try capture(prefix + "-branch-" + suffix, previewX: 400)
         }
         try Data().write(to: release)
@@ -1283,6 +1289,19 @@ extension Board {
         try await checkBranch(24, applied: true, suffix: "edit-undo", redo: "Move")
         panel.undo.performClick(nil)
         try await checkBranch(25, applied: false, suffix: "reply-undo")
+        panel.restore.performClick(nil)
+        try await checkBranch(26, applied: true, suffix: "restored", redo: "Move")
+        history("redo")
+        try await checkBranch(27, applied: true, suffix: "manual-redo", manualX: 448)
+        history("undo")
+        try await checkBranch(28, applied: true, suffix: "manual-undo", redo: "Move")
+        panel.undo.performClick(nil)
+        try await checkBranch(29, applied: false, suffix: "before-replace")
+        try editCardX("320", id: card.id)
+        try await checkBranch(30, applied: false, suffix: "replaced", manualX: 320, replaced: true)
+        try await client.control("restore")
+        history("undo")
+        try await checkBranch(31, applied: false, suffix: "replacement-undo", redo: "Move", replaced: true)
       }
     }
 

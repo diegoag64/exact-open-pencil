@@ -2484,15 +2484,30 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       requestId,
       intent: structuredClone(libraryIntent(intent)),
     });
-    function ownsUndoSuffix(ids) {
+    function historyStep(kind, index) {
+      return kind === "undo" ? history.peekUndo(index) : history.peekRedo(index);
+    }
+    // Callers supply commit order. Check the entire range before moving the cursor.
+    function ownsSteps(kind, ids) {
       return active() && ids.length > 0 && ids.every((id, index) => {
-        const step = history.peekUndo(ids.length - 1 - index);
+        const step = historyStep(kind, kind === "undo" ? ids.length - 1 - index : index);
         return step && step.id === id && (access === "edit" || moveOwners.get(step) === view.token);
       });
     }
+    function applySteps(kind, ids) {
+      if (specWork || saving || !ownsSteps(kind, ids)) return false;
+      for (const id of kind === "undo" ? ids.toReversed() : ids) {
+        if (historyStep(kind, 0)?.id !== id || apply(view, request({ kind })).reason)
+          return false;
+      }
+      return true;
+    }
     return {
       request,
-      ownsUndoSuffix,
+      ownsUndoSuffix: ids => ownsSteps("undo", ids),
+      ownsRedoPrefix: ids => ownsSteps("redo", ids),
+      undoSteps: ids => applySteps("undo", ids),
+      redoSteps: ids => applySteps("redo", ids),
       apply: (message, renderContext) => apply(view, message, undefined, renderContext),
       canMove: id => active() && !specWork && allowed(view, "move") && !moveError(view.page, id, view.selection),
       undoStep: () => active() ? history.peekUndo()?.id : undefined,
@@ -2502,14 +2517,6 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         const tracked = trackedUndoSteps.get(step) ?? { state: "applied" };
         trackedUndoSteps.set(step, tracked);
         return () => tracked.state;
-      },
-      undoSteps(ids) {
-        if (specWork || saving || !ownsUndoSuffix(ids)) return false;
-        for (const id of ids.toReversed()) {
-          if (history.peekUndo()?.id !== id || apply(view, request({ kind: "undo" })).reason)
-            return false;
-        }
-        return true;
       },
       applySpec: message => applySpec(view, message),
       prepareVectorizeImage(id, { ck, renderer }) {

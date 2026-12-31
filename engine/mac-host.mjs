@@ -22,6 +22,10 @@ import { attachWindowRoomTransport, createPortRoomTransport, createTrysteroRoomT
 import { createRoomId, nameForGuest, parseRoomLink } from "./room-info.mjs";
 import { generateGuestName } from "guest-name";
 import { openYjsRoom } from "./yjs-room.mjs";
+import { recordRuntimeError } from "./runtime/events/runtime.ts";
+import { observeRuntime } from "./runtime/recorder.js";
+
+observeRuntime(recordRuntimeError);
 
 // The private WebKit engine has no worker URL. Run Core’s compressor in this context.
 setFigCanvasCompressor(buildFigCanvas);

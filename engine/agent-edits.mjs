@@ -195,19 +195,22 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     return call.undoState?.() === "undone" ? "undone" : call.state;
   }
 
-  function replySteps(live) {
+  function replySteps(live, state) {
     const turn = conversation.at(-1);
     if (!granted || current || !turn || !sameTarget(turn.target, live)) return [];
-    return turn.edits.filter(call => callState(call) === "committed").map(call => call.step);
+    return turn.edits.filter(call => callState(call) === state).map(call => call.step);
   }
 
   function undo() {
-    const steps = replySteps(view.sync(-1));
-    return steps.length > 0 && view.undoSteps(steps);
+    return view.undoSteps(replySteps(view.sync(-1), "committed"));
   }
 
   return {
     send, undo,
+    restore(visible = view) {
+      const live = view.sync(-1);
+      return sameTarget(live, visible.sync(-1)) && view.redoSteps(replySteps(live, "undone"));
+    },
     regenerate() {
       if (!granted || current || !conversation.length) return Promise.resolve(false);
       const { prompt } = conversation.at(-1);
@@ -232,7 +235,8 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
         : null;
       return {
         granted,
-        canUndo: view.ownsUndoSuffix(replySteps(live)),
+        canUndo: view.ownsUndoSuffix(replySteps(live, "committed")),
+        canRestore: view.ownsRedoPrefix(replySteps(live, "undone")),
         preview: preview ? structuredClone(preview) : null,
         conversation: conversation.map(turn => ({
           page: turn.target.page,

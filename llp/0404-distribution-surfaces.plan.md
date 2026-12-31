@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `packages/embed/src`, `src/app/embed`, `src/app/document/io/embedder.ts`, `src/app/document/io/read.ts`, `src/views/WorkspaceView.vue`, `src/views/embed/EmbedView.vue`, `src/views/widget`, `src/service-worker`, `vite/pwa.ts`, `src/app/shell/updater/web.ts`, `tests/integration/cloud/service-worker.test.ts`, `tests/app/shell/updater/web.test.ts`, `packages/feedback/src`, `src/app/telemetry`, `src/app/diagnostics`, `src/app/ai/chat/session.ts`, `src/app/shell/ui.ts`, `tests/app/diagnostics`, `src/app/usage`, `src/app/reports`, `src/app/metrics`, `src/app/campaigns`, `src/app/donation`, `src/app/shell/menu/help.ts`, `src/components/settings`, `desktop/src/system/env.rs`, `packages/embed/tests/port.test.ts`, `packages/feedback/tests`
 **Related:** LLP 0202
-**Governs:** `engine/diagnostics-settings.mjs`, `engine/diagnostics-runtime.mjs`, `engine/embed-protocol.mjs`, `engine/embed-port.mjs`, `engine/widget/`, `engine/fig-worker.mjs`, `engine/fig-document.mjs`, `tools/widget.py`, `tools/embed.py`, `tools/embed/`, `app/app.contract`, `app/modules/workspace/module.contract`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/ScopedFiles.swift`, `app/modules/workspace/macos/Workspace.swift`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/updates.mjs`, `tools/native.py`, `tools/native/Witness.swift`, `tools/file.py`, `tools/file/service-worker.js`, `tools/offline.py`, `tools/file/offline.mjs`, `tools/diagnostics.mjs`, `tools/diagnostics/`
+**Governs:** `engine/diagnostics-settings.mjs`, `engine/diagnostics-runtime.mjs`, `engine/diagnostics-macos.mjs`, `engine/mac-host.mjs`, `engine/embed-protocol.mjs`, `engine/embed-port.mjs`, `engine/widget/`, `engine/fig-worker.mjs`, `engine/fig-document.mjs`, `tools/widget.py`, `tools/embed.py`, `tools/embed/`, `app/app.contract`, `app/modules/workspace/module.contract`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/Engine.swift`, `app/modules/workspace/macos/ScopedFiles.swift`, `app/modules/workspace/macos/Workspace.swift`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/updates.mjs`, `tools/native.py`, `tools/native/Witness.swift`, `tools/file.py`, `tools/file/service-worker.js`, `tools/offline.py`, `tools/file/offline.mjs`, `tools/diagnostics.mjs`, `tools/diagnostics/`
 
 ## Properties
 
@@ -39,6 +39,7 @@
 | `0404/native-diagnostics-paging` | Show more adds up to 20 older native FIG failures, focuses the first added event and keeps expansion and failure status. Successful Clear resets the open panel to 20 on refill. (Step 25) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-diagnostics-filters` | Native Settings filters classified events by level and category before paging. Either change starts at the newest 20 matches. Choices and Clear totals cover the full classified fixture. (Step 26) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-diagnostics-details` | Native Settings keeps false and zero in classified runtime fields and excludes raw messages, stacks and session identifiers. At 390 points, Tab reaches the fields and long synthetic details scroll independently by keyboard. (Step 27) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
+| `0404/native-runtime-diagnostics` | Native document engines record classified window errors and unhandled rejections locally. They suppress repeats for two seconds, skip thrown values while disabled and resume after re-enable. The synthetic request sinks stay silent. (Step 28) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -323,6 +324,15 @@ headless browsers and Exact Contract, web, macOS and test passed.
 Hostless verify retained Step 26's findings. The native replay uses
 synthetic stores, scripted keys and one background window.
 
-Next open step (Step 28) is native runtime diagnostics. Compare
-Step 14's recording, deduplication and opt-out using synthetic errors
-and keep raw messages and stacks private.
+Step 28, [Native runtime diagnostics](../evidence/0404.md#step-28-native-runtime-diagnostics),
+uses Step 14's pinned recorder in each document's private WebKit page.
+Only the source, classified name and bounded code cross into AppKit.
+The background replay records six events, preserves them through
+opt-out and adds six after re-enable. Controls caught extra bridge
+fields, repeated writes, disabled inspection and network requests.
+Exact Contract, web, macOS and test passed. Hostless verify retained
+Step 27's findings. The replay uses synthetic stores in one window.
+
+Next open step (Step 29) is native preparation diagnostics. Compare
+Step 15's local FIG open outcomes, terminal phases, cancellation and
+opt-out with synthetic files. Keep paths and content private.
