@@ -49,6 +49,7 @@
   var holdLookup = false
   private(set) var lookup: Lookup?
   private(set) var aborts: [Int] = []
+  private(set) var abortsAtClose: [Int]?
   private(set) var opens: [Int] = []
   private var credentialRequest: Int?
   private(set) var opened: (id: Int, revision: Int, reply: ProcessCompanion.Reply)?
@@ -94,7 +95,10 @@
     }
   }
 
-  func close() { process.close() }
+  func close() {
+    abortsAtClose = aborts
+    process.close()
+  }
 }
 
 extension Board {
@@ -779,7 +783,7 @@ extension Board {
     try checkCard(27, 72, 80)
 
     func holdRetry() async throws -> (Layer, NativeAgent, DelayedCompanion, AgentChat, DelayedCompanion.Lookup) {
-      // The previous grant is terminal. Start a fresh document with a manual move.
+      // Start a fresh document with a manual move and its own grant.
       newDesign()
       try await wait("lookup document") { active != owner && state?.revision == 0 }
       apply(["kind": "create", "name": "Card", "x": 40, "y": 40, "width": 160, "height": 100])
@@ -936,5 +940,59 @@ extension Board {
     try await wait("owner manual undo") { state?.revision == 5 && state?.rows.first?.x == 40 }
     try expect(tabs[otherTab]?.state.revision == 4 && tabs[otherTab]?.state.rows.first?.x == 96,
                "Manual undo crossed documents")
+
+    // Keep the manual Redo in retryTab while closing a different pending retry.
+    let beforeClose = children.count
+    let survivorTranscript = retryChat.transcript.string
+    let (_, closingAgent, closingBridge, closingChat, closingLookup) = try await holdRetry()
+    let closingTab = active
+    closeTab { _ in }
+    try expect(pendingClose?.id == closingTab, "Missing retry close prompt")
+    resolveClose("cancel")
+    try expect(closingBridge.aborts.isEmpty && closingBridge.abortsAtClose == nil &&
+               closingChat.status.stringValue == "Streaming", "Cancel ended the pending lookup")
+    try capture("close-pending")
+    closeTab { _ in }
+    try expect(pendingClose?.id == closingTab, "Missing retry discard prompt")
+    resolveClose("discard")
+    try await wait("discard retry owner") { !order.contains(closingTab) && active == retryTab }
+    try expect(closingBridge.abortsAtClose == [closingLookup.id], "Missing retry abort before companion close")
+    try expect(closingAgent.state == nil && closingAgent.chat == nil && closingChat.superview == nil &&
+               self.agent(in: closingTab) == nil, "Discard retained the owner")
+    try await checkRetry(5, 40, 40, undo: untouchedHistory.undo, redo: "Move")
+
+    let (newLayer, newAgent, newBridge, newChat, newLookup) = try await holdRetry()
+    defer { newBridge.close() }
+    let newTab = active
+    guard let newEngine = engine, newTab != closingTab, newLookup.id == closingLookup.id else {
+      throw Failure("Expected a new document with the same local request number")
+    }
+    try await closingLookup.reply(["type": "credential", "credential": previous, "witness": true])
+    let newSnapshot: Snapshot = try await newEngine.request(["op": "automationSnapshot"])
+    try expect(newAgent.state?.conversation.map(\.state) == ["failed", "streaming"] &&
+               newAgent.state?.preview == nil && newChat.status.stringValue == "Streaming" &&
+               newChat.stop.isEnabled && newBridge.aborts.isEmpty && newBridge.observed == nil &&
+               newSnapshot.revision == 2 && newSnapshot.rows.first?.id == newLayer.id && newSnapshot.rows.first?.x == 96 &&
+               newSnapshot.undo == "Move" && newSnapshot.redo == nil, "Late answer reached the new retry")
+    try await checkRetry(5, 40, 40, undo: untouchedHistory.undo, redo: "Move")
+    try capture("close-late")
+    newChat.stop.performClick(nil)
+    try await wait("stop new retry") { newChat.status.stringValue == "Stopped" && !newAgent.acting }
+    history("undo")
+    try await wait("new manual undo") { state?.revision == 3 && state?.rows.first?.x == 40 }
+    try await selectTab(retryTab)
+    try await checkRetry(5, 40, 40, undo: untouchedHistory.undo, redo: "Move")
+    history("redo")
+    try await wait("surviving manual redo") { state?.revision == 6 }
+    try await checkRetry(6, 96, 40, undo: manual.undo, redo: "Move")
+    let undone: Snapshot = try await newEngine.request(["op": "automationSnapshot"])
+    try expect(undone.revision == 3 && undone.rows.first?.id == newLayer.id && undone.rows.first?.x == 40 &&
+               undone.redo == "Move" && tabs[newTab]?.state.rows.first?.x == 40 &&
+               chat === retryChat && retryChat.transcript.string == survivorTranscript,
+               "Surviving redo crossed documents")
+    try expect(closingBridge.aborts == [closingLookup.id] && newBridge.aborts == [newLookup.id] &&
+               closingBridge.opens.isEmpty && newBridge.opens.isEmpty && children.count == beforeClose &&
+               closingBridge.observed == nil && newBridge.observed == nil, "Late result reopened a retry")
+    try capture("close-redo")
   }
 }
