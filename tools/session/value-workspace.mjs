@@ -64,6 +64,7 @@ try {
     window.variableRemoveRequests = [];
     window.variableDuplicateRequests = [];
     window.variableReorderRequests = [];
+    window.variableGroupRequests = [];
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (message, ...rest) {
       if (message?.intent?.kind === "variableValue") window.effectRequests.push(message.effectInput === true);
@@ -87,6 +88,7 @@ try {
         window.variableRemoveRequests.push({ intent: message.intent, effectInput: message.effectInput });
       if (message?.intent?.kind === "variableDuplicate") window.variableDuplicateRequests.push(message.intent);
       if (message?.intent?.kind === "variableReorder") window.variableReorderRequests.push(message.intent);
+      if (message?.intent?.kind === "variableMoveToGroup") window.variableGroupRequests.push(message.intent);
       return post.call(this, message, ...rest);
     };
   });
@@ -1410,7 +1412,7 @@ try {
   assert.deepEqual(await duplicateRequests(), existingDuplicates, "a deleted variable's queued duplication is not sent");
   console.log("Duplicate opened the new record with pinned Core mode values; layer, binding and pixels stayed unchanged through history and two FIG reopens; library, read-only, Arabic and queued deletion checked");
 
-  const { initialOrder, movedOrder } = JSON.parse(await readFile(join(work, "reorder-variables.json"), "utf8"));
+  const { initialOrder, movedOrder, groupedOrder } = JSON.parse(await readFile(join(work, "reorder-variables.json"), "utf8"));
   const collectionOrder = tab.getByRole("list", { name: "Collection order: Theme", exact: true });
   const allOrderControls = tab.locator(".variable-order");
   const reorderRows = () => collectionOrder.getByRole("listitem").evaluateAll(rows =>
@@ -1495,25 +1497,121 @@ try {
   console.log("Collection order matched pinned Core through keyboard reorder, undo, redo and two FIG reopens; library, singleton, boundaries, read-only and stale moves checked");
 
   await openAddFixture("reorder-variables.fig");
-  await select("Child");
-  await tab.evaluate(variableIds => workspace.apply({
-    kind: "variableMoveToGroup", variableIds, group: " Brand / Primary ",
-  }), ["910:5", widthId]);
-  await settled();
-  assert.equal((await tokenState()).undo, "Move variables to group");
-  await reopenFig(1);
+  const destination = tab.getByRole("combobox", { name: "Move to group", exact: true });
+  const groupName = tab.getByRole("textbox", { name: "Group name", exact: true });
+  const groupMove = tab.getByRole("button", { name: "Move", exact: true });
+  const include = name => collectionOrder.getByRole("checkbox", { name: `Include in group move: ${name}`, exact: true });
+  const requests = () => tab.evaluate(() => window.variableGroupRequests);
+  assert.equal(await destination.count(), 0, "no group controls without an opened variable");
+  await browseForRename("920:3");
+  assert.equal(await destination.count(), 0, "library-owned variables cannot be moved");
   await select("Child");
   await browseForRename(widthId);
-  const groupedOrder = initialOrder.map(([id, name]) =>
-    [id, id === "910:5" || id === widthId ? `Brand/Primary/${name}` : name]);
-  await checkOrder(groupedOrder, 0, null, null,
-    { ...originalOrderState.browsedVariable, name: "Brand/Primary/CardWidth" });
-  assert.equal(await renameField.inputValue(), "Brand/Primary/CardWidth");
+  assert.equal(await destination.count(), 1, "local group controls are available");
+  const groupValuesAndBindings = () => tab.evaluate(() => {
+    const { variableValues, variableBindings } = workspace.state;
+    return [
+      variableValues.map(({ id, modes }) => [id, modes.map(mode => [mode.id, mode.value, mode.alias?.id])]),
+      variableBindings.map(({ field, boundVariableId }) => [field, boundVariableId]),
+    ];
+  });
+  const originalGroupValuesAndBindings = await groupValuesAndBindings();
+  const checkGroups = async (...args) => {
+    await checkOrder(...args);
+    assert.deepEqual(await groupValuesAndBindings(), originalGroupValuesAndBindings);
+  };
+  assert.ok(await include("CardWidth").isChecked(), "opening a variable selects it for grouping");
+  await destination.selectOption({ label: "No group" });
+  await include("CardWidth").uncheck();
+  assert.ok(await groupMove.isDisabled(), "an empty selection cannot send a group move");
+  await include("CardWidth").check();
+  await destination.selectOption({ label: "New group…" });
+  await groupName.fill(" / / ");
+  assert.ok(await groupMove.isDisabled(), "a new path must have a nonempty segment");
+  await groupName.press("Enter");
+  assert.deepEqual(await requests(), [], "group refusals send no intent");
+  await include("Accent").check();
+  await groupName.fill(" Brand / / Primary ");
+  await groupName.press("Enter");
+  await settled();
+  const groupStep = "Move variables to group";
+  const groupedWidth = { ...originalOrderState.browsedVariable, name: "Brand/Primary/CardWidth" };
+  assert.deepEqual(await requests(), [{ kind: "variableMoveToGroup", variableIds: [widthId, "910:5"], group: "Brand/Primary" }]);
+  await checkGroups(groupedOrder, 1, groupStep, null, groupedWidth);
+  await tab.keyboard.press("Control+z");
+  await settled();
+  await checkGroups(initialOrder, 2, null, groupStep);
+  await tab.keyboard.press("Control+Shift+z");
+  await settled();
+  await checkGroups(groupedOrder, 3, groupStep, null, groupedWidth);
+  for (let copy = 1; copy <= 2; copy++) {
+    await reopenFig(copy);
+    await select("Child");
+    await browseForRename(widthId);
+    await checkGroups(groupedOrder, 0, null, null, groupedWidth);
+    assert.equal(await renameField.inputValue(), groupedWidth.name);
+  }
+  await destination.selectOption({ label: "Brand/Primary" });
+  await include("Brand/Primary/Accent").check();
   if (values["write-variable-group-visual"]) {
-    await collectionOrder.evaluate(list => list.parentElement.scrollIntoView({ block: "center" }));
+    await destination.evaluate(control => control.closest("form").scrollIntoView({ block: "center" }));
     await tab.screenshot({ path: values["write-variable-group-visual"] });
   }
-  console.log("Reopened FIG shows the grouped names in the existing Design inspector; order, binding and pixels stayed unchanged");
+  await groupMove.click();
+  await settled();
+  await checkGroups(groupedOrder, 0, null, null, groupedWidth);
+  await destination.selectOption({ label: "No group" });
+  await groupMove.click();
+  await settled();
+  assert.deepEqual((await requests()).at(-1), { kind: "variableMoveToGroup", variableIds: [widthId, "910:5"], group: "" });
+  await checkGroups(initialOrder, 1, groupStep, null);
+  assert.equal(await destination.locator('option[value="path:Brand/Primary"]').count(), 0);
+  await reopenFig(3);
+  await select("Child");
+  await browseForRename(widthId);
+  await checkGroups(initialOrder, 0, null, null);
+  await groupName.fill("Layout/Widths");
+  await groupName.press("Enter");
+  await settled();
+  await browseForRename("910:5");
+  await destination.selectOption({ label: "Layout/Widths" });
+  await groupMove.click();
+  await settled();
+  assert.equal(await renameField.inputValue(), "Layout/Widths/Accent", "a single variable can join an existing group");
+  await browseForRename(widthId);
+  await renameField.fill("Layout / Widths/CardWidth");
+  await renameField.press("Enter");
+  await settled();
+  await browseForRename("910:5");
+  await destination.selectOption({ label: "Layout / Widths" });
+  await groupMove.click();
+  await settled();
+  assert.equal(await renameField.inputValue(), "Layout / Widths/Accent", "an existing path preserves spaces around slashes");
+  const afterSpacedMove = await tokenState();
+  await groupMove.click();
+  await settled();
+  assert.deepEqual(await tokenState(), afterSpacedMove, "moving to the same spaced path is a no-op");
+  console.log("Existing group paths preserve spaces around slashes; repeating the move records no history");
+  await tab.evaluate(async () => {
+    await workspace.ask(workspace.worker, { op: "widgetMode", mode: "read" });
+    await workspace.apply({ kind: "select", ids: [] });
+  });
+  assert.ok(await destination.isDisabled(), "read-only view cannot move a variable");
+  await openAddFixture("reorder-variables.fig");
+  await select("Label");
+  await browseForRename(widthId);
+  const beforeDraft = await requests();
+  await tab.evaluate(() => workspace.activeCanvas().focus());
+  await tab.keyboard.press("Enter");
+  await tab.waitForFunction(() => !!workspace.textSelection && !workspace.busy);
+  assert.ok(await destination.isDisabled(), "an active text draft cannot move variables");
+  assert.ok(await groupName.isDisabled());
+  assert.ok(await include("CardWidth").isDisabled());
+  assert.deepEqual(await requests(), beforeDraft);
+  await tab.keyboard.press("Escape");
+  await settled();
+  assert.ok(await destination.isEnabled(), "ending the text draft restores grouping");
+  console.log("Move to group matched pinned Core through batch move, keyboard history and retained FIG reopens; No group, no-op, empty, library, read-only and text draft checked");
 
   await openAddFixture("rename-variables.fig");
   await browseForRename(coreRename.id);

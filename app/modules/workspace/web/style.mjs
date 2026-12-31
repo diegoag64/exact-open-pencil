@@ -437,11 +437,14 @@ input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums
 .variable-browser label + label,.variable-browser select {margin-top:4px}
 .variable-browser select {text-overflow:ellipsis}
 .variable-duplicate,.variable-remove {display:block;max-width:100%;margin-top:4px;overflow-wrap:anywhere}
+.variable-group {margin-top:8px}
+.variable-group button {margin-top:4px;max-inline-size:100%;overflow-wrap:anywhere}
 .variable-order {margin-top:8px}
 .variable-order ol {max-block-size:12rem;overflow:auto;margin-block:4px;padding-inline-start:1.5em}
 .variable-order li {padding-block:2px;overflow-wrap:anywhere}
-.variable-order li > span {display:block}
-.variable-order li[aria-current=true] > span {font-weight:600}
+.variable-order li > label {display:flex;align-items:baseline;gap:4px}
+.variable-order li > label input {width:auto;margin:0}
+.variable-order li[aria-current=true] > label {font-weight:600}
 .variable-order button {max-inline-size:100%;margin-inline-end:4px;overflow-wrap:anywhere}
 .variable-alias,.variable-expression {min-width:0;overflow-wrap:anywhere;color:var(--muted);font-size:12px}
 .variable-expression label {display:block}

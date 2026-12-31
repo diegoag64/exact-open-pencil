@@ -17,7 +17,7 @@ import { Statuses } from "./statuses.mjs";
 import { createPresenterLink, mountSpeakerWindow } from "./speaker-window.mjs";
 import { speakerWindowLabels } from "./locale.mjs";
 import { assetExportLabels, cancelExportLabels, componentLabels, flexAlignmentLabels, gapLabels, gridTrackLabels, iconLabels, imageCropLabels, imageReplacementLabels, layoutModeLabels, layoutWrapLabels, libraryLabels, minWidthLabels, maxWidthLabels, minHeightLabels, maxHeightLabels, currentSizeLabels, nestedInstanceLabels, paddingLabels, photoLabels, propertyManagementLabels, sharedStyleLabels, sizingLabels, textPropertyLabels, variableAddLabels, variableAliasLabels, variableBindingLabels, variableBrowserLabels, variableCollectionLabels, variableDuplicateLabels, variableFormulaLabels, variableModeLabels, vectorInspectorLabels, vectorLabels, visibilityPropertyLabels } from "./locale.mjs";
-import { styleBindingLabels, variableOrderLabels } from "./locale.mjs";
+import { styleBindingLabels, variableGroupLabels, variableOrderLabels } from "./locale.mjs";
 import { fontNotice, onlineFontLabels, systemFontLabels, fontCacheLabels, keepLabels, keptFontCounts, plural, gamutLabels, zoomSpeeds, zoomSpeedLabels, pixelSnapLabels, canvasAidLabels, minimapLabels, toggleLabels, showUiLabels, scaleLabels, themeLabels, motionLabels, savePanelLabels, operationLabels, paneNames, panelLabels, underlineLengthLabels, underlineLabels, pickerLabels, decorationColorLabels, faceLabels, decorationLabels, alignmentLabels, detailLabels, setLabels, figureLabels, openTypeLabels, featureLabels, fontFamilyLabels, fontWeightLabels, axisLabels, textLengthLabels, sizeLabels, spacingLabels, listLabels, resizeLabels, truncationLabels, textBoxLabels, textCaseLabels, textLinkLabels, editorFormatter, resolveLocale, searchLabels, clearLabels, noMatchLabels, recentLabels, homeActions, homeIntro, editLabels, viewLabels, fileLabels, paletteLabels, documentErrors, copyLabels, tabLabels, tourLabels, welcomeLabels, closeLabels, settingsLabels } from "./locale.mjs";
 import { rank } from "./palette.mjs";
 import { style } from "./style.mjs";
@@ -1845,6 +1845,11 @@ class Workspace {
             <label class="variable-name" hidden><span></span><input dir="auto" autocomplete="off" disabled></label>
             <button type="button" class="variable-duplicate" hidden disabled></button>
             <button type="button" class="variable-remove" hidden disabled></button>
+            <form class="variable-group" hidden>
+              <label><span></span><select dir="auto" disabled></select></label>
+              <label><span></span><input dir="auto" autocomplete="off" disabled></label>
+              <button type="submit" disabled></button>
+            </form>
             <div class="variable-order" hidden>
               <span></span>
               <ol></ol>
@@ -3365,6 +3370,23 @@ class Workspace {
     this.variableOrder = this.find(".variable-order");
     this.variableSearch = this.variableBrowser.querySelector("input");
     this.variablePicker = this.variableBrowser.querySelector("select");
+    this.variableGroup = this.find(".variable-group");
+    this.variableGroupDestination = this.variableGroup.querySelector("select");
+    this.variableGroupName = this.variableGroup.querySelector("input");
+    this.variableGroupMove = this.variableGroup.querySelector("button");
+    this.variableGroupIds = new Set();
+    this.variableGroupDestination.onchange = this.variableGroupName.oninput = () => this.inspectVariableBrowser();
+    this.variableGroup.onsubmit = event => {
+      event.preventDefault();
+      if (this.variableGroupMove.disabled || this.variableGroup.hidden || this.busy || this.textSelection) return;
+      const group = this.variableGroupPath();
+      const variableIds = [...this.variableGroupIds];
+      if (group == null || !variableIds.length) return;
+      this.variableGroupName.value = "";
+      this.activeCanvas().focus({ preventScroll: true });
+      const preserveGroupPath = group !== "" && this.variableGroupDestination.value.startsWith("path:");
+      this.apply({ kind: "variableMoveToGroup", variableIds, group, ...(preserveGroupPath ? { preserveGroupPath } : {}) });
+    };
     this.variableSearch.oninput = ({ target }) => {
       const tab = this.tabs.get(this.active);
       if (!tab?.worker) return;
@@ -4894,6 +4916,7 @@ class Workspace {
     this.inspectLink();
     this.inspectVariableCollections();
     this.inspectVariableBindings();
+    this.inspectVariableBrowser();
     this.inspectSharedStyles();
     if (focused && repaint && !this.closed) selection.canvas.focus({ preventScroll: true });
     selection.raster?.bitmap.close();
@@ -4909,6 +4932,8 @@ class Workspace {
     this.retainingLabel = !!retained;
     let followUp, failure;
     this.busy = true;
+    for (const control of this.variableGroup.elements) control.disabled = true;
+    for (const check of this.variableOrder.querySelectorAll("input")) check.disabled = true;
     this.inspectVector();
     this.find(".asset-export").disabled = true;
     this.replaceImageButton.disabled = true;
@@ -8796,7 +8821,7 @@ class Workspace {
   }
   get inspectorInputs() {
     return [...this.fields, this.layoutMode, ...this.sizingMenus, ...this.limitMenus, ...this.layoutFields.map(entry => entry.input), ...this.gridTracks.querySelectorAll("input, select"), this.linkInput, ...this.typography, ...this.vectorCaps, this.vectorVertex, this.vectorRadius,
-      this.variableSearch, this.variableName, this.slideNotesPicker, this.slideNotesField,
+      this.variableSearch, this.variableName, this.variableGroupName, this.slideNotesPicker, this.slideNotesField,
       ...this.variableCollectionGroup.querySelectorAll("input"),
       // A checkbox commits as it is clicked.
       ...this.variableValueGroup.querySelectorAll("input:not([type=checkbox]), textarea")];
@@ -9561,16 +9586,65 @@ class Workspace {
     if (from < 0 || !targetId || order[index] !== targetId) return;
     return { kind: "variableReorder", collectionId, variableId, index };
   }
-  inspectVariableOrder(catalog, browsed, disabled) {
-    const collection = browsed && this.state.variableCollections.find(({ variableIds }) => variableIds.includes(browsed.id));
+  variableGroupPath() {
+    const destination = this.variableGroupDestination.value;
+    if (destination.startsWith("path:")) return destination.slice(5);
+    const path = this.variableGroupName.value.split("/").map(segment => segment.trim()).filter(Boolean).join("/");
+    return destination === "new" && path && path.isWellFormed() && !path.includes("\0") ? path : null;
+  }
+  inspectVariableGroup(collection, browsed, names, disabled) {
+    const form = this.variableGroup, select = this.variableGroupDestination, input = this.variableGroupName;
+    form.hidden = !collection || browsed.readOnly;
+    const context = form.hidden ? "" : JSON.stringify([this.active, collection.id, browsed.id]);
+    const changed = form.dataset.context !== context;
+    if (changed) {
+      form.dataset.context = context;
+      this.variableGroupIds.clear();
+      if (context) this.variableGroupIds.add(browsed.id);
+      input.value = "";
+    }
+    if (form.hidden) return;
+    const [destination, none, create, name, move] = variableGroupLabels[this.language] ?? variableGroupLabels.en;
+    const paths = collection.groupPaths;
+    const key = JSON.stringify([this.language, paths]);
+    if (select.dataset.options !== key) {
+      const previous = select.value;
+      select.dataset.options = key;
+      select.replaceChildren(new Option(none, "path:"), ...paths.map(path => new Option(path, "path:" + path)),
+        new Option(create, "new"));
+      select.value = previous;
+      if (select.selectedIndex < 0) select.value = "new";
+    }
+    if (changed) select.value = "new";
+    for (const id of this.variableGroupIds)
+      if (!collection.variableIds.includes(id) || !names.has(id)) this.variableGroupIds.delete(id);
+    select.previousElementSibling.textContent = destination;
+    input.previousElementSibling.textContent = name;
+    input.parentElement.hidden = select.value !== "new";
+    select.disabled = disabled;
+    input.disabled = disabled || input.parentElement.hidden;
+    this.variableGroupMove.textContent = move;
+    this.variableGroupMove.disabled = disabled || !this.variableGroupIds.size || this.variableGroupPath() == null;
+  }
+  inspectVariableOrder(names, browsed, collection, disabled) {
     const group = this.variableOrder, [heading, list] = group.children;
     const ids = collection && !collection.readOnly ? collection.variableIds : [];
     group.hidden = ids.length < 2;
     const [title, up, down] = variableOrderLabels[this.language] ?? variableOrderLabels.en;
+    const [, , , , , include] = variableGroupLabels[this.language] ?? variableGroupLabels.en;
     reconcileVariableRows(list, [...list.children], group.hidden ? [] : ids, row => row.dataset.variableId, index => {
-      const row = document.createElement("li"), name = document.createElement("span");
+      const row = document.createElement("li"), name = document.createElement("label");
+      const check = document.createElement("input"), label = document.createElement("span");
       row.dataset.variableId = ids[index];
-      name.dir = "auto";
+      check.type = "checkbox";
+      label.dir = "auto";
+      check.onchange = () => {
+        if (check.disabled || this.busy || this.textSelection) return;
+        if (check.checked) this.variableGroupIds.add(row.dataset.variableId);
+        else this.variableGroupIds.delete(row.dataset.variableId);
+        this.inspectVariableBrowser();
+      };
+      name.append(check, label);
       row.append(name);
       for (const offset of [-1, 1]) {
         const button = document.createElement("button");
@@ -9591,13 +9665,17 @@ class Workspace {
     }, () => this.cancelVariableRowFocus());
     if (group.hidden) return;
     heading.textContent = list.ariaLabel = `${title}: ${collection.name}`;
-    const names = new Map(catalog.map(({ id, name }) => [id, name]));
     ids.forEach((id, index) => {
       const row = list.children[index], [name, earlier, later] = row.children;
       const label = names.get(id) ?? id;
+      const [check, text] = name.children;
       row.dataset.collectionId = collection.id;
       row.ariaCurrent = id === browsed.id ? "true" : null;
-      name.textContent = label;
+      text.textContent = label;
+      check.hidden = this.variableGroup.hidden || !names.has(id);
+      check.disabled = check.hidden || disabled || this.busy;
+      check.checked = this.variableGroupIds.has(id);
+      check.ariaLabel = `${include}: ${label}`;
       for (const [button, direction, targetId] of [[earlier, up, ids[index - 1]], [later, down, ids[index + 1]]]) {
         button.textContent = direction;
         button.setAttribute("aria-label", `${direction}: ${label}`);
@@ -9630,7 +9708,10 @@ class Workspace {
     this.variableDuplicate.hidden = !browsed;
     this.variableDuplicate.disabled = this.variableRemove.disabled || !!browsed?.libraryCollection;
     this.variableDuplicate.textContent = (variableDuplicateLabels[this.language] ?? variableDuplicateLabels.en)[0];
-    this.inspectVariableOrder(catalog, browsed, this.variableRemove.disabled);
+    const collection = browsed && this.state.variableCollections.find(({ variableIds }) => variableIds.includes(browsed.id));
+    const names = new Map(catalog.map(({ id, name }) => [id, name]));
+    this.inspectVariableGroup(collection, browsed, names, this.variableRemove.disabled || this.busy);
+    this.inspectVariableOrder(names, browsed, collection, this.variableRemove.disabled);
     if (!catalog.length) return;
     this.variableSearch.previousElementSibling.textContent = search;
     this.variablePicker.previousElementSibling.textContent = picker;

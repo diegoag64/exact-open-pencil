@@ -1275,6 +1275,11 @@ async function projection(index = chapter, prepared) {
       id: collection.id, name: collection.name, readOnly: isLibraryCollection(collection),
       defaultModeId: collection.defaultModeId, variableIds: [...collection.variableIds],
       modes: collection.modes.map(({ modeId, name }) => ({ id: modeId, name })),
+      groupPaths: [...new Set(collection.variableIds.flatMap(id => {
+        const variable = graph.variables.get(id);
+        const separator = variable?.name.lastIndexOf("/");
+        return !variable?.deleted && separator > 0 ? [variable.name.slice(0, separator)] : [];
+      }))],
     }));
     let boundCollections;
     state.variableModes = single ? [...graph.variableCollections.values()]

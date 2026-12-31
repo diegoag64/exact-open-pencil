@@ -506,8 +506,8 @@ export function variableMoveToGroupError(graph, { variableIds, group }) {
   return null;
 }
 
-function variableGroupNames(graph, { variableIds, group }) {
-  const path = group.split("/").map(segment => segment.trim()).filter(Boolean).join("/");
+function variableGroupNames(graph, { variableIds, group, preserveGroupPath }) {
+  const path = preserveGroupPath === true ? group : group.split("/").map(segment => segment.trim()).filter(Boolean).join("/");
   return [...new Set(variableIds)].flatMap(id => {
     const { name } = graph.variables.get(id);
     const leaf = name.slice(name.lastIndexOf("/") + 1);
