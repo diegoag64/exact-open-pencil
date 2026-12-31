@@ -1,5 +1,8 @@
 // Synchronous settings for the pinned local recorder, without Vue or sharing.
 export const diagnosticsKey = "open-pencil:diagnostics-enabled";
+export const retentionKey = "open-pencil:diagnostics-retention";
+const minimum = 50;
+const maximum = 20000;
 let preferenceFailed = false;
 
 export function diagnosticsState() {
@@ -38,9 +41,20 @@ export function queueDiagnostics(previous, operation) {
 
 export function getDiagnosticsRetention() {
   try {
-    const value = localStorage.getItem("open-pencil:diagnostics-retention");
+    const value = localStorage.getItem(retentionKey);
     if (value?.trim() && Number.isFinite(Number(value)))
-      return Math.min(20000, Math.max(50, Math.round(Number(value))));
+      return Math.min(maximum, Math.max(minimum, Math.round(Number(value))));
   } catch { /* Keep the default bound. */ }
   return 500;
+}
+
+export function setDiagnosticsRetention(value) {
+  const count = Number(value);
+  if (!/^\d+$/.test(value) || count < minimum || count > maximum) return "invalid";
+  try {
+    localStorage.setItem(retentionKey, String(count));
+    return count;
+  } catch {
+    return "unavailable";
+  }
 }
