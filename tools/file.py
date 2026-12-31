@@ -36,8 +36,9 @@ def bundle_diagnostics(destination):
     with tempfile.TemporaryDirectory(dir=WORK) as path:
         stage = Path(path)
         (stage / "events").mkdir()
-        for module in ("idb.ts", "events/document.ts", "summary.ts"):
+        for module in ("idb.ts", "events/document.ts", "events/runtime.ts", "summary.ts"):
             shutil.copyfile(source / module, stage / module)
+        shutil.copyfile(ROOT / "engine/diagnostics-runtime.mjs", stage / "error.js")
         # Only the local event list needs messages. Keep reporting and sharing
         # strings out of the bundle and use the same templates in every locale.
         i18n = SOURCE / "packages/vue/src/i18n"
@@ -75,11 +76,14 @@ function deleteFromStore(operation: () => Promise<void>) {
         (stage / "recorder.ts").write_text("import { queueDiagnostics } from './settings.js'\n" + recorder)
         shutil.copyfile(ROOT / "engine/diagnostics-settings.mjs", stage / "settings.js")
         subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
+                        "--alias:@/app/document/recovery/session=./error.js",
+                        '--define:__OPENPENCIL_APP_VERSION__="Exact port"',
                         "--alias:@=" + str(SOURCE / "src"), "--outfile=" + str(destination)],
                        cwd=stage, check=True, env=dict(os.environ, NODE_PATH=str(SOURCE / "node_modules")),
                        input=(b'export { summarizeDiagnosticEvent } from "./summary.ts";'
                               b'export const diagnosticMessages = ' + json.dumps(labels).encode() + b';'
                               b'export { recordDocumentFailure } from "./events/document.ts";'
+                              b'export { recordRuntimeError } from "./events/runtime.ts";'
                               b'export { diagnostics } from "./recorder.ts";'
                               b'export { diagnosticsChanges, diagnosticsKey, diagnosticsState, setDiagnostics, retentionKey,'
                               b' getDiagnosticsRetention, setDiagnosticsRetention } from "./settings.js";'))
@@ -301,6 +305,8 @@ roster["drawing-view"].view = class extends Workspace {
     shutil.copyfile(scene / "image-size/LICENSE", engine / "image-size-LICENSE.txt")
     shutil.copyfile(scene / "valibot/LICENSE.md", engine / "valibot-LICENSE.md")
     palette_notices(engine)
+    for package, name in [("@agentclientprotocol/sdk", "acp-sdk"), ("@noble/hashes", "noble-hashes")]:
+        shutil.copyfile(SOURCE / "node_modules" / package / "LICENSE", engine / (name + "-LICENSE.txt"))
     shaders = (SOURCE / "packages/vue/node_modules/shaders").resolve()
     gpu = (shaders.parent / "typegpu").resolve()
     for package in (shaders, gpu, gpu.parent / "typed-binary"):
