@@ -483,7 +483,11 @@ input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums
 .variable-values > :has(.variable-css-expression) {grid-column:1/-1}
 .variable-css-expression button {margin-top:4px;max-width:100%;font-size:12px;overflow-wrap:anywhere}
 .variable-css-expression [role=status] {display:inline-block;margin-inline-start:6px;color:var(--muted);font-size:12px}
-.variable-css-expression .variable-css-source {font:12px/1.5 monospace;box-sizing:border-box}
+.variable-css-field {position:relative;margin-top:4px;border-radius:6px;background:var(--field)}
+.variable-css-field .variable-css-source,.variable-css-pills {font:12px/1.5 monospace;box-sizing:border-box;padding:8px;white-space:pre-wrap;overflow-wrap:break-word}
+.variable-css-field .variable-css-source {position:relative;margin:0;background:transparent}
+.variable-css-pills {position:absolute;inset:0;overflow:hidden;pointer-events:none;user-select:none;color:transparent}
+.variable-css-pills [data-reference] {background:color-mix(in srgb,var(--primary) 17%,var(--field));border-radius:5px;outline:1px solid color-mix(in srgb,var(--primary) 48%,transparent);box-decoration-break:clone}
 .variable-css-source[aria-invalid=true] {outline:2px solid var(--error)}
 .variable-css-expression small {display:block;margin-top:4px;color:var(--error)}
 .variable-css-editor button {color:var(--primary)}

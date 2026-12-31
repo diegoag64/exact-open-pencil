@@ -125,7 +125,13 @@ function cssChoices(doc) {
   const result = complete(new CompletionContext(state, doc.length, false));
   return result.options.map(({ label, detail }) => label + " " + detail);
 }
+const pillDraft = "calc(var(--radius) + var(--computed-width))";
+const pills = cssValueDialect.references(pillDraft).map(range => {
+  const token = candidates.find(candidate => "--" + candidate.cssName === range.source);
+  return { ...range, tooltip: [token.collection, token.name, token.text].join(" · ") };
+});
 await Bun.write(join(work, "variable-css.json"), JSON.stringify({
+  pillDraft, pills,
   responsive, arithmetic, width: cssWidth, formulaText, candidates,
   operands: cssChoices("clamp("), properties: cssChoices("clamp(1rem, var(")
 }));
