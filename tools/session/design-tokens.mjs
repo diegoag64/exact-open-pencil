@@ -213,7 +213,7 @@ function numberTokens() {
   const graph = newGraph();
   const collection = graph.createCollection("Layout");
   const width = graph.createVariable("width", "FLOAT", collection.id, 24);
-  return { graph, variableId: width.id };
+  return { graph, variableId: width.id, modeId: collection.defaultModeId };
 }
 const numbers = numberTokens(), pinned = numberTokens();
 const numberSession = bindDocument("units", numbers.graph);
@@ -231,6 +231,22 @@ try {
     }
   }
   console.log("FLOAT rem and Auto exports matched pinned DTCG, CSS and Tailwind");
+  for (const [cssSource, expected] of [
+    ["clamp(1rem, 4vw, 3rem)", /: clamp\(1rem, 4vw, 3rem\);/],
+    ["", /: 24px;/],
+    ["50vw", /: 50vw;/],
+    ["calc(2rem + 8px)", /: 40px;/],
+  ]) {
+    send(numberView, { kind: "variableValue", id: numbers.variableId, modeId: numbers.modeId, value: { cssSource } });
+    numberEditor.setVariableCSS(pinned.variableId, pinned.modeId, cssSource);
+    equal(numberView.exportDesignTokens(), exportDesignTokens(pinned.graph), "mode CSS dimensions");
+    for (const format of ["css", "tailwind"]) {
+      const stylesheet = await numberView.exportTokenStylesheet({ format });
+      equal(stylesheet, await tokenStylesheet(pinned.graph, { format }), format + " mode expression");
+      match(stylesheet.css, expected);
+    }
+  }
+  console.log("FLOAT CSS overrides, clearing and arithmetic matched pinned DTCG, CSS and Tailwind");
 } finally {
   numberEditor.dispose();
   numberSession.close();

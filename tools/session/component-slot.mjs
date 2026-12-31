@@ -38,6 +38,8 @@ if (!process.argv[2]) {
   const footer = graph.createNode("FRAME", locked.id, { name: "Footer", width: 180, height: 60 });
   editor.convertToSlot(footer.id);
   graph.updateNode(locked.id, { locked: true });
+  const lockedInstance = graph.createInstance(card.id, page.id);
+  graph.updateNode(lockedInstance.id, { name: "Locked occurrence", x: 410, locked: true });
   graph.createNode("COMPONENT", page.id, {
     name: "Badge", componentKey: "preferred-badge", x: 205, y: 130, width: 92, height: 36,
     cornerRadius: 18, fills: fills(0.28, 0.54, 0.96),

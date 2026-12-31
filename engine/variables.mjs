@@ -5,7 +5,7 @@ import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { extractExportGraph } from "@open-pencil/core/io";
 import { defaultTokenImportOptions, planTokenImport, readDesignTokens } from "@open-pencil/core/io/formats/design-tokens";
 import { collectNodeFontFaceRefs, fontManager } from "@open-pencil/core/text";
-import { collectionVariables, cssNameCodeSyntax, explicitCSSName, variableCSSNames, variableUnit } from "@open-pencil/dom-css/export";
+import { collectionVariables, cssFormulaSource, cssNameCodeSyntax, explicitCSSName, tokenNumberToCSS, variableCSSNames, variableUnit } from "@open-pencil/dom-css/export";
 import { rangeBindingChanges } from "../node_modules/@open-pencil/core/dist/figma-api/text/bindings.js";
 import { rangePaintBindingRuns } from "../node_modules/@open-pencil/core/dist/text/character/bindings.js";
 import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
@@ -16,7 +16,7 @@ import {
   defaultVariableValue, easingSchema, effectBindableProperties, effectBindingTarget, everyVariableIdOf, formulaTypeOf,
   effectBindingVariableType, formatVariableFormula, formulaTokenName, formulaTokens, getNodeExplicitVariableModeId,
   isFormulaOperation, isNumericVariableBindingField, mapVariableValueReferences, paintBindingTarget,
-  parseVariableFormula,
+  parseVariableFormula, tokenExpressionForValue,
   resolveVariableInModes, TEXT_CONTENT_VARIABLE_TYPES, variableColorExpressionSchema,
   variableFormulaSchema, VariableFormulaError, variableValueReferences, VISIBILITY_VARIABLE_TYPES,
 } from "@open-pencil/scene-graph/variables";
@@ -110,6 +110,11 @@ export function variableDefinition(graph, { id, modeId, value }) {
   const collection = graph.variableCollections.get(variable.collectionId);
   if (!collection?.modes.some(mode => mode.modeId === modeId)) return { reason: "unknown-mode" };
   if (variable.key && isLibraryCollection(collection)) return { reason: "read-only" };
+  if (value && Object.hasOwn(value, "cssSource")) {
+    if (variable.type !== "FLOAT" || typeof value.cssSource !== "string" || !text(value.cssSource))
+      return { reason: "invalid" };
+    return { cssSource: value.cssSource.trim() };
+  }
   if (typeof value?.formulaSource === "string") {
     try {
       ({ value } = parseVariableFormula(graph, id, modeId, value.formulaSource));
@@ -156,12 +161,49 @@ export function variableDefinition(graph, { id, modeId, value }) {
   return literals[variable.type]?.(value) ?? { reason: "invalid" };
 }
 
+// The inspector and stylesheet assign duplicate CSS names in collection order.
+// Core's setVariableCSS assigns them in insertion order, which can differ after a move.
+function setReferencedCSS(editor, { id, modeId }, css) {
+  const { graph } = editor;
+  const variable = graph.variables.get(id);
+  const names = variableCSSNames(collectionVariables(graph));
+  const live = graph.getLiveVariables();
+  const coreNames = variableCSSNames(live);
+  if (live.every(other => names.get(other.id) === coreNames.get(other.id))) {
+    editor.setVariableCSS(id, modeId, css);
+    return;
+  }
+  const byName = new Map(live.map(other => [names.get(other.id), other]));
+  const source = cssFormulaSource(css, variableUnit(variable), name => byName.get(name));
+  let formula;
+  if (source) {
+    try {
+      formula = parseVariableFormula(graph, id, modeId, source).value;
+    } catch (error) {
+      // Like Core's tokenCSSValue, retain CSS when the formula cannot be evaluated.
+      if (!(error instanceof VariableFormulaError)) throw error;
+    }
+  }
+  editor.undo.runBatch("Update variable value", () => {
+    if (formula !== undefined) {
+      if (variable.expressions?.[modeId]) editor.setVariableCSS(id, modeId, "");
+      editor.updateVariableValue(id, modeId, formula);
+    } else {
+      const expression = tokenExpressionForValue({ css }, variable.valuesByMode[modeId]);
+      editor.updateVariableToken(id, { expressions: { ...variable.expressions, [modeId]: expression } });
+    }
+  });
+}
+
 export function setValue(editor, intent) {
-  editor.updateVariableValue(intent.id, intent.modeId, variableDefinition(editor.graph, intent).value);
+  const { cssSource, value } = variableDefinition(editor.graph, intent);
+  if (cssSource?.includes("var(")) setReferencedCSS(editor, intent, cssSource);
+  else if (cssSource !== undefined) editor.setVariableCSS(intent.id, intent.modeId, cssSource);
+  else editor.updateVariableValue(intent.id, intent.modeId, value);
 }
 
 export function remapVariableValue(value, ids) {
-  if (value == null) return value;
+  if (value == null || typeof value.cssSource === "string") return value;
   const mapped = id => ids.get(id) ?? id;
   const source = value?.formulaSource;
   if (typeof source !== "string") return mapVariableValueReferences(value, mapped);
@@ -297,10 +339,24 @@ export function documentVariableValue(graph, id) {
   const live = new Map(graph.getLiveVariables().map(variable => [variable.id, variable]));
   const variable = live.get(id);
   if (!variable || !hasEditableValues(graph, variable)) return;
+  const names = variableCSSNames(collectionVariables(graph));
+  const projected = projectVariableValue(graph, variable, live);
+  if (variable.type === "FLOAT") {
+    // TokenInspector accepts references to other live numbers by their stylesheet names.
+    projected.cssReferences = [];
+    for (const candidate of live.values()) {
+      const name = names.get(candidate.id);
+      if (candidate.id === id || candidate.type !== "FLOAT" || !name) continue;
+      const number = graph.resolveNumberVariable(candidate.id);
+      const css = number === undefined ? "—" : tokenNumberToCSS(number, variableUnit(candidate));
+      projected.cssReferences.push(["--" + name, css, candidate.id]);
+    }
+    for (const mode of projected.modes) mode.css = variable.expressions?.[mode.id]?.css ?? "";
+  }
   return {
-    ...projectVariableValue(graph, variable, live),
+    ...projected,
     cssName: explicitCSSName(variable) ?? "",
-    cssPlaceholder: variableCSSNames(collectionVariables(graph)).get(id) ?? id,
+    cssPlaceholder: names.get(id) ?? id,
   };
 }
 
@@ -724,8 +780,11 @@ export function unchangedVariable(graph, intent) {
     if (intent.kind === "variableCollectionModeDefault") return collection.defaultModeId === intent.modeId;
     return false;
   }
-  return intent.kind === "variableValue" && isEqual(
-    graph.variables.get(intent.id).valuesByMode[intent.modeId], variableDefinition(graph, intent).value);
+  if (intent.kind !== "variableValue") return false;
+  const variable = graph.variables.get(intent.id);
+  const { cssSource, value } = variableDefinition(graph, intent);
+  if (cssSource !== undefined) return (variable.expressions?.[intent.modeId]?.css ?? "") === cssSource;
+  return isEqual(variable.valuesByMode[intent.modeId], value);
 }
 
 function resolve(graph, variableId, modeFor, overrides) {

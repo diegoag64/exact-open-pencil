@@ -934,6 +934,7 @@ function slotFixture(ids) {
   const layers = [40, 64].map(x => graph.createNode("RECTANGLE", component.id,
     { name: String(x), x, y: 44, width: 12, height: 12 }));
   const outside = graph.createNode("FRAME", page.id, { name: "Outside" });
+  const nonPreferred = graph.createNode("COMPONENT", page.id, { name: "Other badge" });
   const protectedComponent = graph.createNode("COMPONENT", page.id, {
     librarySource: { readOnly: true, sourceNodeId: "source",
       identity: { libraryId: "library", assetKey: "card", revisionId: "v1" } },
@@ -945,7 +946,8 @@ function slotFixture(ids) {
     graph.updateNode(instance.id, { name: i ? "Empty occurrence" : "Owned occurrence" });
     return instance;
   });
-  return { graph, page, other, owner, component, frame, fallback, layers, outside, protectedComponent, protectedFrame, instances };
+  return { graph, page, other, owner, component, frame, fallback, layers, outside, nonPreferred,
+    protectedComponent, protectedFrame, instances };
 }
 
 function slotState({ graph, owner, component, instances }) {
@@ -997,14 +999,36 @@ function slotCase(equal, ids, send) {
         return source.createSlot();
       });
     equal(slotPropertyId(port.graph.getNode(wrapper)), wrapped);
-    const patch = { name: "Content", description: "Card body", preferredValues: [port.component.id],
+    const patch = { name: "Content", description: "Card body", preferredValues: [port.protectedComponent.id],
       slotSettings: { minChildren: 1, maxChildren: 2, allowPreferredValuesOnly: true } };
     const update = { kind: "slotUpdate", id: port.owner.id, propertyId, patch };
     step(update, () => source.updateSlot(core.owner.id, coreId, patch));
     step({ ...update, patch: { slotSettings: { maxChildren: null } } },
       () => source.updateSlot(core.owner.id, coreId, { slotSettings: { maxChildren: undefined } }));
+    const target = { id: port.instances[0].id, propertyId };
+    const frameId = instanceSlotFrames(core.graph, core.instances[0]).find(frame => slotPropertyId(frame) === coreId).id;
+    const add = { kind: "slotAddInstance", ...target, componentId: port.protectedComponent.id };
+    const clear = { kind: "slotClear", ...target };
+    const reset = { kind: "slotReset", ...target };
+    send(writer, { kind: "select", ids: [target.id] });
+    const reader = session.attach("reader", "read");
+    equal(reader.apply(reader.request(add)).reason, "forbidden");
+    const [{ created }] = step(add, () => source.addInstanceToSlot(frameId, core.protectedComponent.id));
+    equal(writer.snapshot().selection, [created]);
+    send(writer, { kind: "select", ids: [target.id] });
+    step(clear, () => source.clearSlot(frameId));
+    equal(writer.apply(writer.request(clear)).reason, "invalid");
+    step(reset, () => source.resetSlot(frameId));
+    equal(writer.snapshot().selection, [target.id]);
     const before = writer.snapshot().revision;
     for (const [intent, reason] of [
+      [reset, "invalid"],
+      [{ ...clear, id: port.component.id }, "invalid"],
+      [{ ...clear, id: port.instances[1].id }, "unknown-layer"],
+      [{ ...clear, propertyId: "prop:variant" }, "invalid"],
+      [{ ...add, componentId: "missing" }, "unknown-component"],
+      [{ ...add, componentId: port.nonPreferred.id }, "invalid"],
+      [{ ...add, propertyId: wrapped, componentId: port.component.id }, "invalid"],
       [{ kind: "slotCreate", ids: [] }, "invalid"],
       [{ kind: "slotCreate", id: "missing" }, "unknown-layer"],
       [{ kind: "slotCreate", id: port.outside.id }, "invalid"],
@@ -1024,6 +1048,7 @@ function slotCase(equal, ids, send) {
       [{ kind: "slotRemove", id: port.protectedComponent.id, propertyId: "prop:protected" }, "library-definition"],
     ]) equal(writer.apply(writer.request(intent)).reason, reason);
     equal(writer.snapshot().revision, before);
+    compare();
     // Wrapping also creates a frame ID; use it in a later journal entry.
     const coreWrapper = core.graph.getChildren(core.component.id).find(node => slotPropertyId(node) === coreWrapped).id;
     step({ kind: "slotRemove", id: port.owner.id, propertyId: wrapped },
@@ -1605,6 +1630,24 @@ export async function libraryComponentArchiveCase(equal, ids, send) {
     } finally {
       rebuilt.session.close();
     }
+    const instance = insertGraph.getNode(created);
+    const [frame] = instanceSlotFrames(insertGraph, instance);
+    const slot = { id: created, propertyId: slotPropertyId(frame) };
+    const controls = () => projectPropertyControls(insertGraph, instance.parentId, instance, {
+      access: "edit", componentPropertyDefinitions: componentPropertyDefinitions(insertGraph, instance),
+    }).slots;
+    equal([instance.locked, frame.locked, controls().definitions[0].disabled], [false, true, false]);
+    const badge = insertGraph.createNode("COMPONENT", instance.parentId, { name: "Badge" });
+    send(insertView, { kind: "slotAddInstance", ...slot, componentId: badge.id });
+    equal(controls().definitions[0].count, 2);
+    send(insertView, { kind: "slotClear", ...slot });
+    equal(controls().definitions[0].count, 0);
+    send(insertView, { kind: "slotReset", ...slot });
+    equal(insertGraph.getChildren(frame.id).map(child => child.name), ["Supplied"]);
+    equal(getNodeEditCapability(insertGraph, instance.componentId).editable, false);
+    insertGraph.updateNode(created, { locked: true });
+    equal(controls().definitions[0].disabled, true);
+    equal(insertView.apply(insertView.request({ kind: "slotClear", ...slot })).reason, "invalid");
   } finally {
     insertSession.close();
   }

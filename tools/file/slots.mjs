@@ -37,6 +37,16 @@ export async function checkSlots(browser, engine, { origin, capture, expect, loc
       await tab.getByTestId(action).click();
       await ready(revision);
     };
+    const reopen = async revision => {
+      await tab.getByTestId("save").click();
+      await tab.locator(`[data-saved="${revision}"][aria-busy="false"]`).waitFor();
+      const download = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      const copy = `${engine}-slots-${revision}.fig`;
+      await (await download).saveAs(capture + "/" + copy);
+      await tab.getByTestId("close").click();
+      await open(copy);
+    };
     const state = () => tab.workers()[0].evaluate(() => {
       const graph = self.viewportTestGraph();
       const roots = graph.getChildren(graph.getPages()[0].id);
@@ -61,8 +71,15 @@ export async function checkSlots(browser, engine, { origin, capture, expect, loc
     await summary("Footer").click();
     await expect(name).toBeDisabled();
     await expect(button("Remove slot")).toBeDisabled();
+    await select("Locked occurrence");
+    await summary("Accent").click();
+    await expect(control("combobox", "Add instances")).toBeDisabled();
+    await expect(button("Delete contents")).toBeDisabled();
     await select("Card occurrence");
-    await expect(panel).toHaveCount(0);
+    await summary("Accent").click();
+    await expect(button("Reset slot")).toBeEnabled();
+    await expect(button("Remove slot")).toHaveCount(0);
+    await expect(button("Create slot")).toHaveCount(0);
     await select("Card");
     await check("Body").check();
     await expect(check("Body / Body default")).toBeDisabled();
@@ -141,14 +158,7 @@ export async function checkSlots(browser, engine, { origin, capture, expect, loc
     assert.deepEqual(await state(), beforeRemoval);
     await history("redo", 10);
     assert.deepEqual(await state(), removed);
-    await tab.getByTestId("save").click();
-    await tab.locator('[data-saved="10"][aria-busy="false"]').waitFor();
-    const download = tab.waitForEvent("download");
-    await tab.getByRole("link", { name: "Download FIG" }).click();
-    const copy = engine + "-slots-copy.fig";
-    await (await download).saveAs(capture + "/" + copy);
-    await tab.getByTestId("close").click();
-    await open(copy);
+    await reopen(10);
     await select("Card");
     // FIG drops the unassigned layer when rebuilding the occurrence.
     assert.deepEqual(await state(), { ...removed, accent: ["Accent default"] });
@@ -164,6 +174,90 @@ export async function checkSlots(browser, engine, { origin, capture, expect, loc
     if (engine === "chromium" && process.env.PENCIL_SLOTS_PNG)
       await tab.screenshot({ path: process.env.PENCIL_SLOTS_PNG });
     console.log("Passed workspace slot creation, settings, removal, history and FIG reopen", engine, browser.version());
+
+    const content = () => tab.workers()[0].evaluate(() => {
+      const graph = self.viewportTestGraph();
+      const roots = graph.getChildren(graph.getPages()[0].id);
+      const card = roots.find(node => node.name === "Card");
+      const instance = roots.find(node => node.name === "Card occurrence");
+      const layers = node => graph.getChildren(node.id).map(frame =>
+        graph.getChildren(frame.id).map(child =>
+          child.type === "INSTANCE" ? graph.getNode(child.componentId).name : child.name));
+      return {
+        definition: layers(card), occurrence: layers(instance),
+        sibling: layers(roots.find(node => node.name === "Locked occurrence")),
+        assigned: card.componentPropertyDefinitions.filter(def =>
+          Object.hasOwn(instance.componentPropertyAssignments, def.id)).map(def => def.name),
+      };
+    });
+    const definition = [["Body default"], ["Accent default"], ["A", "B"]];
+    const verify = async (body, assigned) => assert.deepEqual(await content(), {
+      definition, sibling: definition, occurrence: [body, ...definition.slice(1)], assigned,
+    });
+    const inspect = async () => {
+      await select("Card occurrence");
+      await summary("Content").click();
+    };
+    await inspect();
+    const add = control("combobox", "Add instances");
+    const confirm = button("Add instances");
+    const clear = button("Delete contents");
+    const reset = button("Reset slot");
+    await expect(reset).toBeDisabled();
+    await expect(panel.getByText("Default · 1", { exact: true })).toBeVisible();
+    await expect(panel.getByText("⚠ Preferred instances only", { exact: true })).toBeVisible();
+    await expect(add.locator("option")).toHaveText(["—", "Badge"]);
+    await expect(confirm).toBeDisabled();
+    await verify(["Body default"], []);
+    await add.selectOption({ label: "Badge" });
+    await expect(add.locator("option:checked")).toHaveText("Badge");
+    await ready(0);
+    await verify(["Body default"], []);
+    await confirm.press("Enter");
+    await ready(1);
+    await verify(["Body default", "Badge"], ["Content"]);
+    await history("undo", 2);
+    await verify(["Body default"], []);
+    await history("redo", 3);
+    await verify(["Body default", "Badge"], ["Content"]);
+    await inspect();
+    await clear.click();
+    await ready(4);
+    await verify([], ["Content"]);
+    await expect(clear).toBeDisabled();
+    await expect(panel.getByText("Modified · 0", { exact: true })).toBeVisible();
+    await expect(reset).toBeEnabled();
+    await history("undo", 5);
+    await verify(["Body default", "Badge"], ["Content"]);
+    await history("redo", 6);
+    await verify([], ["Content"]);
+    await reopen(6);
+    await inspect();
+    await verify([], ["Content"]);
+    await add.selectOption({ label: "Badge" });
+    await confirm.click();
+    await ready(1);
+    await reopen(1);
+    await inspect();
+    await verify(["Badge"], ["Content"]);
+    await expect(reset).toBeEnabled();
+    await reset.scrollIntoViewIfNeeded();
+    if (engine === "chromium" && process.env.PENCIL_INSTANCE_SLOTS_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_INSTANCE_SLOTS_PNG });
+    await reset.focus();
+    await reset.press("Enter");
+    await ready(1);
+    await verify(["Body default"], []);
+    await expect(reset).toBeDisabled();
+    await history("undo", 2);
+    await verify(["Badge"], ["Content"]);
+    await history("redo", 3);
+    await verify(["Body default"], []);
+    await reopen(3);
+    await inspect();
+    await verify(["Body default"], []);
+    await expect(reset).toBeDisabled();
+    console.log("Passed instance slot add, clear, reset, history and FIG reopen", engine, browser.version());
   } finally {
     await profile.close();
   }

@@ -480,6 +480,12 @@ input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums
 .variable-formula-menu {display:block;margin-top:8px;text-overflow:ellipsis}
 .variable-values textarea {display:block;width:100%;margin-top:4px;resize:vertical;font:inherit;color:var(--surface);background:var(--field);border:0;border-radius:6px;padding:8px}
 .variable-values input[type=checkbox] {width:auto}
+.variable-values > :has(.variable-css-expression) {grid-column:1/-1}
+.variable-css-expression button {margin-top:4px;max-width:100%;font-size:12px;overflow-wrap:anywhere}
+.variable-css-expression [role=status] {display:inline-block;margin-inline-start:6px;color:var(--muted);font-size:12px}
+.variable-css-expression .variable-css-source {font:12px/1.5 monospace;box-sizing:border-box}
+.variable-css-source[aria-invalid=true] {outline:2px solid var(--error)}
+.variable-css-expression small {display:block;margin-top:4px;color:var(--error)}
 .statuses {margin-block:12px}
 .statuses small {display:block;margin-top:4px;color:var(--muted)}
 .status-heading {display:flex;align-items:center;gap:4px;margin:12px 0 9px}
@@ -617,7 +623,8 @@ a {display:inline-block;margin:10px 0;color:var(--primary)}
 #slot-properties fieldset,#slot-properties form {display:grid;gap:8px;min-width:0}
 #slot-properties summary {cursor:pointer;font-weight:600;overflow-wrap:anywhere}
 #slot-properties details {border-block-start:1px solid var(--border);padding-block:6px;min-width:0}
-#slot-properties form {margin-top:8px}
+#slot-properties form,#slot-properties .slot-content {margin-top:8px}
+#slot-properties select {width:100%;min-width:0;text-overflow:ellipsis}
 #slot-properties label {display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
 #slot-properties input,#slot-properties textarea {inline-size:100%;min-width:0}
 #slot-properties textarea {resize:vertical;font:inherit;color:inherit;background:var(--field);border:1px solid var(--border);border-radius:4px;padding:4px}
