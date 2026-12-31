@@ -33,7 +33,7 @@ import { axisSizingUpdates, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pen
 import { motionTimeline } from "@open-pencil/scene-graph/motion";
 import { OPEN_PENCIL_PLUGIN_DATA, withAllPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { readShaderPaints } from "@open-pencil/scene-graph/shaders";
-import { slotOwner, slotScope } from "@open-pencil/scene-graph/slots";
+import { ownsSlotContent, slotOwner, slotScope } from "@open-pencil/scene-graph/slots";
 import { createSlide, createSlideGrid, createSlideRow, defaultSlideSettings, slideNumbers } from "@open-pencil/scene-graph/slides";
 import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata";
 import { findLayerByPath, layerPath, resolveTransition } from "@open-pencil/scene-graph/behaviours";
@@ -902,6 +902,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     const node = graph.getNode(id);
     if (!node || node.internalOnly) return false;
     if (node.parentId === page) return true;
+    // Add instance selects the new child. Only the slot's own children are editable here.
+    if (node.type === "INSTANCE") {
+      const scope = slotScope(graph, node.parentId);
+      if (scope.kind === "slot" && scope.instance.parentId === page && scope.frame.id === node.parentId &&
+          ownsSlotContent(graph, scope.frame) && !graph.closest(id, layer => layer.internalOnly)) return true;
+    }
     if (node.type === "SLIDE" && deckSlideTarget(graph, page, id)) return true;
     const slide = !node.isMask && graph.closest(node.parentId, ancestor => ancestor.type === "SLIDE" ||
       ancestor.internalOnly || ancestor.isMask);
@@ -1406,6 +1412,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "slotCreate":
       case "slotUpdate":
       case "slotRemove":
+      case "slotAddInstance":
+      case "slotClear":
+      case "slotReset":
         try {
           return componentError(graph, page, intent, selection);
         } catch {

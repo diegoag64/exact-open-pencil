@@ -32,6 +32,7 @@ const { values } = parseArgs({ args, options: {
   "write-variable-scopes-visual": { type: "string" },
   "write-variable-css-name-visual": { type: "string" },
   "write-variable-unit-visual": { type: "string" },
+  "write-variable-expression-visual": { type: "string" },
 } });
 const { chromium, webkit } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const useWebKit = process.env.PORT_VALUES_BROWSER === "webkit";
@@ -131,7 +132,7 @@ try {
       return entry && [entry.id, entry.modes.find(entry => entry.name === mode).id];
     }, [variable, mode]);
     assert.ok(key, `no value input for ${variable}`);
-    return tab.locator(`.variable-values :is(${control}):not(.variable-formula)[data-variable-id="${key[0]}"][data-mode-id="${key[1]}"]`);
+    return tab.locator(`.variable-values :is(${control}):not(.variable-formula,.variable-css-source)[data-variable-id="${key[0]}"][data-mode-id="${key[1]}"]`);
   };
   async function type(variable, mode, value) {
     const input = await field(variable, mode);
@@ -1127,6 +1128,153 @@ try {
   };
   const renameRequests = () => tab.evaluate(() => window.variableRenameRequests);
   const variableBindings = () => tab.evaluate(() => workspace.state.variableBindings);
+  const beforeUnloadPrevented = () => tab.evaluate(() => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  const holdVariableRefresh = () => tab.evaluate(() => {
+    const ask = workspace.ask.bind(workspace);
+    workspace.ask = async (worker, message) => {
+      if (message.op === "automationSnapshot") {
+        workspace.ask = ask;
+        await new Promise(resolve => { window.releaseVariableRefresh = resolve; });
+      }
+      return ask(worker, message);
+    };
+    workspace.refreshAutomationTab(workspace.active, workspace.tabs.get(workspace.active));
+  });
+  const releaseVariableRefresh = () => tab.evaluate(() => {
+    const release = window.releaseVariableRefresh;
+    delete window.releaseVariableRefresh;
+    release();
+  });
+  const cssAction = (action, mode) => tab.getByRole("button", { name: action + " CSS expression: " + mode, exact: true });
+  const expression = mode => tab.getByRole("textbox", { name: mode + ": CSS expression", exact: true });
+  const cssPreview = input => tab.locator(".variable-css-expression").filter({ has: input }).getByRole("status");
+  const dayCss = expression("Day"), nightCss = expression("Night");
+  const cssReference = JSON.parse(await readFile(join(work, "variable-css.json"), "utf8"));
+  await select("Child");
+  await browseForRename(coreRename.id);
+  assert.equal(await cssAction("Add", "Day").count(), 1, "opened FLOAT offers per-mode CSS");
+  const cssBefore = await snapshot(), expressionBindings = await variableBindings();
+  await cssAction("Add", "Day").click();
+  assert.ok(await dayCss.evaluate(input => input.matches(":focus")));
+  assert.equal(await dayCss.getAttribute("dir"), "ltr");
+  for (const invalid of ["calc(2px +", "var(--missing)", "var(--missing, 10px)", "var(--card-width)", "-var(--radius)", "red", "2px; color: red"]) {
+    await dayCss.fill(invalid);
+    await dayCss.press("Enter");
+    assert.ok(await dayCss.evaluate(input => input.matches(":focus") && input.ariaInvalid === "true"));
+    if (invalid.includes("--missing"))
+      assert.equal(await dayCss.evaluate(input => input.nextElementSibling.textContent), "No token is named --missing");
+  }
+  await dayCss.press("Escape");
+  assert.equal(await dayCss.count(), 0);
+  assert.deepEqual(await snapshot(), cssBefore);
+  await cssAction("Add", "Day").click();
+  await dayCss.fill("  " + cssReference.responsive + "  ");
+  await holdVariableRefresh();
+  await tab.waitForFunction(() => !!window.releaseVariableRefresh);
+  await dayCss.press("Enter");
+  await tab.evaluate(() => {
+    const ask = workspace.ask.bind(workspace);
+    workspace.ask = async (worker, message) => {
+      if (message.intent?.kind === "variableValue") {
+        workspace.ask = ask;
+        await new Promise(resolve => { window.releaseCssEdit = resolve; });
+      }
+      return ask(worker, message);
+    };
+  });
+  await releaseVariableRefresh();
+  await tab.waitForFunction(() => !!window.releaseCssEdit);
+  assert.equal((await tokenState()).revision, 0);
+  assert.equal(await beforeUnloadPrevented(), true, "reload warns while the queued CSS edit is in flight");
+  await tab.evaluate(() => window.releaseCssEdit());
+  await settled();
+  assert.equal(await dayCss.inputValue(), cssReference.responsive);
+  await cssAction("Add", "Night").click();
+  await nightCss.fill("50vw");
+  assert.equal(await cssPreview(nightCss).textContent(), "≈ 550px");
+  await holdVariableRefresh();
+  await tab.waitForFunction(() => !!window.releaseVariableRefresh);
+  await releaseVariableRefresh();
+  await settled();
+  assert.ok(await nightCss.evaluate(input => input.matches(":focus") && input.value === "50vw"),
+    "background refresh keeps the focused CSS draft");
+  await holdVariableRefresh();
+  await tab.waitForFunction(() => !!window.releaseVariableRefresh);
+  await nightCss.press("Tab");
+  assert.ok(await tab.evaluate(() => workspace.pendingInput()), "CSS commit waits for the background refresh");
+  await releaseVariableRefresh();
+  await settled();
+  assert.equal(await nightCss.inputValue(), "50vw");
+  assert.deepEqual(await snapshot(), { ...cssBefore, revision: 2 });
+  await nightCss.fill("10vw");
+  await nightCss.press("Escape");
+  assert.equal(await nightCss.inputValue(), "50vw");
+  await nightCss.fill(cssReference.arithmetic);
+  await nightCss.press("Enter");
+  await settled();
+  const checkExpression = async revision => {
+    assert.equal(await dayCss.inputValue(), cssReference.responsive);
+    assert.equal(await nightCss.count(), 0);
+    assert.equal(await formula("CardWidth", "Night").inputValue(), cssReference.formulaText);
+    assert.deepEqual(await variableBindings(), expressionBindings);
+    assert.deepEqual(await snapshot(), { ...cssBefore, revision, childWidth: cssReference.width, wide: cssBefore.child });
+  };
+  await checkExpression(3);
+  assert.equal((await tokenState()).undo, "Update variable value");
+  await history("undo");
+  assert.equal(await nightCss.inputValue(), "50vw");
+  assert.deepEqual(await snapshot(), { ...cssBefore, revision: 4 });
+  await history("redo");
+  await checkExpression(5);
+  for (let copy = 1; copy <= 2; copy++) {
+    await reopenFig("CSS expressions " + copy);
+    await select("Child");
+    await browseForRename(coreRename.id);
+    await checkExpression(0);
+  }
+  if (values["write-variable-expression-visual"]) {
+    await dayCss.evaluate(input => input.scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-variable-expression-visual"] });
+  }
+  await cssAction("Remove", "Day").click();
+  await settled();
+  assert.equal(await dayCss.count(), 0);
+  assert.equal((await snapshot()).childWidth, cssReference.width);
+  await history("undo");
+  await checkExpression(2);
+  console.log("Per-mode CSS override, conversion to a live formula, history and two FIG reopens matched Core");
+
+  // A worker edit can change the owner of --radius between preview and blur.
+  await openAddFixture("rename-variables.fig");
+  await select("Child");
+  await browseForRename(coreRename.id);
+  await cssAction("Add", "Night").click();
+  await nightCss.fill(cssReference.arithmetic);
+  await holdVariableRefresh();
+  await tab.waitForFunction(() => !!window.releaseVariableRefresh);
+  await nightCss.press("Tab");
+  await tab.evaluate(async () => {
+    const { visit, revision } = workspace.state;
+    await workspace.ask(workspace.worker, { op: "apply", visit, revision, requestId: crypto.randomUUID(),
+      intent: { kind: "variableCssName", variableId: "910:14", cssName: "radius" } });
+  });
+  await releaseVariableRefresh();
+  await settled();
+  assert.deepEqual(await tab.evaluate(() => window.variableCssNameRequests.splice(0)),
+    [{ kind: "variableCssName", variableId: "910:14", cssName: "radius" }]);
+  assert.equal((await snapshot()).childWidth, cssReference.width, "the queued formula follows the previewed Radius");
+  assert.equal(await formula("CardWidth", "Night").inputValue(), cssReference.formulaText);
+  await history("undo");
+  assert.equal((await snapshot()).childWidth, cssBefore.childWidth);
+  await history("redo");
+  assert.equal((await snapshot()).childWidth, cssReference.width);
+  console.log("A queued CSS formula kept its original token after a conflicting CSS name arrived");
+
+  await openAddFixture("rename-variables.fig");
   const unit = tab.getByRole("combobox", { name: "Unit", exact: true });
   assert.equal(await unit.count(), 0, "no Unit before opening a variable");
   await select("Child");
@@ -1213,15 +1361,20 @@ try {
   }
   await browseForRename("910:15");
   assert.equal(await unit.count(), 0, "TIMING has no Unit selector");
+  const addCss = tab.getByRole("button", { name: /^Add CSS expression/ });
+  assert.equal(await addCss.count(), 0, "TIMING has no CSS expression");
   await browseForRename("920:5");
   assert.ok(await unit.isDisabled(), "library-owned FLOAT");
+  assert.ok(await addCss.first().isDisabled());
   await browseForRename("920:7");
   assert.ok(await unit.isEnabled(), "file-owned FLOAT in a library collection");
+  assert.ok(await addCss.first().isEnabled());
   await tab.evaluate(async () => {
     await workspace.ask(workspace.worker, { op: "widgetMode", mode: "read" });
     await workspace.apply({ kind: "select", ids: [] });
   });
   assert.ok(await unit.isDisabled(), "read-only view");
+  assert.ok(await addCss.first().isDisabled());
   console.log("FLOAT Unit, rem input, rendering, history and two FIG reopens matched pinned token values");
 
   await openAddFixture("rename-variables.fig");
@@ -1611,11 +1764,6 @@ try {
   await browseForRename(coreDescription.id);
   const initialDescriptionState = await tokenState();
   const initialDescriptionPicture = await snapshot();
-  const beforeUnloadPrevented = () => tab.evaluate(() => {
-    const event = new Event("beforeunload", { cancelable: true });
-    window.dispatchEvent(event);
-    return event.defaultPrevented;
-  });
   assert.equal(await descriptionField.inputValue(), "");
   await descriptionField.focus();
   assert.equal(await beforeUnloadPrevented(), false, "an unchanged description does not warn on reload");
@@ -1644,36 +1792,20 @@ try {
   await descriptionField.press("Enter");
   await tab.keyboard.insertText(coreDescription.description.split("\n")[1]);
   assert.equal(await descriptionField.inputValue(), coreDescription.description, "Enter inserts a newline");
-  const holdDescriptionRefresh = () => tab.evaluate(() => {
-    const ask = workspace.ask.bind(workspace);
-    workspace.ask = async (worker, message) => {
-      if (message.op === "automationSnapshot") {
-        workspace.ask = ask;
-        await new Promise(resolve => { window.releaseDescriptionRefresh = resolve; });
-      }
-      return ask(worker, message);
-    };
-    workspace.refreshAutomationTab(workspace.active, workspace.tabs.get(workspace.active));
-  });
-  await holdDescriptionRefresh();
-  const releaseDescriptionRefresh = () => tab.evaluate(() => {
-    const release = window.releaseDescriptionRefresh;
-    delete window.releaseDescriptionRefresh;
-    release();
-  });
-  await tab.waitForFunction(() => !!window.releaseDescriptionRefresh);
+  await holdVariableRefresh();
+  await tab.waitForFunction(() => !!window.releaseVariableRefresh);
   assert.ok(await descriptionField.isEditable(), "room refresh does not disable the focused description");
-  await releaseDescriptionRefresh();
+  await releaseVariableRefresh();
   await tab.waitForFunction(() => !workspace.tabs.get(workspace.active).automationRefresh && !workspace.busy);
   assert.equal(await descriptionField.inputValue(), coreDescription.description, "room refresh keeps the draft");
   assert.ok(await descriptionField.evaluate(input => input.matches(":focus")), "room refresh keeps editing focus");
   assert.deepEqual(await descriptionRequests(), [], "typing does not send an edit");
-  await holdDescriptionRefresh();
-  await tab.waitForFunction(() => !!window.releaseDescriptionRefresh);
+  await holdVariableRefresh();
+  await tab.waitForFunction(() => !!window.releaseVariableRefresh);
   await descriptionField.blur();
   assert.deepEqual(await descriptionRequests(), [], "a commit waits for the room refresh");
   assert.equal(await beforeUnloadPrevented(), true, "a queued description commit warns on reload");
-  await releaseDescriptionRefresh();
+  await releaseVariableRefresh();
   await settled();
   const descriptionEdit = { kind: "variableDescription", variableId: coreDescription.id, description: coreDescription.description };
   const checkDescription = async (description, revision, undo, redo) => {
@@ -1913,6 +2045,49 @@ try {
   await releaseRenameNeighbour();
   assert.deepEqual(await duplicateRequests(), existingDuplicates, "a deleted variable's queued duplication is not sent");
   console.log("Duplicate opened the new record with pinned Core mode values; layer, binding and pixels stayed unchanged through history and two FIG reopens; library, read-only, Arabic and queued deletion checked");
+
+  for (const queued of [false, true]) {
+    await openAddFixture("rename-variables.fig");
+    await browseForRename(widthId);
+    await cssAction("Add", "Day").click();
+    await dayCss.fill(cssReference.responsive);
+    if (!queued) {
+      await dayCss.press("Enter");
+      await settled();
+    }
+    await delayRenameNeighbour();
+    await duplicateVariable.click();
+    assert.equal((await tokenState()).browsedVariable.id, widthId);
+    assert.equal(await tab.evaluate(() => workspace.pendingEdits.some(edit => edit.variableDuplicate)), queued);
+    assert.ok(await cssAction("Add", "Night").isDisabled(), "cannot start CSS on the outgoing variable");
+    assert.ok(await dayCss.isDisabled(), "cannot overwrite CSS while a duplicate is opening");
+    assert.ok(await cssAction("Remove", "Day").isDisabled());
+    assert.equal(await tab.locator("output").textContent(), "Working…");
+    if (!queued) assert.equal(await cssPreview(dayCss).textContent(), "≈ 44px");
+    if (queued) {
+      // Let the blur commit redraw the original while the copy still waits.
+      await tab.evaluate(() => {
+        window.releaseRenameNeighbour();
+        workspace.worker.draftReply = new Promise(resolve => { window.releaseRenameNeighbour = resolve; });
+      });
+      await tab.waitForFunction(() => workspace.state.revision === 1);
+      assert.ok(await dayCss.isDisabled(), "the blur reply keeps the original locked");
+    }
+    await releaseRenameNeighbour();
+    const copy = await tokenState();
+    assert.notEqual(copy.browsedVariable.id, widthId);
+    assert.equal(copy.revision, 2);
+    assert.ok(await cssAction("Add", "Night").isEnabled());
+    await cssAction("Add", "Night").click();
+    await nightCss.fill("45vw");
+    await nightCss.press("Enter");
+    await settled();
+    assert.equal(await nightCss.inputValue(), "45vw");
+    await browseForRename(widthId);
+    assert.equal(await dayCss.inputValue(), cssReference.responsive);
+    assert.equal(await nightCss.count(), 0, "the copy edit did not reach the original");
+  }
+  console.log("Direct and queued duplication guarded CSS until the copy opened and kept edits on their intended variables");
 
   const { initialOrder, movedOrder, groupedOrder } = JSON.parse(await readFile(join(work, "reorder-variables.json"), "utf8"));
   const collectionOrder = tab.getByRole("list", { name: "Collection order: Theme", exact: true });
