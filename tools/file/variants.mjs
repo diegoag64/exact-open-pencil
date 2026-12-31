@@ -552,6 +552,10 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       await checkMarks(false, false);
     };
     const checkMarkCopy = async (visible, capturePath, choicesPath) => {
+      const workspace = tab.locator("[data-page]");
+      await expect(workspace).toHaveAttribute("data-dirty", "false");
+      await expect(workspace).toHaveAttribute("data-undo", "");
+      await expect(workspace).toHaveAttribute("data-redo", "");
       await checkPairPage("Light", "Orbit", capturePath);
       await visit("next");
       await select("Star");
@@ -583,20 +587,36 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await select("Editable pair");
     await checkPairs("Light", "Orbit");
     await hideMark();
-    await save(2);
     const copies = tab.locator(".copies");
-    const hiddenCopy = await copies.inputValue();
-    await expect(tab.locator("#page")).toHaveText("Parts");
-    await expect(tab.locator("[data-page]")).toHaveAttribute("data-dirty", "false");
-    await checkMarks(false, true);
-    await tab.getByTestId("undo").click();
-    await ready(3);
-    await expect(tab.locator("#page")).toHaveText("Parts");
-    await expect(tab.locator("[data-page]")).toHaveAttribute("data-dirty", "true");
-    await checkMarks(true, true);
-    await save(3);
-    await expect(tab.locator("[data-page]")).toHaveAttribute("data-dirty", "false");
-    assert.notEqual(await copies.inputValue(), hiddenCopy);
+    const checkParts = async (visible, dirty) => {
+      const workspace = tab.locator("[data-page]");
+      const change = "Change component property default";
+      await expect(tab.locator("#page")).toHaveText("Parts");
+      await expect(workspace).toHaveAttribute("data-dirty", String(dirty));
+      await expect(workspace).toHaveAttribute("data-undo", visible ? "Create component property" : change);
+      await expect(workspace).toHaveAttribute("data-redo", visible ? change : "");
+      await checkMarks(visible, true);
+    };
+    const saveParts = async (revision, visible) => {
+      await save(revision);
+      await checkParts(visible, false);
+      return copies.inputValue();
+    };
+    const historyOnParts = async (command, revision, dirty) => {
+      await tab.getByTestId(command).click();
+      await ready(revision);
+      await checkParts(command === "undo", dirty);
+    };
+    const hiddenCopy = await saveParts(2, false);
+    await historyOnParts("undo", 3, true);
+    const restoredCopy = await saveParts(3, true);
+    await historyOnParts("redo", 4, true);
+    await historyOnParts("undo", 5, false);
+    await historyOnParts("redo", 6, true);
+    const redoneCopy = await saveParts(6, false);
+    assert.equal(new Set([hiddenCopy, restoredCopy, redoneCopy]).size, 3);
+    await downloadCopy("redone-mark");
+    await copies.selectOption(restoredCopy);
     await downloadCopy("restored-mark");
     await copies.selectOption(hiddenCopy);
     await downloadCopy("pending-mark");
@@ -605,7 +625,9 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await checkMarkCopy(false, process.env.PENCIL_PENDING_MARK_PNG, process.env.PENCIL_PENDING_CHOICES_PNG);
     await open(copyName("restored-mark"));
     await checkMarkCopy(true, process.env.PENCIL_RESTORED_MARK_PNG, process.env.PENCIL_RESTORED_CHOICES_PNG);
-    console.log("Passed Undo on Parts after export and first Choices visit in both copies", engine, browser.version());
+    await open(copyName("redone-mark"));
+    await checkMarkCopy(false, process.env.PENCIL_REDONE_MARK_PNG, process.env.PENCIL_REDONE_CHOICES_PNG);
+    console.log("Passed Undo and Redo on Parts across saves and first Choices visit in all three copies", engine, browser.version());
 
     const checkCards = async state => {
       const cards = await tab.workers()[0].evaluate(() => {

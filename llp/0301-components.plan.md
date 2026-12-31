@@ -109,4 +109,6 @@ Chromium and WebKit reopened both Orbit badges without their stars. The captures
 
 [Step 37 evidence](../evidence/0301.md#step-37-undo-on-parts-immediately-after-export) covers Undo from Parts after the writer loads Choices. Undo restores all five Marks and makes the document dirty. Saving again leaves two independent FIGs. The session matches Core on the first visit to Choices in each file. Chromium and WebKit recover the hidden and visible copies from the same workspace.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next, redo on Parts after saving the restored copy. Check the save checkpoint through Redo and Undo, export the redone state and compare all three reopened files with Core. Native workspace parity remains open.
+[Step 38 evidence](../evidence/0301.md#step-38-redo-on-parts-after-the-second-save) covers Redo after saving the restored copy. Step 37 missed a refused Redo. The new checks follow Core’s history labels and dirty state as Redo hides all five Marks, Undo returns to the clean second save and Redo hides them again. Chromium and WebKit reopen three independent FIGs. The slot and both nested badges match Core on first visiting Choices.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next, branch the history on Parts by renaming Show mark after the second save. Check that the new edit clears Redo, Undo returns to the saved checkpoint and the renamed FIG preserves both badges and the assigned slot. Native workspace parity remains open.
