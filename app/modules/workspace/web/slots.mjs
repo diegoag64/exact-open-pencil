@@ -165,14 +165,15 @@ function contents(slot, options, language, apply) {
       (matches ? first : rest).append(new Option(option.label, option.id));
   }
   picker.disabled = !first.childElementCount && !rest.childElementCount;
-  picker.add(new Option(picker.disabled ? empty : add, ""));
+  picker.add(new Option(picker.disabled ? empty : "—", ""));
   if (first.childElementCount) picker.append(first);
   if (rest.childElementCount) picker.append(rest);
-  picker.onchange = () => {
-    const componentId = picker.value;
-    picker.value = "";
-    if (componentId) apply({ kind: "slotAddInstance", componentId });
-  };
+  const insert = document.createElement("button");
+  insert.type = "button";
+  insert.textContent = add;
+  insert.disabled = true;
+  picker.onchange = () => { insert.disabled = !picker.value; };
+  insert.onclick = () => apply({ kind: "slotAddInstance", componentId: picker.value });
   const actions = document.createElement("div");
   actions.className = "slot-actions";
   for (const [kind, label, enabled] of [["slotReset", reset, slot.modified], ["slotClear", clear, slot.count]]) {
@@ -183,7 +184,7 @@ function contents(slot, options, language, apply) {
     button.onclick = () => apply({ kind });
     actions.append(button);
   }
-  group.append(picker, actions);
+  group.append(picker, insert, actions);
   return group;
 }
 
