@@ -401,7 +401,8 @@ async function check(browser, name) {
       await expect(preview, "Popover alone enables preview").toBeVisible();
       const baseline = await state();
       await preview.click();
-      await expect(overlay.getByRole("button")).toHaveCount(file === "panel-only-popover" ? 0 : 1);
+      const panelOnly = file === "panel-only-popover" || file === "overflow-popover";
+      await expect(overlay.getByRole("button")).toHaveCount(panelOnly ? 0 : 1);
       return baseline;
     }
     const settings = overlay.getByRole("button", { name: "Settings" });
@@ -497,6 +498,14 @@ async function check(browser, name) {
       await expect(settings).toHaveAttribute("aria-expanded", "false");
       await stop.click();
     }
+    await popoverPreview("overflow-popover");
+    await expect(overlay.getByRole("group")).toHaveCount(0);
+    await expect(wifi).toBeVisible();
+    await turnOnWifi();
+    await page.mouse.click(rect.x - 90 * scale, rect.y + 24 * scale);
+    await expect(wifi, "outside press dismisses overflowing panel content").toHaveCount(0);
+    await expect(settings).toHaveAttribute("aria-expanded", "false");
+    await stop.click();
     await selectPopover("unreachable-popover");
     await expect(preview, "an unreachable panel cannot enable preview").toHaveCount(0);
     await popoverPreview("nested-popover");

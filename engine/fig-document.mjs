@@ -2963,7 +2963,7 @@ function behaviourText(preview, node) {
 
 // Keep DOM order for keyboard traversal, but hit test in the renderer's
 // paint order, including first-on-top auto layouts and their descendants.
-function behaviourHitBounds(preview, rootId) {
+function behaviourPlacement(preview, rootId) {
   const order = new Map();
   function visit(node) {
     if (!node?.visible || order.has(node.id)) return;
@@ -2971,11 +2971,14 @@ function behaviourHitBounds(preview, rootId) {
     for (const id of paintOrder(node)) visit(preview.getNode(id));
   }
   visit(preview.getNode(rootId));
-  return node => {
+  function hitBounds(node) {
     const bounds = behaviourBounds(preview, node, getWorldMatrix, clipsChildren);
     if (bounds) bounds.zIndex = order.get(node.id);
     return bounds;
-  };
+  }
+  // A panel can overflow its bounds. The paint walk excludes hidden
+  // ancestors but still visits a visible overlay with offscreen slots.
+  return { hitBounds, shown: path => order.has(findLayerByPath(preview, rootId, path)?.id) };
 }
 
 async function renderBehaviour(run, viewport, time, triggers) {
@@ -3011,12 +3014,13 @@ async function renderBehaviour(run, viewport, time, triggers) {
     renderer.syncFontGeneration();
     releaseStaleBehaviour(view.snapshot());
     if (behaviourRun !== run) throw Error("Stale behaviour run");
-    const hitBounds = behaviourHitBounds(preview, rootId);
+    const { hitBounds, shown } = behaviourPlacement(preview, rootId);
     const controls = sample.controls.map(control => {
       if (control.kind === "tooltip" || control.kind === "popover") {
         const trigger = control.trigger && findLayerByPath(preview, rootId, control.trigger);
         const content = control.open && findLayerByPath(preview, rootId, control.content);
         return { ...control, name: behaviourText(preview, trigger) || trigger?.name,
+          shown: shown(control.path),
           bounds: hitBounds(trigger),
           description: behaviourText(preview, content) || content?.name,
           contentBounds: hitBounds(content) };

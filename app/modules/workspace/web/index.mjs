@@ -11265,7 +11265,7 @@ class Workspace {
       }
       layer.targets = targets;
       this.placeBehaviourLayer(viewport, content, control.contentBounds);
-      layer.shown = !button.hidden || !content.hidden;
+      layer.shown = popover ? control.shown : !button.hidden || !content.hidden;
       content.setAttribute("aria-label", control.description || "");
       for (const target of targets) {
         target.setAttribute("aria-expanded", String(control.open));

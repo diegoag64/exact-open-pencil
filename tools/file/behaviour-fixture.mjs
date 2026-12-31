@@ -32,7 +32,8 @@ const solid = (r, g, b) => [{ type: "SOLID", visible: true, opacity: 1,
 function popoverDocument(generateId, fixture) {
   const nested = fixture === "nested-popover";
   const unbound = fixture === "unbound-popover";
-  const panelOnly = fixture === "panel-only-popover";
+  const overflow = fixture === "overflow-popover";
+  const panelOnly = fixture === "panel-only-popover" || overflow;
   const replacement = fixture === "replacement-popover";
   const replacedChild = fixture === "replaced-child-popover";
   const initiallyOpen = fixture === "open-popover" || unbound || panelOnly;
@@ -85,11 +86,12 @@ function popoverDocument(generateId, fixture) {
     }
     if (index) {
       const content = graph.createNode("FRAME", component.id, {
-        name: replacement ? "Trigger" : "Panel", y: 72, width: 240, height: 80, cornerRadius: 14,
+        name: replacement ? "Trigger" : "Panel", x: overflow ? 2400 : 0, y: 72, width: 240, height: 80, cornerRadius: 14,
+        ...(overflow && { clipsContent: false }),
         componentPropertyReferences: slot("panel"), fills: solid(28, 35, 60), visible: false,
       });
       label(content, "Wi-Fi", 128);
-      graph.createInstance(toggle[0].id, content.id, { name: "Wi-Fi", x: 128, y: 16 });
+      graph.createInstance(toggle[0].id, content.id, { name: "Wi-Fi", x: 128 - content.x, y: 16 });
     }
     return component;
   }));
@@ -259,7 +261,8 @@ if (mode === "compare") {
   const tooltip = tooltipDocument(() => `2:${++localId}`);
   await Bun.write(file("tooltip"), (await figFormat.writeDocument(tooltip)).data);
   for (const fixture of ["popover", "nested-popover", "open-popover", "unbound-popover",
-    "replacement-popover", "panel-only-popover", "unreachable-popover", "replaced-child-popover", "stacked-popover"]) {
+    "replacement-popover", "panel-only-popover", "overflow-popover", "unreachable-popover",
+    "replaced-child-popover", "stacked-popover"]) {
     const popover = popoverDocument(() => `2:${++localId}`, fixture);
     await Bun.write(file(fixture), (await figFormat.writeDocument(popover)).data);
   }
