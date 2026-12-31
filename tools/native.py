@@ -1205,7 +1205,9 @@ def verify_agents(product, folder, visual_out):
                  "agent-parked-undo.png", "agent-manual-partial.png", "agent-manual-partial-exit.png",
                  "agent-manual.png", "agent-manual-preview.png", "agent-manual-retry.png", "agent-manual-undo.png",
                  "agent-stale-preview.png", "agent-stale-edit.png", "agent-stale-refused.png",
-                 "agent-fresh-preview.png", "agent-fresh-commit.png", "agent-fresh-undo.png"):
+                 "agent-fresh-preview.png", "agent-fresh-commit.png", "agent-fresh-undo.png",
+                 "agent-retry-preview.png", "agent-retry-stopped.png", "agent-retry-late.png",
+                 "agent-retry-committed.png", "agent-retry-undone.png"):
         assert (folder / name).stat().st_size > 0
         if visual_out:
             visual_out.mkdir(parents=True, exist_ok=True)
