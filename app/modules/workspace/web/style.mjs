@@ -617,7 +617,8 @@ a {display:inline-block;margin:10px 0;color:var(--primary)}
 #slot-properties fieldset,#slot-properties form {display:grid;gap:8px;min-width:0}
 #slot-properties summary {cursor:pointer;font-weight:600;overflow-wrap:anywhere}
 #slot-properties details {border-block-start:1px solid var(--border);padding-block:6px;min-width:0}
-#slot-properties form {margin-top:8px}
+#slot-properties form,#slot-properties .slot-content {margin-top:8px}
+#slot-properties select {width:100%;min-width:0;text-overflow:ellipsis}
 #slot-properties label {display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
 #slot-properties input,#slot-properties textarea {inline-size:100%;min-width:0}
 #slot-properties textarea {resize:vertical;font:inherit;color:inherit;background:var(--field);border:1px solid var(--border);border-radius:4px;padding:4px}
