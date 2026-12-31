@@ -1434,9 +1434,8 @@ function eventLabels(language) {
 function recentDiagnostics(events, language, labels) {
   const clock = new Intl.DateTimeFormat(language, { timeStyle: "medium" });
   return events.map(event => {
-    const { id, level, label, detail, fields } = summarizeDiagnosticEvent(event, labels);
-    const expanded = fields.map(([name, value]) => `${name}: ${value}`).join(" · ");
-    return [id, clock.format(event.timestamp), level, (label ?? event.name).slice(0, 96), detail?.slice(0, 96), expanded]
+    const { id, level, label, detail } = summarizeDiagnosticEvent(event, labels);
+    return [id, clock.format(event.timestamp), level, (label ?? event.name).slice(0, 96), detail?.slice(0, 96)]
       .map(value => String(value ?? "").replace(/[|\r\n]/g, " ")).join("|").slice(0, 384);
   });
 }
@@ -6021,6 +6020,7 @@ class Workspace {
     }
     if (name === "watchDiagnostics") return this.watchDiagnostics(args.shown);
     if (name === "filterDiagnostics") return this.filterDiagnostics(args.level, args.category);
+    if (name === "inspectDiagnostic") return this.inspectDiagnostic(args.id);
     if (name === "showMoreDiagnostics") return this.showMoreDiagnostics();
     if (name === "setDiagnosticsRetention") return void this.changeDiagnosticsRetention(args.value);
     if (name === "clearDiagnostics") return void this.clearDiagnostics();
@@ -6468,6 +6468,15 @@ class Workspace {
     page.limit = diagnosticsPageSize;
     page.matches = matchingDiagnostics(page.events, level, category);
     this.publishDiagnostics("filtered");
+  }
+  inspectDiagnostic(id) {
+    // Fields and stacks may contain both row delimiters. Send the selected
+    // event's text directly, outside the bounded summary batches.
+    const event = this.diagnosticsPage?.matches.find(entry => entry.id === id);
+    if (!event) return;
+    const { fields, stack } = summarizeDiagnosticEvent(event, eventLabels(this.language));
+    this.events.emit("diagnosticFields", fields.map(([name, value]) => `${name}: ${value}`).join(" · "));
+    this.events.emit("diagnosticStack", stack ?? "");
   }
   showMoreDiagnostics() {
     const page = this.diagnosticsPage;

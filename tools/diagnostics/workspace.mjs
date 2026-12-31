@@ -19,6 +19,22 @@ export const mixedEvents = Array.from({ length: 96 }, (_, index) => ({
   ...cycle[index % cycle.length], timestamp: (index + 1) * 1000,
 }));
 
+// Exercise the pinned error recorder's 500-character message and 25-line,
+// 4000-character stack limits with delimiters used by the compact row protocol.
+const frames = ["    at drawLayer (scene.ts:42:9)", "    at paint (canvas.ts:18:6)",
+  ...Array.from({ length: 21 }, (_, i) => `    at drawGroup (tree.ts:${84 + i}:5)`)];
+export const longEvent = {
+  id: "long-event", category: "runtime", level: "error", name: "runtime.error",
+  timestamp: 100000, durationMs: 0, runId: "trace-42",
+  attributes: {
+    errorName: "TypeError",
+    message: "Invalid layer | expected a shape\nReceived: ".padEnd(494, "group_42/child_03/") + " · end",
+    stack: ["TypeError: Invalid layer | render", ...frames, "    at "].join("\n")
+      .padEnd(3984, "x") + " (scene.ts:99:1)",
+    retryable: false, errorCode: null,
+  },
+};
+
 async function checkStats(page, expect, count, size, shown = Math.min(count, 20)) {
   const summary = `${count} events · ${size} KB`;
   const stats = page.getByTestId("diagnostics-stats");
@@ -323,7 +339,7 @@ async function rejectPreference(page, preference) {
   }, preference);
 }
 
-export async function exerciseWorkspace(context, origin, expect, capture, retentionCapture, eventsCapture, pagingCapture, filtersCapture) {
+export async function exerciseWorkspace(context, origin, expect, capture, retentionCapture, eventsCapture, pagingCapture, filtersCapture, stackCapture) {
   const page = await context.newPage();
   await page.goto(origin);
   await page.getByTestId("welcome-skip").click();
@@ -496,7 +512,55 @@ export async function exerciseWorkspace(context, origin, expect, capture, retent
   assert.equal(await writer.evaluate(key => localStorage.getItem(key), preference), "false");
   await retention(settings, writer, first[0], expect, retentionCapture, pagingCapture);
   await filters(settings, writer, expect, filtersCapture);
+  await expandedDetails(settings, writer, expect, stackCapture);
   assert.deepEqual(await savedCopy(settings), copy);
+}
+
+async function expandedDetails(page, other, expect, capture) {
+  await page.setViewportSize({ width: 390, height: 720 });
+  await seedEvents(page, [longEvent]);
+  await page.getByTestId("settings-diagnostics-retention").selectOption("100");
+  const first = rows(page).first();
+  await expect(first).toHaveId("diagnostic-long-event");
+  const stack = page.getByTestId("diagnostics-stack");
+  const fields = details(page);
+  await expect(stack).toHaveCount(0);
+  await first.press("Enter");
+  await expect(first).toBeFocused();
+  await expect(first).toHaveAttribute("aria-expanded", "true");
+  const expected = `errorName: TypeError · message: ${longEvent.attributes.message} · retryable: false · durationMs: 0 · runId: trace-42`;
+  assert.equal(await fields.textContent(), expected);
+  assert.equal(await stack.textContent(), longEvent.attributes.stack);
+  await expect(stack).toHaveAccessibleName(/TypeError.*stack/);
+  await expect(rows(page)).toHaveCount(20);
+  await expect(other.getByTestId("diagnostics-stack")).toHaveCount(0);
+  for (const region of [fields, stack]) {
+    await page.keyboard.press("Tab");
+    await expect(region).toBeFocused();
+    await expect(region).toBeInViewport();
+    assert(await region.evaluate(element => {
+      const box = element.getBoundingClientRect();
+      return box.left >= 0 && box.right <= innerWidth && element.scrollWidth <= element.clientWidth + 1 &&
+        element.clientHeight <= 192 && element.scrollHeight > element.clientHeight;
+    }));
+    if (capture && region === stack) await page.screenshot({ path: capture });
+    await page.keyboard.press("PageDown");
+    await expect.poll(() => region.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  }
+  await page.keyboard.press("Shift+Tab");
+  await expect(fields).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(first).toBeFocused();
+  await first.press("Space");
+  await expect(fields).toHaveCount(0);
+  await expect(stack).toHaveCount(0);
+  await first.click();
+  await expect(stack).toBeVisible();
+  await rows(page).nth(1).click();
+  await expect(fields).toHaveText("errorName: TypeError · source: window");
+  await expect(stack).toHaveCount(0);
+  assert.deepEqual((await events(page)).at(-1), longEvent);
+  console.log("PASS narrow fields, stack, keyboard scroll, collapse and stackless replacement");
 }
 
 async function filters(page, other, expect, capture) {
