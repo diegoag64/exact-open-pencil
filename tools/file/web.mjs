@@ -28273,7 +28273,8 @@ async function manageComponentProperties(browser, engine) {
     await expect(nameField("Button label")).toHaveValue("Button label");
     await expect(action("Delete", "Button label")).toBeEnabled();
     await expect(swapPanel.getByRole("textbox")).toHaveCount(1);
-    await expect(swapPanel.getByRole("combobox")).toHaveCount(0);
+    await expect(swapPanel.getByRole("combobox", { name: "Leading icon Default" }).locator("option:checked"))
+      .toHaveText("Icon source");
     if (engine === "chromium" && process.env.PENCIL_PROPERTY_MANAGEMENT_PNG)
       await tab.screenshot({ path: process.env.PENCIL_PROPERTY_MANAGEMENT_PNG });
     await select("Button instance");
