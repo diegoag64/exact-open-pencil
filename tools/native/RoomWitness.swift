@@ -29,6 +29,7 @@ extension Board {
          "native-resolution-resolved.fig", "native-resolution-copy.fig",
          "native-pin-threads-copy.fig", "peer-pin-threads-copy.fig",
          "native-pin-before.fig", "peer-pin-before.fig", "native-pin-delete.fig", "peer-pin-delete.fig",
+         "native-pin-one.fig", "peer-pin-one.fig", "native-pin-none.fig", "peer-pin-none.fig",
          "native-pin-drag.fig", "peer-pin-drag.fig"].contains(Self.roomSaveName) {
       Self.roomSavePanel = completion
     } else {
@@ -1765,11 +1766,127 @@ extension Board {
     guard editor(first)?.string == "Keep anchor draft" else { throw Failure("Delete changed another reply draft") }
     try await savePins("delete")
     print("PASS guest Delete invalidated both prompts, preserved other drafts and saved both copies")
+    try await testReplyDeletion(peer: peer, threadId: first.id, controls: controls, other: peerControls,
+                                lists: [list, peerList], content: content, save: savePins)
     try click("room-leave")
     try await untilRoom("Leaving did not clear the selected pin thread") {
       !busy && room == nil && picker.indexOfSelectedItem == 0 && input.isHiddenOrHasHiddenAncestor
     }
     print("PASS leaving the room cleared the selected pin thread")
+  }
+
+  private func testReplyDeletion(peer: Board, threadId: String, controls: RoomControls, other: RoomControls,
+                                 lists: [NSTextView], content: NSView, save: (String) async throws -> Void) async throws {
+    func buttons(_ panel: RoomControls) -> [NSButton] {
+      panel.stops.compactMap { $0 as? NSButton }.filter { $0.identifier?.rawValue.hasPrefix("room-delete-reply-") == true }
+    }
+    guard buttons(controls).count == 2 else { throw Failure("Expected two Delete reply buttons on the open pin") }
+    guard let thread = roomComments.first(where: { $0.id == threadId }), thread.resolved, thread.replies.count == 2,
+          let guest = peer.engine, let roomId = room?.id, let window, let peerWindow = peer.window else {
+      throw Failure("Missing resolved thread for Delete reply")
+    }
+    let removed = thread.replies[0], retained = thread.replies[1]
+    guard removed.author != peer.room?.guestName, buttons(other).isEmpty,
+          let panel = other.stops.first as? NSButton else { throw Failure("Delete reply leaked into a closed thread") }
+    panel.performClick(nil)
+    guard let resolved = other.stops.first(where: { $0.identifier?.rawValue == "room-show-resolved" }) as? NSButton
+    else { throw Failure("Missing peer resolved filter") }
+    resolved.performClick(nil)
+    guard let picker = other.stops.first(where: { $0.identifier?.rawValue == "room-reply-thread" }) as? NSPopUpButton,
+          buttons(other).isEmpty else { throw Failure("Delete reply leaked into the general list") }
+    try await peer.chooseRoomThread(thread.text, picker: picker)
+    func field(_ panel: RoomControls, _ id: String) throws -> NSTextField {
+      guard let input = panel.stops.first(where: { $0.identifier?.rawValue == id }) as? NSTextField
+      else { throw Failure("Missing \(id)") }
+      return input
+    }
+    let localInput = try field(controls, "room-reply-input"), peerInput = try field(other, "room-reply-input")
+    let pageInput = try field(controls, "room-comment-input")
+    guard let draft = peerInput.currentEditor() as? NSTextView else { throw Failure("Peer Reply lost focus") }
+    draft.insertText("Keep peer draft", replacementRange: draft.selectedRange())
+    let local = buttons(controls), remote = buttons(other)
+    for rows in [local, remote] {
+      guard rows.count == 2, zip(rows, thread.replies).allSatisfy({ button, reply in
+        button.title == "Delete reply" && button.accessibilityLabel()?.contains(reply.text) == true &&
+          button.identifier?.rawValue == "room-delete-reply-" + reply.id
+      }) else { throw Failure("Missing localized Delete reply or wrong row identity") }
+    }
+    guard let before = state, let guestBefore = peer.state, !before.dirty, !guestBefore.dirty else {
+      throw Failure("Opening Delete reply dirtied a clean copy")
+    }
+    let visit = guestBefore.visit
+    func refuse(_ room: String, _ at: Int, _ pane: Int, _ parent: String, _ reply: String, _ reason: String) async throws {
+      do {
+        _ = try await guest.deleteRoomReply(roomId: room, pageId: thread.pageId, visit: at,
+                                            threadId: parent, replyId: reply, pane: pane)
+        throw Failure("Accepted stale Delete reply")
+      } catch {
+        guard error.localizedDescription.contains(reason) else { throw error }
+      }
+    }
+    try await refuse(roomId, visit + 1, 0, threadId, removed.id, "Page changed")
+    try await refuse(roomId, visit, 1, threadId, removed.id, "Page changed")
+    try await refuse(roomId + "-old", visit, 0, threadId, removed.id, "Room changed")
+    try await refuse(roomId, visit, 0, "missing", removed.id, "Thread changed")
+    try await refuse(roomId, visit, 0, threadId, "missing", "Reply changed")
+    content.layoutSubtreeIfNeeded()
+    guard window.makeFirstResponder(local[1]), peerWindow.makeFirstResponder(remote[0]),
+          let png = try capture(content, content.bounds).representation(using: .png, properties: [:])
+    else { throw Failure("Missing focused reply capture") }
+    try png.write(to: folder.appendingPathComponent("native-rooms-pin-replies.png"))
+
+    func check(_ replies: [RoomComment.Reply], localStart: Snapshot, peerStart: Snapshot) async throws {
+      try await untilRoom("Expected \(replies.count) live replies on both boards after Delete reply") {
+        [self, peer].allSatisfy { board in
+          !board.busy && board.state?.dirty == true && board.roomComments.contains {
+            $0.id == threadId && $0.resolved && $0.replies == replies
+          }
+        }
+      }
+      for (board, start) in [(self, localStart), (peer, peerStart)] {
+        guard let end = board.state, end.revision == start.revision + 1, end.undo == start.undo, end.redo == start.redo,
+              end.paneCameras == start.paneCameras, end.paneSelections == start.paneSelections,
+              board.pinDeletion == nil, board.selectedRoomPin?.thread == threadId else {
+          throw Failure("Delete reply changed selection, camera, history or revision")
+        }
+      }
+      guard lists.allSatisfy({ list in
+        list.string.contains(thread.text) && !list.string.contains(removed.text) &&
+          list.string.contains(retained.text) == replies.contains(retained)
+      }) else { throw Failure("Share list retained a deleted reply or lost the thread") }
+      guard localInput.stringValue == "Keep anchor draft", peerInput.stringValue == "Keep peer draft",
+            pageInput.stringValue == "Page draft", buttons(controls).count == replies.count,
+            buttons(other).count == replies.count else { throw Failure("Delete reply lost a draft or left stale buttons") }
+    }
+    remote[0].performClick(nil)
+    try await check([retained], localStart: before, peerStart: guestBefore)
+    guard window.firstResponder === local[1], peerWindow.firstResponder === remote[1],
+          let action = local[0].action, NSApp.sendAction(action, to: local[0].target, from: local[0])
+    else { throw Failure("Peer delete stole focus or missing stale action") }
+    try await refuse(roomId, visit, 0, threadId, removed.id, "Reply changed")
+    try await save("one")
+    guard let one = state, let guestOne = peer.state, one.revision == before.revision + 1,
+          window.makeFirstResponder(local[1]), peerWindow.makeFirstResponder(remote[1]) else {
+      throw Failure("Stale action affected the remaining reply")
+    }
+    func space(_ type: NSEvent.EventType, repeating: Bool = false) throws -> NSEvent {
+      guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ",
+        isARepeat: repeating, keyCode: 49) else { throw Failure("Missing Delete reply key event") }
+      return event
+    }
+    local[1].keyDown(with: try space(.keyDown))
+    local[1].keyDown(with: try space(.keyDown, repeating: true))
+    guard window.firstResponder === local[1], local[1].isEnabled else {
+      throw Failure("Holding Space moved focus before release")
+    }
+    local[1].keyUp(with: try space(.keyUp))
+    try await check([], localStart: one, peerStart: guestOne)
+    guard localInput.currentEditor() != nil, peerInput.currentEditor() != nil else {
+      throw Failure("Last Delete reply did not return both peers to Reply")
+    }
+    try await save("none")
+    print("PASS both peers deleted individual replies and preserved drafts, focus and the resolved pin")
   }
 
   private func testRoomsPresence() async throws {

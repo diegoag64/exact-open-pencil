@@ -888,6 +888,16 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                                                   threadId: threadId)
   }
 
+  func deleteRoomReply(tab: String, roomId: String, pageId: String, view: String, visit: Int,
+                       threadId: String, replyId: String) async throws -> Bool {
+    guard canPostRoomComment, !closed, active == tab, room?.id == roomId, let state,
+          state.page == pageId, state.view == view, state.visit == visit, let engine,
+          let thread = roomComments.first(where: { $0.id == threadId }),
+          thread.replies.contains(where: { $0.id == replyId }) else { return false }
+    return try await engine.deleteRoomReply(roomId: roomId, pageId: pageId, visit: visit,
+                                            threadId: threadId, replyId: replyId, pane: state.activePane ?? 0)
+  }
+
   func followRoomPeer(_ peerId: String?) {
     guard room != nil else { return }
     if peerId == nil {
