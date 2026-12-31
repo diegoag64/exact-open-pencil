@@ -459,6 +459,9 @@ the live thread. An inactive pane receives focus with the validated
 edit. Both saved copies decode alike.
 Removing the item identity check let a held Resolve fire after a
 peer round trip. Skipping activation left focus on the wrong page.
+Review caught a dropped Resolve while a peer refresh was busy.
+Holding the snapshot callback now exercises the deferred action
+and its target checks.
 The signed background AppKit witness passed. Hostless verify and
 governs repeated the baseline findings. Foreground menu tracking
 remains open. Next, qualify Copy text from native pins, including
