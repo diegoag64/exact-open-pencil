@@ -1297,7 +1297,7 @@ struct RoomComment: Decodable, Equatable {
   struct Reply: Decodable, Equatable {
     let id, author, text: String
   }
-  let id, pageId, author, text: String
+  let id, pageId, author, text, createdAt: String
   let pageName, nodeName: String?
   let x, y: CGFloat
   let fill: DecorationColor

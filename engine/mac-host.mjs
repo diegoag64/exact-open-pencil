@@ -127,7 +127,8 @@ function roomStatus(threads) {
     peers: room.getPeers(), followedPeerId: room.getFollowingPeerId() };
   if (threads && status.hasDocument) {
     status.comments = { threads: threads.map(thread => ({ id: thread.id, pageId: thread.pageId, author: thread.author,
-        text: thread.text, resolved: thread.resolved, pageName: thread.pageName, nodeName: thread.nodeName,
+        text: thread.text, createdAt: thread.createdAt, resolved: thread.resolved,
+        pageName: thread.pageName, nodeName: thread.nodeName,
         ...room.commentPosition(thread), fill: pinFill(thread.authorColor),
         replies: liveReplies(thread).map(({ id, author, text }) => ({ id, author, text })) })) };
   }
