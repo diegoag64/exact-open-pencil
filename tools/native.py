@@ -1167,6 +1167,42 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
         raise SystemExit("Negative control: blocked WebRTC Yjs update left native without the browser edit")
     assert peer_code == 0, f"native-interop browser peer failed with exit {peer_code}"
     assert "PASS native-to-browser room interop, reconnect convergence, and reverse join" in output, output
+    assert "PASS native Share synchronized Resolve and Reopen in both directions" in output, output
+    subprocess.run([bun, "-e", """
+      import assert from "node:assert/strict";
+      import { figFormat } from "@open-pencil/core/io";
+      import { readComments } from "@open-pencil/scene-graph/comments";
+      const folder = process.argv[1];
+      const ids = await Bun.file(folder + "/conversation.json").json();
+      async function read(side, stage) {
+        const name = `${side}-${stage}.fig`;
+        const data = await Bun.file(folder + "/" + name).arrayBuffer();
+        const { graph } = await figFormat.readDocument({ name, data });
+        const threads = readComments(graph);
+        assert.equal(threads.length, 1, name);
+        assert.equal(threads[0].pageId, graph.getPages()[0].id, name);
+        return threads[0];
+      }
+      const seed = await read("native", "seed");
+      assert.deepEqual(seed, await read("browser", "seed"));
+      assert.ok(ids.thread && ids.reply && !seed.deleted && !seed.resolved && !seed.resolvedAt);
+      assert.deepEqual([seed.id, seed.author, seed.text], [ids.thread, "Browser Indigo", "Check spacing"]);
+      assert.deepEqual(seed.replies.map(r => [r.id, r.author, r.text, !!r.deleted]),
+        [[ids.reply, "Native Amber", "Updated spacing", false]]);
+      let previous = seed;
+      for (const actor of ["native", "browser"]) {
+        for (const resolved of [true, false]) {
+          const stage = actor + (resolved ? "-resolved" : "-reopened");
+          const thread = await read("native", stage);
+          assert.deepEqual(thread, await read("browser", stage), stage);
+          assert.ok(thread.updatedAt > previous.updatedAt, stage);
+          assert.deepEqual(thread, { ...seed, resolved, resolvedAt: resolved ? thread.updatedAt : null,
+            updatedAt: thread.updatedAt }, stage);
+          previous = thread;
+        }
+      }
+      console.log("PASS ten mixed room FIGs preserved thread, reply, anchors and resolution timestamps");
+    """, folder], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { parseFigFile } from "@open-pencil/core/io/formats/fig";
@@ -1195,6 +1231,13 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
         capture = visual_out / "0402-step31-native-browser-rooms.png"
         capture.write_bytes(png)
         print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
+        for side in ("native", "browser"):
+            for stage in ("resolved", "reopened"):
+                png = (folder / f"{side}-native-{stage}.png").read_bytes()
+                assert png.startswith(b"\x89PNG\r\n\x1a\n")
+                capture = visual_out / f"0402-step55-{side}-{stage}.png"
+                capture.write_bytes(png)
+                print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
 
 
 def verify_scoped_files(product, folder):

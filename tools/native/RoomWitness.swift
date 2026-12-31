@@ -24,7 +24,7 @@ extension Board {
   func reportEditorStatus() { print("editor-status", notice.stringValue) }
   func testSave() { saveCopy() }
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
-    if !["native-room-copy.fig", "native-interop-copy.fig", "native-presence-copy.fig",
+    if !trial.hasPrefix("native-rooms-interop") && !["native-room-copy.fig", "native-presence-copy.fig",
          "native-comments-copy.fig", "native-replies-copy.fig", "native-resolution-seed.fig",
          "native-resolution-resolved.fig", "native-resolution-copy.fig",
          "native-pin-threads-copy.fig", "peer-pin-threads-copy.fig",
@@ -3386,6 +3386,74 @@ extension Board {
       !busy && state?.rows.contains { $0.name == "Native guest edit" && $0.x == 160 } == true
     }
     try writeMarker("native-guest.txt")
+
+    guard let guest = find(controls, "room-guest-name") as? NSTextField, let rename = guest.action,
+          let picker = find(controls, "room-reply-thread") as? NSPopUpButton,
+          let reply = find(controls, "room-reply-input") as? NSTextField,
+          let list = find(controls, "room-comment-list") as? NSTextView,
+          let action = find(controls, "room-resolve-thread") as? NSButton else {
+      throw Failure("Missing mixed room comment controls")
+    }
+    guest.stringValue = "Native Amber"
+    guard guest.sendAction(rename, to: guest.target) else { throw Failure("Native guest rename failed") }
+    try await untilRoom("Missing browser comment") {
+      !busy && room?.guestName == "Native Amber" && roomComments.first?.author == "Browser Indigo" &&
+        list.string.contains("Check spacing")
+    }
+    try await chooseRoomThread("Check spacing", picker: picker)
+    guard let editor = reply.currentEditor() as? NSTextView else { throw Failure("Missing native Reply editor") }
+    editor.insertText("Updated spacing", replacementRange: editor.selectedRange())
+    try button("room-reply-send").performClick(nil)
+    try await untilRoom("Native reply did not commit") {
+      !busy && roomComments.first?.replies.first?.text == "Updated spacing"
+    }
+    guard let original = roomComments.first else { throw Failure("Missing conversation") }
+
+    var revision: Int?
+    func checkpoint(_ stage: String, resolved: Bool) async throws {
+      try await untilRoom("Native resolution did not converge: " + stage) {
+        guard !busy, let state, state.dirty, let threads = room?.comments?.threads,
+              threads.count == 1, let thread = threads.first else { return false }
+        return (revision.map { state.revision == $0 + 1 } ?? true) &&
+          thread.id == original.id && thread.resolved == resolved && thread.replies == original.replies
+      }
+      if resolved {
+        guard !showResolvedRoomComments, !list.string.contains(original.text),
+              action.isHiddenOrHasHiddenAncestor else { throw Failure("Resolve left the native thread visible") }
+        try button("room-show-resolved").performClick(nil)
+        try await chooseRoomThread(original.text, picker: picker)
+      } else if showResolvedRoomComments {
+        try button("room-show-resolved").performClick(nil)
+      }
+      guard !action.isHiddenOrHasHiddenAncestor, action.isEnabled, action.title == (resolved ? "Reopen" : "Resolve"),
+            list.string.contains(original.text), list.string.contains("Updated spacing") else {
+        throw Failure("Native Share lost the conversation or action: " + stage)
+      }
+      revision = state?.revision
+      Self.roomSaveName = "native-\(stage).fig"
+      let copy = folder.appendingPathComponent(Self.roomSaveName)
+      saveCopy()
+      try await untilRoom("Missing native FIG: " + stage) {
+        !busy && state?.dirty == false && state?.revision == revision && FileManager.default.fileExists(atPath: copy.path)
+      }
+      if stage == "native-resolved" || stage == "native-reopened" {
+        content.layoutSubtreeIfNeeded()
+        guard let png = try capture(content, content.bounds).representation(using: .png, properties: [:])
+        else { throw Failure("Missing mixed room PNG") }
+        try png.write(to: folder.appendingPathComponent("native-\(stage).png"))
+      }
+      try writeMarker("native-\(stage).txt")
+      _ = try await waitForMarker("browser-\(stage).txt")
+    }
+
+    try await checkpoint("seed", resolved: false)
+    action.performClick(nil)
+    try await checkpoint("native-resolved", resolved: true)
+    action.performClick(nil)
+    try await checkpoint("native-reopened", resolved: false)
+    try await checkpoint("browser-resolved", resolved: true)
+    try await checkpoint("browser-reopened", resolved: false)
+    print("PASS native Share synchronized Resolve and Reopen in both directions")
     _ = try await waitForMarker("interop-done.txt")
     print("PASS native-to-browser room interop, reconnect convergence, and reverse join")
   }
