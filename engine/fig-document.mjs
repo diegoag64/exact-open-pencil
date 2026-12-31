@@ -2773,8 +2773,9 @@ async function applyComponent(request, current, intent) {
   // The chosen component can live on a different page with no instance here yet.
   const swap = propertySwapId(graph, intent);
   const componentId = definition?.id ?? set ?? swap ?? intent.componentId;
-  // Linking or detaching can reveal ink on instances with a visibility override.
-  const checkInstances = intent.kind === "componentVisibilityBind" || intent.kind === "componentVisibilityUnbind" ||
+  // Instance overrides can reveal layers or produce wider text on another page.
+  const checkInstances = intent.kind === "componentTextBind" ||
+    intent.kind === "componentVisibilityBind" || intent.kind === "componentVisibilityUnbind" ||
     (swap && intent.kind !== "instancePropertySet");
   const roots = checkInstances ? componentInstanceRoots(intent.id) : new Set();
   const ids = [page, ...targets, ...(owner ? [owner.id] : []), ...(componentId ? [componentId] : []), ...roots];

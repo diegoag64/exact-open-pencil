@@ -15674,11 +15674,9 @@ class Workspace {
         const row = document.createElement(text ? "form" : "label");
         (wrapper || row).dataset.propertyId = id;
         if (wrapper) {
-          if (!text) {
-            const picker = document.createElement("fieldset");
-            picker.className = "property-create";
-            wrapper.append(picker);
-          }
+          const picker = document.createElement("fieldset");
+          picker.className = "property-create";
+          wrapper.append(picker);
           wrapper.append(this.makeManagementForm("property-management"));
           if (type === "INSTANCE_SWAP") return wrapper;
         }
@@ -15711,7 +15709,7 @@ class Workspace {
         return;
       }
       const row = management ? entry.firstElementChild : entry;
-      if (management && type === "BOOLEAN") {
+      if (management) {
         const hasLayers = property.linkable?.length || property.detachable?.length;
         const picker = property.detachable?.length && visibilityOptions.length > 1
           ? { ...property, visibilityOptions } : property;

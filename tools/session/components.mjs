@@ -397,7 +397,7 @@ export async function moveVisibilityArchiveCase(equal, ids, send) {
   }
 }
 
-function textPropertyFixture(ids) {
+function textPropertyFixture(ids, withCaption = false) {
   const graph = new SceneGraph(ids());
   const [page] = graph.getPages();
   const component = graph.createNode("COMPONENT", page.id, { name: "Button component", width: 120, height: 40 });
@@ -405,6 +405,9 @@ function textPropertyFixture(ids) {
     name: "Label", text: "Button", width: 80, height: 20, textAutoResize: "NONE",
   });
   const icon = graph.createNode("RECTANGLE", component.id, { name: "Icon", width: 16, height: 16 });
+  const caption = withCaption && graph.createNode("TEXT", component.id, {
+    name: "Caption", text: "Caption", y: 20, width: 96, height: 20, textAutoResize: "NONE",
+  });
   const inherited = graph.createInstance(component.id, page.id);
   const overridden = graph.createInstance(component.id, page.id);
   const protectedComponent = graph.createNode("COMPONENT", page.id, { librarySource: {
@@ -412,7 +415,102 @@ function textPropertyFixture(ids) {
     identity: { libraryId: "library", assetKey: "button", revisionId: "v1" },
   } });
   const protectedLabel = graph.createNode("TEXT", protectedComponent.id, { text: "Protected", textAutoResize: "NONE" });
-  return { graph, component, label, icon, inherited, overridden, protectedComponent, protectedLabel };
+  return { graph, component, label, icon, caption, inherited, overridden, protectedComponent, protectedLabel };
+}
+
+export async function linkTextArchiveCase(equal, ids, send) {
+  const { openArchive } = await import("../../engine/archive.mjs");
+  const port = textPropertyFixture(ids, true), core = textPropertyFixture(ids, true);
+  const source = createEditor({ graph: core.graph });
+  const session = bindDocument("link text", port.graph);
+  const writer = session.attach("writer");
+  const { component, label, caption, inherited, overridden } = port;
+  const read = graph => {
+    const [def] = graph.getNode(component.id).componentPropertyDefinitions;
+    return {
+      definition: [def.name, def.type, def.defaultValue],
+      bindings: [label, caption].map(layer => graph.getNode(layer.id).componentPropertyReferences
+        .map(ref => [ref.field, ref.propertyId === def.id])),
+      assignments: [inherited, overridden].map(layer => graph.getNode(layer.id).componentPropertyAssignments[def.id]),
+      text: [component, inherited, overridden].map(layer => graph.getChildren(layer.id)
+        .filter(child => child.type === "TEXT").map(child => [child.text, child.width, child.height])),
+    };
+  };
+  const compare = async linked => {
+    source.flushComponentSync();
+    const { undo, redo } = writer.snapshot();
+    equal([undo, redo], [source.undo.undoLabel, source.undo.redoLabel]);
+    const expected = read(core.graph);
+    equal(expected, {
+      definition: ["Label", "TEXT", "Button"],
+      bindings: [[["TEXT", true]], linked ? [["TEXT", true]] : []],
+      assignments: [undefined, "Upgrade"],
+      text: ["Button", "Button", "Upgrade"].map(value => [[value, 80, 20], [linked ? value : "Caption", 96, 20]]),
+    });
+    equal(read(port.graph), expected);
+    const reference = await parseFigFile((await figFormat.writeDocument(core.graph)).data);
+    const copy = await openArchive((await figFormat.writeDocument(port.graph)).data);
+    try {
+      equal(read(reference), expected);
+      equal(read(copy.graph), read(reference));
+    } finally {
+      copy.close();
+    }
+  };
+  try {
+    const coreId = source.exposeComponentProperty(label.id, "TEXT", "Label");
+    source.exposeComponentProperty(port.icon.id, "VISIBLE", "Show icon");
+    source.setInstanceComponentProperty(overridden.id, coreId, "Upgrade");
+    const { propertyId } = send(writer, { kind: "componentPropertyExpose", id: label.id, field: "TEXT", name: "Label" });
+    const visibility = send(writer, { kind: "componentPropertyExpose", id: port.icon.id, name: "Show icon" });
+    send(writer, { kind: "instancePropertySet", id: overridden.id, propertyId, value: "Upgrade" });
+    const bind = { kind: "componentTextBind", id: component.id, layerId: caption.id, propertyId };
+    const controls = access => projectPropertyControls(port.graph, component.parentId, component, {
+      access, componentPropertyDefinitions: component.componentPropertyDefinitions,
+    }).properties[0];
+    await compare(false);
+    equal(source.bindComponentProperty(caption.id, "TEXT", coreId), true);
+    source.flushComponentSync();
+    equal(read(core.graph).text[2][1], ["Upgrade", 96, 20]);
+    equal(controls("edit").linkable.map(layer => layer.id), [caption.id]);
+    equal(controls("read").linkable, undefined);
+    const reader = session.attach("reader", "read");
+    equal(reader.apply(reader.request(bind)).reason, "forbidden");
+    const before = writer.snapshot();
+    for (const locked of [component, caption]) {
+      port.graph.updateNode(locked.id, { locked: true });
+      equal(controls("edit").linkable, []);
+      equal(writer.apply(writer.request(bind)).reason, "invalid");
+      port.graph.updateNode(locked.id, { locked: false });
+    }
+    for (const layer of [label, port.icon, port.protectedLabel, port.graph.getChildren(inherited.id)[2]])
+      equal(writer.apply(writer.request({ ...bind, layerId: layer.id })).reason, "invalid");
+    equal(writer.apply(writer.request({ ...bind, propertyId: "missing" })).reason, "invalid");
+    equal(writer.apply(writer.request({ ...bind, propertyId: visibility.propertyId })).reason, "invalid");
+    equal(writer.apply(writer.request({ ...bind, id: port.protectedComponent.id })).reason, "library-definition");
+    equal(writer.snapshot(), before);
+    equal(send(writer, bind).revision, before.revision + 1);
+    equal(controls("edit").linkable, []);
+    equal(writer.apply(writer.request(bind)).reason, "invalid");
+    await compare(true);
+    send(writer, undo);
+    source.undo.undo();
+    await compare(false);
+    send(writer, redo);
+    source.undo.redo();
+    await compare(true);
+    const copy = textPropertyFixture(ids, true);
+    const playback = replay("link text replay", session.log(), undefined, copy.graph);
+    try {
+      equal(read(copy.graph), read(port.graph));
+    } finally {
+      playback.session.close();
+    }
+  } finally {
+    session.close();
+    source.dispose();
+    source.releaseGraphResources();
+  }
 }
 
 function textPropertyState(graph, { component, label, inherited, overridden }) {

@@ -87,8 +87,8 @@ function instanceSwapPicker(swap, language, kind, apply) {
 
 export function propertyPicker(property, language, kind, apply) {
   const fields = document.createDocumentFragment();
-  const visibility = property.type === "BOOLEAN";
-  if (!visibility) fields.append(instanceSwapPicker(property, language, kind, apply));
+  // Instance swap controls have options even when the instance omits the definition type.
+  if (property.options) fields.append(instanceSwapPicker(property, language, kind, apply));
   const [, , , , linkLabel, detachLabel] = propertyManagementLabels[language];
   for (const layer of property.detachable ?? []) {
     const row = document.createElement("div");
@@ -125,8 +125,9 @@ export function propertyPicker(property, language, kind, apply) {
   link.onchange = () => {
     const layerId = link.value;
     link.value = "";
+    const binding = { BOOLEAN: "componentVisibilityBind", TEXT: "componentTextBind", INSTANCE_SWAP: "componentSwapBind" };
     if (property.linkable.some(layer => layer.id === layerId))
-      apply({ kind: visibility ? "componentVisibilityBind" : "componentSwapBind", propertyId: property.id, layerId });
+      apply({ kind: binding[property.type], propertyId: property.id, layerId });
   };
   fields.append(field(linkLabel + ": " + property.name, link));
   return fields;

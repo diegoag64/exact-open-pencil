@@ -129,4 +129,8 @@ The Chromium captures show the top line following the yellow mark after reopen. 
 
 Review checked an inherited destination after FIG import. Core and the session preserve the individual layer override during the move. The next FIG reopen shows the destination default. The port also enforces local locks beyond Core’s library protections.
 
-Next, link a second text layer to an existing Text property. Check the default, an instance override, locks, Undo, bounds and FIG reopen against Core.
+[Step 44 evidence](../evidence/0301.md#step-44-link-a-second-text-layer) covers Link layer under an existing Text property. Step 43 offered this choice for visibility and instance swaps. Linking Caption now applies Button to the definition and inheriting instance and Upgrade to the overridden instance. One Undo restores Caption. Core and the session agree on text, dimensions, references and assignments through Redo and FIG reopen.
+
+Locked layers and owners cannot accept links. The FIG worker rejects an auto-width layer whose overridden text would overflow an instance frame on an unopened page. Negative controls caught an incorrect width and an omitted instance check. Chromium and WebKit reopened the linked copy. The Chromium captures show the second line taking the first line’s value. Packaged Exact checks passed with the existing hostless gaps. Native component editing and live Figma remain open. The full `0301/components` claim stays `unmeasured`.
+
+Next, detach just one of two layers from a Text property. Compare the default, the surviving link and the overridden instance with Core before and after FIG import. Check locks, bounds, Undo and FIG reopen.
