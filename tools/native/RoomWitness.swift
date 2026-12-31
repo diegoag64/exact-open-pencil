@@ -772,6 +772,7 @@ extension Board {
     if negative { let _: Bool = try await native.request(["op": "testDropRoomUpdates"]) }
     type(reply, in: field)
     try await untilRoom("Canvas reply never became sendable") { canPostRoomComment && send.isEnabled }
+    let revisionBeforeReply = state?.revision
     field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
     try await untilRoom("Canvas reply did not post locally and clear its field") {
       list.string.contains(reply) && (input.currentEditor()?.string ?? input.stringValue).isEmpty
@@ -795,6 +796,10 @@ extension Board {
       throw Failure("Negative control delivered the dropped pin reply")
     }
     try await untilRoom("Pin reply did not reach the peer under its thread", delivered)
+    // The comment list can update before the board accepts the new revision.
+    try await untilRoom("Board still refreshing after the pin reply") {
+      !busy && state?.revision != revisionBeforeReply
+    }
     print("PASS pin reply reached the peer under the selected thread")
 
     content.layoutSubtreeIfNeeded()
