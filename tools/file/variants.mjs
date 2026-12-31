@@ -392,9 +392,79 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     if (engine === "chromium" && process.env.PENCIL_DETACHED_SWAP_PNG)
       await tab.screenshot({ path: process.env.PENCIL_DETACHED_SWAP_PNG });
     await tab.getByTestId("close").click();
-    await open(copyName("shared-swap"));
     console.log("Passed shared swap detach, earlier assignments, default change, history and FIG reopen", engine, browser.version());
 
+    await open("shared-swap.fig");
+    await select("Cards");
+    await link.selectOption({ label: "State=Light / Second" });
+    await ready(1);
+    await source.selectOption({ label: "State=Dark / Badge" });
+    await name.fill("Other");
+    await name.press("Enter");
+    await ready(2);
+    await swaps.getByRole("combobox", { name: "Other Default" }).selectOption({ label: "Premium" });
+    await ready(3);
+    await select("Light explicit");
+    await shared.selectOption({ label: "Custom" });
+    await ready(4);
+    await select("Cards");
+    const binding = property => swaps.getByRole("combobox", {
+      name: "Link layer: State=Light / Second (" + property + ")", exact: true,
+    });
+    const checkMove = async moved => {
+      const result = await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const roots = graph.getChildren(graph.getPages()[0].id);
+        const cards = roots.find(node => node.name === "Cards");
+        const defs = cards.componentPropertyDefinitions.filter(def => def.type === "INSTANCE_SWAP");
+        const property = id => defs.find(def => def.id === id)?.name;
+        const name = id => graph.getNode(id).name;
+        const [light, dark] = graph.getChildren(cards.id);
+        const instances = ["Light inherited", "Light explicit"].map(name => roots.find(node => node.name === name));
+        return {
+          defaults: defs.map(def => [def.name, name(def.defaultValue)]),
+          links: [light, dark].flatMap(node => graph.getChildren(node.id).slice(1)
+            .map(layer => layer.componentPropertyReferences.map(ref => property(ref.propertyId)))),
+          assignments: instances.map(node => Object.entries(node.componentPropertyAssignments)
+            .map(([id, value]) => [property(id), name(value)])),
+          children: [light, ...instances, dark].map(node => graph.getChildren(node.id).slice(1)
+            .map(child => name(child.componentId))),
+        };
+      });
+      const pair = ["Basic", moved ? "Premium" : "Basic"];
+      const property = moved ? "Other" : "Badge";
+      assert.deepEqual(result, {
+        defaults: [["Badge", "Basic"], ["Other", "Premium"]],
+        links: [["Badge"], [property], ["Other"]],
+        assignments: [[], [["Badge", "Custom"]]],
+        children: [pair, pair, ["Custom", "Custom"], ["Premium"]],
+      });
+      await expect(binding(property).locator("option:checked")).toHaveText(property);
+    };
+    await checkMove(false);
+    await detach("Second").press(engine === "webkit" ? "Alt+Tab" : "Tab");
+    await expect(binding("Badge")).toBeFocused();
+    if (engine === "chromium" && process.env.PENCIL_SWAP_MOVE_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_SWAP_MOVE_PNG });
+    await binding("Badge").selectOption({ label: "Other" });
+    await ready(5);
+    await checkMove(true);
+    await tab.getByTestId("undo").click();
+    await ready(6);
+    await checkMove(false);
+    await tab.getByTestId("redo").click();
+    await ready(7);
+    await checkMove(true);
+    await reopen(7, "moved-swap");
+    await select("Cards");
+    await checkMove(true);
+    await binding("Other").scrollIntoViewIfNeeded();
+    if (engine === "chromium" && process.env.PENCIL_SWAP_MOVED_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_SWAP_MOVED_PNG });
+    await tab.getByTestId("close").click();
+    console.log("Passed shared swap move, assignments, history and FIG reopen", engine, browser.version());
+
+    await open(copyName("shared-swap"));
     const switched = {};
     const checkSwitches = () => checkShared(true, "Premium", overrides, true, switched);
     const checkPicker = async (name, state) => {

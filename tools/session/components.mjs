@@ -1741,57 +1741,73 @@ function sharedSwapState({ graph, set, rows }) {
   };
 }
 
-export async function detachSwapArchiveCase(equal, ids, send) {
+export async function sharedSwapBindingArchiveCase(equal, ids, send, destination) {
   const { openArchive } = await import("../../engine/archive.mjs");
+  const moving = destination !== "detach";
   for (const assignFirst of [true, false]) {
     // Pinned Core only records swaps on the paths bound at assignment time.
     const fixture = () => {
       const nodes = sharedSwapFixture(ids(), true);
-      const { graph, rows: [light], custom } = nodes;
+      const { graph, rows: [light, dark], custom, premium, set } = nodes;
       const editor = createEditor({ graph });
       const id = editor.exposeComponentProperty(light.layer.id, "INSTANCE_SWAP", "Badge");
+      const other = moving && editor.exposeComponentProperty(dark.layer.id, "INSTANCE_SWAP", "Other");
+      if (moving) {
+        equal(editor.setComponentPropertyDefault(set.id, other, premium.id), true);
+        if (destination === "explicit")
+          nodes.special = graph.createNode("COMPONENT", set.parentId, { name: "Special" });
+      }
       const assign = () => editor.setInstanceComponentProperty(light.explicit.id, id, custom.id);
       if (assignFirst) assign();
       equal(editor.bindComponentProperty(light.member.childIds[1], "INSTANCE_SWAP", id), true);
+      if (nodes.special) editor.setInstanceComponentProperty(light.explicit.id, other, nodes.special.id);
       if (!assignFirst) assign();
       editor.flushComponentSync();
       editor.dispose();
       return nodes;
     };
-    const { graph, set, rows: [light], basic, custom } = fixture();
+    const { graph, set, rows: [light, dark], basic, custom, premium, special } = fixture();
     const core = fixture();
     const { member, inherited, explicit } = light;
     const [first, second] = member.childIds;
-    const badge = design => design.getNode(set.id).componentPropertyDefinitions.find(def => def.type === "INSTANCE_SWAP");
+    const properties = design => design.getNode(set.id).componentPropertyDefinitions.filter(def => def.type === "INSTANCE_SWAP");
+    const owners = [member, inherited, explicit, dark.member, dark.inherited, dark.explicit];
     const read = design => {
-      const def = badge(design);
+      const defs = properties(design);
+      const name = id => defs.find(def => def.id === id)?.name;
       return {
-        property: [def.name, def.defaultValue],
-        links: [first, second].map(id => design.getNode(id).componentPropertyReferences
-          .map(ref => [ref.field, ref.propertyId === def.id])),
-        assignments: [inherited, explicit].map(node => Object.entries(design.getNode(node.id).componentPropertyAssignments)
-          .map(([key, value]) => [key === def.id, value])),
-        children: [member, inherited, explicit].map(node => design.getChildren(node.id).map(child => child.componentId)),
+        properties: defs.map(def => [def.name, def.defaultValue]),
+        links: [first, second, dark.layer.id].map(id => design.getNode(id).componentPropertyReferences
+          .map(ref => [ref.field, name(ref.propertyId)])),
+        assignments: [inherited, explicit, dark.inherited, dark.explicit].map(node =>
+          Object.entries(design.getNode(node.id).componentPropertyAssignments).map(([key, value]) => [name(key), value]).sort()),
+        children: owners.map(node => design.getChildren(node.id).map(child => child.componentId)),
       };
     };
     const exercise = async (reference, port) => {
       const editor = createEditor({ graph: reference });
-      const session = bindDocument("detach swap", port);
+      const session = bindDocument("shared swap", port);
       const writer = session.attach("writer");
-      const detach = { kind: "componentSwapUnbind", id: set.id, propertyId: badge(port).id, layerId: second };
-      const childIds = design => [member, inherited, explicit].map(node => [...design.getNode(node.id).childIds]);
+      const [badge, other] = properties(port);
+      const edit = moving
+        ? { kind: "componentSwapBind", id: set.id, fromPropertyId: badge.id, propertyId: other.id, layerId: second }
+        : { kind: "componentSwapUnbind", id: set.id, propertyId: badge.id, layerId: second };
+      const childIds = design => owners.map(node => [...design.getNode(node.id).childIds]);
       const originalIds = childIds(reference);
       const compare = async linked => {
         editor.flushComponentSync();
         const { undo, redo } = writer.snapshot();
         equal([undo, redo], [editor.undo.undoLabel, editor.undo.redoLabel]);
         const expected = read(reference);
-        const link = [["INSTANCE_SWAP", true]];
+        const link = [["INSTANCE_SWAP", "Badge"]];
+        const otherLink = moving ? [["INSTANCE_SWAP", "Other"]] : [];
+        const pair = [basic.id, moving && !linked ? premium.id : basic.id];
+        const otherChild = [moving ? premium.id : custom.id];
         equal(expected, {
-          property: ["Badge", basic.id],
-          links: [link, linked ? link : []],
-          assignments: [[], [[true, custom.id]]],
-          children: [[basic.id, basic.id], [basic.id, basic.id], [custom.id, assignFirst ? basic.id : custom.id]],
+          properties: moving ? [["Badge", basic.id], ["Other", premium.id]] : [["Badge", basic.id]],
+          links: [link, linked ? link : otherLink, otherLink],
+          assignments: [[], special ? [["Badge", custom.id], ["Other", special.id]] : [["Badge", custom.id]], [], []],
+          children: [pair, pair, [custom.id, assignFirst ? pair[1] : custom.id], otherChild, otherChild, otherChild],
         });
         equal(read(port), expected);
         equal(childIds(reference), originalIds);
@@ -1808,36 +1824,51 @@ export async function detachSwapArchiveCase(equal, ids, send) {
       };
       try {
         await compare(true);
-        const pending = writer.request(detach);
+        const pending = writer.request(edit);
         const before = writer.snapshot();
         const reader = session.attach("reader", "read");
-        equal(reader.apply(reader.request(detach)).reason, "forbidden");
+        equal(reader.apply(reader.request(edit)).reason, "forbidden");
         const owner = port.getNode(set.id);
-        const targets = access => projectPropertyControls(port, owner.parentId, owner, {
+        const layers = access => projectPropertyControls(port, owner.parentId, owner, {
           access, componentPropertyDefinitions: owner.componentPropertyDefinitions,
-        }).properties[0].detachable?.map(layer => layer.id);
+        }).properties[0].detachable;
+        const targets = access => layers(access)?.map(layer => layer.id);
         equal(targets("read"), undefined);
         equal(targets("edit"), [first, second]);
         for (const id of [set.id, member.id, second]) {
           port.updateNode(id, { locked: true });
           equal(targets("edit"), id === second ? [first] : []);
-          equal(writer.apply(writer.request(detach)).reason, "invalid");
+          equal(writer.apply(writer.request(edit)).reason, "invalid");
           port.updateNode(id, { locked: false });
         }
         const references = port.getNode(second).componentPropertyReferences;
         port.updateNode(second, { componentPropertyReferences: [...references, ...references] });
-        equal(writer.apply(writer.request(detach)).reason, "invalid");
+        equal(writer.apply(writer.request(edit)).reason, "invalid");
         port.updateNode(second, { componentPropertyReferences: references });
+        if (moving) {
+          for (const fromPropertyId of [undefined, null, "missing", other.id])
+            equal(writer.apply(writer.request({ ...edit, fromPropertyId })).reason, "invalid");
+          for (const propertyId of [badge.id, owner.componentPropertyDefinitions[0].id])
+            equal(writer.apply(writer.request({ ...edit, propertyId })).reason, "invalid");
+          const choices = () => layers("edit").find(layer => layer.id === second).bindingOptions;
+          equal(choices().map(option => option.id), [badge.id, other.id]);
+          const definitions = owner.componentPropertyDefinitions;
+          port.updateNode(set.id, { componentPropertyDefinitions: definitions.map(def =>
+            def.id === other.id ? { ...def, defaultValue: member.id } : def) });
+          equal(choices(), undefined);
+          equal(writer.apply(writer.request(edit)).reason, "invalid");
+          port.updateNode(set.id, { componentPropertyDefinitions: definitions });
+        }
         for (const patch of [{ id: member.id }, { layerId: port.getNode(explicit.id).childIds[1] },
           { propertyId: "missing" }, { propertyId: undefined }])
-          equal(writer.apply(writer.request({ ...detach, ...patch })).reason, "invalid");
+          equal(writer.apply(writer.request({ ...edit, ...patch })).reason, "invalid");
         equal(writer.snapshot(), before);
-        equal(editor.bindComponentProperty(second, "INSTANCE_SWAP", null), true);
-        equal(send(writer, detach).revision, 1);
+        equal(editor.bindComponentProperty(second, "INSTANCE_SWAP", properties(reference)[1]?.id ?? null), true);
+        equal(send(writer, edit).revision, 1);
         equal(targets("edit"), [first]);
         await compare(false);
         equal(writer.apply(pending).reason, "stale");
-        equal(writer.apply(writer.request(detach)).reason, "invalid");
+        equal(writer.apply(writer.request(edit)).reason, "invalid");
         editor.undo.undo();
         equal(send(writer, undo).revision, 2);
         await compare(true);
