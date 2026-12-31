@@ -78,11 +78,14 @@ export function createBehaviourSession(graph, rootId, {
   }
   const overrides = () => new Map([...states].map(([path, state]) => [path, instanceState(controls.get(path), state)]));
   const layers = preview => [preview.getNode(rootId), ...preview.flattenTree(rootId).map(({ node }) => node)];
-  function changesOpacity(from, to) {
-    return layers(to).some(node => {
-      const previous = findLayerByPath(from, rootId, layerPath(to, rootId, node.id));
-      return previous && previous.opacity !== node.opacity;
-    });
+  function opacityChanges(from, to) {
+    const changes = new Map();
+    for (const node of layers(to)) {
+      const path = layerPath(to, rootId, node.id);
+      const previous = findLayerByPath(from, rootId, path);
+      if (previous && previous.opacity !== node.opacity) changes.set(path, node.opacity);
+    }
+    return changes;
   }
   function opacitySamples(from, preview, progress) {
     const samples = new Map();
@@ -150,7 +153,8 @@ export function createBehaviourSession(graph, rootId, {
             const current = overrides();
             const target = project(graph, rootId, new Map(current).set(path, next));
             const preview = project(graph, rootId, current);
-            if (!changesOpacity(preview, target)) {
+            const changes = opacityChanges(preview, target);
+            if (!changes.size) {
               if (transition?.path === path && time < transition.duration) {
                 transition.paths = new Set(layers(preview).map(node => layerPath(preview, rootId, node.id))
                   .filter(layer => (!transition.paths || transition.paths.has(layer)) && findLayerByPath(target, rootId, layer)));
@@ -162,7 +166,9 @@ export function createBehaviourSession(graph, rootId, {
               const progress = easingPosition(transition.easing, Math.max(0, time), transition.duration);
               const from = project(graph, rootId, new Map(current).set(path, transition.previous));
               start = opacitySamples(from, preview, progress);
-              if (!changesOpacity(from, target)) {
+              const returning = [...changes].every(([layer, opacity]) =>
+                start.has(layer) && findLayerByPath(from, rootId, layer)?.opacity === opacity);
+              if (returning && !opacityChanges(from, target).size) {
                 shortening = Math.min(1, Math.abs(progress * transition.shortening + 1 - transition.shortening));
               }
             }
