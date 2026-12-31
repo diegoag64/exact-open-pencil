@@ -165,9 +165,19 @@ actor ScopedFileRecords {
   }
 
   struct DiagnosticRow: Sendable {
+    enum Summary: Sendable {
+      case document(String)
+      case runtime(String)
+      case toolFailure(String, Int?)
+      case chatCompleted(String)
+      case rendererSample
+    }
+
     let id: String
     let date: Date
-    let errorName: String
+    let category: String
+    let level: String
+    let summary: Summary
     let fields: String
   }
 
@@ -177,7 +187,7 @@ actor ScopedFileRecords {
     let recent: [DiagnosticRow]
   }
 
-  // Project only classified FIG fields. Never pass raw log strings, session
+  // Project only classified fields. Never pass raw log strings, session
   // identifiers, paths or exception messages through the Settings bridge.
   private func recentDiagnostics(_ events: [[String: Any]]) -> [DiagnosticRow] {
     guard let ordered = try? orderedDiagnostics(events) else { return [] }
@@ -188,25 +198,61 @@ actor ScopedFileRecords {
       // UUID parsing alone accepts a NUL followed by arbitrary text.
       guard entry.id.utf8.count == 36, UUID(uuidString: entry.id) != nil, seen.insert(entry.id).inserted,
             abs(entry.timestamp) <= 8.64e15,
-            entry.event["name"] as? String == "document.operation.failed",
-            entry.event["category"] as? String == "document", entry.event["level"] as? String == "error",
-            let attributes = entry.event["attributes"] as? [String: Any],
-            attributes["format"] as? String == "fig",
-            let operation = attributes["operation"] as? String, ["open", "save"].contains(operation)
+            let event = entry.event["name"] as? String,
+            let category = entry.event["category"] as? String,
+            let level = entry.event["level"] as? String,
+            let attributes = entry.event["attributes"] as? [String: Any]
       else { return nil }
+      func row(_ summary: DiagnosticRow.Summary, _ fields: String) -> DiagnosticRow {
+        DiagnosticRow(id: entry.id, date: Date(timeIntervalSince1970: entry.timestamp / 1000),
+                      category: category, level: level, summary: summary, fields: fields)
+      }
       let name = attributes["errorName"] as? String ?? ""
       let known = ["TypeError", "RangeError", "AbortError", "NotReadableError", "QuotaExceededError",
                    "SecurityError", "InvalidStateError", "DataError", "UnknownError"]
       let errorName = known.contains(name) ? name : "Error"
-      var fields = "operation: \(operation) · format: fig · errorName: \(errorName)"
-      if let code = attributes["errorCode"] as? String, let number = Int(code), (0...25).contains(number) {
-        fields += " · errorCode: \(number)"
+      switch (category, level, event) {
+      case ("document", "error", "document.operation.failed"):
+        guard attributes["format"] as? String == "fig",
+              let operation = attributes["operation"] as? String, ["open", "save"].contains(operation)
+        else { return nil }
+        var fields = "operation: \(operation) · format: fig · errorName: \(errorName)"
+        if let code = attributes["errorCode"] as? String, let number = Int(code), (0...25).contains(number) {
+          fields += " · errorCode: \(number)"
+        }
+        if let retryable = attributes["retryable"] as? NSNumber, CFGetTypeID(retryable) == CFBooleanGetTypeID() {
+          fields += " · retryable: \(retryable.boolValue)"
+        }
+        return row(.document(errorName), fields)
+      case ("runtime", "error", "runtime.error"):
+        let source = attributes["source"] as? String == "window" ? " · source: window" : ""
+        return row(.runtime(errorName), "errorName: \(errorName)" + source)
+      case ("ai", "info", "chat.completed"):
+        let reason = attributes["finishReason"] as? String ?? ""
+        let knownReasons = ["stop", "length", "content-filter", "tool-calls", "error", "other", "unknown"]
+        if knownReasons.contains(reason) { return row(.chatCompleted(reason), "finishReason: \(reason)") }
+        return row(.chatCompleted(""), "category: ai · level: info")
+      case ("ai", "warning", "tool.completed"):
+        guard let failed = attributes["failed"] as? NSNumber, CFGetTypeID(failed) == CFBooleanGetTypeID(),
+              failed.boolValue else { return nil }
+        // Tool names can come from external providers. Only show known local names.
+        let tool = attributes["tool"] as? String == "get_selection" ? "get_selection" : "?"
+        var fields = "tool: \(tool)"
+        var duration: Int?
+        if let ms = attributes["durationMs"] as? NSNumber, CFGetTypeID(ms) != CFBooleanGetTypeID(),
+           let rounded = Int(exactly: ms.doubleValue.rounded()), rounded >= 0 {
+          duration = rounded
+          fields += " · durationMs: \(rounded)"
+        }
+        if let mutates = attributes["mutates"] as? NSNumber, CFGetTypeID(mutates) == CFBooleanGetTypeID() {
+          fields += " · mutates: \(mutates.boolValue)"
+        }
+        return row(.toolFailure(tool, duration), fields + " · failed: true")
+      case ("renderer", "debug", "renderer.sample"):
+        return row(.rendererSample, "category: renderer · level: debug")
+      default:
+        return nil
       }
-      if let retryable = attributes["retryable"] as? NSNumber, CFGetTypeID(retryable) == CFBooleanGetTypeID() {
-        fields += " · retryable: \(retryable.boolValue)"
-      }
-      return DiagnosticRow(id: entry.id, date: Date(timeIntervalSince1970: entry.timestamp / 1000),
-                           errorName: errorName, fields: fields)
     }
   }
 

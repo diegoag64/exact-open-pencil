@@ -1459,11 +1459,11 @@ component App:
                   if diagnosticOptions.length > 0:
                     row(flex-direction=(mirrored ? "row-reverse" : "row"), flex-wrap="wrap", align-items="center", gap=8):
                       row(role="group", aria-label=part(diagnosticsLabels, 17), flex-direction=(mirrored ? "row-reverse" : "row"), flex-wrap="wrap", gap=4):
-                        button(tabindex=0, style=[Tool], aria-pressed=(diagnosticLevel == "all"), press=chooseDiagnosticLevel("all"), keydown=guardActivationRepeat, background-color=(diagnosticLevel == "all" ? "primary" : "panel.field"), color=(diagnosticLevel == "all" ? "on.primary" : "surface"), height=38):
+                        button(tabindex=0, testId="diagnostics-all", style=[Tool], aria-pressed=(diagnosticLevel == "all"), press=chooseDiagnosticLevel("all"), keydown=guardActivationRepeat, background-color=(diagnosticLevel == "all" ? "primary" : "panel.field"), color=(diagnosticLevel == "all" ? "on.primary" : "surface"), height=38):
                           text(part(diagnosticsLabels, 18))
-                        button(tabindex=0, style=[Tool], aria-pressed=(diagnosticLevel == "problems"), press=chooseDiagnosticLevel("problems"), keydown=guardActivationRepeat, background-color=(diagnosticLevel == "problems" ? "primary" : "panel.field"), color=(diagnosticLevel == "problems" ? "on.primary" : "surface"), height=38):
+                        button(tabindex=0, testId="diagnostics-problems", style=[Tool], aria-pressed=(diagnosticLevel == "problems"), press=chooseDiagnosticLevel("problems"), keydown=guardActivationRepeat, background-color=(diagnosticLevel == "problems" ? "primary" : "panel.field"), color=(diagnosticLevel == "problems" ? "on.primary" : "surface"), height=38):
                           text(part(diagnosticsLabels, 19))
-                      select(tabindex=0, aria-label=part(diagnosticsLabels, 20), value=diagnosticCategory, change=chooseDiagnosticCategory, flex-grow=1, min-width=136, height=38, background-color="input", color="surface", border-radius=8, border-width=1, border-color="border", border-style="solid", padding-left=8, font-size=15):
+                      select(tabindex=0, testId="diagnostics-category", aria-label=part(diagnosticsLabels, 20), value=diagnosticCategory, change=chooseDiagnosticCategory, flex-grow=1, min-width=136, height=38, background-color="input", color="surface", border-radius=8, border-width=1, border-color="border", border-style="solid", padding-left=8, font-size=15):
                         option (part(diagnosticsLabels, 21)) value="all"
                         for item in diagnosticOptions key=item.id:
                           option (item.label) value=(item.id)
