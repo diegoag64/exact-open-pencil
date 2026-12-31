@@ -4013,6 +4013,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   func stepZoom(out: Bool) {
+    // Resolving an inactive pin switches the engine's pane before the
+    // queued room snapshot updates the active pane and scale here.
+    if room != nil, state?.activePane != nil, automationRefreshes.contains(active) { return }
     layoutSubtreeIfNeeded()
     if out && scale <= minZoom {
       // A fitted view can be below the manual floor. Keep its camera intact
