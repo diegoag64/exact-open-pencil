@@ -120,8 +120,8 @@ function roomStatus(includeComments = false) {
     peers: room.getPeers(), followedPeerId: room.getFollowingPeerId() };
   if (includeComments && status.hasDocument) {
     const pageId = nativeDocumentStorage().state().page;
-    status.comments = { pageId, threads: room.getComments({ pageId })
-      .map(thread => ({ id: thread.id, author: thread.author, text: thread.text,
+    status.comments = { pageId, threads: room.getComments({ pageId, includeResolved: true })
+      .map(thread => ({ id: thread.id, author: thread.author, text: thread.text, resolved: thread.resolved,
         replies: liveReplies(thread).map(({ id, author, text }) => ({ id, author, text })) })) };
   }
   return status;
@@ -330,10 +330,12 @@ async function exchange(message, signal) {
   if (message.op === "roomParse") return JSON.stringify(parseRoomLink(message.value));
   if (message.op === "roomAttach") return JSON.stringify(attachRoom(message));
   if (message.op === "roomStatus") return JSON.stringify(roomStatus(true));
-  if (message.op === "addRoomComment") {
+  if (["addRoomComment", "roomResolveComment", "roomReopenComment"].includes(message.op)) {
     if (!room?.hasDocument() || room.roomId !== message.roomId) throw Error("Room changed");
-    editRoomComment(room, { op: "roomAddComment", pageId: message.pageId, visit: message.visit,
-      x: message.x, y: message.y, text: message.text, threadId: message.threadId });
+    const op = message.op === "addRoomComment" ? "roomAddComment" : message.op;
+    editRoomComment(room, { op, pageId: message.pageId, visit: message.visit,
+      x: message.x, y: message.y, text: message.text, threadId: message.threadId,
+      replyToResolved: message.replyToResolved });
     roomDocumentChanged();
     return "true";
   }
