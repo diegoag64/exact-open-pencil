@@ -172,7 +172,7 @@ try {
   else if (mode === "--strokes") await verifyStrokes();
   else if (mode === "--effect-dependencies") await verifyEffect("drop-shadow", true);
   else if (["--effect-style", "--shadow-radius", "--scaled-shadow-radius", "--shadow-offsets", "--shadow-spread",
-    "--shadow-color"].includes(mode))
+    "--shadow-color", "--bound-effect-style"].includes(mode))
     await verifyEffect("drop-shadow");
   else if (["--drop-shadow", "--inner-shadow", "--foreground-blur", "--background-blur",
     "--progressive-background-blur", "--glass", "--noise", "--texture"].includes(mode))
@@ -631,12 +631,12 @@ try {
   }
 
   async function verifyEffect(kind, refuseDependencies = false) {
-    const styled = mode === "--effect-style";
+    const styled = mode === "--effect-style" || mode === "--bound-effect-style";
     const scale = mode === "--scaled-shadow-radius" ? 4 : 1;
     const bound = mode === "--shadow-radius" || scale !== 1;
     const offsets = mode === "--shadow-offsets";
     const spread = mode === "--shadow-spread";
-    const color = mode === "--shadow-color";
+    const color = mode === "--shadow-color" || mode === "--bound-effect-style";
     const inner = kind === "inner-shadow", blur = kind === "foreground-blur";
     const progressive = kind === "progressive-background-blur";
     const glass = kind === "glass";
@@ -703,12 +703,20 @@ try {
         graph.bindVariable(subject.id, "effects/0/offsetX", x.id);
         graph.bindVariable(subject.id, "effects/0/offsetY", y.id);
       }
+      let effectOwner = subject;
+      if (${styled}) {
+        effectOwner = graph.createNode("RECTANGLE", page.id, {
+          name: "Shared shadow", sharedStyleType: "EFFECT", internalOnly: true, effects: subject.effects,
+        });
+        effectOwner.source.id = "1:500";
+        graph.updateNode(subject.id, { effectStyleId: effectOwner.source.id });
+      }
       if (${color}) {
         const theme = graph.createCollection("Elevation");
         const ink = graph.createVariable("Shadow color", "COLOR", theme.id, subject.effects[0].color);
         const x = graph.createVariable("Shadow X", "FLOAT", theme.id, 24);
-        graph.bindVariable(subject.id, "effects/0/color", ink.id);
-        graph.bindVariable(subject.id, "effects/0/offsetX", x.id);
+        graph.bindVariable(effectOwner.id, "effects/0/color", ink.id);
+        graph.bindVariable(effectOwner.id, "effects/0/offsetX", x.id);
       }
       if (${spread}) {
         const extent = graph.createVariable("Shadow spread", "FLOAT", graph.createCollection("Elevation").id, 4);
@@ -717,13 +725,6 @@ try {
           variableBindingScales: { "effects/0/spread": -2 },
           effects: [{ ...subject.effects[0], spread: -8 }],
         });
-      }
-      if (${styled}) {
-        const style = graph.createNode("RECTANGLE", page.id, {
-          name: "Shared shadow", sharedStyleType: "EFFECT", internalOnly: true, effects: subject.effects,
-        });
-        style.source.id = "1:500";
-        graph.updateNode(subject.id, { effectStyleId: style.source.id });
       }
       await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
       if (${refuseDependencies}) {
