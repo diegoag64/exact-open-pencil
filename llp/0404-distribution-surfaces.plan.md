@@ -48,6 +48,7 @@
 | `0404/native-chat-diagnostics` | Each failed synthetic chat turn with recording enabled adds one local error. AppKit Settings shows only AgentTurnError. Opt-out survives relaunch. Repeated snapshots, Stop, late replies and successful retry add no failures. The synthetic HTTP sink stays silent. (Step 34) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-chat-outcomes` | With recording enabled, Stop and completion each add one local AI info row in Settings. Stop has empty attributes and completion has a null finish reason. Repeated snapshots, late replies, opt-out across relaunch and teardown add nothing. The synthetic HTTP sink stays silent. (Step 35) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/web-tool-diagnostics` | Web Settings records each executed move once. Success and no change are info, refusals and network failures are warnings, and internal failures are errors. Private fields, previews, duplicate commits, undo, restore and calls while disabled across windows and reload add no data. The workspace sink stays silent. (Step 36) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
+| `0404/native-tool-diagnostics` | AppKit records a committed move and a no-op as info, refusals and network errors as warnings and internal errors as errors. Settings shows only classified fields across relaunch. Previews, duplicate deliveries, reply undo and restore, stale replies and calls during opt-out add nothing. The synthetic HTTP sink stays silent. (Step 37) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -426,7 +427,16 @@ Controls cover wrong levels, duplicates, private arguments and
 disabled recording. Exact Contract, web, macOS and test passed.
 Hostless verify and governs retained Step 35's findings.
 
-Next open step (Step 37) is native tool diagnostics. Compare
-AppKit's local move events with Step 36 using the offline
-companion. Check private errors, duplicate calls, reply undo
-and restore, opt-out and relaunch.
+Step 37, [Native tool diagnostics](../evidence/0404.md#step-37-native-tool-diagnostics),
+connects AppKit to Step 36's move classifier. The baseline missed
+a refused commit. The offline companion now yields a single warning
+for that repeated call. The background replay checks nine move
+outcomes, opt-out and Settings across relaunch. Controls caught
+malformed, duplicated, missing and private fields. Both headless
+browsers and Exact Contract, web, macOS and test passed. Hostless
+verify and governs reproduced Step 36's findings.
+
+Next open step (Step 38) is the local web report preview. Compare
+the pinned report dialog's recent activity selection with Step 2's
+consent inventory. Check inclusion, exclusion, cancel and privacy
+with synthetic local events and a silent request sink.

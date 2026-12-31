@@ -274,7 +274,10 @@ window.exchange = async message => {
         manifest.write_text(manifest.read_text().replace("dev.exact.openpencil", "dev.exact.openpencil.witness"))
         # Address an exact event in the AppKit script, including the focus target after paging.
         contract = app / "app.contract"
-        contract.write_text(contract.read_text().replace('testId="diagnostics-event"', 'testId=`diagnostic-${entry.id}`'))
+        rows = 'column(max-height=(expandedDiagnostic == "" ? 240 : 400),'
+        contract.write_text(contract.read_text()
+                            .replace('testId="diagnostics-event"', 'testId=`diagnostic-${entry.id}`')
+                            .replace(rows, rows + ' testId="diagnostics-list",'))
         board = module / "Board.swift"
         call = "chooseSaveURL(window, name: name, fileExtension: snapshot.fileExtension) {"
         if board.read_text().count(call) != 1:
@@ -4869,7 +4872,8 @@ def verify_chat_diagnostics(product, folder, visual_out=None):
     check_tool_diagnostics(events[4:], started)
     trial = prefix + "tool-fields"
     row = "diagnostic-" + events[6]["id"]
-    script = f"press:settings-open;wait:500;focus:{row};press:{row};wait:400;scroll:settings-scroll:350;wait:250"
+    script = (f"press:settings-open;wait:500;focus:{row};press:{row};wait:400;"
+              "scroll:settings-scroll:350;scroll:diagnostics-list:350;wait:250")
     output = launch(product, work, trial, script, "light")
     assert "unexpected diagnostics request" not in output
     texts = json.loads((work / (trial + ".json")).read_text())["texts"]
