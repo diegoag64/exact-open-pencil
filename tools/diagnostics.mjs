@@ -245,6 +245,8 @@ async function exercise(browser, script, scenario) {
   }
   checkPrivacy(requests);
   assert.deepEqual(requests, expected);
+  assert.deepEqual(await page.evaluate(() => fixture.clearLog()), { recent: [], stored: [], enabled: false });
+  assert.deepEqual(requests, expected);
   assert.deepEqual(errors, []);
   const fields = requests.map(({ path, body }) => body ? path + " " + Object.keys(body).sort().join(",") : "document.fig");
   console.log(scenario.name, fields.join(" | ") || "silent");
@@ -305,13 +307,19 @@ for (const engine of [chromium, webkit]) {
     ]) rows.push(await exercise(browser, release, { official: true, ...scenario }));
     if (engine === chromium && process.env.PENCIL_DIAGNOSTICS_PNG) await capture(browser, rows);
     if (publication) {
-      const context = await browser.newContext({ serviceWorkers: "block", locale: "en-US" });
-      const sink = await installSink(context, publication);
-      await exerciseWorkspace(context, origin, expect, engine === chromium && process.env.PENCIL_LOCAL_DIAGNOSTICS_PNG);
-      await context.close();
-      checkPrivacy(sink.requests);
-      assert.deepEqual(sink, { requests: [], errors: [] });
-      console.log("PASS local diagnostics default, cutoff, reload, other window, resume, failed preference and silent sink");
+      // WebKit needs a persistent profile to save a File in IndexedDB.
+      const context = await engine.launchPersistentContext("", {
+        headless: true, serviceWorkers: "block", locale: "en-US",
+      });
+      try {
+        const sink = await installSink(context, publication);
+        await exerciseWorkspace(context, origin, expect, engine === chromium && process.env.PENCIL_LOCAL_DIAGNOSTICS_PNG);
+        checkPrivacy(sink.requests);
+        assert.deepEqual(sink, { requests: [], errors: [] });
+        console.log("PASS local diagnostics preference, clear, cancel, retry, saved copy, reload and silent sink");
+      } finally {
+        await context.close();
+      }
     }
   } finally {
     await browser.close();
