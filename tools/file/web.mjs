@@ -32440,6 +32440,7 @@ if (paintOnly || auroraPhotoOnly || preparePageOnly || cancellationOnly || effec
             await convertRaster(client, engine);
             await manageComponentProperties(client, engine);
             await (await import("./variants.mjs")).checkVariants(client, engine, { origin, capture, expect, localOnly, errors });
+            await (await import("./slots.mjs")).checkSlots(client, engine, { origin, capture, expect, localOnly, errors });
             await editTextProperty(client, engine);
             await editVisibilityProperty(client, engine);
             await exposeNestedInstances(client, engine);
