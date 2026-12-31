@@ -1436,7 +1436,7 @@ function recentDiagnostics(events, language, labels) {
   return events.map(event => {
     const { id, level, label, detail, fields } = summarizeDiagnosticEvent(event, labels);
     const expanded = fields.map(([name, value]) => `${name}: ${value}`).join(" · ");
-    return [id, clock.format(event.timestamp), level, label.slice(0, 96), detail?.slice(0, 96), expanded]
+    return [id, clock.format(event.timestamp), level, (label ?? event.name).slice(0, 96), detail?.slice(0, 96), expanded]
       .map(value => String(value ?? "").replace(/[|\r\n]/g, " ")).join("|").slice(0, 384);
   });
 }

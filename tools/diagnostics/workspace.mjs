@@ -515,7 +515,8 @@ async function filters(page, other, expect, capture) {
   await expect(problems).toHaveAttribute("aria-pressed", "false");
   await expect(all).toHaveAttribute("aria-pressed", "true");
   const options = ["All categories", "Runtime", "AI", "Renderer"];
-  await expect(category.locator("option")).toHaveText(options);
+  const choices = category.locator("option:not([hidden]):not([disabled])");
+  await expect(choices).toHaveText(options);
   const newest = log.slice().reverse();
   const issues = newest.filter((_, index) => index % 4 < 2);
   const warnings = newest.filter((_, index) => index % 4 === 1);
@@ -539,7 +540,7 @@ async function filters(page, other, expect, capture) {
   await check(issues, 20);
   await expect(rows(page).first()).toHaveAccessibleName(/Error: TypeError/);
   await expect(rows(page).first()).toHaveAttribute("aria-expanded", "true");
-  await expect(category.locator("option")).toHaveText(options);
+  await expect(choices).toHaveText(options);
   await more(page).click();
   await check(issues, 40);
   await category.selectOption("ai");

@@ -71,6 +71,10 @@ type CommandMenu = { id: string, title: string, items: EditorCommand[], enabled:
 
 type DocumentTab = { id: string, label: string, status: string, query: string, picker: bool }
 type DiagnosticRow = { id: string, clock: string, level: string, label: string, detail: string, fields: string }
+fn diagnosticPart(parts: string[], index: number) -> string = match parts.at(index) { case some(value) => value, case none => "" }
+fn diagnosticRow(parts: string[]) -> DiagnosticRow = DiagnosticRow(id=diagnosticPart(parts, 0), clock=diagnosticPart(parts, 1), level=diagnosticPart(parts, 2), label=diagnosticPart(parts, 3), detail=diagnosticPart(parts, 4), fields=diagnosticPart(parts, 5))
+type DiagnosticOption = { id: string, label: string }
+fn diagnosticOption(parts: string[]) -> DiagnosticOption = DiagnosticOption(id=diagnosticPart(parts, 0), label=diagnosticPart(parts, 1))
 
 routes nav:
   home "/":
@@ -203,7 +207,7 @@ component App:
   derive diagnosticsStats = diagnosticsHeader.slice(0, 512)
   derive diagnosticLevel = part(diagnosticsStats, 4)
   derive diagnosticCategory = part(diagnosticsStats, 5)
-  derive diagnosticOptions = diagnosticsStats.split("|").slice(6, 15).map(item => item.split(":").join("|"))
+  derive diagnosticOptions = diagnosticsStats.split("|").slice(6, 15).map(item => diagnosticOption(item.split(":")))
   action chooseDiagnosticLevel(value: string):
     drawing-view.filterDiagnostics(target="board", level=value, category=diagnosticCategory)
   action chooseDiagnosticCategory(value: string):
@@ -224,7 +228,7 @@ component App:
       diagnosticsLog = value
     else:
       let page = lines.slice(1, 21).map(line => line.slice(0, 384))
-      let rows = page.map(line => DiagnosticRow(id=part(line, 0), clock=part(line, 1), level=part(line, 2), label=part(line, 3), detail=part(line, 4), fields=part(line, 5)))
+      let rows = page.map(line => diagnosticRow(line.split("|")))
       let preserved = pendingExpansion || rows.map(entry => entry.id).includes(expandedDiagnostic)
       if summary == "partial":
         pendingDiagnostics = pendingDiagnostics.concat(rows)
@@ -1443,8 +1447,8 @@ component App:
                           text(part(diagnosticsLabels, 19))
                       select(tabindex=0, aria-label=part(diagnosticsLabels, 20), value=diagnosticCategory, change=chooseDiagnosticCategory, flex-grow=1, min-width=136, height=38, background-color="input", color="surface", border-radius=8, border-width=1, border-color="border", border-style="solid", padding-left=8, font-size=15):
                         option (part(diagnosticsLabels, 21)) value="all"
-                        for item in diagnosticOptions key=item:
-                          option (part(item, 1)) value=(part(item, 0))
+                        for item in diagnosticOptions key=item.id:
+                          option (item.label) value=(item.id)
                     if diagnosticRows.length == 0:
                       text(part(diagnosticsLabels, 22), role="status", color="muted", font-size=14, white-space="normal", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
                   if diagnosticRows.length > 0:
