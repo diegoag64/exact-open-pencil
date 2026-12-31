@@ -71,7 +71,7 @@ async function run(engine, origin) {
     const reply = (key, message) => page.evaluate(({ key, message }) => window.providers[key].port.postMessage(message),
       { key, message });
     const credentials = { A: secret, B: secret, D: secret, G: secret, H: secret, I: secret, J: secret,
-      K: secret, L: secret, M: secret, N: secret, O: secret, nested: secret };
+      K: secret, L: secret, M: secret, N: secret, O: secret, P: secret, nested: secret };
     async function turn(key) {
       const { id } = await next(key, "credential");
       return resolveLookup(key, id);
@@ -1098,9 +1098,9 @@ async function run(engine, origin) {
       await checkPair(4, "committed", both, 240, 160, true, false, null);
       await byId("undo").click();
       await checkPair(5, "partial", firstOnly, 180, 80, true, true);
-      return checkPair;
+      return { checkPair, pair };
     }
-    const checkPair = await partialReply("N", "pair-");
+    const { checkPair } = await partialReply("N", "pair-");
     await button("Restore reply").click();
     await checkPair(6, "restored", both, 240, 160, true, false, null);
     await button("Undo reply").click();
@@ -1114,12 +1114,16 @@ async function run(engine, origin) {
     await checkPair(11, "manual", neither, 40, 40, false, false);
     console.log("Both reply actions worked across partial Undo and Redo without consuming the manual move");
 
-    const checkReplacement = await partialReply("O", "pair-branch-");
-    await x.fill("320");
-    await x.press("Enter");
-    await checkReplacement(6, "edited", firstOnly, 320, 80, false, false, null);
-    await byId("undo").click();
-    await checkReplacement(7, "edit-undo", firstOnly, 180, 80, true, false);
+    async function undoManualReplacement(key, prefix) {
+      const { checkPair, pair } = await partialReply(key, prefix);
+      await x.fill("320");
+      await x.press("Enter");
+      await checkPair(6, "edited", firstOnly, 320, 80, false, false, null);
+      await byId("undo").click();
+      await checkPair(7, "edit-undo", firstOnly, 180, 80, true, false);
+      return { checkPair, pair };
+    }
+    const { checkPair: checkReplacement } = await undoManualReplacement("O", "pair-branch-");
     await button("Undo reply").click();
     await checkReplacement(8, "reply-undo", neither, 96, 40, false, false);
     await byId("redo").click();
@@ -1127,6 +1131,57 @@ async function run(engine, origin) {
     await byId("redo").click();
     await checkReplacement(10, "edit-redo", firstOnly, 320, 80, false, false, null);
     console.log("The partial count survived replacement and document Redo restored the manual edit");
+
+    async function regenerateAfterReplacement() {
+      const { pair } = await undoManualReplacement("P", "pair-retry-");
+      const rolledBack = { ...pair.edited, revision: 8, redo: "Move" };
+      const prior = [failedLookup, { state: "completed", calls: neither }];
+      await button("Regenerate").click();
+      const pending = await next("P", "credential");
+      assert.ok(pending.id > pair.stream.open.id);
+      await checkRevision(8);
+      await expect(chat.getByRole("status")).toHaveText("Streaming");
+      await expect(chat.getByText(/^Move · /)).toHaveText(["Move · Undone", "Move · Undone"]);
+      await expect(chat.getByText(/changes undone$/)).toHaveCount(0);
+      await expect(x).toHaveValue("96");
+      assert.deepEqual(await projection(pair.tab.id), rolledBack);
+      assert.deepEqual(turnsOf(await state(pair.tab.id)), [...prior, { state: "streaming", calls: [] }]);
+      await shot("pair-retry-lookup");
+
+      const fresh = await resolveLookup("P", pending.id);
+      assert.equal(fresh.open.prompt, pair.stream.open.prompt);
+      const destination = move(pair.tab, 340, 160);
+      await fresh.preview("two", destination);
+      await expect(chat).toContainText("Preview at X 340, Y 160");
+      await expect.poll(previewPixels).toBeGreaterThan(100);
+      const { preview } = await state(pair.tab.id);
+      assert.deepEqual([preview.revision, preview.intent], [8, destination]);
+      assert.deepEqual(await projection(pair.tab.id), rolledBack);
+      await shot("pair-retry-preview");
+
+      await fresh.commit("two", destination);
+      await fresh.commit("two", destination);
+      await fresh.done();
+      assert.deepEqual(await settled(pair.tab.id, 3), [...prior, { state: "completed", calls: ["committed"] }]);
+      await checkRevision(9);
+      await expect.poll(previewPixels).toBe(0);
+      await expect(x).toHaveValue("340");
+      await expect(byId("redo")).toBeDisabled();
+      assert.deepEqual(await projection(pair.tab.id), {
+        revision: 9, undo: "Move", redo: null, rows: [{ id: pair.tab.layer, x: 340, y: 160 }],
+      });
+      await shot("pair-retry-commit");
+      await button("Undo reply").click();
+      await checkRevision(10);
+      await expect(x).toHaveValue("96");
+      await expect(button("Restore reply")).toBeEnabled();
+      await expect(button("Undo reply")).toHaveCount(0);
+      assert.deepEqual(await projection(pair.tab.id), { ...rolledBack, revision: 10 });
+      assert.deepEqual(await settled(pair.tab.id, 3), [...prior, { state: "completed", calls: ["undone"] }]);
+      await shot("pair-retry-undo");
+    }
+    await regenerateAfterReplacement();
+    console.log("Regenerate rolled back the remaining move, cleared manual Redo on commit and undid to X 96");
 
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");

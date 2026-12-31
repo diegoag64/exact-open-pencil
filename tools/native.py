@@ -1474,7 +1474,11 @@ def verify_agents(product, folder, visual_out):
                  "agent-pair-undone.png", "agent-pair-partial-redo.png", "agent-pair-remaining.png",
                  "agent-pair-manual.png", "agent-pair-branch-committed.png", "agent-pair-branch-partial.png",
                  "agent-pair-branch-edited.png", "agent-pair-branch-edit-undo.png", "agent-pair-branch-reply-undo.png",
-                 "agent-pair-branch-first-redo.png", "agent-pair-branch-edit-redo.png"):
+                 "agent-pair-branch-first-redo.png", "agent-pair-branch-edit-redo.png",
+                 "agent-pair-retry-committed.png", "agent-pair-retry-partial.png",
+                 "agent-pair-retry-edited.png", "agent-pair-retry-edit-undo.png",
+                 "agent-pair-retry-lookup.png", "agent-pair-retry-preview.png",
+                 "agent-pair-retry-commit.png", "agent-pair-retry-undo.png"):
         assert (folder / name).stat().st_size > 0
         if visual_out:
             visual_out.mkdir(parents=True, exist_ok=True)

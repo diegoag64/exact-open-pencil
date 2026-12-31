@@ -948,7 +948,7 @@ async function partiallyUndoneReply() {
   edit({ kind: "undo" });
   await f.host.control("snapshot");
   checkHistory(10, first, ["committed", "undone"], true, true);
-  return { f, edit, checkHistory, first, second, manual };
+  return { f, agent, edit, checkHistory, first, second, manual };
 }
 
 await check(async () => {
@@ -972,8 +972,9 @@ await check(async () => {
   assert.equal(f.canvas.undoStep(), manual);
 });
 
-await check(async () => {
-  const { f, edit, checkHistory, first, second, manual } = await partiallyUndoneReply();
+async function undoManualReplacement() {
+  const pair = await partiallyUndoneReply();
+  const { f, edit, checkHistory, first, second, manual } = pair;
   const partial = ["committed", "undone"];
   // Both actions were offered. Dispatch them after the inspector has replaced the second move.
   const release = f.block();
@@ -995,6 +996,13 @@ await check(async () => {
   checkHistory(10, first, partial, true, false);
   const beforeRestore = f.canvas.sync(-1);
   assert.equal(beforeRestore.redo, "Move");
+  assert.ok(f.canvas.ownsRedoPrefix([replacement]));
+  return { ...pair, partial, replacement, edited, beforeRestore };
+}
+
+await check(async () => {
+  const { f, edit, checkHistory, first, manual, partial, replacement, edited, beforeRestore } =
+    await undoManualReplacement();
   await f.host.control("restore");
   assert.deepEqual(f.canvas.sync(-1), beforeRestore);
   await f.host.control("undo");
@@ -1011,6 +1019,54 @@ await check(async () => {
   await f.host.control("snapshot");
   checkHistory(30, replacement, partial, false, false);
   assert.deepEqual(f.canvas.sync(-1).rows, edited.rows);
+  assert.equal(f.canvas.sync(-1).redo, null);
+});
+
+await check(async () => {
+  const { f, agent, manual, first, second, replacement } = await undoManualReplacement();
+  // Observe dispatch itself. By the time the other port receives the request a late rollback could pass.
+  const post = agent.host.postMessage.bind(agent.host);
+  let atLookup;
+  agent.host.postMessage = message => {
+    if (message.type === "credential") {
+      atLookup = [f.x(), f.canvas.sync(-1).revision, f.canvas.undoStep(), f.canvas.ownsRedoPrefix([first, replacement])];
+    }
+    post(message);
+  };
+  await f.host.control("regenerate");
+  const lookup = await agent.next("credential");
+  assert.deepEqual(atLookup, [5, 8, manual, true]);
+  const old = { state: "completed", calls: ["undone", "undone"] };
+  assert.deepEqual(f.turns(), [old, { state: "streaming", calls: [] }]);
+  assert.equal(f.state.published.preview, null);
+  const baseline = f.canvas.sync(-1);
+  const turn = await agent.resolveLookup(lookup.id, "branch fixture");
+  assert.equal(turn.open.prompt, "Move twice");
+  const move = f.move(40);
+  turn.preview("two", move);
+  await until(() => f.state.published.preview, "preview after replacing the second move");
+  const { revision, intent } = f.state.published.preview;
+  assert.deepEqual([revision, intent, f.state.changes], [8, move, 3]);
+  assert.deepEqual(f.canvas.sync(-1), baseline);
+  assert.ok(f.canvas.ownsRedoPrefix([first, replacement]));
+
+  turn.commit("two", move);
+  turn.commit("two", move);
+  turn.done();
+  await f.settled(2, "regenerated move");
+  const fresh = f.canvas.undoStep();
+  assert.ok(fresh && ![manual, first, second, replacement].includes(fresh));
+  const committed = f.canvas.sync(-1);
+  assert.deepEqual([f.x(), committed.revision, committed.redo, f.state.changes], [40, 9, null, 4]);
+  assert.deepEqual(f.turns(), [old, { state: "completed", calls: ["committed"] }]);
+  assert.equal(f.state.published.canUndo, true);
+  await f.host.control("undo");
+  assert.deepEqual([f.x(), f.canvas.sync(-1).revision, f.canvas.undoStep(), f.state.changes], [5, 10, manual, 5]);
+  assert.deepEqual(f.turns(), [old, { state: "completed", calls: ["undone"] }]);
+  assert.equal(f.state.published.canRestore, true);
+  assert.ok(f.canvas.ownsRedoPrefix([fresh]));
+  await f.host.control("restore");
+  assert.equal(f.canvas.undoStep(), fresh);
   assert.equal(f.canvas.sync(-1).redo, null);
 });
 
