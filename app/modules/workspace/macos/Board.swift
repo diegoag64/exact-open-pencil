@@ -733,6 +733,27 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     paneCommand("zoomPane", index: pin.pane, zoom: zoom, pin: pin)
   }
 
+  func visitRoomThread(_ thread: RoomComment, then open: @escaping () -> Void) {
+    guard let source = state, let roomID = room?.id else { return }
+    afterInspector { [weak self, tab = active] in
+      guard let self, active == tab, room?.id == roomID, let engine, let state,
+            state.activePane == source.activePane, state.visit == source.visit,
+            roomComments(on: thread.pageId).contains(where: { $0.id == thread.id }) else { return }
+      followRoomPeer(nil)
+      run(onSuccess: { [weak self] in
+        guard let self, active == tab, room?.id == roomID, self.state?.page == thread.pageId,
+              self.state?.activePane == source.activePane, roomComments.contains(where: { $0.id == thread.id }) else { return }
+        open()
+      }) { [self] in
+        let result: Snapshot = try await engine.request(["op": "roomViewport", "roomId": roomID,
+          "threadId": thread.id, "pageId": thread.pageId, "revision": state.revision, "visit": state.visit])
+        guard !closed else { return }
+        anchors.removeValue(forKey: state.activePane ?? 0)
+        try show(result)
+      }
+    }
+  }
+
   var room: RoomStatus? { engine?.room }
   var openTabIds: Set<String> { Set(order) }
   var roomCommentTab: String { active }
@@ -740,6 +761,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private let onlyMineKey = "pencil.onlyMyThreads"
   lazy var onlyMyThreads = recentStore.bool(forKey: onlyMineKey) {
     didSet { recentStore.set(onlyMyThreads, forKey: onlyMineKey) }
+  }
+  private let onlyPageKey = "pencil.onlyCurrentPage"
+  lazy var onlyCurrentPage = recentStore.bool(forKey: onlyPageKey) {
+    didSet { recentStore.set(onlyCurrentPage, forKey: onlyPageKey) }
   }
   private let oldestFirstKey = "pencil.oldestCommentsFirst"
   lazy var oldestCommentsFirst = recentStore.bool(forKey: oldestFirstKey) {
@@ -754,8 +779,14 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return roomComments(on: page)
   }
 
-  private func roomComments(on page: String) -> [RoomComment] {
-    (room?.comments?.threads ?? []).filter { $0.pageId == page && (showResolvedRoomComments || !$0.resolved) }
+  var listedRoomComments: [RoomComment] {
+    onlyCurrentPage ? roomComments : roomComments(on: nil)
+  }
+
+  private func roomComments(on page: String?) -> [RoomComment] {
+    (room?.comments?.threads ?? []).filter {
+      (page == nil || $0.pageId == page) && (showResolvedRoomComments || !$0.resolved)
+    }
   }
   var canPostRoomComment: Bool { canShareRoom && room?.hasDocument == true && state != nil }
   var canShareRoom: Bool { !busy && state?.tour == false && engine != nil }
