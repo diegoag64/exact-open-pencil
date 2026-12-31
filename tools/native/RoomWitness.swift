@@ -868,6 +868,14 @@ extension Board {
         }
       }
     }
+    guard let onlyPage = find(controls, "room-only-page") as? NSButton, onlyPage.state == .off,
+          onlyPage.title == "Only current page", controls.stops.dropFirst(searchIndex + 3).first === onlyPage,
+          let margins = room?.comments?.threads.first(where: { $0.id == "other" }),
+          list.string.contains("#2 · \u{2068}Second page\u{2069}"),
+          picker.itemArray.last?.title.contains(margins.text) == true else {
+      throw Failure("Missing Only current page or default all-page Share results")
+    }
+    try click("room-only-page")
     try checkOrder([second.text, first.text])
     // Exercise equal start times without depending on two real posts sharing a millisecond.
     let savedComments = native.room?.comments
@@ -953,6 +961,8 @@ extension Board {
     let restored = Board(frame: .zero)
     defer { restored.dispose() }
     let restoredControls = RoomControls(board: restored)
+    guard let restoredPage = find(restoredControls, "room-only-page") as? NSButton,
+          restoredPage.state == .on else { throw Failure("Only current page preference was not restored") }
     guard let restoredSort = find(restoredControls, "room-comment-sort") as? NSPopUpButton,
           restoredSort.indexOfSelectedItem == 1 else { throw Failure("Oldest first was not restored") }
     guard let restoredFilter = find(restoredControls, "room-only-mine") as? NSButton,
@@ -984,6 +994,7 @@ extension Board {
           pageInput.stringValue == "Page draft", input.stringValue == "Keep anchor draft",
           let peerControls = (peer.superview as? WorkspaceView)?.rooms,
           let peerList = find(peerControls, "room-comment-list") as? NSTextView,
+          peerList.string.contains(margins.text), !list.string.contains(margins.text),
           peerList.string.contains(second.text), peerList.string.contains("Adjusted the layout") else {
       throw Failure("Peer reply changed search focus, drafts or the other peer's list")
     }
@@ -1137,6 +1148,77 @@ extension Board {
           let comment = find(controls, "room-comment-input") as? NSTextField else {
       throw Failure("Missing Share peer or page comment field")
     }
+    // Remember a distinct zoom on each page of the right pane.
+    paneCommand("zoomPane", index: 1, zoom: 2)
+    try await untilRoom("Missing second page zoom") { !busy && state?.paneCameras?[1]?.zoom == 2 }
+    guard pageInput.stringValue.isEmpty, window.makeFirstResponder(pageInput),
+          let pageField = pageInput.currentEditor() as? NSTextView else {
+      throw Failure("Page draft leaked to the second page")
+    }
+    type("Margins page draft", in: pageField)
+    try click("room-only-page")
+    guard list.string.contains(second.text), list.string.contains(margins.text),
+          !list.string.contains(first.text) else { throw Failure("Wrong open threads across pages") }
+    selectLayers("selectAll")
+    try await untilRoom("Missing source selection") { !busy && state?.selection.count == 1 }
+    guard let origin = state else { throw Failure("Missing source visit") }
+    for (id, thread, visit, reason) in [
+      (roomId + "-other", second.id, origin.visit, "Room changed"),
+      (roomId, margins.id, origin.visit, "Thread changed"),
+      (roomId, "gone", origin.visit, "Thread changed"),
+      (roomId, second.id, origin.visit + 1, "Page changed"),
+    ] {
+      do {
+        let _: Snapshot = try await native.request(["op": "roomViewport", "roomId": id, "threadId": thread,
+          "pageId": second.pageId, "visit": visit, "revision": origin.revision])
+        throw Failure("Share accepted invalid thread navigation")
+      } catch {
+        guard error.localizedDescription.contains(reason) else { throw error }
+      }
+    }
+    func crossPage(_ thread: RoomComment, zoom: CGFloat, pageDraft: String, reply: String) async throws {
+      guard let source = state, source.page != thread.pageId else { throw Failure("Expected an off-page result") }
+      try await chooseRoomThread(thread.text, picker: picker)
+      content.layoutSubtreeIfNeeded()
+      let tip = point(thread, pane: 1, dx: 0, dy: 0)
+      let pane = panes[1]
+      guard let result = state, result.page == thread.pageId, result.activePane == 1,
+            result.selection.isEmpty, result.visit != source.visit, pane.scale == zoom,
+            abs(tip.x - pane.bounds.midX) < 0.01, abs(tip.y - pane.bounds.midY) < 0.01,
+            selectedRoomPin?.thread == thread.id else {
+        throw Failure("Share did not switch and center \(thread.text) at \(zoom) in the active pane")
+      }
+      guard editor(thread)?.string == reply, pageInput.stringValue == pageDraft else {
+        throw Failure("Cross-page Share lost Reply focus or drafts for \(thread.text)")
+      }
+      guard (result.panePages?[0].page ?? result.page) == page, result.paneCameras?[0] == source.paneCameras?[0],
+            result.paneSelections?[0] == source.paneSelections?[0], result.revision == source.revision,
+            !result.dirty, result.undo == source.undo, result.redo == source.redo,
+            peer.state?.page == other.page, peer.state?.paneCameras == other.paneCameras,
+            peer.state?.revision == other.revision else { throw Failure("Cross-page Share changed the other view or history") }
+    }
+    try await crossPage(second, zoom: 1, pageDraft: "Page draft", reply: "Keep spacing draft")
+    guard window.makeFirstResponder(search), let across = search.currentEditor() as? NSTextView else {
+      throw Failure("Could not search across pages")
+    }
+    type("Former name", in: across)
+    try checkOrder([margins.text], pageName: "Second page")
+    try await crossPage(margins, zoom: 2, pageDraft: "Margins page draft", reply: "")
+    guard let marginsEditor = editor(margins), search.stringValue == "Former name" else {
+      throw Failure("Opening the search result lost the query")
+    }
+    type("Margins reply draft", in: marginsEditor)
+    guard window.makeFirstResponder(search), let reset = search.currentEditor() as? NSTextView else {
+      throw Failure("Could not reset cross-page search")
+    }
+    reset.selectAll(nil)
+    reset.deleteBackward(nil)
+    try await crossPage(second, zoom: 1, pageDraft: "Page draft", reply: "Keep spacing draft")
+    try await crossPage(margins, zoom: 2, pageDraft: "Margins page draft", reply: "Margins reply draft")
+    guard let crossPNG = try capture(content, content.bounds).representation(using: .png, properties: [:])
+    else { throw Failure("Missing cross-page Share PNG") }
+    try crossPNG.write(to: folder.appendingPathComponent("native-rooms-thread-pages.png"))
+    print("PASS native Share switched pages at destination zoom with local filters, selection cleared and drafts restored")
     let distant: Snapshot = try await remote.request(["op": "zoomPane", "index": 0,
       "revision": other.revision, "visit": other.visit, "camera": ["x": -900, "y": 500, "zoom": 2]])
     try peer.show(distant)
@@ -1145,7 +1227,6 @@ extension Board {
       !busy && state?.page == page && state?.activePane == 1 && state?.paneCameras?[1]?.zoom == 2
     }
     try click("room-show-resolved")
-    comment.stringValue = "Page draft"
     guard !panes[1].bounds.contains(point(first, pane: 1)) else { throw Failure("Expected an offscreen pin") }
     func choose(_ thread: RoomComment, zoom: CGFloat, draft: String) async throws {
       guard let before = state else { throw Failure("Missing Share snapshot") }
@@ -1543,7 +1624,10 @@ extension Board {
     }
     changePage(next: false)
     try await untilRoom("Native did not return to the original room page") { !busy && state?.page == baseline.page }
-    print("PASS native composer discarded its unsent draft on page switch")
+    guard (composer.currentEditor()?.string ?? composer.stringValue) == "Only for this page", send.isEnabled else {
+      throw Failure("Native lost the draft on returning to its page")
+    }
+    print("PASS native composer restored its unsent draft only on its original page")
 
     let host: Snapshot = try await peer.request(["op": "automationSnapshot"])
     let peerLine = "Peer Indigo\u{2069}: Check the layout"
@@ -1701,7 +1785,8 @@ extension Board {
     guard draft() == "  Native reply <24 px>  " && send.isEnabled else { throw Failure("Switching threads lost a draft") }
     changePage(next: true)
     try await untilRoom("Native did not switch to an empty page") {
-      !busy && state?.page != baseline.page && picker.isHiddenOrHasHiddenAncestor && input.isHiddenOrHasHiddenAncestor
+      !busy && state?.page != baseline.page && !picker.isHiddenOrHasHiddenAncestor &&
+        picker.indexOfSelectedItem == 0 && input.isHiddenOrHasHiddenAncestor && !send.isEnabled
     }
     changePage(next: false)
     try await untilRoom("Returning to the page did not restore Reply with its draft") {

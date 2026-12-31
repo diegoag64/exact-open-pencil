@@ -418,7 +418,11 @@ async function exchange(message, signal) {
     window.webkit.messageHandlers.roomChanged.postMessage(roomStatus());
     return "true";
   }
-  if (message.op === "roomViewport") {
+  if (message.op === "roomViewport" && message.threadId !== undefined) {
+    if (!room?.hasDocument() || room.roomId !== message.roomId) throw Error("Room changed");
+    const thread = room.getComments({ includeResolved: true }).find(item => item.id === message.threadId);
+    if (!thread || thread.pageId !== message.pageId) throw Error("Thread changed");
+  } else if (message.op === "roomViewport") {
     if (!room?.hasDocument() || room.roomId !== message.roomId ||
         room.getFollowingPeerId() !== message.peerId) return "null";
     const presence = room.getPeers().find(peer => peer.peerId === message.peerId)?.presence;

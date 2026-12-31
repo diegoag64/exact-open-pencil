@@ -735,7 +735,7 @@ def verify_rooms_comments(product, folder, bun, negative, visual_out, *, replies
         verify_rooms_replies(folder, bun, negative, visual_out, output)
         return
     assert "PASS native composer and engine rejected blank input and the engine refused a stale page visit" in output, output
-    assert "PASS native composer discarded its unsent draft on page switch" in output, output
+    assert "PASS native composer restored its unsent draft only on its original page" in output, output
     if negative:
         assert "PASS negative control: native Share displayed its own post; relay peer retained only its original post" in output, output
         assert "FAIL native rooms: dropped Yjs update left the host without the native post" in output.splitlines(), output
@@ -983,6 +983,7 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
     assert "PASS native Only my threads followed names, live replies, search and resolution locally" in lines, "\n".join(lines)
     assert "PASS native Share sorted by start time with stable ties, filters, live replies and local drafts" in lines, "\n".join(lines)
     assert "PASS native Share kept document numbers across pages, deletion, filters and sorts" in lines, "\n".join(lines)
+    assert "PASS native Share switched pages at destination zoom with local filters, selection cleared and drafts restored" in lines, "\n".join(lines)
     assert "PASS overlap, toggle, pin switches and remote resolution preserved independent drafts" in lines, "\n".join(lines)
     assert "PASS ruler blocked the pin click; hiding it made the same point clickable" in lines, "\n".join(lines)
     assert "PASS inactive-pane pin activated its own page and focused Reply with its draft" in lines, "\n".join(lines)
@@ -1022,7 +1023,7 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
       console.log("PASS decoded scoped FIGs: both peers kept the pin reply under its resolved thread");
     """, folder / "native-pin-threads-copy.fig", folder / "peer-pin-threads-copy.fig"], cwd=SOURCE, check=True)
     for step, name in [(38, "pin-threads"), (42, "share-thread"), (43, "search"), (44, "my-threads"),
-                       (45, "thread-sort"), (46, "thread-numbers")]:
+                       (45, "thread-sort"), (46, "thread-numbers"), (47, "thread-pages")]:
         png = (folder / f"native-rooms-{name}.png").read_bytes()
         assert png.startswith(b"\x89PNG\r\n\x1a\n")
         if visual_out:
