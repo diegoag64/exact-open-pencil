@@ -6402,8 +6402,8 @@ class Workspace {
     try {
       await diagnostics.prune(result);
     } catch {
-      if (!this.closed && getDiagnosticsRetention() === result)
-        this.events.emit("diagnosticsRetention", "failed");
+      if (this.stopDiagnostics && !this.clearingDiagnostics && getDiagnosticsRetention() === result)
+        this.events.emit("diagnosticsLog", "overflow");
     }
   }
   async refreshDiagnostics(empty = "empty") {
@@ -6412,7 +6412,9 @@ class Workspace {
     this.diagnosticsRead = read;
     let status;
     try {
-      status = (await read).length ? "ready" : empty;
+      // Offer the same retry after reload if the previous prune was interrupted.
+      const count = (await read).length;
+      status = count > getDiagnosticsRetention() ? "overflow" : count ? "ready" : empty;
     } catch {
       // Let the user try clearing even when the log cannot be read.
       status = "ready";

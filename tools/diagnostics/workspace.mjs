@@ -152,8 +152,11 @@ async function retention(settings, writer, failure, expect, capture) {
   await settings.getByTestId("retention-prune-error").waitFor();
   assert.equal(await stored(), "50");
   assert.deepEqual(await events(settings), initial.slice(-100));
+  await settings.reload();
+  await settings.getByTestId("settings-open").click();
   await settings.getByTestId("retention-retry").click();
   await expect.poll(() => events(settings)).toEqual(initial.slice(-50));
+  await expect(settings.getByTestId("retention-retry")).toBeHidden();
   await settings.reload();
   await settings.getByTestId("settings-open").click();
   await expect(field).toHaveValue("50");

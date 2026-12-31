@@ -19,6 +19,7 @@
 | `0404/editable-frame` | A local FIG frame switches between edit and view, keeps newer edits dirty across host saves, refuses unsaved replacement and tears down outstanding work. (Step 3) | `python3 tools/parity/scratch.py run python3 tools/widget.py` | holds |
 | `0404/local-diagnostics` | Web General settings defaults local diagnostics on. Disabling it preserves earlier FIG failures and stops recording across windows and reload. Re-enabling records a failed Save Copy write. The sink sees no reports or usage requests. (Step 6) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/clear-diagnostics` | Web General settings confirms before clearing local events. Cancel preserves them, failed deletion allows retry and clearing preserves the recording preference and saved FIG copy. (Step 7) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
+| `0404/diagnostics-retention` | Lowering web retention keeps the newest events across reload, even with recording off. Invalid or unwritable limits leave the log intact and failed pruning allows retry. (Step 8) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -106,5 +107,13 @@ accepted writes and deletion with Web Locks. The capture shows
 the confirmation over Home. Exact Contract, web, macOS and test passed.
 Hostless verify retained the Step 6 findings. Native recording remains open.
 
-Next open step: expose local diagnostics retention in web settings and
-check that lowering it keeps the newest events across reload (Step 8).
+[Diagnostics retention](../evidence/0404.md#step-8-diagnostics-retention)
+adds the missing presets and custom limit to web General settings.
+Chromium and WebKit kept timestamps 53–102 through reload after a
+failed prune and retry. Skipping pruning or dropping the newest entries
+failed the replay. The capture shows the persisted limit of 50.
+Exact Contract, web, macOS and test passed. Hostless verify retained
+the Step 7 findings.
+
+Next open step: show the local diagnostics event count and size in web
+settings and check both after recording, pruning and clearing (Step 9).
