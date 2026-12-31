@@ -160,10 +160,71 @@ function popoverDocument(generateId, fixture) {
   return graph;
 }
 
-function dialogDocument(generateId, empty) {
+function networkSelect(graph, page, slot) {
+  const set = graph.createNode("COMPONENT_SET", page.id, {
+    name: "Select", y: 820, width: 520, height: 176,
+    componentPropertyDefinitions: [
+      { id: "Open", name: "Open", type: "VARIANT", defaultValue: "Off", variantOptions: ["Off", "On"] },
+      { id: "value", name: "Value", type: "TEXT", defaultValue: "Choose a network" },
+    ],
+  });
+  graph.updateNode(set.id, { pluginData: withBehaviour(set, {
+    kind: "select", booleans: { open: { propertyId: "Open", off: "Off", on: "On" } },
+    parts: { trigger: "picker", content: "list", viewport: "items" },
+    texts: { value: { propertyId: "value" } }, numbers: {},
+  }) });
+  function text(parent, name, y, height, size = 16, references = []) {
+    graph.createNode("TEXT", parent.id, {
+      name, text: name, x: 12, y, width: 216, height, fontFamily: "Inter", fontSize: size,
+      textAlignVertical: "CENTER", fills: solid(28, 35, 60), componentPropertyReferences: references,
+    });
+  }
+  const [closed] = ["Off", "On"].map((value, index) => {
+    const component = graph.createNode("COMPONENT", set.id, {
+      name: "Open=" + value, x: 10 + index * 256, y: 8, width: 240, height: 40,
+      clipsContent: false, componentPropertyValues: { Open: value },
+    });
+    const trigger = graph.createNode("FRAME", component.id, {
+      name: "Trigger", width: 240, height: 40, cornerRadius: 8, fills: solid(230, 232, 255),
+      componentPropertyReferences: slot("picker"),
+    });
+    text(trigger, "Choose a network", 0, 40, 16, [{ propertyId: "value", field: "TEXT" }]);
+    graph.createNode("RECTANGLE", trigger.id, {
+      name: "Chevron", x: 213, y: 16, width: 8, height: 8, rotation: 45,
+      fills: [], strokes: [{ ...solid(28, 35, 60)[0], weight: 2 }], strokeRightWeight: 2, strokeBottomWeight: 2,
+    });
+    if (index) {
+      const list = graph.createNode("FRAME", component.id, {
+        name: "Networks", y: 46, width: 240, height: 108, cornerRadius: 8, fills: solid(255, 255, 255),
+        componentPropertyReferences: slot("list"),
+      });
+      text(list, "AVAILABLE NETWORKS", 0, 32, 12);
+      const viewport = graph.createNode("FRAME", list.id, {
+        name: "Viewport", y: 32, width: 240, height: 72, componentPropertyReferences: slot("items"),
+      });
+      // An option can itself be a control instance. Its listing role wins.
+      const studio = graph.createNode("COMPONENT", page.id, {
+        name: "Studio", y: 1020, width: 240, height: 36, fills: solid(255, 255, 255),
+      });
+      graph.updateNode(studio.id, { pluginData: withBehaviour(studio, {
+        kind: "button", booleans: {}, parts: {}, texts: {}, numbers: {},
+      }) });
+      text(studio, "Studio", 0, 36);
+      graph.createInstance(studio.id, viewport.id, { name: "Studio" });
+      text(viewport, "Guest", 36, 36);
+    }
+    return component;
+  });
+  return closed;
+}
+
+function dialogDocument(generateId, fixture) {
   const graph = new SceneGraph(generateId);
   const [page] = graph.getPages();
   const slot = propertyId => [{ field: "SLOT_CONTENT", propertyId }];
+  const empty = fixture === "empty-dialog";
+  const initiallyOpen = fixture === "open-dialog-select";
+  const picker = (initiallyOpen || fixture === "dialog-select") && networkSelect(graph, page, slot);
   function label(parent, text, size = 16) {
     graph.createNode("TEXT", parent.id, {
       name: "Label", text, fontFamily: "Inter", fontSize: size, width: parent.width, height: parent.height,
@@ -191,7 +252,7 @@ function dialogDocument(generateId, empty) {
     parts: { trigger: "launch", content: "panel", title: "heading", description: "summary" },
     texts: {}, numbers: {},
   }) });
-  const [closed] = ["Off", "On"].map((value, index) => {
+  const [closed, opened] = ["Off", "On"].map((value, index) => {
     const component = graph.createNode("COMPONENT", set.id, {
       name: "Open=" + value, x: 12 + index * 356, y: 12, width: 336, height: 268,
       componentPropertyValues: { Open: value },
@@ -203,15 +264,19 @@ function dialogDocument(generateId, empty) {
     label(trigger, "Connections");
     if (!index) return component;
     const panel = graph.createNode("FRAME", component.id, {
-      name: "Panel", y: 64, width: 336, height: empty ? 96 : 204, cornerRadius: 16,
+      name: "Panel", y: 64, width: 336, height: empty ? 96 : picker ? 240 : 204, cornerRadius: 16,
       componentPropertyReferences: slot("panel"), fills: dark, visible: false,
     });
     graph.bindVariable(panel.id, "fills/0/color", "900:4");
     label(graph.createNode("FRAME", panel.id, { name: "Title", y: 14, width: 336, height: 32,
       componentPropertyReferences: slot("heading") }), "Network", 22);
     label(graph.createNode("FRAME", panel.id, { name: "Description", y: 46, width: 336, height: 26,
-      componentPropertyReferences: slot("summary") }), "Choose your connections");
-    if (!empty) {
+      componentPropertyReferences: slot("summary") }), picker ? "Connect to Wi-Fi" : "Choose your connections");
+    if (picker) {
+      if (initiallyOpen) graph.createInstance(toggles[0].id, panel.id, { name: "Before", x: 0, y: 8 });
+      graph.createInstance(picker.id, panel.id, { name: "Wi-Fi network", x: 48, y: 76 });
+      if (initiallyOpen) graph.createInstance(toggles[0].id, panel.id, { name: "After", x: 240, y: 8 });
+    } else if (!empty) {
       for (const [i, name] of ["Wi-Fi", "Bluetooth"].entries()) {
         const y = 82 + i * 56;
         label(graph.createNode("FRAME", panel.id, { name, y, width: 176, height: 48 }), name);
@@ -225,7 +290,7 @@ function dialogDocument(generateId, empty) {
   });
   const theme = graph.createNode("FRAME", root.id, { name: "Theme", width: 336, height: 268,
     x: 102, y: 32, variableModes: { "900:1": "900:3" } });
-  graph.createInstance(closed.id, theme.id);
+  graph.createInstance(initiallyOpen ? opened.id : closed.id, theme.id);
   // The later sibling must paint behind the panel and cannot receive a backdrop press.
   if (!empty) graph.createInstance(toggles[0].id, root.id, { name: "Behind", x: 36, y: 178 });
   return graph;
@@ -325,6 +390,9 @@ if (mode === "compare") {
       browser + " stacked Popover FIG");
     assert.deepEqual(await projection(browser + "-dialog"), await projection("dialog"), browser + " open Dialog FIG");
     console.log("PASS", browser, "open Dialog copy retains the authored panel and switches");
+    assert.deepEqual(await projection(browser + "-dialog-select"), await projection("dialog-select"),
+      browser + " Select choice leaves authored text, slots and variants intact");
+    console.log("PASS", browser, "open Select copy retains the authored value and both overlay variants");
   }
 } else {
   let localId = 0;
@@ -350,8 +418,8 @@ if (mode === "compare") {
   await Bun.write(file("transition"), (await figFormat.writeDocument(timed.graph)).data);
   const tooltip = tooltipDocument(() => `2:${++localId}`);
   await Bun.write(file("tooltip"), (await figFormat.writeDocument(tooltip)).data);
-  for (const fixture of ["dialog", "empty-dialog"]) {
-    const dialog = dialogDocument(() => `2:${++localId}`, fixture === "empty-dialog");
+  for (const fixture of ["dialog", "empty-dialog", "dialog-select", "open-dialog-select"]) {
+    const dialog = dialogDocument(() => `2:${++localId}`, fixture);
     await Bun.write(file(fixture), (await figFormat.writeDocument(dialog)).data);
   }
   for (const fixture of ["popover", "nested-popover", "open-popover", "unbound-popover",
