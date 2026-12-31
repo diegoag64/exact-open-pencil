@@ -33,6 +33,7 @@ def reference(visual_out):
         name = "board-mode-parity.spec.ts"
         shutil.copyfile(ROOT / "tools/parity/board-mode.spec.ts", source / "tests/e2e" / name)
         shutil.copy(ROOT / "tools/parity/spec-tokens.mjs", source / "tests/e2e")
+        shutil.copy(ROOT / "tools/parity/spec-instance.mjs", source / "tests/e2e")
         env = dict(os.environ, OPENPENCIL_TEST_SERVER="app", OPENPENCIL_TEST_REUSE_SERVER="0",
                    SPEC_TOKENS=(ROOT / "tools/parity/spec-tokens.md").read_text(),
                    SPEC_LINKS=(ROOT / "tools/parity/spec-links.md").read_text(),
@@ -49,6 +50,19 @@ def reference(visual_out):
 def read_entries(path, prefix):
     lines = (line.lstrip() for line in path.read_text().splitlines())
     return [json.loads(line[len(prefix):]) for line in lines if line.startswith(prefix)]
+
+
+def compare_instances(args):
+    paths = {"OpenPencil": args.reference, "AppKit": args.native}
+    if args.web:
+        paths["Web"] = args.web
+    traces = {host: {"phases": read_entries(path, "0302 I "), "files": read_entries(path, "0302 B ")}
+              for host, path in paths.items()}
+    check = (ROOT / "tools/parity/check-instance.mjs").read_text()
+    result = subprocess.run([runtime(), "-e", check], cwd=SOURCE, text=True,
+                            input=json.dumps({"traces": traces, "control": args.negative_control}))
+    if result.returncode:
+        raise ValueError("Instance comparison failed")
 
 
 def read_trace(path):
@@ -323,7 +337,7 @@ if __name__ == "__main__":
     comparison = commands.add_parser("compare")
     comparison.add_argument("reference", type=Path)
     comparison.add_argument("native", type=Path)
-    comparison.add_argument("--web", type=Path, help="Include the Exact web workspace link and token traces")
+    comparison.add_argument("--web", type=Path, help="Include the Exact web workspace spec traces")
     comparison.add_argument("--negative-control", nargs="?", const="width",
                             choices=("width", "binding", "route", "jam-binding", "jam-route", "jam-shared",
                                      "post-draw-text", "post-draw-tool", "sticky-drag",
@@ -332,7 +346,8 @@ if __name__ == "__main__":
                                      "token-binding", "token-undo", "token-table", "token-swatch",
                                      "token-history", "token-source", "export-source", "bundle-markdown",
                                      "bundle-token", "bundle-table", "design-name", "design-reader",
-                                     "design-body", "design-value", "design-table"))
+                                     "design-body", "design-value", "design-table", "instance-binding",
+                                     "instance-key", "instance-missing", "instance-pixel"))
     args = parser.parse_args()
     if args.action == "reference":
         reference(args.visual_out)
@@ -435,6 +450,7 @@ if __name__ == "__main__":
             compare_links(links)
             compare_tokens(tokens)
             compare_exports(exports)
+            compare_instances(args)
         except ValueError as error:
             sys.exit(str(error))
         print("Design and board R: AppKit matches OpenPencil tool, node kind and bounds")

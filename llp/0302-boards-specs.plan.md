@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `engine/boards.mjs`, `engine/session.mjs`, `engine/specs.mjs`, `engine/export.mjs`, `tools/session/boards.mjs`, `tools/session/specs.mjs`, `tools/session/suite.mjs`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/Engine.swift`, `app/modules/workspace/macos/ScopedFiles.swift`, `app/modules/workspace/macos/Workspace.swift`, `tools/file/board-workspace.mjs`, `tools/native.py`, `tools/native/BoardSpecWitness.swift`, `tools/parity/board-mode.py`, `tools/parity/board-mode.spec.ts`, `tools/board-workspace.py`, `tools/parity/spec-tokens.md`, `tools/parity/spec-tokens.mjs`
+**Governs:** `engine/boards.mjs`, `engine/session.mjs`, `engine/specs.mjs`, `engine/export.mjs`, `tools/session/boards.mjs`, `tools/session/specs.mjs`, `tools/session/suite.mjs`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/Engine.swift`, `app/modules/workspace/macos/ScopedFiles.swift`, `app/modules/workspace/macos/Workspace.swift`, `tools/file/board-workspace.mjs`, `tools/native.py`, `tools/native/BoardSpecWitness.swift`, `tools/parity/board-mode.py`, `tools/parity/board-mode.spec.ts`, `tools/board-workspace.py`, `tools/parity/spec-tokens.md`, `tools/parity/spec-tokens.mjs`, `tools/parity/spec-instance.mjs`, `tools/parity/check-instance.mjs`
 **Source:** `packages/scene-graph/src/figjam`, `packages/core/src/editor/connectors`, `packages/core/src/specs`, `packages/core/src/io/formats/markdown`, `packages/core/src/io/formats/design-md`, `packages/comark/src`, `tests/e2e/canvas/board`, `tests/e2e/tools/spec`, `packages/core/tests/specs`
 **Related:** LLP 0200, LLP 0207, LLP 0208
 
@@ -51,4 +51,6 @@
 
 [Step 14 evidence](../evidence/0302.md#step-14-export-and-reimport-designmd) follows the reopened spec through DESIGN.md. An unnamed export now takes its sole live collection's name when a token table references it. The reader previously put the tokens in Design and left the Theme directive raw. The probes compare the filename, front matter, source, binding, swatches and table in fresh documents, including the pinned reader's two filename paths.
 
-`0302/boards-specs` remains `unmeasured`. Next compare a component instance block through FIG reopen and spec bundle export to Comark.
+[Step 15 evidence](../evidence/0302.md#step-15-reopen-an-instance-and-export-to-comark) extends the empty instance map check to a local Badge and a missing component. It compares the binding and geometry through FIG reopen, then checks Comark's image and fallback against the exported bundle, including all pixels of the embedded PNG.
+
+`0302/boards-specs` remains `unmeasured`. Next swap a nested instance and compare the rewritten Markdown and exported image through undo, redo and FIG reopen.

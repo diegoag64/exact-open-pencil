@@ -22,5 +22,6 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
     shutil.copy(ROOT / "tools/parity/spec-links.md", work)
     shutil.copy(ROOT / "tools/parity/spec-tokens.md", work)
     shutil.copy(ROOT / "tools/parity/spec-tokens.mjs", work)
+    shutil.copy(ROOT / "tools/parity/spec-instance.mjs", work)
     shutil.copyfile(ROOT / "tools/file/board-workspace.mjs", work / "board-workspace.mjs")
     subprocess.run(["node", "board-workspace.mjs"], cwd=work, check=True)

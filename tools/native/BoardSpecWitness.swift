@@ -361,14 +361,17 @@ extension Board {
     try await recordTokens("reopen")
     try capture("0302-macos-tokens.png")
 
+    func exportSpec(_ target: [String: Any], _ format: String) async throws -> SpecExport {
+      try await submit(["kind": "exportSetting", "target": target, "op": "format", "index": 0, "format": format])
+      guard let engine, let state else { throw Failure("Missing export document") }
+      return try await engine.request(["op": "export", "target": target,
+        "revision": state.revision, "visit": state.visit])
+    }
     let target: [String: Any] = ["scope": "selection", "nodeIds": [spec.id]]
     try await submit(["kind": "exportSetting", "target": target, "op": "add"])
     var design: SpecExport?
     for format in ["md", "spec", "design-md"] {
-      try await submit(["kind": "exportSetting", "target": target, "op": "format", "index": 0, "format": format])
-      guard let engine, let state else { throw Failure("Missing export document") }
-      let file: SpecExport = try await engine.request(["op": "export", "target": target,
-        "revision": state.revision, "visit": state.visit])
+      let file = try await exportSpec(target, format)
       let entry = ["format": format, "data": String(decoding: file.data, as: UTF8.self), "fileName": file.fileName]
       print("0302 E " + String(decoding: try JSONEncoder().encode(entry), as: UTF8.self))
       if format == "design-md" { design = file }
@@ -385,6 +388,29 @@ extension Board {
                                                                   "markdown": try await markdown()])
     print("0302 D " + imported.trace)
     try capture("0302-macos-design-md.png")
+
+    newDesign()
+    try await settle()
+    guard let badgeEngine = engine else { throw Failure("Missing Badge document") }
+    let badgeSource: String = try await badgeEngine.request(["op": "testSeedBadge"])
+    try await submit(["kind": "specPlaceMarkdown", "markdown": badgeSource, "x": 180, "y": 0])
+    let badgeSpec = try await selected("SPEC")
+    for phase in ["placed", "reopen"] {
+      if phase == "reopen" {
+        try await reopen("fig")
+        try await submit(["kind": "select", "ids": [badgeSpec.id]])
+      }
+      guard let engine else { throw Failure("Missing instance spec") }
+      let trace: String = try await engine.request(["op": "testSpecInstance", "id": badgeSpec.id,
+        "phase": phase, "markdown": try await markdown()])
+      print("0302 I " + trace)
+    }
+    let badgeTarget: [String: Any] = ["scope": "selection", "nodeIds": [badgeSpec.id]]
+    try await submit(["kind": "exportSetting", "target": badgeTarget, "op": "add"])
+    let bundle = try await exportSpec(badgeTarget, "spec")
+    let entry = ["data": String(decoding: bundle.data, as: UTF8.self), "fileName": bundle.fileName]
+    print("0302 B " + String(decoding: try JSONEncoder().encode(entry), as: UTF8.self))
+    try capture("0302-macos-instance.png")
 
     newBoard()
     try await settle()
