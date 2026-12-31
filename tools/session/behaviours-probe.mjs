@@ -131,6 +131,7 @@ const tooltip = {
 function previewTooltip(model) {
   return createBehaviourSession(graph, "root", {
     behaviourControls: () => new Map([[model.path, model]]),
+    openedControls: designed => designed,
     resolvePlayState(_graph, _root, overrides) {
       const content = { id: "content", visible: true };
       return { content, override: overrides.get("Hint"),

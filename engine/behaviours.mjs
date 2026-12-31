@@ -32,24 +32,33 @@ function playableControl({ kind, parts }) {
 
 export function playbackControls(graph, rootId, { behaviourControls, openedControls, resolvePlayState }) {
   const designed = behaviourControls(graph, rootId);
-  // The content slot can exist only in the Open variant. Discover its path
+  // The content slot can move or exist only in the Open variant. Discover its path
   // on a private graph, retaining the values designed on the closed instance.
   const open = new Map();
   for (const [path, control] of designed) {
-    if (control.kind === "tooltip" && control.parts.trigger && !control.parts.content && control.booleans.open)
+    if (control.kind === "tooltip" && control.parts.trigger && control.booleans.open?.definition.type === "VARIANT")
       open.set(path, instanceState(control, { open: true }));
   }
   let controls = designed;
   if (open.size) {
     const preview = resolvePlayState(graph, rootId, open);
-    controls = openedControls(designed, behaviourControls(preview, rootId));
+    const opened = behaviourControls(preview, rootId);
+    controls = openedControls(designed, opened);
+    // openedControls prefers designed paths. Reveal and describe the slot
+    // in the actual Open layout, keeping the closed path for hiding it.
+    for (const path of open.keys()) {
+      const control = controls.get(path);
+      const layout = opened.get(path);
+      if (layout?.parts.content) controls.set(path, { ...control, openParts: layout.parts, reveal: layout.reveal });
+    }
   }
   return new Map([...controls].filter(([, control]) => playableControl(control)));
 }
 
 function describe(control, state) {
+  const parts = state.open && control.openParts ? control.openParts : control.parts;
   return { path: control.path, kind: control.kind, ...values(control, state),
-    ...(control.kind === "tooltip" && { open: state.open, trigger: control.parts.trigger, content: control.parts.content }),
+    ...(control.kind === "tooltip" && { open: state.open, trigger: parts.trigger, content: parts.content }),
     ...(control.kind === "switch" && { checked: state.checked }) };
 }
 

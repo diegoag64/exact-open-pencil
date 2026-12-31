@@ -61,9 +61,9 @@ function tooltipDocument(generateId, nested = false) {
     }
     if (button) graph.createInstance(button.id, trigger.id, { name: "Share", x: 12 });
     else label(trigger, "Export");
-    if (value === "On") {
+    if (value === "On" || nested) {
       const content = graph.createNode("FRAME", component.id, {
-        name: "Content", y: 8, width: 176, height: 42, cornerRadius: 8,
+        name: value === "On" ? "Content" : "Closed hint", y: 8, width: 176, height: 42, cornerRadius: 8,
         componentPropertyReferences: slot("hint"), fills: solid(28, 35, 60), visible: false,
       });
       label(content, "Save a local copy");
