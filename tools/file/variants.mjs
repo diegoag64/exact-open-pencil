@@ -396,8 +396,8 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       const pairs = await tab.workers()[0].evaluate(() => {
         const graph = self.viewportTestGraph();
         const [sheet, pairPage, choices] = graph.getPages();
-        if (graph.getChildren(choices.id).some(node => node.name === "Unrelated"))
-          throw Error("The badge choice loaded the whole third page");
+        if (graph.getChildren(choices.id).some(node => ["Unrelated", "Contains Pair"].includes(node.name)))
+          throw Error("The badge choice loaded unrelated layers");
         const cards = graph.getChildren(sheet.id).find(node => node.name === "Cards");
         const swap = cards.componentPropertyDefinitions.find(def => def.type === "INSTANCE_SWAP");
         const name = id => graph.getNode(id).name;
@@ -407,17 +407,19 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
           assignments: Object.entries(child.componentPropertyAssignments)
             .map(([id, value]) => [id === swap.id, name(value)]),
           badges: graph.getChildren(child.id).filter(layer => layer.type === "INSTANCE")
-            .map(layer => name(layer.componentId)),
+            .map(layer => [name(layer.componentId), ...graph.getChildren(layer.id)
+              .filter(inner => inner.type === "INSTANCE").map(inner => name(inner.componentId))]),
         });
         return graph.getChildren(pairPage.id).map(pair => [
           pair.name, pair.componentPropertyAssignments, graph.getChildren(pair.id).map(readChild),
         ]);
       });
-      const inherited = name => ({ name, state: "Dark", assignments: [], badges: ["Premium"] });
+      const inherited = name => ({ name, state: "Dark", assignments: [], badges: [["Premium"]] });
       const untouched = [inherited("Action"), inherited("Secondary")];
       const current = override ?? "Premium";
+      const layers = current === "Orbit" ? ["Orbit", "Star"] : [current];
       const edited = { name: "Action", state, assignments: override ? [[true, current]] : [],
-        badges: { Dark: [current], Light: [current, current], Plain: [] }[state] };
+        badges: { Dark: [layers], Light: [layers, layers], Plain: [] }[state] };
       assert.deepEqual(pairs, [
         ["Pair", {}, untouched], ["Peer", {}, untouched], ["Editable pair", {}, [edited, inherited("Secondary")]],
       ]);
@@ -464,7 +466,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     const editPlain = async (from, to, prefix, plainCapture, lightCapture) => {
       await switchAction("Light", "Plain", 0, prefix + "-before-edit", undefined, from);
       await expect(badge("Action")).toBeEnabled();
-      await expect(badge("Action").locator("option")).toHaveText(["Basic", "Custom", "Premium", "Violet"]);
+      await expect(badge("Action").locator("option")).toHaveText(["Basic", "Custom", "Orbit", "Premium", "Star", "Violet"]);
       await badge("Action").selectOption({ label: to });
       await ready(1);
       await checkPairs("Plain", to);
@@ -479,6 +481,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     };
     await editPlain("Custom", "Basic", "edited", process.env.PENCIL_EDITED_PLAIN_PNG, process.env.PENCIL_EDITED_LIGHT_PNG);
     await editPlain("Basic", "Violet", "third", process.env.PENCIL_THIRD_PLAIN_PNG, process.env.PENCIL_THIRD_LIGHT_PNG);
+    await editPlain("Violet", "Orbit", "nested", process.env.PENCIL_ORBIT_PLAIN_PNG, process.env.PENCIL_ORBIT_LIGHT_PNG);
     await tab.getByTestId("close").click();
     console.log("Passed dormant swaps from loaded and unopened pages, history and FIG reopen", engine, browser.version());
 

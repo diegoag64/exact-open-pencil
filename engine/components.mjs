@@ -609,7 +609,7 @@ function propertyError(graph, page, intent) {
   const def = componentPropertyDefinitions(graph, node).find(item => item.id === propertyId);
   if (def?.type === "INSTANCE_SWAP") {
     const parents = swapParents(graph, page, node, propertyId);
-    return parents.length && allowedSwap(graph, parents, resolveFigComponent(graph, value)) ? null : "invalid";
+    return parents.length && allowedSwap(graph, parents, resolveFigComponent(graph, value, parents)) ? null : "invalid";
   }
   return def && propertyTypes.has(def.type) && (def.type !== "BOOLEAN" || value === "true" || value === "false") ? null : "invalid";
 }
@@ -717,7 +717,7 @@ function swapControl(graph, page, owner, def, editable, components) {
     return { id: component.id, label, preferred: isPreferredComponent(component, def.preferredValues) };
   });
   if (owner.type === "INSTANCE" && parents.length) {
-    for (const choice of pendingSwapChoices(graph))
+    for (const choice of pendingSwapChoices(graph, parents))
       options.push({ id: choice.id, label: choice.name || choice.id, preferred: isPreferredComponent(choice, def.preferredValues) });
   }
   if (!options.some(option => option.id === value))
