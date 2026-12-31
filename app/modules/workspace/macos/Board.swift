@@ -5831,7 +5831,16 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         message["draftId"] = draftId
       }
     }
-    let snapshot: Snapshot = try await next.request(message)
+    let snapshot: Snapshot
+    do {
+      snapshot = try await next.request(message)
+    } catch let error as Failure {
+      // Recovered drafts and FigJam share this engine path with local FIG files.
+      if !closed, path?.pathExtension.lowercased() == "fig", diagnosticsEnabled {
+        try? await ScopedFileRecords.shared.recordFIGOpenFailure()
+      }
+      throw error
+    }
     guard !closed else { return }
     park()
     let previous = filename

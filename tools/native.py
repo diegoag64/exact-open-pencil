@@ -4004,6 +4004,10 @@ def verify_diagnostics(product, folder, visual_out=None):
     (work / "welcome.done").touch()
     (work / "language.txt").write_text("en")
     preference = work / "open-pencil:diagnostics-enabled"
+    fixture = work / "PRIVATE_NAME.fig"
+    fixture.write_bytes(b"PRIVATE_BODY")
+    events = []
+    previous = None
     for name, change, enabled, saved in [
         ("default", False, True, None),
         ("disable", True, False, "false"),
@@ -4027,10 +4031,54 @@ def verify_diagnostics(product, folder, visual_out=None):
         assert ("Could not save this setting on this device." in texts) == (name == "refused"), trial
         assert not {"Diagnostics retention", "Clear diagnostics", "✓  Online fonts"} & set(texts), trial
         assert (preference.read_text() if preference.exists() else None) == saved, trial
+        if name not in ("default", "relaunch", "restored"):
+            continue
+
+        trial += "-open"
+        started = time.time_ns() // 1_000_000
+        output = launch(product, work, trial, "press:open;wait:3000", "light")
+        assert "unexpected diagnostics request" not in output, trial
+        assert "Invalid FIG chunks" in output and fixture.read_bytes() == b"PRIVATE_BODY", trial
+        logs = list(work.glob("*/storage-v1/diagnostics.json"))
+        assert len(logs) == 1, f"{trial}: expected one local diagnostics log"
+        stored = logs[0].read_bytes()
+        if enabled:
+            entry = json.loads(stored)[-1]
+            assert re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", entry["id"])
+            assert all(event["id"] != entry["id"] for event in events)
+            assert started <= entry["timestamp"] <= time.time_ns() // 1_000_000
+            events.append({
+                "id": entry["id"], "timestamp": entry["timestamp"],
+                "category": "document", "level": "error", "name": "document.operation.failed",
+                "attributes": {"operation": "open", "format": "fig", "errorName": "Error",
+                               "errorCode": None, "retryable": None},
+            })
+        else:
+            assert stored == previous, f"{trial}: log changed during opt-out"
+        assert json.loads(stored) == events, f"{trial}: unexpected diagnostics fields or count"
+        previous = stored
+
+    # FigJam uses the same engine path but must not produce a FIG event.
+    fixture.with_suffix(".jam").write_bytes(fixture.read_bytes())
+    output = launch(product, work, "welcome-diagnostics-jam", "press:open;wait:3000")
+    assert "unexpected diagnostics request" not in output
+    assert "Invalid FIG chunks" in output and logs[0].read_bytes() == previous, "FigJam failure"
+
+    subprocess.run([runtime(), "-e", """
+      import { SceneGraph } from "@open-pencil/scene-graph";
+      import { figFormat } from "@open-pencil/core/io";
+      const graph = new SceneGraph();
+      graph.updateNode(graph.getPages()[0].id, { name: "Retry page" });
+      await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
+    """, fixture], cwd=SOURCE, check=True)
+    output = launch(product, work, "welcome-diagnostics-success", "press:open;wait:3000")
+    assert "unexpected diagnostics request" not in output
+    assert "editor-status Retry page" in output and logs[0].read_bytes() == previous
     if visual_out:
         visual_out.mkdir(parents=True, exist_ok=True)
         shutil.copy(work / "welcome-diagnostics-relaunch-host.png", visual_out / "0404-native-diagnostics.png")
-    print("Passed native diagnostics default, opt-out, relaunch, refused write and re-enable")
+        shutil.copy(work / "welcome-diagnostics-relaunch-open-host.png", visual_out / "0404-native-open.png")
+    print("Passed native diagnostics default, opt-out, relaunch, refused write, re-enable, FIG failures and retry")
 
 
 def verify_settings(product, folder):
