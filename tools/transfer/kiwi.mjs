@@ -3019,6 +3019,29 @@ async function boundEffectStyle() {
       assert.deepEqual(check(doc, 12, blue), ids);
     });
     await reopen(target, graph => check(graph, 12, blue));
+    await withClipboard(doc, doc, async ({ copy, paste, view }) => {
+      const { styleId } = check(doc, 12, blue);
+      const [plain, user] = layers(doc);
+      const alternate = doc.createNode("RECTANGLE", plain.parentId, { name: "Alternate", effects: [shadow] });
+      const payload = await copy([user]);
+      const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
+      send({ kind: "styleUpdate", styleId, id: plain.id, name: "Flat" });
+      assert.deepEqual(doc.getSharedStyleNode(styleId, "EFFECT").boundVariables, {});
+      await paste(payload);
+      assert.equal(definitions(doc).length, 1);
+      const pasted = layers(doc).at(-1);
+      assert.equal(pasted.effectStyleId, styleId);
+      assert.deepEqual(pasted.effects, []);
+      assert.deepEqual(pasted.boundVariables, {});
+      assert.deepEqual(pasted.variableBindingScales, {});
+      send({ kind: "styleUpdate", styleId, id: alternate.id, name: "Raised" });
+      assert.equal(doc.getNode(pasted.id).effects[0].radius, 6);
+      send({ kind: "undo" });
+      send({ kind: "undo" });
+      send({ kind: "undo" });
+      doc.deleteNode(alternate.id);
+      check(doc, 12, blue);
+    });
     await withClipboard(doc, doc, async ({ cut, paste, view }) => {
       const ids = check(doc, 12, blue);
       const payload = await cut([layers(doc)[2]]);

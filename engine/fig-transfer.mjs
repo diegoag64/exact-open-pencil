@@ -449,10 +449,13 @@ function localEffectStyle(node, id, graph, shadowVariables) {
       Object.keys(node.variableModes).length || [node.boundVariables, node.variableBindingScales].some(
         bindings => Object.keys(bindings).some(field => !field.startsWith("effects/")))) throw unsupportedEffect();
   validateSourceEffects(node, graph);
-  validateEffectFields(node);
+  // Core can retain an unused multiplier after Update Style removes its binding.
+  const variableBindingScales = Object.fromEntries(Object.entries(node.variableBindingScales)
+    .filter(([field]) => Object.hasOwn(node.boundVariables, field)));
+  validateEffectFields({ effects: node.effects, boundVariables: node.boundVariables, variableBindingScales });
   validateShadowBindings(node, graph, shadowVariables);
   return { name: node.name, symbolDescription: node.symbolDescription, internalOnly: true, sharedStyleType: "EFFECT",
-    boundVariables: { ...node.boundVariables }, variableBindingScales: { ...node.variableBindingScales },
+    boundVariables: { ...node.boundVariables }, variableBindingScales,
     effects: clipboardEffects(node.effects, false, node.boundVariables), source: { ...createDefaultSourceMetadata(), id } };
 }
 
@@ -1503,19 +1506,21 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
           if (!entry) throw unsupportedEffect();
           style = { ...entry.props };
           resources?.remap(style, false);
-          // A restored variable needs a new definition so existing users keep their original links.
+          // Follow edits to the live definition unless Paste has to import a replacement
+          // for a deleted driver. Existing users must keep their original links in that case.
           const original = entry.original;
-          if (original && isEqual(original.boundVariables, style.boundVariables))
+          if (original && Object.values(style.boundVariables).every(id => graph.variables.has(id)))
             style = localEffectStyle(original, original.source.id, graph);
           else styles.add(style);
           definitions.set(props.effectStyleId, style);
         }
         props.effectStyleId = style.source.id;
         props.effects = structuredClone(style.effects);
-        props.boundVariables = { ...props.boundVariables, ...style.boundVariables };
-        props.variableBindingScales = { ...props.variableBindingScales };
-        for (const field of Object.keys(style.boundVariables)) delete props.variableBindingScales[field];
-        Object.assign(props.variableBindingScales, style.variableBindingScales);
+        for (const key of ["boundVariables", "variableBindingScales"]) {
+          const bindings = { ...props[key] };
+          for (const field of Object.keys(bindings)) if (field.startsWith("effects/")) delete bindings[field];
+          props[key] = { ...bindings, ...style[key] };
+        }
       }
       await validateRaster?.(created, images, resources, frame);
       ensureActive();
