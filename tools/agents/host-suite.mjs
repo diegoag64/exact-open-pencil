@@ -924,7 +924,7 @@ async function regenerateOnBranch(retry, previousId, manualStep, discardedStep) 
 await check(() => regenerateStoppedReply(false));
 await check(() => regenerateStoppedReply(true));
 
-await check(async () => {
+async function partiallyUndoneReply() {
   const f = fixture(), agent = f.connect();
   const edit = intent => assert.equal(f.canvas.apply(f.canvas.request(intent)).reason, undefined);
   edit(f.move(5));
@@ -948,6 +948,11 @@ await check(async () => {
   edit({ kind: "undo" });
   await f.host.control("snapshot");
   checkHistory(10, first, ["committed", "undone"], true, true);
+  return { f, edit, checkHistory, first, second, manual };
+}
+
+await check(async () => {
+  const { f, edit, checkHistory, first, second, manual } = await partiallyUndoneReply();
   await f.host.control("restore");
   checkHistory(20, second, ["committed", "committed"], true, false);
   await f.host.control("undo");
@@ -965,6 +970,48 @@ await check(async () => {
   assert.equal(f.state.published.canRestore, false);
   edit({ kind: "redo" });
   assert.equal(f.canvas.undoStep(), manual);
+});
+
+await check(async () => {
+  const { f, edit, checkHistory, first, second, manual } = await partiallyUndoneReply();
+  const partial = ["committed", "undone"];
+  // Both actions were offered. Dispatch them after the inspector has replaced the second move.
+  const release = f.block();
+  const undo = f.host.control("undo");
+  const restore = f.host.control("restore");
+  edit(f.move(30));
+  const replacement = f.canvas.undoStep();
+  assert.ok(replacement && ![manual, first, second].includes(replacement));
+  const edited = f.canvas.sync(-1);
+  assert.equal(edited.redo, null);
+  await release();
+  await Promise.all([undo, restore]);
+  assert.deepEqual(f.canvas.sync(-1), edited);
+  assert.equal(f.state.changes, 2);
+  checkHistory(30, replacement, partial, false, false);
+
+  edit({ kind: "undo" });
+  await f.host.control("snapshot");
+  checkHistory(10, first, partial, true, false);
+  const beforeRestore = f.canvas.sync(-1);
+  assert.equal(beforeRestore.redo, "Move");
+  await f.host.control("restore");
+  assert.deepEqual(f.canvas.sync(-1), beforeRestore);
+  await f.host.control("undo");
+  checkHistory(5, manual, ["undone", "undone"], false, false);
+  // Only the first Redo belongs to this reply. Restore must refuse the entire range.
+  const beforeRedo = f.canvas.sync(-1);
+  await f.host.control("restore");
+  assert.deepEqual(f.canvas.sync(-1), beforeRedo);
+  assert.equal(f.state.changes, 3);
+  edit({ kind: "redo" });
+  await f.host.control("snapshot");
+  checkHistory(10, first, partial, true, false);
+  edit({ kind: "redo" });
+  await f.host.control("snapshot");
+  checkHistory(30, replacement, partial, false, false);
+  assert.deepEqual(f.canvas.sync(-1).rows, edited.rows);
+  assert.equal(f.canvas.sync(-1).redo, null);
 });
 
 for (const port of open) port.close();
