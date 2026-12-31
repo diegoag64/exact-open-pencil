@@ -94,10 +94,13 @@ export class VariantInspector {
     if (members.length && axes.length) {
       // The workspace selects top-level layers, so choose a member from its set.
       const picker = document.createElement("select");
-      for (const { id, componentPropertyValues } of members) {
-        const label = axes.map(({ name }) => name + "=" + (componentPropertyValues[name] ?? "")).join(", ");
-        picker.add(new Option(label, id));
-      }
+      const labels = members.map(({ componentPropertyValues }) =>
+        axes.map(({ name }) => name + "=" + (componentPropertyValues[name] ?? "")).join(", "));
+      // Removing an axis can make distinct members show the same combination.
+      const ambiguous = new Set(labels).size !== labels.length;
+      labels.forEach((label, index) => {
+        picker.add(new Option(ambiguous ? (index + 1) + " · " + label : label, members[index].id));
+      });
       if (members.some(member => member.id === this.member)) picker.value = this.member;
       const values = document.createElement("div");
       values.className = "property-create";

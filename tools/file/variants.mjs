@@ -139,6 +139,17 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await expect(box("Rename value: Large")).toBeVisible();
     if (engine === "chromium" && process.env.PENCIL_VARIANTS_PNG)
       await tab.screenshot({ path: process.env.PENCIL_VARIANTS_PNG });
+    // Removing State leaves two Size=Small members. Edit the second one by its label.
+    await menu("Size").selectOption("Small");
+    await ready(1);
+    await panel.locator("summary").filter({ hasText: "State" }).click();
+    await button("Delete property: State").click();
+    await ready(2);
+    await expect(menu("Variant").locator("option")).toHaveText(["1 · Size=Small", "2 · Size=Small"]);
+    await menu("Variant").selectOption({ label: "2 · Size=Small" });
+    await menu("Size").selectOption("Large");
+    await ready(3);
+    await checkSizes(["Small", "Large"]);
     console.log("Passed workspace variant axes, values, switching, history and FIG reopen", engine, browser.version());
   } finally {
     await profile.close();
