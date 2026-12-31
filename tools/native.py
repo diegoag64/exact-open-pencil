@@ -50,7 +50,8 @@ def package(work, out, test, scoped_files=False, automation=False, vectors=False
             icon_picker=False, icon_picker_negative_control=False,
             photo_picker=False, photo_picker_negative_control=False,
             nested_placement=False, shift_resize=False, alt_duplicate=False,
-            app_id=None, launch_control=False, file_associations=False, rooms=False, rooms_rejoin_control=False):
+            app_id=None, launch_control=False, file_associations=False, rooms=False, rooms_rejoin_control=False,
+            agents=False):
     app = work / "app"
     shutil.copytree(ROOT / "app", app)
     if app_id or file_associations:
@@ -253,8 +254,9 @@ window.exchange = async message => {
         if rooms:
             witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
                               (ROOT / "tools/native/RoomWitness.swift").read_text())
-        elif scoped_files or automation:
-            focused = "AutomationWitness.swift" if automation else "ScopedFilesWitness.swift"
+        elif scoped_files or automation or agents:
+            focused = ("AgentWitness.swift" if agents else
+                       "AutomationWitness.swift" if automation else "ScopedFilesWitness.swift")
             witness_source = (witness_source.split("@MainActor private var requests", 1)[0] +
                               (ROOT / "tools/native" / focused).read_text())
         elif vectors or board_specs:
@@ -290,7 +292,7 @@ window.exchange = async message => {
             anchor = 'let next: Snapshot = try await target.request(["op": "automationSnapshot"])'
             assert board_source.count(anchor) == 1
             board_source = board_source.replace(anchor, anchor + "\n        if next.revision == 6 { return }")
-        if not (scoped_files or automation or board_specs or icon_picker or photo_picker or rooms):
+        if not (scoped_files or automation or agents or board_specs or icon_picker or photo_picker or rooms):
             witness_source += "\n" + (ROOT / "tools/native/SVGPlacementWitness.swift").read_text()
             board_source = board_source.replace("chooseSVGExportURL(window, name: name) {", "testSVGExportURL(name: name) {")
         board.write_text(board_source.replace(call, "testSaveURL {")
@@ -353,7 +355,7 @@ window.exchange = async message => {
         if engine.read_text().count(address) != 1:
             raise RuntimeError("Expected one font download to replace in the test engine")
         transfer_write = "replyHandler(writer.board.writeObjects([item]), nil)"
-        if not (scoped_files or automation or vectors or board_specs or image_replace or icon_picker or photo_picker or rooms):
+        if not (scoped_files or automation or agents or vectors or board_specs or image_replace or icon_picker or photo_picker or rooms):
             engine.write_text(engine.read_text().replace(transfer_write,
                               "replyHandler(!denyWitnessTransfer() && writer.board.writeObjects([item]), nil)"))
         engine.write_text(engine.read_text().replace(address, "URLRequest(url: testOnline(url))")
@@ -398,7 +400,11 @@ window.exchange = async message => {
             provider.write_text(provider.read_text().replace(
                 consent, "self?.board.testAutomationConsent(value); " + consent))
         provider_text = provider.read_text()
-        if negative_control and board_specs:
+        if negative_control and agents:
+            hook = "self?.refreshExternal(tabId, target: target)"
+            assert board.read_text().count(hook) == 1
+            board.write_text(board.read_text().replace(hook, "_ = target"))
+        elif negative_control and board_specs:
             original = 'else if let shape {\n      if !event.isARepeat { armShape(shape) }'
             source = board.read_text()
             assert source.count(original) == 1, original
@@ -1105,6 +1111,18 @@ def verify_scoped_file_races(product, capture):
         output = launch(product, folder, trial + "-relaunch", "wait:10000", "light")
         assert "scoped-files race relaunch passed" in output, trial
         assert (folder / "scoped-files-restored.png").stat().st_size > 0
+
+
+def verify_agents(product, folder, visual_out):
+    (folder / "welcome.done").touch()
+    output = launch(product, folder, "agents", "wait:12000", "light")
+    assert "agent replay passed" in output, next(
+        (line for line in output.splitlines() if line.startswith("agent replay failed")), output)
+    for name in ("agent-before.png", "agent-moved.png", "agent-undone.png"):
+        assert (folder / name).stat().st_size > 0
+        if visual_out:
+            visual_out.mkdir(parents=True, exist_ok=True)
+            shutil.copy(folder / name, visual_out)
 
 
 def verify_automation(product, folder, negative_control, projection_control, reopen_control):
@@ -4306,6 +4324,7 @@ if __name__ == "__main__":
     mode.add_argument("--rooms-pin-clusters", action="store_true",
                       help="verify native room pin clustering in background AppKit")
     mode.add_argument("--automation", action="store_true", help="verify background macOS automation")
+    mode.add_argument("--agents", action="store_true", help="replay an offline companion in background AppKit")
     mode.add_argument("--launch-files", action="store_true",
                       help="open files in the packaged app through LaunchServices, hidden")
     mode.add_argument("--launch-files-negative-control", action="store_true",
@@ -4359,7 +4378,7 @@ if __name__ == "__main__":
                 or args.alt_duplicate or args.vectors
                 or args.workspace_keys or args.workspace_scenario
                 or args.board_specs or args.scoped_files or args.transfer or automation or image_crop or image_replace
-                or icon_picker or photo_picker or rooms):
+                or icon_picker or photo_picker or rooms or args.agents):
             target = Path(tmp) / "scoped-test"
         product = package(Path(tmp), target, not out, scoped_files=args.scoped_files, automation=automation,
                           vectors=args.vectors, board_specs=args.board_specs, negative_control=args.negative_control,
@@ -4371,7 +4390,7 @@ if __name__ == "__main__":
                           photo_picker=photo_picker, photo_picker_negative_control=args.photo_picker_negative_control,
                           nested_placement=args.nested_placement, shift_resize=args.shift_resize,
                           alt_duplicate=args.alt_duplicate, rooms=rooms,
-                          rooms_rejoin_control=args.rooms_rejoin_negative_control)
+                          rooms_rejoin_control=args.rooms_rejoin_negative_control, agents=args.agents)
         if not out:
             folder = Path(tempfile.mkdtemp(prefix="native-", dir=WORK))
             print("Capture", folder, flush=True)
@@ -4390,6 +4409,8 @@ if __name__ == "__main__":
                                       replies=args.rooms_replies, resolution=args.rooms_resolution)
             elif args.scoped_files:
                 verify_scoped_files(product, folder)
+            elif args.agents:
+                verify_agents(product, folder, args.visual_out)
             elif automation:
                 verify_automation(product, folder, args.automation_negative_control, args.automation_projection_control,
                                   args.automation_reopen_control)

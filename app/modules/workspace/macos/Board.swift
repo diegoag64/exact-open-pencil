@@ -5675,11 +5675,20 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return reply
   }
 
+  func agent(in id: String) -> NativeAgent? {
+    guard !closed, order.contains(id) else { return nil }
+    return (active == id ? engine : tabs[id]?.engine)?.agent
+  }
+
   private func awaitingAutomation(_ id: String) -> Bool {
-    automationCalls.contains(id) || automationRefreshes.contains(id)
+    automationCalls.contains(id) || automationRefreshes.contains(id) || agent(in: id)?.acting == true
   }
 
   private func bindEngine(_ target: Engine, tabId: String) {
+    target.agent.canEdit = { [weak self, weak target] in
+      guard let self, let target else { return false }
+      return self.agent(in: tabId) === target.agent && pendingClose?.id != tabId
+    }
     target.onAutomationConsent = { [weak self, weak target] prompt, reply in
       guard let self, let target, !closed, order.contains(tabId), pendingAutomationConsent == nil,
             pendingClose == nil, window?.attachedSheet == nil, let onAutomationConsent,
