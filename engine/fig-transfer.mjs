@@ -706,6 +706,7 @@ function planVariables(graph, { variables, collections, radiusResources }, sameD
   for (const id of radiusResources) reuse.local.add(id);
   if (sameDocument) {
     for (const [source, original] of reuseOriginals(collections, graph.variableCollections, collectionAssetKey)) {
+      if (radiusResources.has(source.id) && original.deleted) continue;
       reuse.collections.set(source.id, original.id);
       for (const mode of source.modes) {
         const originalMode = original.modes.find(candidate => candidate.modeId === mode.modeId) ??
@@ -714,8 +715,14 @@ function planVariables(graph, { variables, collections, radiusResources }, sameD
         if (originalMode) reuse.modes.set(mode.modeId, originalMode.modeId);
       }
     }
-    for (const [source, original] of reuseOriginals(variables, graph.variables, variableAssetKey))
+    for (const [source, original] of reuseOriginals(variables, graph.variables, variableAssetKey)) {
+      // A reused alias would still point to a deleted driver instead of its new local copy.
+      if (radiusResources.has(source.id)) {
+        const chain = variableDependencies(graph, [original.id]).variables;
+        if ([...chain].some(id => graph.variables.get(id).deleted)) continue;
+      }
       reuse.variables.set(source.id, original.id);
+    }
   }
   // Leave dangling aliases dangling, even if the foreign GUID names something here.
   const present = new Set(variables.map(variable => variable.id));

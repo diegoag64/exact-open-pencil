@@ -2483,6 +2483,23 @@ async function shadowRadiusBindings() {
       assert.deepEqual(check(doc, 24), binding);
     });
     await reopen(target, graph => check(graph, 24));
+    await withClipboard(doc, doc, async ({ cut, paste, view }) => {
+      const binding = check(doc, 24);
+      const payload = await cut([layers(doc).find(node => node.name === "Drop")]);
+      const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
+      send({ kind: "variableRemove", variableId: binding.id });
+      await paste(payload);
+      const drop = layers(doc).find(node => node.name === "Drop");
+      const id = drop.boundVariables["effects/0/radius"];
+      assert.equal(doc.variables.get(binding.id).deleted, true);
+      send({ kind: "variableValue", id, modeId: binding.modeId, value: 30 });
+      assert.equal(drop.effects[0].radius, 30);
+      send({ kind: "undo" });
+      send({ kind: "undo" });
+      assert.equal(doc.variables.has(id), false);
+      send({ kind: "redo" });
+      assert.equal(doc.getNode(drop.id).effects[0].radius, 24);
+    });
     const primitives = source.graph.createCollection("Primitives");
     const base = source.graph.createVariable("Base radius", "FLOAT", primitives.id, 6);
     const [token] = source.graph.variables.values();
@@ -2494,6 +2511,19 @@ async function shadowRadiusBindings() {
       const modeId = aliased.variableCollections.get(driver.collectionId).defaultModeId;
       assert.equal(view.apply(view.request({ kind: "variableValue", id: driver.id, modeId, value: 15 })).reason, undefined);
       assert.equal(layers(aliased)[0].effects[0].radius, 15);
+    });
+    await withClipboard(aliased, aliased, async ({ cut, paste, view }) => {
+      const driver = [...aliased.variables.values()].find(variable => variable.name === base.name);
+      const payload = await cut(layers(aliased));
+      assert.equal(view.apply(view.request({ kind: "variableRemove", variableId: driver.id })).reason, undefined);
+      await paste(payload);
+      const [drop] = layers(aliased);
+      const variable = aliased.variables.get(drop.boundVariables["effects/0/radius"]);
+      const mode = aliased.variableCollections.get(variable.collectionId).defaultModeId;
+      const { aliasId } = variable.valuesByMode[mode];
+      const modeId = aliased.variableCollections.get(driver.collectionId).defaultModeId;
+      assert.equal(view.apply(view.request({ kind: "variableValue", id: aliasId, modeId, value: 16 })).reason, undefined);
+      assert.equal(drop.effects[0].radius, 16);
     });
   } finally {
     source.close();
