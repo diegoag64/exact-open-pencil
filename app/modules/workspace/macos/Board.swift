@@ -733,6 +733,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   func toggleRoomComments() {
     guard room?.hasDocument == true else { return }
     hideRoomComments.toggle()
+    refreshRoomPinMenu()
     recentStore.set(hideRoomComments, forKey: hideCommentsKey)
     roomPinPress = nil
     needsDisplay = true
@@ -809,7 +810,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   private var defaultGuestName = ""
   var showResolvedRoomComments = false {
-    didSet { if oldValue != showResolvedRoomComments { needsDisplay = true } }
+    didSet {
+      if oldValue != showResolvedRoomComments {
+        refreshRoomPinMenu()
+        needsDisplay = true
+      }
+    }
   }
   var roomComments: [RoomComment] {
     guard let page = state?.page else { return [] }
@@ -892,6 +898,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   private func roomPresenceChanged() {
+    refreshRoomPinMenu()
     if let press = roomPinPress, room?.id != press.pin.room ||
        !roomComments(on: press.pin.page).contains(where: { $0.id == press.pin.thread }) {
       roomPinPress = nil
@@ -1035,6 +1042,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private(set) var state: Snapshot? {
     didSet {
       roomPinPress = nil
+      refreshRoomPinMenu()
       if let agent = engine?.agent, let chat = agent.chat, let state,
          oldValue?.revision != state.revision || oldValue?.page != state.page ||
          chat.superview == nil {
@@ -8489,6 +8497,59 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     NSMenu.popUpContextMenu($0, with: $1, for: $2)
   }
 
+  private struct PinResolution {
+    let pin: RoomPinSelection
+    let visit, paneCount: Int
+    let resolved: Bool
+  }
+  private weak var roomPinMenu: NSMenu?
+
+  private func insertResolution(_ target: PinResolution, in menu: NSMenu) {
+    let title = target.resolved ? roomLabels["reopen"] ?? "Reopen" : roomLabels["resolve"] ?? "Resolve"
+    let item = menu.insertItem(withTitle: title, action: #selector(resolvePin(_:)), keyEquivalent: "", at: 0)
+    item.target = self
+    item.representedObject = target
+  }
+
+  private func menuThread(_ target: PinResolution) -> RoomComment? {
+    let pin = target.pin
+    guard !closed, !hideRoomComments, active == pin.tab, room?.id == pin.room, let state, !state.tour,
+          (state.paneSelections?.count ?? 1) == target.paneCount,
+          (state.panePages?[pin.pane].page ?? state.page) == pin.page,
+          (state.paneVisits?[pin.pane] ?? state.visit) == target.visit else { return nil }
+    return roomComments(on: pin.page).first { $0.id == pin.thread }
+  }
+
+  private func refreshRoomPinMenu() {
+    guard let menu = roomPinMenu, let item = menu.items.first,
+          let target = item.representedObject as? PinResolution else { return }
+    guard let thread = menuThread(target) else {
+      menu.cancelTracking()
+      menu.removeAllItems()
+      return
+    }
+    guard thread.resolved != target.resolved else { return }
+    // Never turn a held Resolve into Reopen on mouse-up.
+    if menu.highlightedItem === item { menu.cancelTracking() }
+    menu.removeItem(item)
+    insertResolution(PinResolution(pin: target.pin, visit: target.visit, paneCount: target.paneCount,
+                                   resolved: thread.resolved), in: menu)
+  }
+
+  @objc private func resolvePin(_ item: NSMenuItem) {
+    guard item === roomPinMenu?.items.first, let target = item.representedObject as? PinResolution,
+          let engine else { return }
+    afterInspector { [weak self, weak engine] in
+      guard let self, let engine, self.engine === engine,
+            menuThread(target)?.resolved == target.resolved else { return }
+      let pin = target.pin
+      run(keepingLabel: true) {
+        _ = try await engine.setRoomCommentResolved(!target.resolved, roomId: pin.room, pageId: pin.page,
+                                                  visit: target.visit, threadId: pin.thread, pane: pin.pane)
+      }
+    }
+  }
+
   @objc private func hidePins() {
     if !hideRoomComments { toggleRoomComments() }
   }
@@ -8519,6 +8580,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     clearHover()
     if let menuEvent {
       let menu = NSMenu()
+      roomPinMenu = menu
+      insertResolution(PinResolution(pin: selection, visit: state.paneVisits?[index] ?? state.visit,
+                                     paneCount: surfaces.count, resolved: pin.thread.resolved), in: menu)
       menu.addItem(withTitle: roomLabels["hideComments"] ?? "Hide comments",
                    action: #selector(hidePins), keyEquivalent: "").target = self
       presentRoomPinMenu(menu, menuEvent, self)
