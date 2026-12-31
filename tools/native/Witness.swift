@@ -448,7 +448,7 @@ extension Board {
     print("font preparations settled")
   }
 
-  private func testChatFailures() async throws {
+  private func testChatDiagnostics() async throws {
     let resume = trial.hasSuffix("-resume")
     guard diagnosticsEnabled == !resume else { throw Failure("Chat recording preference") }
     newDesign()
@@ -468,15 +468,18 @@ extension Board {
     panel.input.insertText("PRIVATE_PROMPT", replacementRange: .init(location: 0, length: 0))
     let failure = ["type": "error", "message": "PRIVATE_MESSAGE", "code": "PRIVATE_CODE",
                    "name": "PRIVATE_NAME", "stack": "PRIVATE_STACK"]
-    func start(_ button: NSButton, late: DiagnosticsCompanion.Reply? = nil) async throws -> DiagnosticsCompanion.Reply {
+    let completion = ["type": "done", "finishReason": "PRIVATE_REASON"]
+    func start(_ button: NSButton) async throws -> DiagnosticsCompanion.Reply {
+      let late = provider.opened
       provider.opened = nil
       button.performClick(nil)
       try await wait("stream") {
         panel.status.stringValue == "Streaming" && panel.stop.isEnabled && provider.opened != nil
       }
       guard let reply = provider.opened else { throw Failure("Missing open") }
-      // Deliver the stopped turn's replies on the same port before the retry's text.
+      // Deliver the previous turn's replies on the same port before the retry's text.
       try await late?(["type": "event", "event": ["type": "text", "text": "PRIVATE_LATE"]])
+      try await late?(completion)
       try await late?(failure)
       try await reply(["type": "event", "event": ["type": "text", "text": "PRIVATE_RESPONSE"]])
       try await reply(["type": "event", "event": ["type": "diagnostic", "text": "PRIVATE_DETAIL"]])
@@ -495,26 +498,36 @@ extension Board {
     let first = try await start(panel.send)
     try await first(failure)
     try await check("Failed", count: 1)
+    // Disable during streaming on the first launch. On relaunch, start disabled.
+    for status in ["Stopped", "Completed", "Failed"] {
+      let reply = try await start(panel.again)
+      if !resume { diagnosticsEnabled = false }
+      if status == "Stopped" { panel.stop.performClick(nil) }
+      else { try await reply(status == "Completed" ? completion : failure) }
+      try await check(status, count: 1)
+      if !resume {
+        diagnosticsEnabled = true
+        try await check(status, count: 1)
+      }
+    }
     if resume {
       diagnosticsEnabled = true
       try await check("Failed", count: 1)
-      let stopped = try await start(panel.again)
+      _ = try await start(panel.again)
       panel.stop.performClick(nil)
-      try await check("Stopped", count: 1)
-      let retry = try await start(panel.again, late: stopped)
-      try await retry(["type": "done"])
-      try await check("Completed", count: 1)
+      try await check("Stopped", count: 2)
+      let retry = try await start(panel.again)
+      try await retry(completion)
+      try await check("Completed", count: 3)
       let final = try await start(panel.again)
       try await final(failure)
-      try await check("Failed", count: 2)
+      try await check("Failed", count: 4)
       let pending = try await start(panel.again)
       dispose()
+      try await pending(completion)
       try await pending(failure)
     } else {
-      let retry = try await start(panel.again)
       diagnosticsEnabled = false
-      try await retry(failure)
-      try await check("Failed", count: 1)
     }
     print("chat diagnostics settled")
   }
@@ -601,7 +614,7 @@ extension Board {
   func testOpen() {
     if trial.hasPrefix("welcome-diagnostics-chat-") {
       Task {
-        do { try await testChatFailures() }
+        do { try await testChatDiagnostics() }
         catch { print("chat diagnostics failed", error) }
       }
       return

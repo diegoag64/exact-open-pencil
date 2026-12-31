@@ -4755,19 +4755,24 @@ def verify_document_failures(product, folder, visual_out=None):
     print("Passed native drop and export diagnostics, opt-out, cancellation and retry")
 
 
-def check_chat_failures(events, count, started):
-    assert len(events) == len({event["id"] for event in events}) == count
-    for event in events:
+def check_chat_diagnostics(events, outcomes, started):
+    attributes = {
+        "failed": {"errorName": "AgentTurnError", "errorCode": None, "message": None, "stack": None},
+        "stopped": {},
+        "completed": {"finishReason": None},
+    }
+    assert len(events) == len({event["id"] for event in events}) == len(outcomes)
+    for event, outcome in zip(events, outcomes):
         assert re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", event["id"])
         assert started <= event["timestamp"] <= time.time_ns() // 1_000_000
         assert event == {
             "id": event["id"], "timestamp": event["timestamp"],
-            "category": "ai", "level": "error", "name": "chat.failed",
-            "attributes": {"errorName": "AgentTurnError", "errorCode": None, "message": None, "stack": None},
+            "category": "ai", "level": "error" if outcome == "failed" else "info",
+            "name": "chat." + outcome, "attributes": attributes[outcome],
         }
 
 
-def verify_chat_failures(product, folder, visual_out=None):
+def verify_chat_diagnostics(product, folder, visual_out=None):
     work = folder / "chat-diagnostics"
     work.mkdir()
     (work / "welcome.done").touch()
@@ -4776,18 +4781,18 @@ def verify_chat_failures(product, folder, visual_out=None):
     started = time.time_ns() // 1_000_000
     prefix = "welcome-diagnostics-chat-"
 
-    def replay(name, count):
+    def replay(name, outcomes):
         output = launch(product, work, prefix + name, "press:open;wait:6000")
         assert "chat diagnostics settled" in output and "unexpected diagnostics request" not in output
         log, = work.glob("*/storage-v1/diagnostics.json")
         events = json.loads(log.read_bytes())
-        check_chat_failures(events, count, started)
+        check_chat_diagnostics(events, outcomes, started)
         return events
 
-    initial = replay("enabled", 1)
+    initial = replay("enabled", ["failed"])
     assert preference.read_text() == "false"
-    resumed = replay("resume", 2)
-    assert preference.read_text() == "true" and resumed[:-1] == initial
+    resumed = replay("resume", ["failed", "stopped", "completed", "failed"])
+    assert preference.read_text() == "true" and resumed[:1] == initial
     trial = prefix + "expanded"
     row = "diagnostic-" + resumed[-1]["id"]
     script = f"press:settings-open;wait:500;focus:{row};press:{row};wait:400;scroll:settings-scroll:350;wait:250"
@@ -4795,15 +4800,16 @@ def verify_chat_failures(product, folder, visual_out=None):
     assert "unexpected diagnostics request" not in output
     texts = json.loads((work / (trial + ".json")).read_text())["texts"]
     assert texts.count("AI chat failed") == 2 and not any("PRIVATE_" in text for text in texts)
+    assert texts.count("AI chat stopped") == texts.count("AI chat completed") == 1
     assert "errorName: AgentTurnError" in texts
     if visual_out:
         visual_out.mkdir(parents=True, exist_ok=True)
         shutil.copy(work / (trial + "-host.png"), visual_out / "0404-native-chat.png")
-    print("Passed native chat failure diagnostics, opt-out, Stop, late replies and retry")
+    print("Passed native chat failure, Stop and completion diagnostics, opt-out, late replies and retry")
 
 
 def verify_diagnostics(product, folder, visual_out=None):
-    verify_chat_failures(product, folder, visual_out)
+    verify_chat_diagnostics(product, folder, visual_out)
     verify_document_failures(product, folder, visual_out)
     verify_fig_preparations(product, folder, visual_out)
     verify_runtime_diagnostics(product, folder, visual_out)

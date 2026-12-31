@@ -1294,12 +1294,13 @@ struct CanvasTransferReply: Decodable {
     } else if message.name == "automationChanged" {
       engine.onAutomationChanged?()
     } else {
-      // Snapshots repeat, including after opt-in. Only count a new failure.
+      // Snapshots repeat, including after opt-in. Count only the transition out of streaming.
       let wasStreaming = engine.agent.state?.conversation.last?.state == "streaming"
       engine.agent.receive(message)
-      if wasStreaming, engine.agent.state?.conversation.last?.state == "failed",
-         engine.diagnosticsEnabled?() == true {
-        Task { try? await ScopedFileRecords.shared.recordChatFailure() }
+      if wasStreaming, engine.diagnosticsEnabled?() == true,
+         let state = engine.agent.state?.conversation.last?.state,
+         let outcome = ScopedFileRecords.ChatOutcome(rawValue: state) {
+        Task { try? await ScopedFileRecords.shared.recordChatOutcome(outcome) }
       }
     }
   }
