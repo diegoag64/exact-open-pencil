@@ -769,7 +769,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       appliedRoomFollow = peer
       run(keepingLabel: peer.presence.pageId == nil || state.page == peer.presence.pageId) { [self] in
         let result: Snapshot? = try await engine.request(["op": "roomViewport", "roomId": room.id, "peerId": peer.peerId])
-        if let result, !closed, !stoppingRoomFollow, self.room?.followedPeerId == peer.peerId { try show(result) }
+        guard let result, !closed, self.engine === engine else { return }
+        if result.page != state.page {
+          appliedRoomFollow = nil
+          try show(result)
+        } else if !stoppingRoomFollow, self.room?.followedPeerId == peer.peerId {
+          try show(result)
+        }
       }
     }
   }

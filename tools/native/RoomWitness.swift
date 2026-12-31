@@ -124,6 +124,26 @@ extension Board {
       room?.peers.first?.presence.viewport == target
     }
     guard state?.page == baseline.page else { throw Failure("Presence switched the page without Follow") }
+    native.witnessNativeReply = { [weak self, weak native] request in
+      guard request["op"] as? String == "roomViewport" else { return }
+      native?.witnessNativeReply = nil
+      self?.followRoomPeer(nil)
+    }
+    followed.performClick(nil)
+    try await untilRoom("Unfollowing during a page switch left the canvas on the old page") {
+      !busy && room?.followedPeerId == nil && state?.page == second.page
+    }
+    let switched: Snapshot = try await native.request(["op": "automationSnapshot"])
+    guard state?.visit == switched.visit, switched.page == second.page,
+          (state?.paneCameras?.first ?? nil) == (switched.paneCameras?.first ?? nil),
+          (switched.paneCameras?.first ?? nil) != target else {
+      throw Failure("Unfollowing during a page switch applied the peer camera or left stale state")
+    }
+    changePage(next: false)
+    try await untilRoom("Could not navigate after unfollowing an in-flight page switch") {
+      !busy && state?.page == baseline.page
+    }
+    print("PASS unfollow during page switch keeps native and engine pages aligned without applying the peer camera")
     followed.performClick(nil)
     try await untilRoom("Follow did not apply the remote page and camera") {
       !busy && room?.followedPeerId == remote.peerId && state?.page == second.page &&
