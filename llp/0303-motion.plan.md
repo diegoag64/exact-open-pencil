@@ -112,6 +112,8 @@ The review recheck covers content and trigger slots that move between variants. 
 
 Step 46 adds read-only Popover playback in the selected web root. A frame or its Button opens Settings. Escape from the open-only Switch returns focus to the trigger, and an outside press dismisses the panel. Chromium and WebKit preserved the authored FIG. Suppressing focus return or outside dismissal failed the corresponding assertion. The [Step 46 proof](../evidence/0303.md#step-46-read-only-popover-playback) records pixels, Exact checks and hostless limits.
 
+The Step 46 recheck covers a Popover authored open with a renamed trigger, the frame's own interaction colours when a Button takes focus, and Tab order through open-only content before the next sibling.
+
 Next: add read-only Dialog playback with backdrop and focus containment. Lottie and native preview remain open. Native presenter keyboard parity awaits a native presenter route.
 
 ## Verification
