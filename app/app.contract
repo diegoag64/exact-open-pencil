@@ -1426,11 +1426,9 @@ component App:
                   button(tabindex=0, style=[Tool], justify-content="center", aria-label=part(diagnosticsLabels, 0), aria-describedby="diagnostics-hint", aria-pressed=(diagnosticsState == "on"), press=toggleDiagnostics, keydown=guardActivationRepeat, id="settings-diagnostics", testId="settings-diagnostics", background-color=(diagnosticsState == "on" ? "primary" : "panel.field"), color=(diagnosticsState == "on" ? "on.primary" : "surface"), height=38):
                     text(diagnosticsState == "on" ? `✓  ${part(diagnosticsLabels, 0)}` : part(diagnosticsLabels, 0))
                   text(part(diagnosticsLabels, 1), id="diagnostics-hint", color="muted", font-size=14, white-space="normal", overflow-wrap="anywhere", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
-                  if part(diagnosticsLabels, 2) == "" && diagnosticsSummary != "":
-                    text(diagnosticsSummary, role="status", testId="diagnostics-stats", color="muted", font-size=14, white-space="normal", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
                   if diagnosticsState == "unavailable":
                     text(part(settingsLabels, 10), role="alert", testId="diagnostics-error", color="error", font-size=14, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
-              if part(diagnosticsLabels, 2) != "":
+              if part(diagnosticsLabels, 7) != "":
                 column(gap=6):
                   row(flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", flex-wrap="wrap", gap=8):
                     text(part(diagnosticsLabels, 7), flex=1, min-width=120, white-space="normal", overflow-wrap="anywhere", color="surface", font-size=16, font-weight=600, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
@@ -1492,6 +1490,8 @@ component App:
                         text(diagnosticsProgress, role="status", id="diagnostics-progress", flex-grow=1, color="muted", font-size=14, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
                         button(tabindex=0, style=[Tool], aria-describedby="diagnostics-progress", aria-disabled=(diagnosticsLog == "busy"), press=showMoreDiagnostics, keydown=guardActivationRepeat, background-color="panel.field", color="surface", height=38):
                           text(part(diagnosticsLabels, 16))
+              if diagnosticsSummary != "" || part(diagnosticsLabels, 7) != "":
+                column(gap=6):
                   row(flex-direction=(mirrored ? "row-reverse" : "row"), flex-wrap="wrap", align-items="center", gap=8):
                     text(diagnosticsSummary, role="status", id="diagnostics-stats", testId="diagnostics-stats", flex-grow=1, color="muted", font-size=14, text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
                     button(tabindex=0, style=[Tool], justify-content="center", aria-describedby="diagnostics-stats", aria-disabled=!canClearDiagnostics, press=askClearDiagnostics, keydown=guardActivationRepeat, id="settings-clear-diagnostics", testId="settings-clear-diagnostics", background-color="panel.field", color=(canClearDiagnostics ? "error" : "muted"), height=38):
@@ -1605,9 +1605,9 @@ component App:
           text(part(diagnosticsLabels, 2), role="heading", font-size=22, font-weight=700, color="surface", direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
           text(part(diagnosticsLabels, 3), id="clear-diagnostics-description", white-space="normal", font-size=15, color="muted", direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
           row(flex-direction=(mirrored ? "row-reverse" : "row"), flex-wrap="wrap", justify-content="flex-end", gap=8):
-            button(tabindex=0, style=[Tool], height=40, justify-content="center", background-color="panel.field", color="surface", id="cancel-diagnostics", press=dismissClearDiagnostics, keydown=guardActivationRepeat):
+            button(tabindex=0, style=[Tool], height=40, justify-content="center", background-color="panel.field", color="surface", id="cancel-diagnostics", testId="cancel-diagnostics", press=dismissClearDiagnostics, keydown=guardActivationRepeat):
               text(part(closeLabels, 3))
-            button(tabindex=0, style=[Tool], height=40, justify-content="center", background-color="error", color="panel", press=clearDiagnostics, keydown=guardActivationRepeat):
+            button(tabindex=0, style=[Tool], height=40, justify-content="center", background-color="error", color="panel", testId="confirm-diagnostics", press=clearDiagnostics, keydown=guardActivationRepeat):
               text(part(diagnosticsLabels, 4))
       dialog(id="welcome", testId="welcome", aria-label=welcomeTitle, cancel=cancelWelcome, close=finishWelcome, width=460, max-width="92vw", height="fit-content", max-height="92vh", overflow="auto", padding=0, border-width=0, border-radius=20, background-color="panel"):
         column(padding=18, gap=12, box-sizing="border-box", width="100%"):

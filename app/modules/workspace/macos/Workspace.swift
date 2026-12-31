@@ -808,7 +808,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
 
   private var diagnosticsUpdate: Task<Void, Never>?
 
-  @objc private func refreshDiagnostics() {
+  @objc private func refreshDiagnostics(_ change: Notification? = nil) {
+    let cleared = change?.object as? Drawing === self
     diagnosticsUpdate?.cancel()
     diagnosticsUpdate = Task { [weak self] in
       let stats = try? await ScopedFileRecords.shared.diagnosticsStats()
@@ -817,7 +818,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
         try? emitDiagnosticsLog("")
         return
       }
-      let status = stats.count == 0 ? "empty" : "ready"
+      let status = stats.count == 0 ? (cleared ? "cleared" : "empty") : "ready"
       try? emitDiagnosticsLog("\(status)|\(stats.count)|\(stats.sizeKB)")
     }
   }
@@ -1080,9 +1081,9 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitCloseLabels(closing.toString())
     try? emitThemeLabels(theme.toString())
     try? emitMotionLabels(motion.toString())
-    // Keep the translated summary but omit Clear, which gates the web log controls.
+    // Retention and the event list are still web-only.
     var diagnosticLabels = diagnostics.toString().components(separatedBy: "|")
-    if diagnosticLabels.count > 2 { diagnosticLabels[2] = "" }
+    if diagnosticLabels.count > 7 { diagnosticLabels[7] = "" }
     try? emitDiagnosticsLabels(diagnosticLabels.joined(separator: "|"))
     try? emitFallbackLabels(module.forProperty("fallbackLabels")?.forProperty(code)?.toString() ?? "")
     cacheLanguage = code
@@ -1208,6 +1209,20 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if case .setDiagnostics(let enabled) = command {
       board.diagnosticsEnabled = enabled
       try emitDiagnosticsState(board.diagnosticsEnabled == enabled ? (enabled ? "on" : "off") : "unavailable")
+      return
+    }
+    if case .clearDiagnostics = command {
+      diagnosticsUpdate?.cancel()
+      diagnosticsUpdate = Task { [weak self] in
+        do {
+          try await ScopedFileRecords.shared.clearDiagnostics()
+          // Refresh every open panel even if the initiating panel has closed.
+          NotificationCenter.default.post(name: ScopedFileRecords.diagnosticsChanged,
+                                          object: Task.isCancelled ? nil : self)
+        } catch {
+          if !Task.isCancelled { try? self?.emitDiagnosticsLog("failed") }
+        }
+      }
       return
     }
     if case .downloadFallbacks = command { downloadFallbacks(); return }
