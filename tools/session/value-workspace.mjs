@@ -1186,9 +1186,23 @@ try {
   await select("Child");
   await browseForRename(coreRename.id);
   await checkUnit({ ...units.auto, values: [24, 52], text: ["24", "52"] }, 0, null, null);
-  await tab.locator('.variable-scopes input[data-scope="OPACITY"]').check();
+  await tab.locator('.variable-scopes input[data-scope="OPACITY"]').click();
   await settled();
   assert.equal(await tab.getByRole("spinbutton", { name: "Theme / CardWidth / Night", exact: true }).inputValue(), "52");
+  await tab.evaluate(() => { window.variableScopeRequests.length = 0; });
+  for (const option of units.options.filter(value => value !== "rem")) {
+    await unit.selectOption(option);
+    await settled();
+    assert.equal(await unit.inputValue(), option);
+    const suffix = option === "none" ? "" : " (" + option + ")";
+    const input = tab.getByRole("spinbutton", { name: "Theme / CardWidth / Night" + suffix, exact: true });
+    assert.equal(await input.inputValue(), "52");
+    await input.fill("51");
+    await input.blur();
+    await settled();
+    assert.equal((await snapshot()).childWidth, 51);
+    await history("undo");
+  }
   await browseForRename("910:15");
   assert.equal(await unit.count(), 0, "TIMING has no Unit selector");
   await browseForRename("920:5");
