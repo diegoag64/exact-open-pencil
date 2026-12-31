@@ -45,9 +45,9 @@ if (mode === "compare") {
     assert.deepEqual(before, original, browser + " pre-preview FIG");
     assert.deepEqual(after, before, browser + " post-preview FIG");
     console.log("PASS", browser, "saved FIG structure, fills, component identity, properties and behaviour metadata");
-    for (const when of ["before", "midpoint"])
+    for (const when of ["before", "midpoint", "reversing"])
       assert.deepEqual(await projection(browser + "-timed-" + when), transition, browser + " " + when + " timed FIG");
-    console.log("PASS", browser, "before/midpoint FIG retains authored opacity, structure and behaviour metadata");
+    console.log("PASS", browser, "before/midpoint/reversing FIG retains authored opacity, structure and behaviour metadata");
   }
 } else {
   let localId = 0;

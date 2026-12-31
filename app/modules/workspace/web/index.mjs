@@ -10665,7 +10665,7 @@ class Workspace {
   triggerBehaviour(run, path, type) {
     if (!this.currentBehaviour(run)) return;
     this.cancelBehaviourFrame(run);
-    run.triggers.push({ path, type });
+    run.triggers.push({ path, type, at: performance.now() });
     void this.requestBehaviour(run);
   }
   cancelBehaviourFrame(run) {
@@ -10676,8 +10676,10 @@ class Workspace {
     if (run.pending || !this.currentBehaviour(run) || (op === "triggerBehaviour" && !run.triggers.length)) return;
     run.pending = true;
     const { worker, runId, rootId, revision, visit, activePane, viewport } = run;
-    const time = run.startedAt === null ? run.time : Math.max(0, (now - run.startedAt) / 1000);
-    const triggers = op === "triggerBehaviour" ? run.triggers.splice(0, 64) : [];
+    const elapsed = at => run.startedAt === null ? run.time : Math.max(0, (at - run.startedAt) / 1000);
+    const time = elapsed(now);
+    const triggers = op === "triggerBehaviour" ? run.triggers.splice(0, 64).map(({ path, type, at }) =>
+      ({ path, type, time: elapsed(at) })) : [];
     const currentSample = () => this.currentBehaviour(run) && (op !== "sampleBehaviour" || !run.triggers.length);
     try {
       const result = await this.ask(worker, { op, runId, rootId, revision, visit, activePane, viewport, triggers, time });

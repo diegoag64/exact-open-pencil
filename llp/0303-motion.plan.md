@@ -104,7 +104,9 @@ Step 42 samples one Switch opacity transition on a private graph at a held clock
 
 Step 43 connects one Switch opacity transition to the selected-root web preview clock. The worker samples the private graph from the start through settlement. Instant controls schedule no frames, and leaving or changing the preview scope cancels sampling without committing the preview.
 
-Next: verify continuity when a second activation reverses a still-running opacity transition. Overlay/dialog/popover handling and Lottie remain open. Native presenter keyboard parity awaits a native presenter route.
+Step 44 starts a reversed Switch fade at the opacity sampled at the input clock, not the previous variant's authored opacity. The checked state changes immediately. The return uses the source CSS shortening rule and leaves the document unchanged.
+
+Next: add read-only overlay playback to the selected-root web preview. Dialog/popover handling and Lottie remain open. Native presenter keyboard parity awaits a native presenter route.
 
 ## Verification
 
@@ -154,3 +156,4 @@ Next: verify continuity when a second activation reverses a still-running opacit
 - [Step 41: Packaged Button and Switch playback](../evidence/0303.md#step-41-packaged-button-and-switch-playback)
 - [Step 42: Held-clock Switch opacity](../evidence/0303.md#step-42-held-clock-switch-opacity)
 - [Step 43: Timed web Switch opacity](../evidence/0303.md#step-43-timed-web-switch-opacity)
+- [Step 44: Mid-flight Switch opacity reversal](../evidence/0303.md#step-44-mid-flight-switch-opacity-reversal)

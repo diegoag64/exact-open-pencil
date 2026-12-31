@@ -176,7 +176,7 @@ async function check(browser, name) {
     const background = await pixel({ x: Math.round(x + width / 8), y: point.y });
     const opacityRGB = opacity => background.map(channel => Math.round(channel * (1 - opacity)));
     const start = opacityRGB(0.25), middle = opacityRGB(0.763482), end = [0, 0, 0];
-    const strip = await page.evaluateHandle(() => Object.assign(document.createElement("canvas"), { width: 304, height: 92 }));
+    const strip = await page.evaluateHandle(() => Object.assign(document.createElement("canvas"), { width: 616, height: 92 }));
     async function captureFrame(index, label) {
       await canvas.evaluate((c, { x, y, width, height, index, label, strip }) => {
         const box = c.getBoundingClientRect();
@@ -220,12 +220,39 @@ async function check(browser, name) {
     await page.clock.fastForward(1000);
     assert.equal(await samples(), cancelledCount, "ending a transition cancels sampling");
     assert.deepEqual(await state(), authored, "timed playback and cancellation do not edit the workspace");
+
+    await preview.click();
+    await expect(first).toHaveAttribute("aria-checked", "false");
+    await first.press("Space");
+    await expect(first).toHaveAttribute("aria-checked", "true");
+    await page.clock.fastForward(200);
+    await expect.poll(async () => (await pixel(point)).every((channel, i) => Math.abs(channel - middle[i]) <= 8),
+      { message: name + " forward pixel before reversal" }).toBe(true);
+    const beforeReverse = await pixel(point);
+    await captureFrame(3, "Before reverse");
+    await first.press("Enter");
+    await expect(first).toHaveAttribute("aria-checked", "false");
+    await color(point, beforeReverse, "reversal starts without a pixel jump");
+    await captureFrame(4, "After reverse");
+    await page.clock.fastForward(100);
+    const reverseMiddle = opacityRGB(0.492167);
+    await expect.poll(async () => (await pixel(point)).every((channel, i) => Math.abs(channel - reverseMiddle[i]) <= 8),
+      { message: name + " eased return pixel" }).toBe(true);
+    await saveCopy("timed-reversing");
+    await page.clock.fastForward(200);
+    await color(point, start, "shortened reverse settles at authored off opacity");
+    await captureFrame(5, "Reverse settled");
+    const reversedCount = await samples();
+    await page.clock.fastForward(1000);
+    assert.equal(await samples(), reversedCount, "settled reversal stops sampling");
+    assert.deepEqual(await state(), authored, "reversing playback does not edit the workspace");
     const png = await strip.evaluate(c => c.toDataURL());
     await strip.dispose();
     await writeFile(capture + "/" + name + "-transition.png", Buffer.from(png.split(",")[1], "base64"));
     assert.deepEqual(errors, [], name + " uncaught browser errors");
     console.log("PASS", name, "timed Switch pixels", start.join(","), midpoint.join(","), end.join(","),
       "and no idle, settled or cancelled sampling");
+    console.log("PASS", name, "mid-flight reversal pixel", beforeReverse.join(","), "stays continuous and returns to", start.join(","));
   } finally {
     await context.close();
   }

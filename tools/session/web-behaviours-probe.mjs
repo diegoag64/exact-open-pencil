@@ -129,8 +129,8 @@ const ws = Object.assign(Object.create(roster["drawing-view"].view.prototype), {
     } else {
       assert(["triggerBehaviour", "sampleBehaviour"].includes(op));
       assert.equal(runId, run);
-      for (const { path, type } of message.triggers) {
-        const result = playback.trigger(path, type);
+      for (const { path, type, time: inputTime } of message.triggers) {
+        const result = playback.trigger(path, type, time === undefined ? undefined : restarted ? 0 : inputTime ?? time);
         restarted ||= result.restarted ?? result.changed;
       }
     }
@@ -207,7 +207,7 @@ assert.equal(buttonState(), "focus");
 assert.equal(overlay.children[0], button, "raster updates must preserve native focus targets");
 button.onclick(event());
 await tick();
-assert.deepEqual(messages.at(-1).triggers, [{ path: "Button", type: "click" }]);
+assert.deepEqual(messages.at(-1).triggers, [{ path: "Button", type: "click", time: 0 }]);
 console.log("PASS Button hover, press, cancel, focus-visible and click with stable overlay positions and rotated clipping");
 
 assert.equal(switchButton.attrs.role, "switch");
@@ -335,6 +335,32 @@ assert.equal(frames.size, 0, "page reset must not restart in-flight sampling");
 assert(bitmaps.at(-1).closed, "stale animated bitmap is released");
 ws.state.visit--;
 console.log("PASS timed Switch start, midpoint, settle, reverse, input supersession, Escape and page reset");
+
+await ws.startBehaviourPreview();
+const reversing = overlay.children[1];
+await press(reversing, " ");
+decode = new Promise(resolve => { releaseDecode = resolve; });
+await frame(1030);
+await press(reversing, "Enter");
+assert.equal(opacity, 0.625);
+assert.equal(checkSwitch(reversing), "true", "reversal waits for the pending sample decode");
+clock = 1080;
+decode = undefined;
+releaseDecode();
+await tick();
+assert.equal(checkSwitch(reversing), "false");
+assert.equal(opacity, 0.625, "mid-flight reversal starts at the sampled opacity");
+await frame(1180);
+assert.equal(opacity, 0.4375, "shortened reverse fade advances toward Off");
+await press(reversing, " ");
+assert.equal(checkSwitch(reversing), "true");
+assert.equal(opacity, 0.4375, "a second reversal keeps the current opacity");
+await frame(1490);
+assert.equal(opacity, 1);
+assert.equal(frames.size, 0, "repeated reversals settle on the latest target");
+ws.behaviourKey(event("Escape"));
+assert.deepEqual({ state, original }, before);
+console.log("PASS repeated mid-flight Switch reversals keep opacity continuous and settle without edits");
 
 const parent = { id: "p", visible: true, width: 10, height: 10, matrix: [0, -1, 10, 1, 0, 0] };
 const child = { id: "c", parentId: "p", visible: true, width: 4, height: 6, matrix: [1, 0, 8, 0, 1, 7] };

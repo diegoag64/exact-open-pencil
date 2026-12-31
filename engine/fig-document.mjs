@@ -2948,19 +2948,32 @@ function releaseStaleBehaviour(state) {
       run.activePane !== (tree ? leaves(tree).indexOf(view) : 0))) closeBehaviourRun();
 }
 
-async function renderBehaviour(run, viewport, time, restarted) {
+async function renderBehaviour(run, viewport, time, triggers) {
   const { page, rootId } = run;
   const { width, height } = viewport;
   return withHeadlessExport(async (renderer, ck) => {
     await prepareGraphFonts(graph, [page], { treatUnknownCoverageAsMissing: true });
     renderer.syncFontGeneration();
+    let restarted = false;
     const sample = withTextMeasurer((node, maxWidth) => renderer.measureTextNode(node, maxWidth),
       () => withTextBaselineMeasurer(node => renderer.measureTextBaseline(node),
-        () => run.playback.sampleGraph((source, root, overrides) => {
-          const prefix = layerPath(source, page, root);
-          return resolvePlayState(source, page, new Map([...overrides].map(([path, value]) =>
-            [path ? `${prefix}/${path}` : prefix, value])));
-        }, time)));
+        () => {
+          const project = (source, root, overrides) => {
+            const prefix = layerPath(source, page, root);
+            return resolvePlayState(source, page, new Map([...overrides].map(([path, value]) =>
+              [path ? `${prefix}/${path}` : prefix, value])));
+          };
+          let at = time;
+          for (const { path, type, time: inputTime } of triggers) {
+            const result = run.playback.trigger(path, type, restarted || time === undefined ? at : inputTime ?? at, project);
+            if (result.reason) throw Error(result.reason);
+            if (result.restarted) {
+              restarted = true;
+              if (at !== undefined) at = 0;
+            }
+          }
+          return run.playback.sampleGraph(project, at);
+        }));
     if (sample.reason) throw Error(sample.reason);
     const { preview } = sample;
     await prepareGraphFonts(preview, [page], { treatUnknownCoverageAsMissing: true });
@@ -3005,16 +3018,9 @@ async function playBehaviour(state, { op, activePane, runId, rootId, triggers, v
   }
   const run = behaviourRun;
   try {
-    let restarted = false;
-    if (op === "triggerBehaviour") {
-      if (!Array.isArray(triggers) || !triggers.length || triggers.length > 64) throw Error("Invalid behaviour triggers");
-      for (const { path, type } of triggers) {
-        const result = run.playback.trigger(path, type);
-        if (result.reason) throw Error(result.reason);
-        restarted ||= result.restarted;
-      }
-    }
-    return await renderBehaviour(run, viewport, restarted && time !== undefined ? 0 : time, restarted);
+    if (op === "triggerBehaviour" && (!Array.isArray(triggers) || !triggers.length || triggers.length > 64))
+      throw Error("Invalid behaviour triggers");
+    return await renderBehaviour(run, viewport, time, op === "triggerBehaviour" ? triggers : []);
   } catch (error) {
     if (behaviourRun === run) closeBehaviourRun();
     throw error;
