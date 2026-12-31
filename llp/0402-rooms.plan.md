@@ -56,6 +56,7 @@
 | `0402/native-thread-pages` | Native Share lists all pages by default and restores Only current page locally. Opening another page's thread clears selection, centers the pin at that page's zoom in the active pane and focuses Reply. Page and reply drafts survive the round trip. (Step 47) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-hide-comments` | Hide comments persists locally and hides pins and counts across panes. Share centers hidden results on either page and keeps picker focus. Showing pins restores the draft for the live thread in the same view and visit, even after a sibling closes. (Step 48) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-pin-resolution-menu` | A peer resolution replaces a visible pin's Resolve or Reopen action and dismisses the menu for a hidden pin. A peer reply survives Resolve from an inactive pane and Reopen, with both drafts and split cameras preserved. (Step 49) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
+| `0402/native-pin-copy-text` | Copy text writes only the live open or resolved pin body. A staging refusal preserves the previous clipboard value. A refused item retries as plain text only while the board owns the clipboard. Copy preserves canvas focus, drafts and document history. (Step 50) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 
 ## Implementation
 
@@ -466,3 +467,15 @@ The signed background AppKit witness passed. Hostless verify and
 governs repeated the baseline findings. Foreground menu tracking
 remains open. Next, qualify Copy text from native pins, including
 resolved threads and clipboard failure, as in Step 24.
+
+[Step 50 evidence](../evidence/0402.md#step-50-native-pin-copy-text)
+shows the resolved pin body pasted into Search alongside both drafts.
+The previous menu lacked Copy text. The new action reads the live
+thread and ignores a dismissed menu after peer Reopen. The signed
+background AppKit witness used a private pasteboard. Trimming
+whitespace or retrying over a newer value failed the witness.
+The Exact checks and test passed. Hostless verify
+and governs repeated their baseline findings. Foreground tracking
+and a pasteboard service outage after clearing remain untested.
+Next, qualify native pin Delete with cancellation, peer edits and
+both saved FIGs as in Step 25.
