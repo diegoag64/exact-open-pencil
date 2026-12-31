@@ -1405,6 +1405,12 @@ function readLimit() {
   catch { return 10; }
 }
 
+function failOpenPreparation(preparation) {
+  if (!preparation) return;
+  const codes = { decoding: "decode-failed", "populating-page": "layout-failed", "preparing-render": "render-failed" };
+  preparation.fail(codes[preparation.phase]);
+}
+
 function recordFigFailure(operation, error) {
   // The pinned recorder needs a secure context to allocate event IDs.
   if (!crypto.randomUUID) return;
@@ -6944,16 +6950,17 @@ class Workspace {
       }
     }, false, true);
   }
-  ask(worker, message) {
+  ask(worker, message, preparation) {
     // Text and underline previews can overlap. Keep one reply handler
     // per worker and let a failed preview release the next request.
-    const send = () => this.sendRequest(worker, message);
+    const send = () => this.sendRequest(worker, message, preparation);
     const reply = worker.draftReply ? worker.draftReply.then(send) : send();
     const tail = worker.draftReply = reply.catch(() => {});
     tail.then(() => { if (worker.draftReply === tail) delete worker.draftReply; });
     return reply;
   }
-  sendRequest(worker, message) {
+  sendRequest(worker, message, preparation) {
+    if (preparation && message.op === "open") message.preparationProgress = true;
     // Saves and thumbnails do not consume font arrivals for the main canvas.
     if (!["save", "ack", "snapshot", "slideThumbnail", "slideStage"].includes(message.op))
       Object.assign(worker, { fontArrivals: this.fontArrivals, onlineFonts: this.onlineFonts === true, fontList: this.fontList });
@@ -6975,9 +6982,10 @@ class Workspace {
             data.roomState || data.roomChanged || data.roomViewport || data.roomClosed) return;
         if (data.agentState || data.agentChanged || data.agentClosed) return;
         if (data.progress) {
+          if (preparation && ["populating-page", "preparing-render"].includes(data.progress.phase))
+            preparation.phase = data.progress.phase;
           if (pageSwitch && data.progress.phase === "drawing-shaders") {
             this.host.dataset.phase = data.progress.phase;
-            const preparation = this.preparations.get(worker);
             if (preparation) preparation.phase = "drawing-shaders";
           }
           return;
@@ -7028,7 +7036,7 @@ class Workspace {
         op: "open",
         name: file.name,
         data,
-      } : { op: "new", documentKind });
+      } : { op: "new", documentKind }, preparation);
       if (preparation) preparation.phase = "preparing-render";
       const images = await this.decode(state);
       if (this.closed) {
@@ -7044,7 +7052,7 @@ class Workspace {
       return id;
     } catch (error) {
       next?.terminate();
-      preparation?.fail(preparation.phase === "preparing-render" ? "render-failed" : "decode-failed");
+      failOpenPreparation(preparation);
       if (!this.closed && file && /\.fig$/i.test(file.name)) recordFigFailure("open", error);
       if (tour && !this.closed) {
         this.events.emit("welcome", "failed");
@@ -8272,7 +8280,7 @@ class Workspace {
       worker.transferAbort = new AbortController();
       const preparation = this.beginPreparation("recovery-restore", "decoding", worker);
       try {
-        const state = await this.ask(worker, { op: "open", name, data: bytes.buffer, recovered: true });
+        const state = await this.ask(worker, { op: "open", name, data: bytes.buffer, recovered: true }, preparation);
         if (preparation) preparation.phase = "preparing-render";
         const images = await this.decode(state);
         // Like a person's tab switch, this waits for the work on the active document.
@@ -8289,7 +8297,7 @@ class Workspace {
         this.trackDraft(id);
         preparation?.complete();
       } catch (error) {
-        preparation?.fail(preparation.phase === "preparing-render" ? "render-failed" : "decode-failed");
+        failOpenPreparation(preparation);
         // Keep an unreadable draft for a later build.
         worker.terminate();
         this.drafts.release(id);
@@ -8591,7 +8599,7 @@ class Workspace {
     if (intent?.kind === "formatText" && intent.layer) this.activeFormat = intent;
     let reply;
     try {
-      reply = await this.ask(this.worker, message);
+      reply = await this.ask(this.worker, message, preparation);
     } catch (error) {
       if (intent?.kind === "variableCollectionModeRemove" && error.message === "last-mode-value") {
         this.notice((variableCollectionLabels[this.language] ?? variableCollectionLabels.en)[7], true);

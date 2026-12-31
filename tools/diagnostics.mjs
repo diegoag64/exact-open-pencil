@@ -311,11 +311,14 @@ async function capture(browser, rows) {
 
 const publication = process.argv.includes("--workspace") ? resolve(".parity/diagnostics-site") : null;
 const archive = resolve(".parity/PRIVATE_NAME.fig");
+const overflow = resolve(".parity/PRIVATE_OVERFLOW.fig");
+const unsupported = resolve(".parity/PRIVATE_UNSUPPORTED.fig");
 if (publication) {
   execFileSync("python3", ["tools/file.py", "--build", publication], { stdio: "inherit" });
   const bun = execFileSync("python3", ["-c", "import sys; sys.path.insert(0,'tools/parity'); import run; print(run.pinned_bun())"],
     { encoding: "utf8" }).trim();
-  execFileSync(bun, ["-e", await readFile("tools/file/find-fixture.mjs", "utf8"), archive, "PRIVATE_FONT"], { cwd: source });
+  execFileSync(bun, ["-e", await readFile("tools/file/find-fixture.mjs", "utf8"),
+    archive, "PRIVATE_FONT", overflow, unsupported], { cwd: source });
 }
 const dev = await bundle(false, "on");
 const fork = await bundle(true, "off");
@@ -355,7 +358,8 @@ for (const engine of [chromium, webkit]) {
       });
       try {
         const sink = await installSink(preparations, publication);
-        await exercisePreparations(preparations, origin, expect, archive, engine === chromium && process.env.PENCIL_PREPARATION_PNG);
+        await exercisePreparations(preparations, origin, expect, { archive, overflow, unsupported },
+          engine === chromium && process.env.PENCIL_PREPARATION_PNG);
         assert.deepEqual(sink, { requests: [], errors: [] });
         console.log("PASS local preparations, terminal phases, duration buckets, cancellation, opt-out and silent sink");
       } finally {

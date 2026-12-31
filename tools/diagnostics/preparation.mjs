@@ -46,15 +46,15 @@ async function read(page) {
   return log.filter(event => event.name === name);
 }
 
-export async function exercisePreparations(context, origin, expect, archive, capture) {
+export async function exercisePreparations(context, origin, expect, { archive, overflow, unsupported }, capture) {
   let page = await context.newPage();
   const module = page.waitForResponse(/\/exact-pkg\/local\/workspace\/[a-f0-9]+\/index\.mjs$/);
   await page.goto(origin);
   await page.getByTestId("welcome-skip").click();
-  const open = async () => {
+  const open = async (file = archive) => {
     const chooser = page.waitForEvent("filechooser");
     await page.getByTestId("open").click();
-    await (await chooser).setFiles(archive);
+    await (await chooser).setFiles(file);
   };
   // Control elapsed time across the actual async read, independently of Date.now.
   await page.evaluate(() => {
@@ -207,4 +207,17 @@ export async function exercisePreparations(context, origin, expect, archive, cap
   check(cancelled[7], "document-open", "cancelled", "decoding", cancelled[7].attributes.durationBucket, null, "tab-closed");
   await expect(rows).toHaveCount(8);
   await expect(rows.first()).toContainText("Cancelled: tab-closed");
+
+  // The archive decodes and the frame fits. Its overflowing children
+  // exceed the raster budget inside the worker before it can reply.
+  page = settings;
+  await settings.keyboard.press("Escape");
+  await open(overflow);
+  await expect.poll(() => read(page)).toHaveLength(9);
+  const raster = (await read(page)).at(-1);
+  check(raster, "document-open", "failed", "preparing-render", raster.attributes.durationBucket, "render-failed");
+  await open(unsupported);
+  await expect.poll(() => read(page)).toHaveLength(10);
+  const layout = (await read(page)).at(-1);
+  check(layout, "document-open", "failed", "populating-page", layout.attributes.durationBucket, "layout-failed");
 }

@@ -17,3 +17,12 @@ graph.createNode("FRAME", second.id, { name: "Pencil card", x: 1680, y: 1000, wi
 const unsupported = graph.addPage("Unsupported");
 graph.createNode("RECTANGLE", unsupported.id, { name: "Blocked layer", width: 5000, height: 80 });
 await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
+if (process.argv[3]) {
+  // Valid frame dimensions, but the visible overflow exceeds the ink budget.
+  const frame = graph.createNode("FRAME", first.id, { width: 100, height: 100, clipsContent: false,
+    fills: solid(1, 1, 1) });
+  graph.createNode("RECTANGLE", frame.id, { x: 9000, width: 100, height: 100, fills: solid(0, 0, 0) });
+  await Bun.write(process.argv[3], (await figFormat.writeDocument(graph)).data);
+  graph.createNode("RECTANGLE", first.id, { width: 5000, height: 80 });
+  await Bun.write(process.argv[4], (await figFormat.writeDocument(graph)).data);
+}
