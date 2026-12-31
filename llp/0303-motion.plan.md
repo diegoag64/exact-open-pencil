@@ -124,6 +124,8 @@ The Step 48 recheck covers inherited panel colours, a closed Popover introduced 
 
 Step 49 adds Select inside Dialog in the selected web root. On `ae02071a` Select alone returned `no-controls`. The preview now resolves options in the open variant, returns focus after choice or Escape and keeps the chosen text on the private graph until preview ends. Chromium and WebKit checked keyboard and pointer input, the rendered label, inner-first dismissal, reset and authored FIG copies. The [Step 49 proof](../evidence/0303.md#step-49-select-inside-dialog) records the visual, negative controls and Exact checks.
 
+The Step 49 review added coverage for a Button instance as an option, a Dialog authored open and Tab navigation from an option between sibling switches. Exact hostless verify repeated the two Home failures on base and change. Background AppKit again stopped at “Split pan settle” at revision 0. Use the Step 47 cancellation replay to isolate the active pane.
+
 Next: support Dropdown Menu with open-only menu items, separators and keyboard dismissal in web preview. Lottie and native preview remain open. Native presenter keyboard parity awaits a native presenter route.
 
 ## Verification
