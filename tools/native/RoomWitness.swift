@@ -1173,9 +1173,10 @@ extension Board {
     func pinItem(_ title: String) throws -> NSMenuItem {
       menu = nil
       try roomMouse(.rightMouseDown, at: point(second))
-      guard let menu, menu.items.map(\.title) == [title, "Copy text", "Hide comments"], let item = menu.items.first,
-            menu.items.allSatisfy(\.isEnabled), roomPinPress == nil else {
-        throw Failure("Missing Copy text between \(title) and Hide comments")
+      guard let menu, menu.items.map(\.title) == [title, "Copy text", "", "Delete", "", "Hide comments"],
+            let item = menu.items.first, menu.items[2].isSeparator, menu.items[4].isSeparator,
+            menu.items.allSatisfy({ $0.isSeparator || $0.isEnabled }), roomPinPress == nil else {
+        throw Failure("Missing Delete between Copy text and Hide comments")
       }
       return item
     }
