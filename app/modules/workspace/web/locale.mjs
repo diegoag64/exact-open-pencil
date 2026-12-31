@@ -631,18 +631,18 @@ export const variableAliasLabels = {
 };
 
 export const variableBrowserLabels = {
-  "en": ["Find document variables", "Document variable", "Selected layer variables", "No matching variables", "Variable name", "Remove variable", "Description"],
-  "ar": ["البحث عن متغيرات المستند", "متغير المستند", "متغيرات الطبقة المحددة", "لا توجد متغيرات مطابقة", "اسم المتغير", "إزالة المتغير", "الوصف"],
-  "de": ["Dokumentvariablen suchen", "Dokumentvariable", "Variablen der ausgewählten Ebene", "Keine passenden Variablen", "Variablenname", "Variable entfernen", "Beschreibung"],
-  "es": ["Buscar variables del documento", "Variable del documento", "Variables de la capa seleccionada", "No hay variables coincidentes", "Nombre de la variable", "Eliminar variable", "Descripción"],
-  "fr": ["Rechercher des variables du document", "Variable du document", "Variables du calque sélectionné", "Aucune variable correspondante", "Nom de la variable", "Supprimer la variable", "Description"],
-  "it": ["Cerca variabili del documento", "Variabile del documento", "Variabili del livello selezionato", "Nessuna variabile corrispondente", "Nome della variabile", "Rimuovi variabile", "Descrizione"],
-  "ja": ["ドキュメントの変数を検索", "ドキュメントの変数", "選択したレイヤーの変数", "一致する変数がありません", "変数名", "変数を削除", "説明"],
-  "ko": ["문서 변수 찾기", "문서 변수", "선택한 레이어의 변수", "일치하는 변수가 없습니다", "변수 이름", "변수 제거", "설명"],
-  "pl": ["Znajdź zmienne dokumentu", "Zmienna dokumentu", "Zmienne wybranej warstwy", "Brak pasujących zmiennych", "Nazwa zmiennej", "Usuń zmienną", "Opis"],
-  "pt-BR": ["Buscar variáveis do documento", "Variável do documento", "Variáveis da camada selecionada", "Nenhuma variável correspondente", "Nome da variável", "Remover variável", "Descrição"],
-  "ru": ["Поиск переменных документа", "Переменная документа", "Переменные выбранного слоя", "Нет подходящих переменных", "Имя переменной", "Удалить переменную", "Описание"],
-  "zh-CN": ["查找文档变量", "文档变量", "所选图层的变量", "没有匹配的变量", "变量名称", "移除变量", "描述"],
+  "en": ["Find document variables", "Document variable", "Selected layer variables", "No matching variables", "Variable name", "Remove variable", "Description", "Hidden from publishing", "Files that use this one as a library do not see it."],
+  "ar": ["البحث عن متغيرات المستند", "متغير المستند", "متغيرات الطبقة المحددة", "لا توجد متغيرات مطابقة", "اسم المتغير", "إزالة المتغير", "الوصف", "إخفاء من النشر", "لا تراه الملفات التي تستخدم هذا الملف كمكتبة."],
+  "de": ["Dokumentvariablen suchen", "Dokumentvariable", "Variablen der ausgewählten Ebene", "Keine passenden Variablen", "Variablenname", "Variable entfernen", "Beschreibung", "Von Veröffentlichung ausblenden", "Dateien, die diese Datei als Bibliothek verwenden, sehen sie nicht."],
+  "es": ["Buscar variables del documento", "Variable del documento", "Variables de la capa seleccionada", "No hay variables coincidentes", "Nombre de la variable", "Eliminar variable", "Descripción", "Ocultar al publicar", "Los archivos que usan este como biblioteca no la ven."],
+  "fr": ["Rechercher des variables du document", "Variable du document", "Variables du calque sélectionné", "Aucune variable correspondante", "Nom de la variable", "Supprimer la variable", "Description", "Masquer de la publication", "Les fichiers qui utilisent celui-ci comme bibliothèque ne le voient pas."],
+  "it": ["Cerca variabili del documento", "Variabile del documento", "Variabili del livello selezionato", "Nessuna variabile corrispondente", "Nome della variabile", "Rimuovi variabile", "Descrizione", "Nascondi dalla pubblicazione", "I file che usano questo come libreria non lo vedono."],
+  "ja": ["ドキュメントの変数を検索", "ドキュメントの変数", "選択したレイヤーの変数", "一致する変数がありません", "変数名", "変数を削除", "説明", "公開から非表示", "これをライブラリとして使用するファイルには表示されません。"],
+  "ko": ["문서 변수 찾기", "문서 변수", "선택한 레이어의 변수", "일치하는 변수가 없습니다", "변수 이름", "변수 제거", "설명", "게시에서 숨기기", "이 파일을 라이브러리로 사용하는 파일에는 표시되지 않습니다."],
+  "pl": ["Znajdź zmienne dokumentu", "Zmienna dokumentu", "Zmienne wybranej warstwy", "Brak pasujących zmiennych", "Nazwa zmiennej", "Usuń zmienną", "Opis", "Ukryj przy publikowaniu", "Pliki używające tego pliku jako biblioteki jej nie widzą."],
+  "pt-BR": ["Buscar variáveis do documento", "Variável do documento", "Variáveis da camada selecionada", "Nenhuma variável correspondente", "Nome da variável", "Remover variável", "Descrição", "Ocultar da publicação", "Arquivos que usam este como biblioteca não a veem."],
+  "ru": ["Поиск переменных документа", "Переменная документа", "Переменные выбранного слоя", "Нет подходящих переменных", "Имя переменной", "Удалить переменную", "Описание", "Скрыть при публикации", "Файлы, использующие этот файл как библиотеку, её не видят."],
+  "zh-CN": ["查找文档变量", "文档变量", "所选图层的变量", "没有匹配的变量", "变量名称", "移除变量", "描述", "发布时隐藏", "将此文件用作库的文件将看不到它。"],
 };
 
 export const variableDuplicateLabels = {
