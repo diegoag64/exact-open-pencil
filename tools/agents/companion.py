@@ -19,14 +19,14 @@ if mode == "partial":
     print(move("commit", call, 180, 80))
     call = "two"
 print(move("preview", call), flush=True)
-if mode == "parked":
-    # Let AppKit observe regeneration's undo before the replacement commit.
+if mode == "gated":
+    # Let AppKit check the undo boundary before the replacement commit.
     deadline = time.monotonic() + 15
     while not Path("retry.ready").exists():
         if time.monotonic() >= deadline:
-            raise TimeoutError("No parked retry acknowledgement")
+            raise TimeoutError("No retry acknowledgement")
         time.sleep(0.02)
-if mode in ("retry", "parked"):
+if mode in ("retry", "gated"):
     print(move("commit", call))
     print(move("commit", call))
     print('{"type":"done"}', flush=True)
