@@ -5,8 +5,10 @@ import { estimateTextSize } from "@open-pencil/core/layout";
 import { traceSmoothRect } from "@open-pencil/scene-graph/paths";
 import { liveReplies } from "@open-pencil/scene-graph/comments";
 import { darkenForContrast } from "@open-pencil/scene-graph/color";
-import { automationSession, canRunAutomation, dispatch, editRoomComment, nativeDocumentStorage, UnsupportedPage, useInstalledFonts } from "./fig-document.mjs";
+import { agentViews, automationSession, canRunAutomation, dispatch, editRoomComment, nativeDocumentStorage,
+  UnsupportedPage, useInstalledFonts } from "./fig-document.mjs";
 import { createAutomationHost } from "./automation.mjs";
+import { createAgentHost } from "./agent-host.mjs";
 import { fontFallbackEntry, fontManager } from "@open-pencil/core/text";
 import { allowOnlineFonts, downloadThroughHost } from "./online-fonts.mjs";
 import { forgetInstalledFonts, loadInstalledFont } from "./installed-fonts.mjs";
@@ -268,6 +270,44 @@ const storage = nativeStorage(
   request => window.webkit.messageHandlers.scopedFiles.postMessage(request),
   enqueue, nativeDocumentStorage,
 );
+
+// One private port per engine. Only the native document owner can connect or
+// issue controls. Companion replies go straight to the scoped replay protocol.
+let agentHost, companionPort;
+window.attachAgent = async () => {
+  if (agentHost || !automationSession()) return false;
+  const handlers = window.webkit.messageHandlers;
+  const { port1, port2 } = new MessageChannel();
+  companionPort = port2;
+  port2.onmessage = ({ data }) => handlers.agentRequest.postMessage(data);
+  let allowed = false;
+  agentHost = createAgentHost({
+    ...agentViews(),
+    // A tab cannot be discarded between a commit and its refresh notification.
+    // Conversely, an existing close prompt must keep its revision.
+    enqueue: work => enqueue(async () => {
+      allowed = await handlers.agentBegin.postMessage({}) === true;
+      try {
+        await work();
+      } finally {
+        allowed = false;
+        handlers.agentEnd.postMessage({});
+      }
+    }),
+    ready: () => allowed && canRunAutomation(),
+    publish: state => handlers.agentState.postMessage(state),
+    changed: () => handlers.automationChanged.postMessage({}),
+  });
+  await agentHost.connect(port1);
+  return true;
+};
+window.agentControl = (action, prompt) => agentHost?.control(action, prompt);
+window.agentReply = (id, reply) => companionPort?.postMessage({ ...reply, id });
+window.closeAgent = () => {
+  agentHost?.close();
+  companionPort?.close();
+  companionPort = undefined;
+};
 
 const automationHosts = new Map();
 const automationAdapter = "browser-bridge";

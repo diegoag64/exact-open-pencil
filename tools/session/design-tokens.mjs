@@ -208,3 +208,30 @@ try {
   htmlSession.close();
   source.close();
 }
+
+function numberTokens() {
+  const graph = newGraph();
+  const collection = graph.createCollection("Layout");
+  const width = graph.createVariable("width", "FLOAT", collection.id, 24);
+  return { graph, variableId: width.id };
+}
+const numbers = numberTokens(), pinned = numberTokens();
+const numberSession = bindDocument("units", numbers.graph);
+const numberView = numberSession.attach("writer");
+const numberEditor = createEditor({ graph: pinned.graph });
+try {
+  for (const unit of ["rem", null]) {
+    send(numberView, { kind: "variableUnit", variableId: numbers.variableId, unit });
+    numberEditor.updateVariableToken(pinned.variableId, { unit: unit ?? undefined });
+    equal(numberView.exportDesignTokens(), exportDesignTokens(pinned.graph), "number dimensions");
+    for (const format of ["css", "tailwind"]) {
+      const stylesheet = await numberView.exportTokenStylesheet({ format });
+      equal(stylesheet, await tokenStylesheet(pinned.graph, { format }), format + " number units");
+      match(stylesheet.css, unit ? /: 1\.5rem;/ : /: 24px;/);
+    }
+  }
+  console.log("FLOAT rem and Auto exports matched pinned DTCG, CSS and Tailwind");
+} finally {
+  numberEditor.dispose();
+  numberSession.close();
+}
