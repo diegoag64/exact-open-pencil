@@ -85,11 +85,21 @@ async function checkConversation(page, panel) {
 
   // Each edit starts only after both writers acknowledged the previous revision.
   let revision;
+  const snapshot = () => page.evaluate(() => {
+    const { busy, state, tabs, active } = workspace;
+    return { busy, dirty: state.dirty, revision: state.revision, comments: tabs.get(active).room.comments,
+      undo: state.undo, redo: state.redo };
+  });
+  async function save(stage, capture) {
+    revision = await page.evaluate(() => workspace.state.revision);
+    await writeFile(join(witness, `browser-${stage}.fig`), await savedBytes(page));
+    assert.equal(await page.evaluate(() => workspace.state.revision), revision, stage);
+    if (capture) await page.screenshot({ path: join(witness, `browser-${stage}.png`) });
+    await waitForMarker(`native-${stage}.txt`);
+    await writeMarker(`browser-${stage}.txt`);
+  }
   async function checkpoint(stage, resolved, live) {
-    await expect.poll(() => page.evaluate(() => {
-      const { busy, state, tabs, active } = workspace;
-      return { busy, dirty: state.dirty, revision: state.revision, comments: tabs.get(active).room.comments };
-    }), { message: stage, timeout }).toMatchObject({
+    await expect.poll(snapshot, { message: stage, timeout }).toMatchObject({
       busy: false, dirty: true, revision: revision === undefined ? expect.any(Number) : revision + 1,
       comments: [{ id: original.id, resolved, replies: live ?? original.replies }],
     });
@@ -116,14 +126,7 @@ async function checkConversation(page, panel) {
         await expect(thread).toContainText(text);
       }
     }
-    revision = await page.evaluate(() => workspace.state.revision);
-    await writeFile(join(witness, `browser-${stage}.fig`), await savedBytes(page));
-    assert.equal(await page.evaluate(() => workspace.state.revision), revision, stage);
-    if (stage === "native-resolved" || stage === "native-reopened" || live) {
-      await page.screenshot({ path: join(witness, `browser-${stage}.png`) });
-    }
-    await waitForMarker(`native-${stage}.txt`);
-    await writeMarker(`browser-${stage}.txt`);
+    await save(stage, stage === "native-resolved" || stage === "native-reopened" || live);
   }
 
   await checkpoint("seed", false);
@@ -150,10 +153,75 @@ async function checkConversation(page, panel) {
   await checkpoint("native-deleted", false, original.replies);
   await remove.press("Enter");
   await checkpoint("browser-deleted", false, []);
-  await page.getByRole("button", { name: "Share", exact: true }).click();
+  const share = page.getByRole("button", { name: "Share", exact: true });
+  await share.click();
   await expect(action("Resolve")).toBeEnabled();
   await expect(thread.getByRole("article")).toHaveCount(0);
   console.error("PASS mixed room Delete reply in both directions with browser draft intact");
+
+  const more = card.getByRole("button", { name: "More actions" });
+  const dialog = page.getByRole("alertdialog", { name: "Delete comment?" });
+  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  async function askDelete() {
+    await more.click();
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+    await expect(dialog).toHaveAccessibleDescription(
+      "This removes the comment and all of its replies for everyone.");
+    await expect(cancel).toBeFocused();
+  }
+
+  // Keep a live reply alongside the earlier tombstones, then reverse the authorship.
+  await action("Browser Indigo: Check spacing").click();
+  await draft.fill("Spacing approved");
+  await card.getByRole("button", { name: "Post reply" }).click();
+  for (const actor of ["native", "browser"]) {
+    const first = actor === "native";
+    const text = first ? original.text : "Check alignment";
+    const author = first ? original.author : "Native Amber";
+    const replies = first ? [{ text: "Spacing approved", author }] : [];
+    await expect.poll(snapshot, { timeout }).toMatchObject({
+      busy: false, dirty: true, revision: revision + 1, comments: [{ text, author, resolved: false, replies }],
+    });
+    const [target] = (await snapshot()).comments;
+    assert.equal(target.id === original.id, first);
+    await writeMarker(`${actor}-target.json`, JSON.stringify(target));
+    if (!first) await action(author + ": " + text).click();
+    await expect(card).toHaveAccessibleName(author + ": " + text);
+    await expect(rows).toHaveCount(replies.length);
+    if (first) await expect(rows).toContainText("Spacing approved");
+    await draft.fill("Browser draft");
+    await save(actor + "-before", false);
+    const before = await snapshot();
+    await askDelete();
+    if (first) {
+      await page.screenshot({ path: join(witness, "browser-confirm.png") });
+      await cancel.click();
+    } else {
+      await page.keyboard.press("Escape");
+    }
+    await expect(dialog).toHaveCount(0);
+    await expect(more).toBeFocused();
+    await expect(draft).toHaveValue("Browser draft");
+    assert.deepEqual(await snapshot(), before, "Dismissal changed the browser document");
+    await save(actor + "-cancel", true);
+
+    await askDelete();
+    await writeMarker(`browser-${actor}-pending.txt`);
+    await waitForMarker(`native-${actor}-pending.txt`);
+    if (!first) await dialog.getByRole("button", { name: "Delete", exact: true }).press("Space");
+    await expect.poll(snapshot, { message: actor + " thread deletion", timeout }).toEqual({
+      ...before, dirty: true, revision: revision + 1, comments: [],
+    });
+    await expect(dialog).toHaveCount(0);
+    await expect(card).toHaveCount(0);
+    await expect(page.locator('[data-slot="comment-pin"]')).toHaveCount(0);
+    await expect(page.locator("canvas[tabindex]:visible")).toBeFocused();
+    await share.click();
+    await expect(panel).toBeVisible();
+    await expect(thread).toHaveCount(0);
+    await save(actor + "-removed", true);
+  }
+  console.error("PASS mixed room Cancel, Escape and whole-thread Delete in both directions");
 }
 
 const server = createServer(serveWorkspace);

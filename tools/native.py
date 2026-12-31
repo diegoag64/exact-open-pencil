@@ -1169,19 +1169,24 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
     assert "PASS native-to-browser room interop, reconnect convergence, and reverse join" in output, output
     assert "PASS native Share synchronized Resolve and Reopen in both directions" in output, output
     assert "PASS mixed room Delete reply in both directions with native draft intact" in output, output
+    assert "PASS mixed room Cancel and whole-thread Delete in both directions" in output, output
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { figFormat } from "@open-pencil/core/io";
       import { readComments } from "@open-pencil/scene-graph/comments";
       const folder = process.argv[1];
       const ids = await Bun.file(folder + "/conversation.json").json();
-      async function read(side, stage) {
+      async function readThreads(side, stage) {
         const name = `${side}-${stage}.fig`;
         const data = await Bun.file(folder + "/" + name).arrayBuffer();
         const { graph } = await figFormat.readDocument({ name, data });
         const threads = readComments(graph);
-        assert.equal(threads.length, 1, name);
-        assert.equal(threads[0].pageId, graph.getPages()[0].id, name);
+        for (const thread of threads) assert.equal(thread.pageId, graph.getPages()[0].id, name);
+        return threads;
+      }
+      async function read(side, stage) {
+        const threads = await readThreads(side, stage);
+        assert.equal(threads.length, 1, side + "-" + stage);
         return threads[0];
       }
       const seed = await read("native", "seed");
@@ -1223,6 +1228,36 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
         previous = thread;
       }
       console.log("PASS six mixed room FIGs preserved both reply IDs, bodies and successive tombstones");
+      const deleted = [];
+      for (const actor of ["native", "browser"]) {
+        const target = await Bun.file(folder + "/" + actor + "-target.json").json();
+        async function pair(stage) {
+          const name = actor + "-" + stage;
+          const threads = await readThreads("native", name);
+          assert.deepEqual(threads, await readThreads("browser", name), name);
+          assert.deepEqual(threads.map(t => t.id), [...deleted.map(t => t.id), target.id], name);
+          assert.deepEqual(threads.slice(0, -1), deleted, name);
+          return threads.at(-1);
+        }
+        const before = await pair("before");
+        assert.ok(!before.deleted && !before.resolved && before.id);
+        assert.deepEqual([before.author, before.text, before.createdAt], [target.author, target.text, target.createdAt]);
+        if (actor === "native") {
+          const live = before.replies.at(-1);
+          assert.ok(live.id && !live.deleted && !previous.replies.some(r => r.id === live.id));
+          assert.deepEqual([live.id, live.author, live.text], [target.replies[0].id, "Browser Indigo", "Spacing approved"]);
+          assert.ok(before.updatedAt > previous.updatedAt);
+          assert.deepEqual(before, { ...previous, updatedAt: live.createdAt, replies: [...previous.replies, live] });
+        } else {
+          assert.deepEqual(before.replies, []);
+        }
+        assert.deepEqual(await pair("cancel"), before, actor + " cancellation");
+        const removed = await pair("removed");
+        assert.ok(removed.updatedAt > before.updatedAt);
+        assert.deepEqual(removed, { ...before, deleted: true, updatedAt: removed.updatedAt }, actor);
+        deleted.push(removed);
+      }
+      console.log("PASS twelve mixed room FIGs preserved cancellations, thread tombstones and replies");
     """, folder], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
@@ -1253,13 +1288,19 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
         capture.write_bytes(png)
         print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
         for side in ("native", "browser"):
-            for stage in ("native-resolved", "native-reopened", "both-replies", "native-deleted", "browser-deleted"):
+            stages = ["native-resolved", "native-reopened", "both-replies", "native-deleted", "browser-deleted",
+                      "native-cancel", "native-removed", "browser-cancel", "browser-removed"]
+            if side == "browser":
+                stages.append("confirm")
+            for stage in stages:
                 png = (folder / f"{side}-{stage}.png").read_bytes()
                 assert png.startswith(b"\x89PNG\r\n\x1a\n")
                 if stage in ("native-resolved", "native-reopened"):
                     capture = visual_out / f"0402-step55-{side}-{stage.removeprefix('native-')}.png"
-                else:
+                elif stage in ("both-replies", "native-deleted", "browser-deleted"):
                     capture = visual_out / f"0402-step56-{side}-{stage}.png"
+                else:
+                    capture = visual_out / f"0402-step57-{side}-{stage}.png"
                 capture.write_bytes(png)
                 print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
 
