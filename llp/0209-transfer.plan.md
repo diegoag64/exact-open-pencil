@@ -251,6 +251,13 @@ Blur radius, visibility and effect order survive Copy, Cut, Paste,
 Undo, Redo and FIG reopen. Progressive and background blur and
 effect references still refuse the whole batch.
 
+[Step 35 background blur clipboard](../evidence/0209.md#step-35)
+preserves ordinary unbound Kiwi `BACKGROUND_BLUR` through Copy, Cut
+and Paste, including radius, visibility and effect order. Progressive
+blur and effect references still refuse the whole batch. The focused
+visual probe uses a shared frame raster so the pasted layer can sample
+the backdrop.
+
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
 keys are available.

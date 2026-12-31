@@ -71,7 +71,8 @@ const strings = ["name", "text", "fontFamily", "fontStyle", "textAlignHorizontal
   "textDirection", "textAutoResize"];
 const colorKeys = ["r", "g", "b", "a"];
 const offsetKeys = ["x", "y"];
-const effectTypes = new Set(["DROP_SHADOW", "INNER_SHADOW", "FOREGROUND_BLUR"]);
+const blurTypes = new Set(["FOREGROUND_BLUR", "BACKGROUND_BLUR"]);
+const shadowTypes = new Set(["DROP_SHADOW", "INNER_SHADOW"]);
 const effectKeys = new Set(["type", "color", "offset", "radius", "spread", "visible", "blendMode", "showShadowBehindNode"]);
 const matrixKeys = ["m00", "m01", "m02", "m10", "m11", "m12"];
 const arcKeys = ["startingAngle", "endingAngle", "innerRadius"];
@@ -245,8 +246,9 @@ function stroke(item) {
 function clipboardEffect(effect, wire) {
   if (!effect || typeof effect !== "object" || Array.isArray(effect) || effect.type === undefined) throw bad();
   const type = !wire && effect.type === "LAYER_BLUR" ? "FOREGROUND_BLUR" : effect.type;
-  const uniformBlur = type === "FOREGROUND_BLUR" && effect.blurOpType === "NORMAL";
-  if (!effectTypes.has(type) || Object.keys(effect).some(key =>
+  const blur = blurTypes.has(type);
+  const uniformBlur = blur && effect.blurOpType === "NORMAL";
+  if ((!blur && !shadowTypes.has(type)) || Object.keys(effect).some(key =>
     !effectKeys.has(key) && !(key === "blurOpType" && uniformBlur) && (wire || effect[key] !== undefined)))
     throw unsupportedEffect();
   if (wire && Object.hasOwn(effect, "blendMode") && !blendModes.has(effect.blendMode)) throw bad();
