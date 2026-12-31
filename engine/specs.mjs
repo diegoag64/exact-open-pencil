@@ -74,14 +74,18 @@ function relativeSpecRuns(layer) {
   return { ...layer, styleRuns };
 }
 
-export function readSpec(graph, id) {
-  const spec = specNode(graph, id);
+// The Markdown and bundle adapters both call Core's reader internally.
+export function specReader(graph, id) {
   const reader = Object.create(graph);
   reader.getChildren = parent => {
     const children = graph.getChildren(parent);
     return parent === id ? children.map(relativeSpecRuns) : children;
   };
-  return readSpecMarkdown(reader, spec);
+  return reader;
+}
+
+export function readSpec(graph, id) {
+  return readSpecMarkdown(specReader(graph, id), specNode(graph, id));
 }
 
 export function readDesignSpec(markdown, path) {
@@ -93,5 +97,5 @@ export async function writeDesignSpec(graph, id) {
 }
 
 export function bundleSpec(graph, id, image) {
-  return exportSpecBundle(graph, specNode(graph, id), image);
+  return exportSpecBundle(specReader(graph, id), specNode(graph, id), image);
 }
