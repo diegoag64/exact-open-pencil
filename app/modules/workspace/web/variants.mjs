@@ -102,6 +102,19 @@ export function propertyPicker(property, language, kind, apply) {
     detach.onclick = () => apply({ kind: "componentVisibilityUnbind", propertyId: property.id, layerId: layer.id });
     row.append(path, detach);
     fields.append(row);
+    if (property.visibilityOptions) {
+      const select = document.createElement("select");
+      select.setAttribute("aria-label", linkLabel + ": " + layer.name);
+      select.append(...property.visibilityOptions.map(option => new Option(option.name, option.id)));
+      select.value = property.id;
+      select.onchange = () => {
+        const propertyId = select.value;
+        select.value = property.id;
+        if (propertyId !== property.id && property.visibilityOptions.some(option => option.id === propertyId))
+          apply({ kind: "componentVisibilityBind", propertyId, fromPropertyId: property.id, layerId: layer.id });
+      };
+      fields.append(select);
+    }
   }
   if (!property.linkable?.length) return fields;
   const link = document.createElement("select");
