@@ -72,6 +72,30 @@ try {
     };
     const instance = async id => [layer(id).componentId, await painted(id)];
     try {
+      const swapBounds = [];
+      for (const file of ["swap-bounds", "swap-width"]) for (const visited of [true, false]) {
+        start();
+        await send("open", { name: "Bounds.fig", data: await (await fetch("/" + file + ".fig")).arrayBuffer() });
+        if (visited) {
+          await send("nextPage");
+          await send("previousPage");
+        }
+        const [small, large, medium, card] = state.rows;
+        await select(card.id);
+        const propertyId = state.componentPropertyDefinitions[0].id;
+        const overflow = await ask("apply", { intent: {
+          kind: "componentPropertyDefault", id: card.id, propertyId, value: large.id,
+        } });
+        if (overflow.result) throw Error(file + " accepted an oversized swap");
+        await send("refreshImages");
+        const unchanged = state.componentPropertyDefinitions[0].defaultValue === small.id;
+        await send("nextPage");
+        const refused = [overflow.error, state.revision, unchanged, await painted(state.rows[0].id)];
+        await send("previousPage");
+        await apply("componentPropertyDefault", { id: card.id, propertyId, value: medium.id });
+        await send("nextPage");
+        swapBounds.push({ file, refused, revision: state.revision, size: await painted(state.rows[0].id) });
+      }
       start();
       const empty = (await send("new")).componentCommands;
       const invalid = (await ask("apply", { intent: { kind: "instanceCreate", componentId: "missing" } })).error;
@@ -481,7 +505,7 @@ try {
       const boundText = await probeBoundText();
       const variants = await probeVariants();
       const slots = await probeSlots();
-      return { empty, invalid, tooWide, noWrap, source, noOp, eligible, options, commands, created, combined, missing, unchanged,
+      return { swapBounds, empty, invalid, tooWide, noWrap, source, noOp, eligible, options, commands, created, combined, missing, unchanged,
         swapped, undone, redone, reset, detached, restored, reopened, reopenedDetached, short, wide, panes, libraryFlow, publishing,
         visibility, textProperty, mutation, nestedExposure, boundText, variants, slots };
     } finally {
@@ -820,6 +844,11 @@ try {
   });
   const { short, wide } = trace;
   assert.deepEqual(external, []);
+  for (const { file, refused, revision, size } of trace.swapBounds) {
+    const initialWidth = file === "swap-width" ? 8064 : 8032;
+    assert.deepEqual(refused, ["Unsupported page contents", 0, true, [initialWidth, 32]]);
+    assert.deepEqual([revision, size], [1, [8064, 32]]);
+  }
   assert.deepEqual(trace.empty, []);
   assert.equal(trace.invalid, "unknown-component");
   assert.equal(trace.tooWide, "Unsupported page contents");
