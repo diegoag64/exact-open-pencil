@@ -1151,6 +1151,7 @@ try {
   });
   const cssAction = (action, mode) => tab.getByRole("button", { name: action + " CSS expression: " + mode, exact: true });
   const expression = mode => tab.getByRole("textbox", { name: mode + ": CSS expression", exact: true });
+  const cssPreview = input => tab.locator(".variable-css-expression").filter({ has: input }).getByRole("status");
   const dayCss = expression("Day"), nightCss = expression("Night");
   const cssReference = JSON.parse(await readFile(join(work, "variable-css.json"), "utf8"));
   await select("Child");
@@ -1160,11 +1161,11 @@ try {
   await cssAction("Add", "Day").click();
   assert.ok(await dayCss.evaluate(input => input.matches(":focus")));
   assert.equal(await dayCss.getAttribute("dir"), "ltr");
-  for (const invalid of ["calc(2px +", "var(--missing)", "var(--card-width)", "-var(--radius)", "red", "2px; color: red"]) {
+  for (const invalid of ["calc(2px +", "var(--missing)", "var(--missing, 10px)", "var(--card-width)", "-var(--radius)", "red", "2px; color: red"]) {
     await dayCss.fill(invalid);
     await dayCss.press("Enter");
     assert.ok(await dayCss.evaluate(input => input.matches(":focus") && input.ariaInvalid === "true"));
-    if (invalid === "var(--missing)")
+    if (invalid.includes("--missing"))
       assert.equal(await dayCss.evaluate(input => input.nextElementSibling.textContent), "No token is named --missing");
   }
   await dayCss.press("Escape");
@@ -1194,7 +1195,7 @@ try {
   assert.equal(await dayCss.inputValue(), cssReference.responsive);
   await cssAction("Add", "Night").click();
   await nightCss.fill("50vw");
-  assert.equal(await nightCss.evaluate(input => input.parentElement.querySelector("output").textContent), "≈ 550px");
+  assert.equal(await cssPreview(nightCss).textContent(), "≈ 550px");
   await holdVariableRefresh();
   await tab.waitForFunction(() => !!window.releaseVariableRefresh);
   await releaseVariableRefresh();
@@ -2044,6 +2045,49 @@ try {
   await releaseRenameNeighbour();
   assert.deepEqual(await duplicateRequests(), existingDuplicates, "a deleted variable's queued duplication is not sent");
   console.log("Duplicate opened the new record with pinned Core mode values; layer, binding and pixels stayed unchanged through history and two FIG reopens; library, read-only, Arabic and queued deletion checked");
+
+  for (const queued of [false, true]) {
+    await openAddFixture("rename-variables.fig");
+    await browseForRename(widthId);
+    await cssAction("Add", "Day").click();
+    await dayCss.fill(cssReference.responsive);
+    if (!queued) {
+      await dayCss.press("Enter");
+      await settled();
+    }
+    await delayRenameNeighbour();
+    await duplicateVariable.click();
+    assert.equal((await tokenState()).browsedVariable.id, widthId);
+    assert.equal(await tab.evaluate(() => workspace.pendingEdits.some(edit => edit.variableDuplicate)), queued);
+    assert.ok(await cssAction("Add", "Night").isDisabled(), "cannot start CSS on the outgoing variable");
+    assert.ok(await dayCss.isDisabled(), "cannot overwrite CSS while a duplicate is opening");
+    assert.ok(await cssAction("Remove", "Day").isDisabled());
+    assert.equal(await tab.locator("output").textContent(), "Working…");
+    if (!queued) assert.equal(await cssPreview(dayCss).textContent(), "≈ 44px");
+    if (queued) {
+      // Let the blur commit redraw the original while the copy still waits.
+      await tab.evaluate(() => {
+        window.releaseRenameNeighbour();
+        workspace.worker.draftReply = new Promise(resolve => { window.releaseRenameNeighbour = resolve; });
+      });
+      await tab.waitForFunction(() => workspace.state.revision === 1);
+      assert.ok(await dayCss.isDisabled(), "the blur reply keeps the original locked");
+    }
+    await releaseRenameNeighbour();
+    const copy = await tokenState();
+    assert.notEqual(copy.browsedVariable.id, widthId);
+    assert.equal(copy.revision, 2);
+    assert.ok(await cssAction("Add", "Night").isEnabled());
+    await cssAction("Add", "Night").click();
+    await nightCss.fill("45vw");
+    await nightCss.press("Enter");
+    await settled();
+    assert.equal(await nightCss.inputValue(), "45vw");
+    await browseForRename(widthId);
+    assert.equal(await dayCss.inputValue(), cssReference.responsive);
+    assert.equal(await nightCss.count(), 0, "the copy edit did not reach the original");
+  }
+  console.log("Direct and queued duplication guarded CSS until the copy opened and kept edits on their intended variables");
 
   const { initialOrder, movedOrder, groupedOrder } = JSON.parse(await readFile(join(work, "reorder-variables.json"), "utf8"));
   const collectionOrder = tab.getByRole("list", { name: "Collection order: Theme", exact: true });

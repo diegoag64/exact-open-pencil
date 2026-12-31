@@ -482,7 +482,7 @@ input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums
 .variable-values input[type=checkbox] {width:auto}
 .variable-values > :has(.variable-css-expression) {grid-column:1/-1}
 .variable-css-expression button {margin-top:4px;max-width:100%;font-size:12px;overflow-wrap:anywhere}
-.variable-css-expression output {display:inline-block;margin-inline-start:6px;font-size:12px}
+.variable-css-expression [role=status] {display:inline-block;margin-inline-start:6px;color:var(--muted);font-size:12px}
 .variable-css-expression .variable-css-source {font:12px/1.5 monospace;box-sizing:border-box}
 .variable-css-source[aria-invalid=true] {outline:2px solid var(--error)}
 .variable-css-expression small {display:block;margin-top:4px;color:var(--error)}

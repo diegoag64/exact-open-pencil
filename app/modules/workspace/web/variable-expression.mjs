@@ -56,7 +56,9 @@ function createControls(row, variable, mode) {
   error.setAttribute("role", "alert");
   error.id = "css-error-" + mode.id;
   input.setAttribute("aria-errormessage", error.id);
-  const preview = document.createElement("output");
+  // Workspace notices target the inspector's output element.
+  const preview = document.createElement("span");
+  preview.setAttribute("role", "status");
   preview.dir = "ltr";
   controls.append(input, error, button, preview);
   row.append(controls);

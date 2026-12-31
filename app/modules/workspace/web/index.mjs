@@ -3491,6 +3491,7 @@ class Workspace {
     };
     this.variablePicker.onchange = ({ target }) => {
       const id = target.value || null;
+      this.lockOutgoingVariableCss();
       if (this.editing) {
         this.pendingEdits.push({ browseVariable: { id } });
         this.inspectVariableBrowser();
@@ -3589,6 +3590,7 @@ class Workspace {
       if (this.variableDuplicate.disabled || !variable) return;
       const [, copyName] = variableDuplicateLabels[this.language] ?? variableDuplicateLabels.en;
       this.activeCanvas().focus({ preventScroll: true });
+      this.lockOutgoingVariableCss();
       if (this.editing) this.pendingEdits.push({ variableDuplicate: { variableId: variable.id, copyName } });
       else if (!this.busy) this.apply(this.duplicateVariableIntent(variable, copyName));
     };
@@ -5196,6 +5198,7 @@ class Workspace {
       }
       this.mapActivation = undefined;
       this.afterEdit = undefined;
+      this.switchingVariable = false;
       this.retainingLabel = this.navigating = this.editing = this.busy = false;
       this.host.setAttribute("aria-busy", "false");
       this.inspect();
@@ -9613,7 +9616,15 @@ class Workspace {
     this.alignmentTabStop(group, group.contains(focused) ? focused : undefined);
     return automatic;
   }
+  lockOutgoingVariableCss() {
+    // A switch can queue behind a blur commit. Keep the old controls locked
+    // through intermediate projections until run() restores the inspector.
+    this.switchingVariable = true;
+    for (const field of this.variableValueGroup.querySelectorAll(".variable-css-expression :is(textarea, button)"))
+      field.disabled = true;
+  }
   editVariableCollection(intent) {
+    if (intent.kind === "variableAdd") this.lockOutgoingVariableCss();
     if (this.editing) this.pendingEdits.push({ collectionEdit: intent });
     else if (!this.busy) this.apply(intent);
   }
@@ -10274,7 +10285,7 @@ class Workspace {
       const disabled = (this.busy && !this.editing) || variable.readOnly;
       if (mode.css !== undefined) {
         const keepDraft = this.navigating && group.children[index].querySelector(".variable-css-source:focus");
-        const blocked = variable.readOnly || this.state.access !== "edit" || !!this.textSelection ||
+        const blocked = this.switchingVariable || variable.readOnly || this.state.access !== "edit" || !!this.textSelection ||
           (this.busy && !this.editing && !keepDraft);
         showCssExpression(group.children[index], variable, mode, this.language, blocked,
           (input, cssSource) => this.editVariableValue(input, () => ({ cssSource })));
