@@ -669,6 +669,13 @@ def verify_rooms(product, folder, bun, negative, visual_out, rejoin_control=Fals
 
 def verify_rooms_comments(product, folder, bun, negative, visual_out):
     (folder / "welcome.done").touch()
+    subprocess.run([bun, "-e", """
+      import { SceneGraph } from "@open-pencil/scene-graph";
+      import { figFormat } from "@open-pencil/core/io";
+      const graph = new SceneGraph();
+      graph.addPage("Review page");
+      await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
+    """, folder / "Room comments.fig"], cwd=SOURCE, check=True)
     relay = native_room_relay()
     try:
         environment = json.loads(relay.stdout.readline())
@@ -679,6 +686,7 @@ def verify_rooms_comments(product, folder, bun, negative, visual_out):
         relay.wait(timeout=10)
     assert "PASS native guest joined the host document" in output, output
     assert "PASS native composer and engine rejected blank input and the engine refused a stale page visit" in output, output
+    assert "PASS native composer discarded its unsent draft on page switch" in output, output
     if negative:
         assert "PASS negative control: native Share displayed its own post; relay peer retained only its original post" in output, output
         assert "FAIL native rooms: dropped Yjs update left the host without the native post" in output.splitlines(), output

@@ -684,6 +684,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   var roomsChanged: (() -> Void)?
   var room: RoomStatus? { engine?.room }
   var roomCommentTab: String { active }
+  var roomCommentPage: String? { state?.page }
   var roomComments: [RoomComment] {
     guard let comments = room?.comments, comments.pageId == state?.page else { return [] }
     return comments.threads

@@ -32,6 +32,7 @@ final class RoomControls: NSView, NSTextFieldDelegate {
   private lazy var comments = NSStackView(views: [commentTitle, commentScroll, commentRow, commentError])
   private var commentRoom: String?
   private var commentTab: String?
+  private var commentPage: String?
   private var commentRequest: UUID?
   private lazy var roomRow = NSStackView(views: [share, link, copy, leave, status])
   private lazy var joinRow = NSStackView(views: [input, join])
@@ -184,12 +185,15 @@ final class RoomControls: NSView, NSTextFieldDelegate {
   }
 
   private func refreshComments(_ room: RoomStatus?) {
-    if commentRoom != room?.id || commentTab != board.roomCommentTab || room?.hasDocument != true {
+    if commentRoom != room?.id || commentTab != board.roomCommentTab ||
+       commentPage != board.roomCommentPage || room?.hasDocument != true {
+      commentInput.currentEditor()?.string = ""
       commentInput.abortEditing()
       commentInput.stringValue = ""
       commentError.isHidden = true
       commentRoom = room?.id
       commentTab = board.roomCommentTab
+      commentPage = board.roomCommentPage
       commentRequest = nil
     }
     comments.isHidden = room?.hasDocument != true

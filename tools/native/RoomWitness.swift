@@ -274,7 +274,9 @@ extension Board {
     let peer = Engine()
     defer { peer.close() }
     try await peer.start()
-    let _: Snapshot = try await peer.request(["op": "new", "name": "Room comments.fig"])
+    let fixture = folder.appendingPathComponent("Room comments.fig")
+    let _: Snapshot = try await peer.request(["op": "open", "name": fixture.lastPathComponent,
+                                              "data": try Data(contentsOf: fixture).base64EncodedString()])
     peer.room = try await peer.request(["op": "roomAttach", "seed": true])
     guard let remote = peer.room else { throw Failure("Missing seeded room") }
     let _: Bool = try await peer.request(["op": "roomSetGuestName", "roomId": remote.id, "name": "Peer Indigo"])
@@ -332,6 +334,23 @@ extension Board {
       throw Failure("A refused post changed the room document")
     }
     print("PASS native composer and engine rejected blank input and the engine refused a stale page visit")
+
+    guard window.makeFirstResponder(composer), let draft = composer.currentEditor() as? NSTextView else {
+      throw Failure("Could not focus native comment composer before page switch")
+    }
+    draft.selectAll(nil)
+    draft.insertText("Only for this page", replacementRange: draft.selectedRange())
+    guard send.isEnabled else { throw Failure("Missing draft before page switch") }
+    changePage(next: true)
+    try await untilRoom("Native did not switch the room page") {
+      !busy && state?.hasPreviousPage == true && state?.page != baseline.page
+    }
+    guard (composer.currentEditor()?.string ?? composer.stringValue).isEmpty, !send.isEnabled else {
+      throw Failure("Native carried an unsent comment draft to another page (Send enabled: \(send.isEnabled))")
+    }
+    changePage(next: false)
+    try await untilRoom("Native did not return to the original room page") { !busy && state?.page == baseline.page }
+    print("PASS native composer discarded its unsent draft on page switch")
 
     let host: Snapshot = try await peer.request(["op": "automationSnapshot"])
     let peerLine = "Peer Indigo\u{2069}: Check the layout"
