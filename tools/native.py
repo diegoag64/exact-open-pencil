@@ -4064,13 +4064,14 @@ def verify_diagnostics(product, folder, visual_out=None):
     previous = None
 
     def settings(trial, script, expected, *, dialogs=1, focus=None):
-        output = launch(product, work, trial, script, "light")
+        output = launch(product, work, trial, script, "light", environment={"TZ": "UTC"})
         assert "unexpected diagnostics request" not in output, trial
         report = json.loads((work / (trial + ".json")).read_text())
         assert report["dialogs_open"] == dialogs, trial
         if focus:
             assert report["focused_test_id"] == focus, (trial, report["focused_test_id"])
         texts = report["texts"]
+        assert not any("PRIVATE_" in text or "𐐀" in text or "検" in text for text in texts), trial
         summaries = [text for text in texts if "events ·" in text or "événements ·" in text]
         assert summaries == ([expected] if expected else []), (trial, summaries)
         return texts
@@ -4089,6 +4090,7 @@ def verify_diagnostics(product, folder, visual_out=None):
         if change:
             script += ";press:settings-diagnostics;wait:400"
         texts = settings(trial, script, f"{len(events)} events · 1 KB")
+        assert texts.count("Document operation failed") == len(events), trial
         assert "Keep recent technical events on this device." in texts, trial
         assert [text for text in texts if "Local diagnostics" in text] == [
             "✓  Local diagnostics" if enabled else "Local diagnostics"
@@ -4153,20 +4155,34 @@ def verify_diagnostics(product, folder, visual_out=None):
         script = "press:settings-open;wait:500"
         if name == "larger":
             events[0]["sessionId"] += "x"
-            script += ";select:settings-language:fr;wait:500"
+            script += ";press:diagnostics-event;wait:250;select:settings-language:fr;wait:500"
         data = b"{" if name == "malformed" else json.dumps(events, indent=2).encode()
         logs[0].write_bytes(data)
         trial = "welcome-diagnostics-" + name
         texts = settings(trial, script, expected)
+        if name == "larger":
+            assert texts.count("Échec de l’opération sur le document") == 2, trial
+            assert "operation: open · format: fig · errorName: Error" in texts, trial
         if name in ("larger", "malformed"):
             # The retention section keeps the disabled Clear visible even without stats.
             assert texts.count("Effacer les diagnostics") == 2, trial
         assert logs[0].read_bytes() == data, trial
 
     log = logs[0]
+    open_failure = events[1].copy()
+    (work / "language.txt").write_text("en")
+    # UUID parsing can accept a NUL-terminated prefix. Never forward the suffix.
+    invalid_id = open_failure["id"] + "\0|PRIVATE_ID\nextra"
+    log.write_text(json.dumps([dict(open_failure, id=invalid_id)]))
+    texts = settings("welcome-diagnostics-invalid-id", "press:settings-open;wait:500", "1 events · 1 KB")
+    assert "Document operation failed" not in texts
+    # Same timestamp: IndexedDB returns the higher primary key first.
+    events.sort(key=lambda event: event["id"], reverse=True)
+    events[0]["timestamp"] = events[1]["timestamp"]
+    events[0]["attributes"] = dict(events[0]["attributes"], operation="save", errorName="QuotaExceededError",
+                                   errorCode="22", retryable=False, message="PRIVATE_MESSAGE", stack="PRIVATE_STACK")
     retained = json.dumps(events, indent=2).encode()
     log.write_bytes(retained)
-    (work / "language.txt").write_text("en")
     sibling = log.with_name("unrelated")
     sibling.write_bytes(b"other storage record")
     original = fixture.read_bytes()
@@ -4176,12 +4192,28 @@ def verify_diagnostics(product, folder, visual_out=None):
     try_empty = ";focus:settings-clear-diagnostics;wait:200;key:\r:36;wait:300"
     failed = "Could not clear diagnostics. Try again."
     cleared = "Diagnostics cleared."
+    expand = ";focus:diagnostics-event;wait:200;press:diagnostics-event;wait:300"
+    fields = "operation: save · format: fig · errorName: QuotaExceededError · errorCode: 22 · retryable: false"
+
+    def check_rows(texts, *, removed=False, expanded=True):
+        assert texts.count("Document operation failed") == (0 if removed else 2)
+        assert [t for t in texts if t in ("QuotaExceededError", "Error")] == (
+            [] if removed else ["QuotaExceededError", "Error"])
+        assert [t for t in texts if t.startswith("operation:")] == ([fields] if expanded and not removed else [])
+
+    check_rows(settings("welcome-diagnostics-expanded", show + expand, "2 events · 2 KB", focus="diagnostics-event"))
+    check_rows(settings("welcome-diagnostics-collapsed", show + expand + ";press:diagnostics-event;wait:300",
+                        "2 events · 2 KB", focus="diagnostics-event"), expanded=False)
+    check_rows(settings("welcome-diagnostics-reopened", show + expand + ";press:app-settings-done;wait:400;" + show,
+                        "2 events · 2 KB"), expanded=False)
 
     def check_clear(name, script, *, removed=False, enabled=False, prompt=False, message=None):
         trial = "welcome-diagnostics-" + name
-        texts = settings(trial, show + script, "0 events · 1 KB" if removed else "2 events · 2 KB",
+        inspect = expand if log.exists() else ""
+        texts = settings(trial, show + inspect + script, "0 events · 1 KB" if removed else "2 events · 2 KB",
                          dialogs=2 if prompt else 1,
                          focus="cancel-diagnostics" if prompt else "settings-clear-diagnostics")
+        check_rows(texts, removed=removed)
         if prompt:
             assert {"Cancel", "Clear", "This removes locally stored diagnostic events from this device."} <= set(texts)
         assert [text for text in texts if text in (failed, cleared)] == ([message] if message else []), trial
@@ -4208,7 +4240,7 @@ def verify_diagnostics(product, folder, visual_out=None):
     check_clear("empty-enabled", try_empty, removed=True, enabled=True)
 
     # Reverse insertion order and primary keys relative to timestamps, as on web.
-    seeded = [dict(events[1], timestamp=i * 1000, id=events[1]["id"][:-3] + f"{103-i:03}",
+    seeded = [dict(open_failure, timestamp=i * 1000, id=open_failure["id"][:-3] + f"{103-i:03}",
                    sessionId="検" * (1021 if i == 53 else 17)) for i in range(1, 103)]
     log.write_text(json.dumps(seeded[::-1]))
     limit = log.parent / "preferences/diagnostics-retention"
@@ -4225,6 +4257,12 @@ def verify_diagnostics(product, folder, visual_out=None):
         compact = json.dumps(expected, ensure_ascii=False, separators=(",", ":"))
         kb = (len(compact.encode("utf-16-le")) + 2047) // 2048
         texts = settings(trial, show + script + ";wait:500", f"{len(expected)} events · {kb} KB", focus=focus)
+        assert texts.count("Document operation failed") == 20, trial
+        if name == "retry":
+            assert "operation: open · format: fig · errorName: Error" in texts, trial
+        if name != "appended":
+            clocks = [re.sub(r"\s+", " ", t) for t in texts if re.match(r"^\d+:\d\d:\d\d", t)]
+            assert clocks == [f"12:01:{second:02} AM" for second in range(42, 22, -1)], (trial, clocks)
         assert [t for t in texts if t in (invalid, refused, overflow)] == ([error] if error else []), trial
         assert ("Retry" in texts) == (error == overflow), trial
         selected = texts[texts.index("Diagnostics retention") + 1]
@@ -4274,7 +4312,7 @@ def verify_diagnostics(product, folder, visual_out=None):
     finally:
         log.parent.chmod(permissions)
     retention("interrupted", "", "50", kept, error=overflow)
-    retention("retry", ";press:retention-retry", "50", seeded[-50:])
+    retention("retry", expand + ";press:retention-retry", "50", seeded[-50:])
     retention("relaunch", ";focus:retention-input", "50", seeded[-50:], focus="retention-input")
     retention("enable", ";press:settings-diagnostics", "50", seeded[-50:], enabled=True)
     fixture.write_bytes(b"PRIVATE_BODY")
@@ -4292,9 +4330,9 @@ def verify_diagnostics(product, folder, visual_out=None):
         shutil.copy(work / "welcome-diagnostics-relaunch-host.png", visual_out / "0404-native-diagnostics.png")
         shutil.copy(work / "welcome-diagnostics-recorded-host.png", visual_out / "0404-native-stats.png")
         shutil.copy(work / "welcome-diagnostics-relaunch-open-host.png", visual_out / "0404-native-open.png")
-        for name in ("prompt", "failed", "cleared", "retention-overflow", "retention-relaunch"):
+        for name in ("expanded", "prompt", "failed", "cleared", "retention-overflow", "retention-relaunch"):
             shutil.copy(work / f"welcome-diagnostics-{name}-host.png", visual_out / f"0404-native-{name}.png")
-    print("Passed native diagnostics preference, FIG failures, localized sizes, Clear, retention, refusal, retry and relaunch")
+    print("Passed native diagnostics preference, FIG failures, sizes, recent events, details, Clear, retention and retry")
 
 
 def verify_settings(product, folder):

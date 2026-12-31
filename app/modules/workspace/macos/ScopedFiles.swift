@@ -136,17 +136,22 @@ actor ScopedFileRecords {
     return .saved
   }
 
+  private typealias IndexedDiagnostic = (timestamp: Double, id: String, event: [String: Any])
+
+  // Match IndexedDB's by-timestamp index, including primary-key ties.
+  private func orderedDiagnostics(_ events: [[String: Any]]) throws -> [IndexedDiagnostic] {
+    let indexed = try events.map { event -> IndexedDiagnostic in
+      guard let timestamp = event["timestamp"] as? NSNumber, CFGetTypeID(timestamp) != CFBooleanGetTypeID(),
+            let id = event["id"] as? String else { throw CocoaError(.fileReadCorruptFile) }
+      return (timestamp.doubleValue, id, event)
+    }
+    return indexed.sorted { ($0.timestamp, $0.id) < ($1.timestamp, $1.id) }
+  }
+
   private func writeDiagnostics(_ events: [[String: Any]], limit: Int) throws {
     var retained = events
     if events.count > limit {
-      // Match IndexedDB's by-timestamp index, including primary-key ties.
-      let indexed = try events.map { event in
-        guard let timestamp = event["timestamp"] as? NSNumber, CFGetTypeID(timestamp) != CFBooleanGetTypeID(),
-              let id = event["id"] as? String else { throw CocoaError(.fileReadCorruptFile) }
-        return (timestamp: timestamp.doubleValue, id: id, event: event)
-      }
-      let ordered = indexed.sorted { ($0.timestamp, $0.id) < ($1.timestamp, $1.id) }
-      retained = ordered.suffix(limit).map(\.event)
+      retained = try orderedDiagnostics(events).suffix(limit).map(\.event)
     }
     try write(JSONSerialization.data(withJSONObject: retained), to: diagnosticsLog)
   }
@@ -159,7 +164,51 @@ actor ScopedFileRecords {
     return events
   }
 
-  func diagnosticsSnapshot() -> (limit: Int?, stats: (count: Int, sizeKB: Int)?, retryUnreadable: Bool) {
+  struct DiagnosticRow: Sendable {
+    let id: String
+    let date: Date
+    let errorName: String
+    let fields: String
+  }
+
+  struct DiagnosticsStats: Sendable {
+    let count: Int
+    let sizeKB: Int
+    let recent: [DiagnosticRow]
+  }
+
+  // Project only classified FIG fields. Never pass raw log strings, session
+  // identifiers, paths or exception messages through the Settings bridge.
+  private func recentDiagnostics(_ events: [[String: Any]]) -> [DiagnosticRow] {
+    guard let ordered = try? orderedDiagnostics(events) else { return [] }
+    var seen = Set<String>()
+    return ordered.suffix(20).reversed().compactMap { entry in
+      // UUID parsing alone accepts a NUL followed by arbitrary text.
+      guard entry.id.utf8.count == 36, UUID(uuidString: entry.id) != nil, seen.insert(entry.id).inserted,
+            abs(entry.timestamp) <= 8.64e15,
+            entry.event["name"] as? String == "document.operation.failed",
+            entry.event["category"] as? String == "document", entry.event["level"] as? String == "error",
+            let attributes = entry.event["attributes"] as? [String: Any],
+            attributes["format"] as? String == "fig",
+            let operation = attributes["operation"] as? String, ["open", "save"].contains(operation)
+      else { return nil }
+      let name = attributes["errorName"] as? String ?? ""
+      let known = ["TypeError", "RangeError", "AbortError", "NotReadableError", "QuotaExceededError",
+                   "SecurityError", "InvalidStateError", "DataError", "UnknownError"]
+      let errorName = known.contains(name) ? name : "Error"
+      var fields = "operation: \(operation) · format: fig · errorName: \(errorName)"
+      if let code = attributes["errorCode"] as? String, let number = Int(code), (0...25).contains(number) {
+        fields += " · errorCode: \(number)"
+      }
+      if let retryable = attributes["retryable"] as? NSNumber, CFGetTypeID(retryable) == CFBooleanGetTypeID() {
+        fields += " · retryable: \(retryable.boolValue)"
+      }
+      return DiagnosticRow(id: entry.id, date: Date(timeIntervalSince1970: entry.timestamp / 1000),
+                           errorName: errorName, fields: fields)
+    }
+  }
+
+  func diagnosticsSnapshot() -> (limit: Int?, stats: DiagnosticsStats?, retryUnreadable: Bool) {
     let limit = try? diagnosticsRetention()
     let stats = try? diagnosticsStats()
     // A saved bound still needs enforcement when we cannot even count the events.
@@ -167,12 +216,12 @@ actor ScopedFileRecords {
     return (limit, stats, retry)
   }
 
-  private func diagnosticsStats() throws -> (count: Int, sizeKB: Int) {
+  private func diagnosticsStats() throws -> DiagnosticsStats {
     let events = try readDiagnostics()
     // Match JSON.stringify(events).length in Settings, including the empty array.
     let compact = try JSONSerialization.data(withJSONObject: events, options: .withoutEscapingSlashes)
     let length = String(decoding: compact, as: UTF8.self).utf16.count
-    return (events.count, (length + 1023) / 1024)
+    return DiagnosticsStats(count: events.count, sizeKB: (length + 1023) / 1024, recent: recentDiagnostics(events))
   }
 
   func clearDiagnostics() throws {
