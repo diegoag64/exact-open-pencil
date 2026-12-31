@@ -119,4 +119,8 @@ Chromium and WebKit reopened both Orbit badges without their stars. The captures
 
 Review caught a link that revealed an oversized layer on a different page and prevented navigation. The FIG worker now checks the affected instance frames before committing. Both visited and unopened pages remain accessible after a refused link.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next, let authors detach one visibility binding while keeping the Boolean, its other layer and existing instance assignments. Check Undo and FIG reopen against Core. Native workspace parity remains open.
+[Step 42 evidence](../evidence/0301.md#step-42-detach-one-visibility-binding) covers Detach property on an editable layer in the web inspector. Step 41 could only add a binding. Detaching Icon leaves Show badge, Badge and the instance assignments intact. Undo restores the link. Core also preserves an individual visibility override when detaching after FIG import. The session checks both paths, including refused edits on locked layers and owners.
+
+The worker rejects a detach that would put a remote instance beyond the raster limit. Chromium and WebKit exercise the inspector and reopen separate detached and restored copies. The captures show the top line returning on the overridden instance. Packaged Exact checks pass with the existing hostless limitations.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next, move a layer directly between two Boolean properties in one edit. Verify both assignments, Undo, cross-page bounds and FIG reopen. Native component editing remains open.

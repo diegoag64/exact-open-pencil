@@ -40,7 +40,7 @@ const slotContentEdits = new Set(["slotAddInstance", "slotClear", "slotReset"]);
 const slotEdits = new Set(["slotCreate", "slotUpdate", "slotRemove", ...slotContentEdits]);
 
 const propertyEdits = new Set([
-  ...variantEdits, "componentPropertyExpose", "componentSwapBind", "componentVisibilityBind",
+  ...variantEdits, "componentPropertyExpose", "componentSwapBind", "componentVisibilityBind", "componentVisibilityUnbind",
   "componentPropertyDefault", "componentPropertyRename", "componentPropertyDelete", "instancePropertySet", "instanceExposureSet",
 ]);
 
@@ -567,16 +567,19 @@ function propertyError(graph, page, intent) {
   }
   if (variantEdits.has(kind)) return variantError(graph, node, intent);
   if (typeof propertyId !== "string") return "invalid";
-  if (kind === "componentSwapBind" || kind === "componentVisibilityBind") {
-    const visibility = kind === "componentVisibilityBind";
+  if (kind === "componentSwapBind" || kind === "componentVisibilityBind" || kind === "componentVisibilityUnbind") {
+    const visibility = kind !== "componentSwapBind";
     const binding = visibility ? "VISIBLE" : "INSTANCE_SWAP";
     const layer = typeof intent.layerId === "string" && graph.getNode(intent.layerId);
     if (!layer || propertyTargetError(graph, page, layer) ||
         propertyExposureOwner(graph, layer, binding)?.id !== id) return "invalid";
     if (visibility) {
       const def = node.componentPropertyDefinitions.find(item => item.id === propertyId);
-      return def?.type === "BOOLEAN" && (def.defaultValue === "true" || def.defaultValue === "false") &&
-        !layer.componentPropertyReferences.some(ref => ref.field === binding) ? null : "invalid";
+      if (def?.type !== "BOOLEAN" || (def.defaultValue !== "true" && def.defaultValue !== "false")) return "invalid";
+      const references = layer.componentPropertyReferences.filter(ref => ref.field === binding);
+      if (kind === "componentVisibilityUnbind")
+        return references.length === 1 && references[0].propertyId === propertyId ? null : "invalid";
+      return references.length ? "invalid" : null;
     }
     if (node.type !== "COMPONENT_SET") return "invalid";
     const target = propertySwapId(graph, intent);
@@ -818,11 +821,20 @@ export function projectPropertyControls(graph, page, node, projected) {
   const layers = definition ? componentBindingNodes(graph, id) : [node];
   const slots = instance ? instanceSlotControls(graph, page, node, projected) :
     (definition || type === "FRAME") && slotControls(graph, page, node, projected, layers);
+  const detachable = new Map();
   const sources = layers.flatMap(source => {
     const context = componentAuthoringContext(graph, source.id);
     const owner = context?.owner;
     if (!owner || (definition && owner.id !== id) || propertyTargetError(graph, page, source) ||
         !getNodeEditCapability(graph, owner.id).editable) return [];
+    if (definition && projected.access === "edit" && context.fields.includes("VISIBLE")) {
+      const references = source.componentPropertyReferences.filter(ref => ref.field === "VISIBLE");
+      if (references.length === 1) {
+        const { propertyId } = references[0];
+        if (!detachable.has(propertyId)) detachable.set(propertyId, []);
+        detachable.get(propertyId).push({ id: source.id, name: layerPath(graph, source, id) });
+      }
+    }
     const fields = context.fields.filter(field => canExposeField(graph, source, field) &&
       !source.componentPropertyReferences.some(ref => ref.field === field));
     if (!fields.length) return [];
@@ -831,8 +843,10 @@ export function projectPropertyControls(graph, page, node, projected) {
   if (definition && projected.access === "edit") {
     const visibilitySources = sources.filter(source => source.fields.includes("VISIBLE"));
     for (const property of properties) {
-      if (property.type === "BOOLEAN" && (property.value === "true" || property.value === "false"))
+      if (property.type === "BOOLEAN" && (property.value === "true" || property.value === "false")) {
         property.linkable = visibilitySources;
+        property.detachable = detachable.get(property.id) ?? [];
+      }
       if (type !== "COMPONENT_SET" || property.type !== "INSTANCE_SWAP") continue;
       property.linkable = sources.filter(source => source.fields.includes("INSTANCE_SWAP") &&
         !propertyError(graph, page, { kind: "componentSwapBind", id, propertyId: property.id, layerId: source.id }));
@@ -951,6 +965,9 @@ export function editComponent(editor, page, intent) {
       break;
     case "componentVisibilityBind":
       editor.bindComponentProperty(intent.layerId, "VISIBLE", intent.propertyId);
+      break;
+    case "componentVisibilityUnbind":
+      editor.bindComponentProperty(intent.layerId, "VISIBLE", null);
       break;
     case "componentPropertyDefault":
       editor.setComponentPropertyDefault(id, intent.propertyId, intent.value);
