@@ -2873,7 +2873,33 @@ async function shadowColorBindings(from, to) {
     target.close();
     source.close();
   }
-  console.log(`PASS shadow colors ${from} to ${to}: aliases, alpha, modes, lengths, edits, Cut/Paste and FIG reopen`);
+  // A strict Kiwi reader would reject this FIG after Cut, even while the light color resolves.
+  ink.valuesByMode[dark] = {
+    expression: "UNSUPPORTED", function: "KEYFRAME", references: [], modes: [],
+    value: { dataType: "EXPRESSION", resolvedDataType: "COLOR",
+      value: { expressionValue: { expressionFunction: "KEYFRAME", expressionArguments: [] } } },
+  };
+  const imported = await archiveOf(seed);
+  try {
+    const { graph } = imported;
+    const [plain, card] = layers(graph);
+    const driver = graph.variables.get(card.boundVariables["effects/0/color"]);
+    sameColor(graph.resolveColorVariableForNode(card.id, driver.id), lightInk);
+    assert.ok(Object.values(driver.valuesByMode).some(value => value.expression === "UNSUPPORTED"));
+    await withClipboard(graph, graph, async ({ copy, cut, view }) => {
+      await copy([plain]);
+      const before = view.snapshot(), clipboard = written;
+      for (const action of [copy, cut]) {
+        await assert.rejects(action([plain, card]), { code: "UNSUPPORTED_CONTENT" }, action.name);
+        assert.equal(written, clipboard);
+        assert.deepEqual(view.snapshot(), before);
+        assert.deepEqual(layers(graph), [plain, card]);
+      }
+    });
+  } finally {
+    imported.close();
+  }
+  console.log(`PASS shadow colors ${from} to ${to}: aliases, alpha, modes, lengths, edits, Cut/Paste, FIG reopen and inactive expression refusal`);
 }
 
 async function deletedShadowCollection() {

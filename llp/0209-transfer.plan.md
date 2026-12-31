@@ -332,8 +332,10 @@ the refusal for local COLOR aliases on drop and inner shadows. Kiwi
 Paste converts the copied definitions between sRGB and Display P3
 before resolving each binding. Mode changes, length and color edits,
 Cut, Paste and FIG reopen keep the aliases editable. Library colors
-still refuse the batch, including through a local alias. Packaged
-Chromium measured the color change and a subsequent offset edit.
+still refuse the batch, including through a local alias. Copy and Cut
+also refuse unsupported expressions in inactive color modes before
+changing the clipboard. Packaged Chromium measured the color change
+and a subsequent offset edit.
 
 Step 47 will check how pinned Core transfers a local effect style
 whose shadow uses variables and whether edits reach every pasted user.

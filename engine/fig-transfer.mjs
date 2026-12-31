@@ -31,7 +31,7 @@ import { OPEN_PENCIL_PLUGIN_DATA, OPEN_PENCIL_PLUGIN_ID, readPluginData } from "
 import { POINT_COUNT_RANGE } from "@open-pencil/scene-graph/polygon";
 import { copyVariableTables, layerDependencies, libraryModeOf, matchLibraryResources,
   variableDependencies, withoutLibraryKey } from "@open-pencil/scene-graph/transfer";
-import { boundNumberAtScale, effectBindingField, effectBindingTarget, effectBindingVariableType,
+import { boundNumberAtScale, effectBindingField, effectBindingTarget, effectBindingVariableType, isUnsupportedVariableValue,
   mapVariableValueReferences, resolvedEffectBindings, variableValueReferences } from "@open-pencil/scene-graph/variables";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { inflateSync } from "fflate";
@@ -677,10 +677,11 @@ function validateShadowBindings(node, graph, shadowVariables) {
     if (!localShadowVariable(variable, collection) || variable.type !== type || variable.deleted || collection.deleted)
       throw unsupportedEffect();
     if (type === "COLOR") {
-      // A local alias can still lead to library colors, even in an inactive mode.
+      // FIG preserves unsupported expressions but Kiwi reads every mode strictly, even after Cut.
       for (const dependency of variableDependencies(graph, [id]).variables) {
         const driver = graph.variables.get(dependency);
-        if (!localShadowVariable(driver, graph.variableCollections.get(driver.collectionId))) throw unsupportedEffect();
+        if (!localShadowVariable(driver, graph.variableCollections.get(driver.collectionId)) ||
+            Object.values(driver.valuesByMode).some(isUnsupportedVariableValue)) throw unsupportedEffect();
       }
       const value = graph.resolveColorVariableForNode(node.id, id);
       if (!value || !colorKeys.every(key => finiteFloat(value[key]))) throw unsupportedEffect();
