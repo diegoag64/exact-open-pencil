@@ -1301,6 +1301,22 @@ extension Board {
       throw Failure("Share shrank Fit from \(fitted.scale) to \(panes[2].scale)")
     }
     print("PASS Share preserved Fit zoom when Reply shortened the pane")
+    // Return to Fit with Reply still selected, then reopen it from the other page.
+    zoomActive(to: nil)
+    try await untilRoom("Missing Fit with a remembered reply") { !busy && state?.paneCameras?[2] == nil }
+    changePage(next: true)
+    try await untilRoom("Missing second page in lower pane") { !busy && state?.page == margins.pageId }
+    picker.menu?.performActionForItem(at: 0)
+    content.layoutSubtreeIfNeeded()
+    guard input.isHiddenOrHasHiddenAncestor, panes[2].bounds.height == fitted.bounds.height else {
+      throw Failure("Expected the original pane height before opening a remembered reply")
+    }
+    try await chooseRoomThread(second.text, picker: picker)
+    content.layoutSubtreeIfNeeded()
+    guard state?.page == page, panes[2].scale == fitted.scale, editor(second)?.string == "Keep spacing draft" else {
+      throw Failure("Restoring Reply across pages changed Fit from \(fitted.scale) to \(panes[2].scale)")
+    }
+    print("PASS cross-page Share preserved Fit with a remembered reply")
     try click("room-leave")
     try await untilRoom("Leaving did not clear the selected pin thread") {
       !busy && room == nil && picker.indexOfSelectedItem == 0 && input.isHiddenOrHasHiddenAncestor

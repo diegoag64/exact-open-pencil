@@ -433,6 +433,8 @@ other pages and switching pages discarded the new comment. In the
 background AppKit capture, opening #2 restored both drafts at 200%
 in the right pane. The left stayed at 100%. Discarding page drafts
 failed the round trip. Dropping an update lost the peer reply.
+The review regression caught a remembered Reply shrinking Fit from
+89% to 81%. Measuring before opening Reply preserved 89% and the draft.
 The signed Exact build passed. Hostless verify and governs repeated
 the existing findings. Foreground interaction remains open.
 Next, qualify native Hide comments across panes and Share navigation

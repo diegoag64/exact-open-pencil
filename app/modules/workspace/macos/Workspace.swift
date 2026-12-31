@@ -417,6 +417,10 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
       refresh()
       board.visitRoomThread(thread) { [weak self] in
         guard let self, open else { return }
+        // A page visit can restore its previous Reply row. Measure Fit before
+        // opening the requested reply, just as for a fresh destination.
+        if replyTarget != nil { selectThread(nil) }
+        window?.contentView?.layoutSubtreeIfNeeded()
         focusThread(id)
       }
     }

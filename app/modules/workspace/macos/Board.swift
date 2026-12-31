@@ -743,8 +743,6 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       run(onSuccess: { [weak self] in
         guard let self, active == tab, room?.id == roomID, self.state?.page == thread.pageId,
               self.state?.activePane == source.activePane, roomComments.contains(where: { $0.id == thread.id }) else { return }
-        // Measure the destination pane after restoring its camera, before Reply changes its height.
-        window?.contentView?.layoutSubtreeIfNeeded()
         open()
       }) { [self] in
         let result: Snapshot = try await engine.request(["op": "roomViewport", "roomId": roomID,
