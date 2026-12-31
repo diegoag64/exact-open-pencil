@@ -3476,7 +3476,7 @@ class Workspace {
       if (target.disabled || tab !== this.active || !variable || variable.id !== variableId ||
           (browse && browse.id !== variableId) || description === target.value) return;
       const intent = { kind: "variableDescription", variableId, description };
-      if (this.editing) this.pendingEdits.push({ variableDescription: intent, tab });
+      if (this.editing || this.navigating) this.pendingEdits.push({ variableDescription: intent, tab });
       else if (!this.busy) this.apply(intent);
     };
     this.variableDuplicate = this.find(".variable-duplicate");
@@ -5027,7 +5027,7 @@ class Workspace {
       this.addVariableCollection.disabled = true;
       this.variableDuplicate.disabled = true;
       this.variableRemove.disabled = true;
-      this.variableDescription.disabled = true;
+      if (!navigating || !this.variableDescription.matches(":focus")) this.variableDescription.disabled = true;
       for (const button of this.variableOrder.querySelectorAll("button")) button.disabled = true;
       for (const field of this.variableCollectionGroup.querySelectorAll("input, button, select")) field.disabled = true;
       this.paddingToggle.disabled = true;
@@ -5047,6 +5047,8 @@ class Workspace {
       // A non-editing action (such as a zoom) can also own the worker.
       for (let i; !this.closed && (i = this.pendingEdits.findIndex(edit => edit.nudge)) >= 0;)
         await this.applyNudge(this.pendingEdits.splice(i, 1)[0]);
+      for (let i; !this.closed && (i = this.pendingEdits.findIndex(edit => edit.variableDescription)) >= 0;)
+        await this.applyVariableDescription(this.pendingEdits.splice(i, 1)[0]);
       followUp = this.afterEdit;
     } catch (error) {
       failure = error;
@@ -8032,6 +8034,11 @@ class Workspace {
     if (ids.length === move.ids.length && ids.every((id, i) => id === move.ids[i]))
       await this.applyOnce(move);
   }
+  async applyVariableDescription({ tab, variableDescription }) {
+    const variable = this.state?.browsedVariable;
+    if (tab === this.active && variable?.id === variableDescription.variableId && !variable.readOnly &&
+        this.state.access === "edit") await this.applyOnce(variableDescription);
+  }
   apply(intent, request, clearingGuide, draft) {
     if (intent?.kind !== "translateSelection" || !intent.gesture) this.clearNudge();
     return this.run(async () => {
@@ -8061,9 +8068,7 @@ class Workspace {
           continue;
         }
         if (edit.variableDescription) {
-          const variable = this.state.browsedVariable;
-          if (edit.tab === this.active && variable?.id === edit.variableDescription.variableId && !variable.readOnly)
-            await this.applyOnce(edit.variableDescription);
+          await this.applyVariableDescription(edit);
           continue;
         }
         if (edit.variableRename || edit.variableRemove) {
@@ -9848,8 +9853,8 @@ class Workspace {
     this.variableBrowser.hidden = !catalog.length;
     const browsed = this.state?.browsedVariable;
     const variableId = browsed?.id ?? "";
-    const disabled = !browsed || browsed.readOnly || this.state.access !== "edit" ||
-      !!this.textSelection || (this.busy && !this.editing);
+    const readOnly = !browsed || browsed.readOnly || this.state.access !== "edit" || !!this.textSelection;
+    const disabled = readOnly || (this.busy && !this.editing);
     for (const [input, value, label] of [[this.variableName, browsed?.name ?? "", name],
       [this.variableDescription, browsed?.description?.replace(/\r\n?/g, "\n") ?? "", description]]) {
       if (input.dataset.tab !== this.active || input.dataset.variableId !== variableId ||
@@ -9857,7 +9862,8 @@ class Workspace {
       input.dataset.tab = this.active;
       input.dataset.variableId = variableId;
       if (input.defaultValue !== value) input.defaultValue = value;
-      input.disabled = disabled;
+      input.disabled = disabled && !(input === this.variableDescription && !readOnly &&
+        this.navigating && input.matches(":focus"));
       input.parentElement.hidden = !browsed;
       input.previousElementSibling.textContent = label;
     }

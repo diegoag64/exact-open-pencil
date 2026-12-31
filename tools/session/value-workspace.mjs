@@ -1288,10 +1288,35 @@ try {
   await descriptionField.press("Enter");
   await tab.keyboard.insertText(coreDescription.description.split("\n")[1]);
   assert.equal(await descriptionField.inputValue(), coreDescription.description, "Enter inserts a newline");
-  await tab.evaluate(() => workspace.inspectVariableBrowser());
-  assert.equal(await descriptionField.inputValue(), coreDescription.description, "unrelated refresh keeps the draft");
+  const holdDescriptionRefresh = () => tab.evaluate(() => {
+    const ask = workspace.ask.bind(workspace);
+    workspace.ask = async (worker, message) => {
+      if (message.op === "automationSnapshot") {
+        workspace.ask = ask;
+        await new Promise(resolve => { window.releaseDescriptionRefresh = resolve; });
+      }
+      return ask(worker, message);
+    };
+    workspace.refreshAutomationTab(workspace.active, workspace.tabs.get(workspace.active));
+  });
+  await holdDescriptionRefresh();
+  const releaseDescriptionRefresh = () => tab.evaluate(() => {
+    const release = window.releaseDescriptionRefresh;
+    delete window.releaseDescriptionRefresh;
+    release();
+  });
+  await tab.waitForFunction(() => !!window.releaseDescriptionRefresh);
+  assert.ok(await descriptionField.isEditable(), "room refresh does not disable the focused description");
+  await releaseDescriptionRefresh();
+  await tab.waitForFunction(() => !workspace.tabs.get(workspace.active).automationRefresh && !workspace.busy);
+  assert.equal(await descriptionField.inputValue(), coreDescription.description, "room refresh keeps the draft");
+  assert.ok(await descriptionField.evaluate(input => input.matches(":focus")), "room refresh keeps editing focus");
   assert.deepEqual(await descriptionRequests(), [], "typing does not send an edit");
+  await holdDescriptionRefresh();
+  await tab.waitForFunction(() => !!window.releaseDescriptionRefresh);
   await descriptionField.blur();
+  assert.deepEqual(await descriptionRequests(), [], "a commit waits for the room refresh");
+  await releaseDescriptionRefresh();
   await settled();
   const descriptionEdit = { kind: "variableDescription", variableId: coreDescription.id, description: coreDescription.description };
   const checkDescription = async (description, revision, undo, redo) => {
