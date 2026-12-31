@@ -3648,7 +3648,8 @@ extension Board {
       let at = tip(on: self, at: layer)
       let pane = singlePane
       let marks = roomPins(in: pane, index: 0, page: saved.page, pan: .zero)
-      guard abs(at.x - pane.bounds.midX) < 0.01, abs(at.y - pane.bounds.midY) < 0.01,
+      guard state?.paneCameras == [PaneCamera(x: layer.x, y: layer.y, zoom: 1.5)],
+            abs(at.x - pane.bounds.midX) < 0.01, abs(at.y - pane.bounds.midY) < 0.01,
             pane.scale == 1.5, let mark = marks.pins.first, mark.selected, mark.thread.id == pin.id,
             mark.frame.minX == at.x, mark.frame.maxY == at.y
       else { throw Failure("Native Share did not center the moved pin at 150%") }
