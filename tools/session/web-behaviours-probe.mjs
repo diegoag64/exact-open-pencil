@@ -75,6 +75,10 @@ const controls = new Map([
   control("Disabled", "switch", { value, disabled: { ...value, designed: true } }),
   control("Hidden", "button"),
 ]);
+const rotated = { visible: true, width: 15, height: 15, matrix: [1, -1, 20, 1, 1, 10] };
+const rotatedBounds = behaviourBounds({ getNode: () => undefined }, rotated, node => node.matrix, () => false);
+const diamond = "polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%)";
+assert.deepEqual(rotatedBounds, { x: 5, y: 10, width: 30, height: 30, clip: diamond });
 const original = { label: "untouched", variant: "Off" };
 const overlay = element(), toggle = element(), canvas = { ...element(), tabIndex: 0, clientWidth: 640, clientHeight: 480 };
 const state = { page: "page", revision: 5, visit: 1, activePane: 0, selection: ["root"], dirty: false, undo: "", redo: "",
@@ -110,7 +114,8 @@ const ws = Object.assign(Object.create(roster["drawing-view"].view.prototype), {
     }
     return { runId, rootId, revision, visit, data: new Uint8Array([1]),
       controls: playback.sampleGraph().controls.map((control, i) => ({
-        ...control, bounds: i === 3 ? null : { x: 5 + 40 * i, y: 10, width: 30, height: 15 },
+        ...control, bounds: i === 3 ? null : i === 0 && control.interaction === "rest" ? rotatedBounds
+          : { x: 5 + 40 * i, y: 10, width: 30, height: 15 },
       })) };
   },
 });
@@ -138,11 +143,13 @@ assert.equal(button.type, "button");
 assert.equal(button.style.left, "40px");
 assert.equal(button.style.top, "30px");
 assert.equal(button.style.width, "60px");
+assert.equal(button.style.clipPath, diamond, "rotated controls must not hit outside their visible polygon");
 assert.equal(hidden.hidden, true);
 assert.equal(buttonState(), "rest");
 button.onpointerenter();
 await tick();
 assert.equal(buttonState(), "hover", "pointer enter must show hover");
+assert.equal(button.style.clipPath, "", "a rectangular variant must clear the previous clip");
 button.onpointerdown(event());
 await tick();
 assert.equal(buttonState(), "pressed");
@@ -168,7 +175,7 @@ assert.equal(overlay.children[0], button, "raster updates must preserve native f
 button.onclick(event());
 await tick();
 assert.deepEqual(messages.at(-1).triggers, [{ path: "Button", type: "click" }]);
-console.log("PASS Button hover, press, cancel, focus-visible and click with stable overlay positions");
+console.log("PASS Button hover, press, cancel, focus-visible and click with stable overlay positions and rotated clipping");
 
 assert.equal(switchButton.attrs.role, "switch");
 assert.equal(checkSwitch(switchButton), "false");

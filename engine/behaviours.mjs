@@ -168,5 +168,14 @@ export function behaviourBounds(graph, node, worldMatrix, clipsChildren) {
   const xs = points.map(([x]) => x), ys = points.map(([, y]) => y);
   const x = Math.min(...xs), y = Math.min(...ys);
   const width = Math.max(...xs) - x, height = Math.max(...ys) - y;
-  return [x, y, width, height].every(Number.isFinite) ? { x, y, width, height } : null;
+  if (![x, y, width, height].every(Number.isFinite)) return null;
+  const bounds = { x, y, width, height };
+  if (points.some(([px, py], i) => {
+    const [qx, qy] = points[(i + 1) % points.length];
+    return px !== qx && py !== qy;
+  })) {
+    bounds.clip = `polygon(${points.map(([px, py]) =>
+      `${(px - x) / width * 100}% ${(py - y) / height * 100}%`).join(", ")})`;
+  }
+  return bounds;
 }

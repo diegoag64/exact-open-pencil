@@ -10523,6 +10523,7 @@ class Workspace {
       const width = bounds.width * scale, height = bounds.height * scale;
       button.hidden = left >= viewport.width || top >= viewport.height || left + width <= 0 || top + height <= 0;
       Object.assign(button.style, { left: left + "px", top: top + "px", width: width + "px", height: height + "px" });
+      button.style.clipPath = bounds.clip ?? "";
     }
   }
   motionViewport(pane) {
