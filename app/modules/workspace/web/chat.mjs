@@ -116,17 +116,14 @@ function reply(turn, move) {
   return item;
 }
 
-export function drawAgentPreview(ctx, agent, page, revision, scale, layerRows) {
+export function drawAgentPreview(ctx, agent, page, revision, scale) {
   const preview = agent?.preview;
   if (!preview || preview.revision !== revision || agent.conversation.at(-1)?.page !== page.page) return;
   const { id, x, y } = preview.intent;
-  const row = page.rows.flatMap(layerRows).find(row => row.id === id);
-  if (!row || row.hidden || (row.nested && !row.moveOrigin)) return;
-  // Move intents use parent-local coordinates. Nested movable frames have
-  // untransformed ancestors and the projection records their local origin.
+  const row = preview.bounds ?? page.rows.find(row => row.id === id);
+  if (!row || row.hidden) return;
   ctx.save();
-  ctx.translate(x + (row.moveOrigin ? row.x - row.moveOrigin.x : 0),
-                y + (row.moveOrigin ? row.y - row.moveOrigin.y : 0));
+  ctx.translate(preview.bounds?.x ?? x, preview.bounds?.y ?? y);
   if (row.axes) ctx.transform(...row.axes);
   ctx.fillStyle = "#7c3aed20";
   ctx.fillRect(0, 0, row.width, row.height);

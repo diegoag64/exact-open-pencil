@@ -12274,7 +12274,7 @@ class Workspace {
     if (grid) drawPixelGrid(ctx, displayScale * ratio, (preview?.left ?? left) * ratio,
       (preview?.top ?? top) * ratio, pageColor);
     if (!sample && !slide && index === (this.state.activePane ?? 0))
-      drawAgentPreview(ctx, this.tabs.get(this.active)?.agent, page, this.state.revision, displayScale, layerRows);
+      drawAgentPreview(ctx, this.tabs.get(this.active)?.agent, page, this.state.revision, displayScale);
     const mark = this.documentFind?.mark;
     if (mark && mark.pane === index && mark.page === page.page && mark.revision === this.state.revision &&
         !sample && !this.textSelection && selection.length === 1 && selection[0] === mark.nodeId) {

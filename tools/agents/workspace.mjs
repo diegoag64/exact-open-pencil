@@ -240,6 +240,12 @@ async function run(engine, origin) {
     await control(nested.id, "send", "Move a nested frame");
     current = await turn("nested");
     await current.commit("overflow", move(nested, 10000));
+    await current.preview("safe", move(nested, 20));
+    await expect(chat).toContainText("Preview at X 20, Y 40");
+    await expect.poll(previewPixels).toBeGreaterThan(100);
+    assert.deepEqual((await state(nested.id)).preview.bounds, { x: 100, y: 100, width: 50, height: 50 });
+    await checkRevision(0);
+    await shot("nested");
     await current.commit("safe", move(nested, 20));
     await current.done();
     assert.deepEqual(await settled(nested.id, 1), [{ state: "completed", calls: ["refused", "committed"] }]);

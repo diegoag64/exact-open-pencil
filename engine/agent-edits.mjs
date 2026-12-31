@@ -104,6 +104,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     if (event.type === "preview") {
       call.state = "preview";
       call.preview = view.canMove(intent.id) ? { intent, revision: state.revision } : null;
+      if (call.preview && view.nestedMoveBounds) call.preview.bounds = view.nestedMoveBounds(intent);
       return;
     }
     const before = view.undoStep();

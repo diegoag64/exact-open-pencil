@@ -983,12 +983,14 @@ if __name__ == "__main__":
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { figFormat } from "@open-pencil/core/io";
 const graph = new SceneGraph(), page = graph.getPages()[0];
-const parent = graph.createNode("FRAME", page.id, { width: 200, height: 200, clipsContent: false });
+// A non-leading frame can lack child hit rows even for movable children.
+graph.createNode("RECTANGLE", page.id, { width: 40, height: 40 });
+const parent = graph.createNode("FRAME", page.id, { x: 80, y: 60, width: 200, height: 200, clipsContent: false });
 graph.createNode("FRAME", parent.id, { width: 50, height: 50 });
 const { data } = await figFormat.writeDocument(graph);
 await Bun.write(process.argv[1] + "/nested.fig", data);
 const { graph: saved } = await figFormat.readDocument({ name: "nested.fig", data });
-const root = saved.getChildren(saved.getPages()[0].id)[0];
+const root = saved.getChildren(saved.getPages()[0].id).find(node => node.type === "FRAME");
 await Bun.write(process.argv[1] + "/nested.id", root.childIds[0]);
 """, str(capture)], cwd=SOURCE, check=True)
             result = subprocess.run(["node", ROOT / "tools/agents/workspace.mjs", SOURCE, dist, capture])
