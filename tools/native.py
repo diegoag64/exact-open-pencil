@@ -122,7 +122,8 @@ window.exchange = async message => {
   if (message.op === "testSeedBadge") return JSON.stringify(seedBadge());
   if (message.op === "testSpecInstance") {
     const { id, phase, markdown } = message;
-    return JSON.stringify(JSON.stringify({ phase, markdown, data: instanceSnapshot(id) }));
+    const data = instanceSnapshot(id);
+    return JSON.stringify({ iconId: data.iconId, minusId: data.minusId, trace: JSON.stringify({ phase, markdown, data }) });
   }
   if (message.op === "testSpecTokens") {
     const { phase, markdown, undo, redo } = message;
