@@ -807,18 +807,30 @@ private final class Drawing: LocalWorkspace_DrawingView {
   }
 
   private var diagnosticsUpdate: Task<Void, Never>?
+  private var displayedRetention: Int?
 
   @objc private func refreshDiagnostics(_ change: Notification? = nil) {
     let cleared = change?.object as? Drawing === self
+    let pruneFailed = change?.object as? ScopedFileRecords.RetentionResult == .overflow
     diagnosticsUpdate?.cancel()
     diagnosticsUpdate = Task { [weak self] in
-      let stats = try? await ScopedFileRecords.shared.diagnosticsStats()
+      let (limit, stats) = await ScopedFileRecords.shared.diagnosticsSnapshot()
       guard !Task.isCancelled, let self else { return }
+      // A new event or Clear must not discard an in-progress custom edit.
+      if limit == nil || displayedRetention != limit {
+        displayedRetention = limit
+        try? emitDiagnosticsRetention(limit.map(String.init) ?? "unavailable")
+      }
       guard let stats else {
-        try? emitDiagnosticsLog("")
+        try? emitDiagnosticsLog(pruneFailed ? "overflow|" : "")
         return
       }
-      let status = stats.count == 0 ? (cleared ? "cleared" : "empty") : "ready"
+      let status: String
+      if let limit, stats.count > limit {
+        status = "overflow"
+      } else {
+        status = stats.count == 0 ? (cleared ? "cleared" : "empty") : "ready"
+      }
       try? emitDiagnosticsLog("\(status)|\(stats.count)|\(stats.sizeKB)")
     }
   }
@@ -1081,10 +1093,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitCloseLabels(closing.toString())
     try? emitThemeLabels(theme.toString())
     try? emitMotionLabels(motion.toString())
-    // Retention and the event list are still web-only.
-    var diagnosticLabels = diagnostics.toString().components(separatedBy: "|")
-    if diagnosticLabels.count > 7 { diagnosticLabels[7] = "" }
-    try? emitDiagnosticsLabels(diagnosticLabels.joined(separator: "|"))
+    try? emitDiagnosticsLabels(diagnostics.toString())
     try? emitFallbackLabels(module.forProperty("fallbackLabels")?.forProperty(code)?.toString() ?? "")
     cacheLanguage = code
     try? emitFontCacheLabels(module.forProperty("fontCacheLabels")?.forProperty(code)?.toString() ?? "")
@@ -1200,6 +1209,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
       NotificationCenter.default.removeObserver(self, name: changed, object: nil)
       diagnosticsUpdate?.cancel()
       if shown {
+        displayedRetention = nil
         try emitDiagnosticsState(board.diagnosticsEnabled ? "on" : "off")
         NotificationCenter.default.addObserver(self, selector: #selector(refreshDiagnostics), name: changed, object: nil)
         refreshDiagnostics()
@@ -1209,6 +1219,19 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if case .setDiagnostics(let enabled) = command {
       board.diagnosticsEnabled = enabled
       try emitDiagnosticsState(board.diagnosticsEnabled == enabled ? (enabled ? "on" : "off") : "unavailable")
+      return
+    }
+    if case .setDiagnosticsRetention(let value) = command {
+      Task { [weak self] in
+        let result = await ScopedFileRecords.shared.setDiagnosticsRetention(value)
+        switch result {
+        case .invalid: try? self?.emitDiagnosticsRetention("invalid")
+        case .unavailable: try? self?.emitDiagnosticsRetention("unavailable")
+        case .saved, .overflow:
+          self?.displayedRetention = nil
+          NotificationCenter.default.post(name: ScopedFileRecords.diagnosticsChanged, object: result)
+        }
+      }
       return
     }
     if case .clearDiagnostics = command {

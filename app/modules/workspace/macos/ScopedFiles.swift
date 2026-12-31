@@ -108,6 +108,48 @@ actor ScopedFileRecords {
 
   static let diagnosticsChanged = Notification.Name("pencil.diagnosticsChanged")
   private var diagnosticsLog: URL { root.appendingPathComponent("diagnostics.json") }
+  private var retentionFile: URL { root.appendingPathComponent("preferences/diagnostics-retention") }
+  private static let retentionRange = 50...20_000
+
+  private func diagnosticsRetention() throws -> Int {
+    guard let bytes = try read(retentionFile),
+          let number = Double(String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)),
+          number.isFinite else { return 500 }
+    let range = Self.retentionRange
+    return Int(min(Double(range.upperBound), max(Double(range.lowerBound), number.rounded())))
+  }
+
+  // Commit the policy first. An interrupted or refused prune leaves the
+  // original log and the new bound, so Settings can offer Retry on relaunch.
+  enum RetentionResult { case invalid, unavailable, overflow, saved }
+
+  func setDiagnosticsRetention(_ value: String) -> RetentionResult {
+    guard value.allSatisfy({ $0.isASCII && $0.isNumber }),
+          let limit = Int(value), Self.retentionRange.contains(limit) else { return .invalid }
+    do {
+      try write(Data(String(limit).utf8), to: retentionFile)
+    } catch { return .unavailable }
+    do {
+      let events = try readDiagnostics()
+      if events.count > limit { try writeDiagnostics(events, limit: limit) }
+    } catch { return .overflow }
+    return .saved
+  }
+
+  private func writeDiagnostics(_ events: [[String: Any]], limit: Int) throws {
+    var retained = events
+    if events.count > limit {
+      // Match IndexedDB's by-timestamp index, including primary-key ties.
+      let indexed = try events.map { event in
+        guard let timestamp = event["timestamp"] as? NSNumber, CFGetTypeID(timestamp) != CFBooleanGetTypeID(),
+              let id = event["id"] as? String else { throw CocoaError(.fileReadCorruptFile) }
+        return (timestamp: timestamp.doubleValue, id: id, event: event)
+      }
+      let ordered = indexed.sorted { ($0.timestamp, $0.id) < ($1.timestamp, $1.id) }
+      retained = ordered.suffix(limit).map(\.event)
+    }
+    try write(JSONSerialization.data(withJSONObject: retained), to: diagnosticsLog)
+  }
 
   private func readDiagnostics() throws -> [[String: Any]] {
     guard let bytes = try read(diagnosticsLog) else { return [] }
@@ -117,7 +159,11 @@ actor ScopedFileRecords {
     return events
   }
 
-  func diagnosticsStats() throws -> (count: Int, sizeKB: Int) {
+  func diagnosticsSnapshot() -> (limit: Int?, stats: (count: Int, sizeKB: Int)?) {
+    (try? diagnosticsRetention(), try? diagnosticsStats())
+  }
+
+  private func diagnosticsStats() throws -> (count: Int, sizeKB: Int) {
     let events = try readDiagnostics()
     // Match JSON.stringify(events).length in Settings, including the empty array.
     let compact = try JSONSerialization.data(withJSONObject: events, options: .withoutEscapingSlashes)
@@ -144,8 +190,7 @@ actor ScopedFileRecords {
         "errorCode": NSNull(), "retryable": NSNull()
       ] as [String: Any]
     ])
-    let retained = Array(events.suffix(500))
-    try write(JSONSerialization.data(withJSONObject: retained), to: diagnosticsLog)
+    try writeDiagnostics(events, limit: diagnosticsRetention())
     await MainActor.run {
       NotificationCenter.default.post(name: Self.diagnosticsChanged, object: nil)
     }

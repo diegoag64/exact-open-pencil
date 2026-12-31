@@ -3827,7 +3827,8 @@ def verify_limit_tabs(product, folder):
     buttons = ["settings-diagnostics", "settings-clear-diagnostics", "settings-online-fonts",
                "settings-clear-fonts", "settings-fallbacks"]
     limits = ["limit-10", "limit-25", "limit-50", "limit-100", "custom-limit"]
-    order = ["settings-theme", "settings-motion", *buttons, "settings-zoom-speed", *limits]
+    order = ["settings-theme", "settings-motion", buttons[0], "settings-diagnostics-retention",
+             *buttons[1:], "settings-zoom-speed", *limits]
     for steps in range(1, len(order) + 1):
         name = "welcome-limit-tabs-" + str(steps)
         launch(product, work, name, "press:settings-open;wait:550;" + "tab;wait:100;" * steps + "wait:200")
@@ -4068,7 +4069,7 @@ def verify_diagnostics(product, folder, visual_out=None):
         assert ("Could not save this setting on this device." in texts) == (name == "refused"), trial
         # Probe texts include the heading of the closed confirmation dialog.
         assert texts.count("Clear diagnostics") == 2, trial
-        assert not {"Diagnostics retention", "✓  Online fonts"} & set(texts), trial
+        assert "Diagnostics retention" in texts and "✓  Online fonts" not in texts, trial
         assert (preference.read_text() if preference.exists() else None) == saved, trial
         if name not in ("default", "relaunch", "restored"):
             continue
@@ -4133,7 +4134,7 @@ def verify_diagnostics(product, folder, visual_out=None):
         if name == "larger":
             assert texts.count("Effacer les diagnostics") == 2, trial
         if name == "malformed":
-            assert texts.count("Effacer les diagnostics") == 1, trial
+            assert texts.count("Effacer les diagnostics") == 2, trial
         assert logs[0].read_bytes() == data, trial
 
     log = logs[0]
@@ -4179,14 +4180,80 @@ def verify_diagnostics(product, folder, visual_out=None):
     check_clear("cleared-enabled", ";press:settings-diagnostics;wait:300" + ask + confirm,
                 removed=True, enabled=True, message=cleared)
     check_clear("empty-enabled", try_empty, removed=True, enabled=True)
+
+    # Reverse insertion order and primary keys relative to timestamps, as on web.
+    seeded = [dict(events[1], timestamp=i * 1000, id=events[1]["id"][:-3] + f"{103-i:03}",
+                   sessionId="検" * (1021 if i == 53 else 17)) for i in range(1, 103)]
+    log.write_text(json.dumps(seeded[::-1]))
+    limit = log.parent / "preferences/diagnostics-retention"
+    choose = ";select:settings-diagnostics-retention:"
+    custom = choose + "custom;wait:250"
+    edit = ";type:retention-input:"
+    enter = ";wait:150;submit:retention-input"
+    invalid = "Enter a whole number from 50 to 20000."
+    refused = "Could not save this setting on this device."
+    overflow = "Older events could not be removed."
+
+    def retention(name, script, saved, expected, *, error=None, focus=None, enabled=False):
+        trial = "welcome-diagnostics-retention-" + name
+        compact = json.dumps(expected, ensure_ascii=False, separators=(",", ":"))
+        kb = (len(compact.encode("utf-16-le")) + 2047) // 2048
+        texts = settings(trial, show + script + ";wait:500", f"{len(expected)} events · {kb} KB", focus=focus)
+        assert [t for t in texts if t in (invalid, refused, overflow)] == ([error] if error else []), trial
+        assert ("Retry" in texts) == (error == overflow), trial
+        assert ("✓  Local diagnostics" if enabled else "Local diagnostics") in texts, trial
+        assert preference.read_text() == ("true" if enabled else "false"), trial
+        assert (limit.read_text() if limit.exists() else None) == saved, trial
+        assert json.loads(log.read_bytes()) == expected, trial
+        assert sibling.read_bytes() == b"other storage record" and fixture.read_bytes() == original, trial
+        return texts
+
+    retention("default", ";press:settings-diagnostics" + custom, None, seeded[::-1], focus="retention-input")
+    retention("preset", choose + "1000", "1000", seeded[::-1])
+    kept = seeded[-100:]
+    retention("lower", choose + "100", "100", kept)
+    retention("reset", custom + edit + "50;press:retention-reset", "500", kept)
+    retention("restore", choose + "100", "100", kept)
+    for index, value in enumerate(["49", "20001", "50.5", "0x32", ""]):
+        retention(f"invalid-{index}", custom + edit + value + enter, "100", kept, error=invalid)
+    retention("tab", custom + edit + "50;tab", "100", kept, focus="retention-apply")
+    retention("maximum", custom + edit + "20000;press:retention-apply", "20000", kept)
+    before = log.read_bytes()
+    lower = ";focus:retention-input" + edit + "50" + enter
+    try:
+        limit.parent.chmod(0o500)
+        retention("refused", lower, "20000", kept, error=refused)
+        assert log.read_bytes() == before
+    finally:
+        limit.parent.chmod(0o700)
+    try:
+        log.parent.chmod(0o500)
+        retention("overflow", lower, "50", kept, error=overflow)
+        assert log.read_bytes() == before
+    finally:
+        log.parent.chmod(permissions)
+    retention("interrupted", "", "50", kept, error=overflow)
+    retention("retry", ";press:retention-retry", "50", seeded[-50:])
+    retention("relaunch", ";focus:retention-input", "50", seeded[-50:], focus="retention-input")
+    retention("enable", ";press:settings-diagnostics", "50", seeded[-50:], enabled=True)
+    fixture.write_bytes(b"PRIVATE_BODY")
+    try:
+        output = launch(product, work, "welcome-diagnostics-retention-open", "press:open;wait:3000")
+        assert "unexpected diagnostics request" not in output and "Invalid FIG chunks" in output
+        assert fixture.read_bytes() == b"PRIVATE_BODY"
+    finally:
+        fixture.write_bytes(original)
+    appended = json.loads(log.read_bytes())[-1]
+    assert appended["timestamp"] > seeded[-1]["timestamp"] and appended["name"] == "document.operation.failed"
+    retention("appended", "", "50", seeded[-49:] + [appended], enabled=True)
     if visual_out:
         visual_out.mkdir(parents=True, exist_ok=True)
         shutil.copy(work / "welcome-diagnostics-relaunch-host.png", visual_out / "0404-native-diagnostics.png")
         shutil.copy(work / "welcome-diagnostics-recorded-host.png", visual_out / "0404-native-stats.png")
         shutil.copy(work / "welcome-diagnostics-relaunch-open-host.png", visual_out / "0404-native-open.png")
-        for name in ("prompt", "failed", "cleared"):
+        for name in ("prompt", "failed", "cleared", "retention-overflow", "retention-relaunch"):
             shutil.copy(work / f"welcome-diagnostics-{name}-host.png", visual_out / f"0404-native-{name}.png")
-    print("Passed native diagnostics preference, FIG failures, localized sizes, Clear cancellation, refusal, retry and relaunch")
+    print("Passed native diagnostics preference, FIG failures, localized sizes, Clear, retention, refusal, retry and relaunch")
 
 
 def verify_settings(product, folder):
