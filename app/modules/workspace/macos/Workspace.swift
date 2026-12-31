@@ -1003,6 +1003,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
       return (label(title), detail.replacingOccurrences(of: "{duration}", with: result.bucket.label))
     case .runtime(let name): return (label("runtimeError").replacingOccurrences(of: "{name}", with: name), "")
     case .chatCompleted(let reason): return (label("chatCompleted"), reason)
+    case .chatFailed: return (label("chatFailed"), "AgentTurnError")
     case .toolFailure(let tool, let duration):
       let detail = duration.map { label("durationMs").replacingOccurrences(of: "{ms}", with: String($0)) }
       return (label("toolFailed").replacingOccurrences(of: "{tool}", with: tool), detail ?? "")
