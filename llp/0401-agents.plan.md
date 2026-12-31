@@ -23,6 +23,8 @@
 
 **Step 10.** Kill an offline child process while AppKit displays its move preview. Require a failed reply, discarded preview and unchanged documents. Regenerate explicitly, verify a new process commits once and undo the reply. Stop a third live child.
 
+**Step 11.** Kill the offline process after a committed move and a second preview. Undo and redo the failed reply's first move. With another document active, regenerate on the original host and check the rollback before the new child commits. Return to the owner and undo the replacement once.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -45,4 +47,6 @@
 
 [Step 10 evidence](../evidence/0401.md#step-10-offline-process-exit-and-reconnect) replaces the simulated exit with SIGKILL in a separate AppKit trial. The native host starts an offline process on demand. Regenerate preserves the failed turn and retries in a fresh child. The witness checks preview pixels, duplicate output, reply undo and Stop.
 
-Next, exercise a process exit after one committed call and a second preview, then retry while another tab is active. Check the first commit and its undo boundary across failure and regeneration. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 11 evidence](../evidence/0401.md#step-11-process-exit-after-a-commit) covers the failed reply's surviving move, discarded second preview and Undo/Redo. Regeneration on the parked host rolls back the first move before a fresh child commits. A control that skips this rollback fails at the parked preview.
+
+Next, insert a manual edit after the partial failure and verify that regeneration respects the intervening undo step. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
