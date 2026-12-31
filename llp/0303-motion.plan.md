@@ -110,7 +110,11 @@ Step 45 lets a Tooltip alone enable selected-root web playback. A private Open v
 
 The review recheck covers content and trigger slots that move between variants. A trigger delegates focus to a visible, enabled Button and keeps a keyboard target when the child is disabled or offscreen. The active trigger determines the description and focus hold. Blur also releases a focused Button that moved out of the trigger.
 
-Next: add read-only Popover playback with outside dismissal and focus return. Dialog handling and Lottie remain open. Native presenter keyboard parity awaits a native presenter route.
+Step 46 adds read-only Popover playback in the selected web root. A frame or its Button opens Settings. Escape from the open-only Switch returns focus to the trigger, and an outside press dismisses the panel. Chromium and WebKit preserved the authored FIG. Suppressing focus return or outside dismissal failed the corresponding assertion. The [Step 46 proof](../evidence/0303.md#step-46-read-only-popover-playback) records pixels, Exact checks and hostless limits.
+
+The Step 46 recheck covers renamed triggers, reused slot paths and a trigger bound only in the open variant. A nested Button drives the trigger's interaction colours. Tab reaches open-only content before its sibling, while pointer input follows first-on-top paint order. Hit targets retain Step 40's rectangular bounds at rounded corners.
+
+Next: add read-only Dialog playback with backdrop and focus containment. Lottie and native preview remain open. Native presenter keyboard parity awaits a native presenter route.
 
 ## Verification
 
@@ -162,3 +166,4 @@ Next: add read-only Popover playback with outside dismissal and focus return. Di
 - [Step 43: Timed web Switch opacity](../evidence/0303.md#step-43-timed-web-switch-opacity)
 - [Step 44: Mid-flight Switch opacity reversal](../evidence/0303.md#step-44-mid-flight-switch-opacity-reversal)
 - [Step 45: Read-only Tooltip playback](../evidence/0303.md#step-45-read-only-tooltip-playback)
+- [Step 46: Read-only Popover playback](../evidence/0303.md#step-46-read-only-popover-playback)

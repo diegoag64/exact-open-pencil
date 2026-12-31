@@ -26,11 +26,89 @@ function variants(graph, page, kind, y, property, palette, binding) {
   });
 }
 
+const solid = (r, g, b) => [{ type: "SOLID", visible: true, opacity: 1,
+  color: { r: r / 255, g: g / 255, b: b / 255, a: 1 } }];
+
+function popoverDocument(generateId, fixture) {
+  const nested = fixture === "nested-popover";
+  const unbound = fixture === "unbound-popover";
+  const panelOnly = fixture === "panel-only-popover";
+  const replacement = fixture === "replacement-popover";
+  const initiallyOpen = fixture === "open-popover" || unbound || panelOnly;
+  const graph = new SceneGraph(generateId);
+  const [page] = graph.getPages();
+  function label(frame, text, width = frame.width) {
+    graph.createNode("TEXT", frame.id, {
+      name: "Label", text, fontFamily: "Inter", fontSize: 18, width, height: frame.height,
+      textAlignHorizontal: "CENTER", textAlignVertical: "CENTER", fills: solid(255, 255, 255),
+    });
+  }
+  const toggle = variants(graph, page, "switch", 580, "Checked", {
+    Off: [90, 100, 114], On: [30, 175, 112],
+  }, { booleans: { value: { propertyId: "Checked", off: "Off", on: "On" } } });
+  toggle.forEach((variant, index) => label(variant, index ? "On" : "Off"));
+  const [button] = nested ? variants(graph, page, "button", 690, "Interaction", {
+    Default: [72, 66, 210], Hover: [40, 140, 220],
+  }, { states: { propertyId: "Interaction", rest: "Default", hover: "Hover" } }) : [];
+  if (button) label(button, "Settings");
+  const colors = { Default: [72, 66, 210], Focus: [220, 100, 40],
+    Hover: [20, 160, 110], Pressed: [130, 60, 180] };
+  const interactions = nested ? Object.keys(colors) : ["Default"];
+  const set = graph.createNode("COMPONENT_SET", page.id, {
+    name: "Popover", y: 800, width: 540, height: 180 * interactions.length + 10,
+    componentPropertyDefinitions: [{ id: "Open", name: "Open", type: "VARIANT",
+      defaultValue: "Off", variantOptions: ["Off", "On"] },
+      { id: "Interaction", name: "Interaction", type: "VARIANT",
+        defaultValue: "Default", variantOptions: interactions }],
+  });
+  graph.updateNode(set.id, { pluginData: withBehaviour(set, {
+    kind: "popover", booleans: { open: { propertyId: "Open", off: "Off", on: "On" } },
+    ...(nested && { states: { propertyId: "Interaction", rest: "Default", focus: "Focus", hover: "Hover", pressed: "Pressed" } }),
+    parts: { trigger: "target", content: "panel" }, texts: {}, numbers: {},
+  }) });
+  const slot = propertyId => [{ field: "SLOT_CONTENT", propertyId }];
+  const [closed, opened] = interactions.flatMap((interaction, row) => ["Off", "On"].map((value, index) => {
+    const component = graph.createNode("COMPONENT", set.id, {
+      name: `Open=${value}, Interaction=${interaction}`, x: 12 + index * 264, y: 12 + row * 180,
+      width: 240, height: 160, componentPropertyValues: { Open: value, Interaction: interaction },
+    });
+    const hasTrigger = index ? !(panelOnly || replacement) : fixture !== "unreachable-popover";
+    if (hasTrigger) {
+      const trigger = graph.createNode("FRAME", component.id, {
+        name: fixture === "open-popover" && !index ? "Panel" : "Trigger",
+        x: 48, y: 8, width: 144, height: 48, cornerRadius: 10,
+        componentPropertyReferences: unbound && !index ? [] : slot("target"), fills: solid(...colors[interaction]),
+      });
+      if (button) graph.createInstance(button.id, trigger.id, { name: "Settings", x: 24 });
+      else label(trigger, "Settings");
+    }
+    if (index) {
+      const content = graph.createNode("FRAME", component.id, {
+        name: replacement ? "Trigger" : "Panel", y: 72, width: 240, height: 80, cornerRadius: 14,
+        componentPropertyReferences: slot("panel"), fills: solid(28, 35, 60), visible: false,
+      });
+      label(content, "Wi-Fi", 128);
+      graph.createInstance(toggle[0].id, content.id, { name: "Wi-Fi", x: 128, y: 16 });
+    }
+    return component;
+  }));
+  const root = graph.createNode("FRAME", page.id, {
+    name: "Popover stage", width: 440, height: 280, fills: solid(245, 247, 255),
+  });
+  const instance = graph.createInstance(initiallyOpen ? opened.id : closed.id, root.id, { x: 100, y: 60 });
+  if (nested) {
+    // The next tab stop sits directly beneath the open panel's Switch.
+    graph.updateNode(root.id, { layoutMode: "HORIZONTAL", itemReverseZIndex: true });
+    graph.updateNode(instance.id, { layoutPositioning: "ABSOLUTE" });
+    const sibling = graph.createInstance(toggle[1].id, root.id, { name: "Sibling", x: 228, y: 148 });
+    graph.updateNode(sibling.id, { layoutPositioning: "ABSOLUTE" });
+  }
+  return graph;
+}
+
 function tooltipDocument(generateId, nested) {
   const graph = new SceneGraph(generateId);
   const [page] = graph.getPages();
-  const solid = (r, g, b) => [{ type: "SOLID", visible: true, opacity: 1,
-    color: { r: r / 255, g: g / 255, b: b / 255, a: 1 } }];
   const set = graph.createNode("COMPONENT_SET", page.id, {
     name: "Tooltip", y: 280, width: 390, height: 144,
     componentPropertyDefinitions: [{ id: "Open", name: "Open", type: "VARIANT",
@@ -104,6 +182,7 @@ if (mode === "compare") {
   const original = await projection("behaviours");
   const transition = await projection("transition");
   const tooltip = await projection("tooltip");
+  const popover = await projection("popover");
   for (const browser of ["chromium", "webkit"]) {
     const before = await projection(browser + "-before");
     const after = await projection(browser + "-after");
@@ -115,6 +194,8 @@ if (mode === "compare") {
     console.log("PASS", browser, "before/midpoint/reversing FIG retains authored opacity, structure and behaviour metadata");
     assert.deepEqual(await projection(browser + "-tooltip"), tooltip, browser + " open Tooltip FIG");
     console.log("PASS", browser, "open Tooltip copy retains visibility, slots, text and authored variant");
+    assert.deepEqual(await projection(browser + "-popover"), popover, browser + " open Popover FIG");
+    console.log("PASS", browser, "open Popover copy retains the authored panel and Switch");
   }
 } else {
   let localId = 0;
@@ -140,6 +221,11 @@ if (mode === "compare") {
   await Bun.write(file("transition"), (await figFormat.writeDocument(timed.graph)).data);
   const tooltip = tooltipDocument(() => `2:${++localId}`);
   await Bun.write(file("tooltip"), (await figFormat.writeDocument(tooltip)).data);
+  for (const fixture of ["popover", "nested-popover", "open-popover", "unbound-popover",
+    "replacement-popover", "panel-only-popover", "unreachable-popover"]) {
+    const popover = popoverDocument(() => `2:${++localId}`, fixture);
+    await Bun.write(file(fixture), (await figFormat.writeDocument(popover)).data);
+  }
   for (const state of ["enabled", "disabled", "offscreen", "moved", "leaving"]) {
     const nestedTooltip = tooltipDocument(() => `2:${++localId}`, state);
     await Bun.write(file(state + "-tooltip"), (await figFormat.writeDocument(nestedTooltip)).data);

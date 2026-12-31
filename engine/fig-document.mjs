@@ -14,7 +14,7 @@ import { collectionsBoundIn } from "@open-pencil/scene-graph/variables";
 import { faceStyleKey } from "@open-pencil/scene-graph/font-style";
 import { toExtendedSRGB } from "@open-pencil/scene-graph/color";
 import { isVisibleMask } from "@open-pencil/scene-graph/masks";
-import { axisSizing, counterAxisSpacingOf, flowChildren, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH } from "@open-pencil/scene-graph/layout";
+import { axisSizing, counterAxisSpacingOf, flowChildren, MAX_GRID_TRACKS, MAX_LAYOUT_LENGTH, paintOrder } from "@open-pencil/scene-graph/layout";
 import { frameLabelPlacement } from "selection-placement";
 import { fitViewport, SELECTION_INSETS } from "viewport-fit";
 import { pointAtArc, textPathStartArc } from "../node_modules/@open-pencil/core/dist/text/path/sampling.js";
@@ -382,7 +382,7 @@ function behaviourRoot(state) {
 
 function behaviourTarget(state) {
   const rootId = behaviourRoot(state);
-  if (rootId && playbackControls(graph, rootId, { behaviourControls, openedControls, resolvePlayState }).size)
+  if (rootId && playbackControls(graph, rootId, { behaviourControls, openedControls, resolvePlayState, findLayerByPath }).size)
     return { rootId };
 }
 
@@ -2961,6 +2961,23 @@ function behaviourText(preview, node) {
   return preview.getChildren(node.id).map(child => behaviourText(preview, child)).filter(Boolean).join(" ");
 }
 
+// Keep DOM order for keyboard traversal, but hit test in the renderer's
+// paint order, including first-on-top auto layouts and their descendants.
+function behaviourHitBounds(preview, rootId) {
+  const order = new Map();
+  function visit(node) {
+    if (!node?.visible || order.has(node.id)) return;
+    order.set(node.id, order.size);
+    for (const id of paintOrder(node)) visit(preview.getNode(id));
+  }
+  visit(preview.getNode(rootId));
+  return node => {
+    const bounds = behaviourBounds(preview, node, getWorldMatrix, clipsChildren);
+    if (bounds) bounds.zIndex = order.get(node.id);
+    return bounds;
+  };
+}
+
 async function renderBehaviour(run, viewport, time, triggers) {
   const { page, rootId } = run;
   const { width, height } = viewport;
@@ -2994,18 +3011,19 @@ async function renderBehaviour(run, viewport, time, triggers) {
     renderer.syncFontGeneration();
     releaseStaleBehaviour(view.snapshot());
     if (behaviourRun !== run) throw Error("Stale behaviour run");
+    const hitBounds = behaviourHitBounds(preview, rootId);
     const controls = sample.controls.map(control => {
-      if (control.kind === "tooltip") {
-        const trigger = findLayerByPath(preview, rootId, control.trigger);
+      if (control.kind === "tooltip" || control.kind === "popover") {
+        const trigger = control.trigger && findLayerByPath(preview, rootId, control.trigger);
         const content = control.open && findLayerByPath(preview, rootId, control.content);
         return { ...control, name: behaviourText(preview, trigger) || trigger?.name,
-          bounds: behaviourBounds(preview, trigger, getWorldMatrix, clipsChildren),
+          bounds: hitBounds(trigger),
           description: behaviourText(preview, content) || content?.name,
-          contentBounds: behaviourBounds(preview, content, getWorldMatrix, clipsChildren) };
+          contentBounds: hitBounds(content) };
       }
       const node = findLayerByPath(preview, rootId, control.path);
       return { ...control, name: node?.name,
-        bounds: behaviourBounds(preview, node, getWorldMatrix, clipsChildren) };
+        bounds: hitBounds(node) };
     });
     const data = renderToBytes(ck, renderer, {
       graph: preview, pageId: page, width, height,
