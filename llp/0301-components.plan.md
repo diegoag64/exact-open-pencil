@@ -111,4 +111,6 @@ Chromium and WebKit reopened both Orbit badges without their stars. The captures
 
 [Step 38 evidence](../evidence/0301.md#step-38-redo-on-parts-after-the-second-save) covers Redo after saving the restored copy. Step 37 missed a refused Redo. The new checks follow Core’s history labels and dirty state as Redo hides all five Marks, Undo returns to the clean second save and Redo hides them again. Chromium and WebKit reopen three independent FIGs. The slot and both nested badges match Core on first visiting Choices.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next, branch the history on Parts by renaming Show mark after the second save. Check that the new edit clears Redo, Undo returns to the saved checkpoint and the renamed FIG preserves both badges and the assigned slot. Native workspace parity remains open.
+[Step 39 evidence](../evidence/0301.md#step-39-rename-show-mark-on-parts-after-the-second-save) covers renaming Show mark to Show star after the second save on Parts. Step 38 missed a stale Redo label. The new checks verify that the rename clears Redo and Undo restores the clean checkpoint. Redo reapplies the rename. Both nested badges and the assigned slot match Core on reopening the third FIG.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next, reopen the renamed FIG and turn off Show star on Parts while Choices is pending. Check that the reopened binding still drives both badges and the assigned slot through save, Undo and another FIG round trip. Native workspace parity remains open.
