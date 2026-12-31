@@ -18,9 +18,12 @@ import {
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { componentPropertyDefinitions, exposableInstances, exposedInstances, instanceExposureIssue } from "@open-pencil/scene-graph/components";
 import {
-  instanceLayerId, instanceMainComponent, isInstanceLayerId, parseInstanceLayerId,
+  canCreateInstance, instanceLayerId, instanceLayerSource, instanceMainComponent, isInstanceLayerId, parseInstanceLayerId,
 } from "@open-pencil/scene-graph/instances";
-import { canCreateSlot, slotOwner, slotPropertyId, slotScope } from "@open-pencil/scene-graph/slots";
+import {
+  canCreateSlot, instanceSlotFrames, isPreferredComponent, ownsSlotContent, slotLimitViolations,
+  slotOwner, slotPropertyId, slotScope,
+} from "@open-pencil/scene-graph/slots";
 import { generatedFrameOwner } from "@open-pencil/scene-graph/generated";
 import { layerDependencies } from "@open-pencil/scene-graph/transfer";
 import * as v from "valibot";
@@ -30,7 +33,8 @@ const variantEdits = new Set([
   "variantPropertyAdd", "variantPropertyRename", "variantPropertyRemove",
   "variantValueAdd", "variantValueRename", "variantValueRemove", "variantValueSet",
 ]);
-const slotEdits = new Set(["slotCreate", "slotUpdate", "slotRemove"]);
+const slotContentEdits = new Set(["slotAddInstance", "slotClear", "slotReset"]);
+const slotEdits = new Set(["slotCreate", "slotUpdate", "slotRemove", ...slotContentEdits]);
 
 export const componentEdits = new Set([
   ...variantEdits, ...slotEdits,
@@ -356,6 +360,28 @@ function slotPatch(patch) {
   return { ...patch, slotSettings };
 }
 
+function instanceSlotFrame(graph, instance, propertyId) {
+  return instanceSlotFrames(graph, instance).find(frame => slotPropertyId(frame) === propertyId);
+}
+
+function slotContentError(graph, page, instance, { kind, propertyId, componentId }) {
+  if (instance.type !== "INSTANCE" || instance.parentId !== page) return "invalid";
+  const definition = componentPropertyDefinitions(graph, instance)
+    .find(def => def.type === "SLOT" && def.id === propertyId);
+  const frame = definition && instanceSlotFrame(graph, instance, propertyId);
+  if (!frame || !instanceLayerSource(graph, frame)) return "invalid";
+  const reason = slotLayerError(graph, page, frame);
+  if (reason) return reason;
+  if (kind === "slotClear") return frame.childIds.length ? null : "invalid";
+  if (kind === "slotReset") return ownsSlotContent(graph, frame) ? null : "invalid";
+  const component = typeof componentId === "string" && graph.getNode(componentId);
+  if (component?.type !== "COMPONENT" || component.internalOnly) return "unknown-component";
+  if (definition.slotSettings?.allowPreferredValuesOnly &&
+      !isPreferredComponent(component, definition.preferredValues)) return "invalid";
+  // Core claims the slot before attempting insertion. Reject cycles before that claim.
+  return canCreateInstance(graph, componentId, frame.id) ? null : "invalid";
+}
+
 function slotError(graph, page, intent, selection) {
   const { kind, id, ids, propertyId, patch } = intent;
   if (kind === "slotCreate") {
@@ -380,6 +406,7 @@ function slotError(graph, page, intent, selection) {
   const owner = typeof id === "string" && graph.getNode(id);
   const reason = slotLayerError(graph, page, owner);
   if (reason) return reason;
+  if (slotContentEdits.has(kind)) return slotContentError(graph, page, owner, intent);
   if (owner.type !== "COMPONENT" && owner.type !== "COMPONENT_SET") return "invalid";
   const current = owner.componentPropertyDefinitions.find(def => def.id === propertyId && def.type === "SLOT");
   if (!current || (kind === "slotUpdate" && !validSlotPatch(graph, owner, current, patch))) return "invalid";
@@ -572,6 +599,35 @@ function variantControls(graph, page, node, projected) {
   }) };
 }
 
+function slotOptions(graph, instance) {
+  // Only offer loaded components. Unresolved preferred keys stay on the definition.
+  return [...graph.getAllNodes()].filter(item => item.type === "COMPONENT" && !item.internalOnly &&
+    (!instance || canCreateInstance(graph, item.id, instance.id)))
+    .map(({ id, name, componentKey, sourceLibraryKey }) => ({
+      id, name, value: componentKey || id, keys: [id, componentKey, sourceLibraryKey].filter(Boolean),
+    }));
+}
+
+function instanceSlotControls(graph, page, node, projected) {
+  if (node.parentId !== page) return;
+  const slots = projected.componentPropertyDefinitions.filter(def => def.type === "SLOT");
+  if (!slots.length) return;
+  const frames = instanceSlotFrames(graph, node);
+  const definitions = slots.flatMap(def => {
+    const frame = frames.find(layer => slotPropertyId(layer) === def.id);
+    if (!frame) return [];
+    const content = graph.getChildren(frame.id);
+    return [{
+      ...def, modified: ownsSlotContent(graph, frame), count: content.length,
+      violations: slotLimitViolations(graph, def, content),
+      disabled: !!slotLayerError(graph, page, frame) || !instanceLayerSource(graph, frame),
+    }];
+  });
+  if (definitions.length) return {
+    owner: node.id, instance: true, disabled: projected.access !== "edit", definitions, options: slotOptions(graph, node),
+  };
+}
+
 function slotControls(graph, page, node, projected, layers) {
   // Wrapping siblings selects the new frame. Keep its slot editable there.
   const frame = node.type === "FRAME";
@@ -589,12 +645,7 @@ function slotControls(graph, page, node, projected, layers) {
   });
   if (!sources.length && !definitions.length) return;
   const disabled = projected.access !== "edit" || !!slotLayerError(graph, page, node);
-  // Only offer loaded components. Unresolved preferred keys stay on the definition.
-  const options = definitions.length ? [...graph.getAllNodes()]
-    .filter(item => item.type === "COMPONENT" && !item.internalOnly)
-    .map(({ id, name, componentKey, sourceLibraryKey }) => ({
-      id, name, value: componentKey || id, keys: [id, componentKey, sourceLibraryKey].filter(Boolean),
-    })) : [];
+  const options = definitions.length ? slotOptions(graph) : [];
   return { owner: owner.id, disabled, definitions, names: slotNames(graph, owner), sources, options };
 }
 
@@ -617,7 +668,8 @@ export function projectPropertyControls(graph, page, node, projected) {
     properties: propertyValues(graph, page, kind, nested.id, nested),
   })).filter(group => group.properties.length);
   const layers = definition ? componentBindingNodes(graph, id) : [node];
-  const slots = (definition || type === "FRAME") && slotControls(graph, page, node, projected, layers);
+  const slots = instance ? instanceSlotControls(graph, page, node, projected) :
+    (definition || type === "FRAME") && slotControls(graph, page, node, projected, layers);
   const sources = layers.flatMap(source => {
     const context = componentAuthoringContext(graph, source.id);
     const owner = context?.owner;
@@ -695,6 +747,13 @@ export function unchangedComponent(graph, intent, selection) {
 
 export function editComponent(editor, page, intent) {
   const { kind, id, componentId, x, y } = intent;
+  if (slotContentEdits.has(kind)) {
+    const frame = instanceSlotFrame(editor.graph, editor.graph.getNode(id), intent.propertyId);
+    if (kind === "slotAddInstance") return editor.addInstanceToSlot(frame.id, componentId);
+    if (kind === "slotClear") editor.clearSlot(frame.id);
+    else editor.resetSlot(frame.id);
+    return;
+  }
   switch (kind) {
     case "slotCreate": {
       const targets = slotTargets(intent, [...editor.state.selectedIds]);

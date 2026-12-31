@@ -2576,6 +2576,21 @@ export const slotLabels = {
   "zh-CN": ["插槽", "插槽名称", "描述", "最少图层数", "最多图层数", "首选", "仅限首选实例", "创建插槽", "移除插槽", "无限制"],
 };
 
+export const instanceSlotLabels = {
+  "en": ["Default", "Modified", "Add instances", "Reset slot", "Delete contents", "No components found", "All components"],
+  "ar": ["افتراضي", "معدّل", "إضافة نسخ", "إعادة تعيين الفتحة", "حذف المحتويات", "لم يُعثر على مكوّنات", "كل المكوّنات"],
+  "de": ["Standard", "Geändert", "Instanzen hinzufügen", "Slot zurücksetzen", "Inhalt löschen", "Keine Komponenten gefunden", "Alle Komponenten"],
+  "es": ["Predeterminado", "Modificado", "Añadir instancias", "Restablecer slot", "Eliminar contenido", "No se encontraron componentes", "Todos los componentes"],
+  "fr": ["Par défaut", "Modifié", "Ajouter des instances", "Réinitialiser le slot", "Supprimer le contenu", "Aucun composant trouvé", "Tous les composants"],
+  "it": ["Predefinito", "Modificato", "Aggiungi istanze", "Ripristina slot", "Elimina contenuto", "Nessun componente trovato", "Tutti i componenti"],
+  "ja": ["デフォルト", "変更済み", "インスタンスを追加", "スロットをリセット", "内容を削除", "コンポーネントが見つかりません", "すべてのコンポーネント"],
+  "ko": ["기본", "수정됨", "인스턴스 추가", "슬롯 재설정", "내용 삭제", "컴포넌트를 찾을 수 없습니다", "모든 컴포넌트"],
+  "pl": ["Domyślna", "Zmieniona", "Dodaj instancje", "Resetuj slot", "Usuń zawartość", "Nie znaleziono komponentów", "Wszystkie komponenty"],
+  "pt-BR": ["Padrão", "Modificado", "Adicionar instâncias", "Redefinir slot", "Excluir conteúdo", "Nenhum componente encontrado", "Todos os componentes"],
+  "ru": ["По умолчанию", "Изменён", "Добавить экземпляры", "Сбросить слот", "Удалить содержимое", "Компоненты не найдены", "Все компоненты"],
+  "zh-CN": ["默认", "已修改", "添加实例", "重置插槽", "删除内容", "未找到组件", "所有组件"],
+};
+
 export const slotRemovalWarning = {
   "en": "Remove this slot? All instances will lose their custom content for this slot when the file is reopened.",
   "ar": "هل تريد إزالة هذه الفتحة؟ ستفقد كل النسخ محتواها المخصّص لهذه الفتحة عند إعادة فتح الملف.",
