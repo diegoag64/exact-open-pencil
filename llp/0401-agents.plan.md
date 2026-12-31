@@ -149,4 +149,6 @@
 
 [Step 36 evidence](../evidence/0401.md#step-36-replace-the-undone-second-move) confirms the existing behavior on Chromium, WebKit and background AppKit. At X 320 the partial count survived and neither queued action changed history. Document Undo returned only Undo reply. The new host case caught five injected faults that passed Step 35. Hostless verification and ownership findings matched the base.
 
-Next, choose Regenerate after undoing the manual replacement at X 180. Check that it rolls back only the first move before lookup, that the new commit clears the manual Redo and that Undo reply returns to X 96. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 37 evidence](../evidence/0401.md#step-37-regenerate-after-undoing-the-manual-replacement) extends Step 36 at X 180. Regenerate rolls back the first move before lookup. Preview keeps both Redo steps, the X 340 commit clears them and Undo reply returns to X 96. Five injected faults escaped Step 36 and failed the new host case. Chromium, WebKit, background AppKit and Exact host checks passed. Hostless verification and ownership findings matched the base.
+
+Next, stop the regenerated lookup at revision 8. Deliver the late answer and verify document Redo restores X 180 then the manual X 320. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
