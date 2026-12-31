@@ -108,6 +108,9 @@ module:
     event motion(value: string)
     event motionLabels(value: string)
     command setMotion(value: string) once
+    event diagnosticsLabels(value: string)
+    event diagnosticsState(value: string)
+    command setDiagnostics(enabled: bool) once
     command setMirror(value: string) once
     event mirror(value: string)
     event footerError(value: bool)

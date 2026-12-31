@@ -29,7 +29,25 @@ def bundle_palette(destination, native=False):
                    input=(ROOT / "engine/palette.mjs").read_bytes())
 
 
+def bundle_diagnostics(destination):
+    # Keep the pinned recorder, schema and IndexedDB queue. Only its settings
+    # dependency needs a browser adapter in place of the Vue preference store.
+    source = SOURCE / "src/app/diagnostics"
+    with tempfile.TemporaryDirectory(dir=WORK) as path:
+        stage = Path(path)
+        (stage / "events").mkdir()
+        for module in ("recorder.ts", "idb.ts", "events/document.ts"):
+            shutil.copyfile(source / module, stage / module)
+        shutil.copyfile(ROOT / "engine/diagnostics-settings.mjs", stage / "settings.js")
+        subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
+                        "--alias:@=" + str(SOURCE / "src"), "--outfile=" + str(destination)],
+                       cwd=stage, check=True, env=dict(os.environ, NODE_PATH=str(SOURCE / "node_modules")),
+                       input=(b'export { recordDocumentFailure } from "./events/document.ts";'
+                              b'export { diagnosticsKey, diagnosticsState, setDiagnostics } from "./settings.js";'))
+
+
 def bundle_web_helpers(folder):
+    bundle_diagnostics(folder / "diagnostics.mjs")
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", ROOT / "engine/room-browser-transport.mjs",
                     "--bundle", "--format=esm", "--outfile=" + str(folder / "rooms.mjs")],
                    env=dict(os.environ, NODE_PATH=str(SOURCE / "node_modules")), check=True)
@@ -995,12 +1013,14 @@ if __name__ == "__main__":
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { figFormat } from "@open-pencil/core/io";
 const graph = new SceneGraph(), page = graph.getPages()[0];
-const parent = graph.createNode("FRAME", page.id, { width: 200, height: 200, clipsContent: false });
+// A non-leading frame can lack child hit rows even for movable children.
+graph.createNode("RECTANGLE", page.id, { width: 40, height: 40 });
+const parent = graph.createNode("FRAME", page.id, { x: 80, y: 60, width: 200, height: 200, clipsContent: false });
 graph.createNode("FRAME", parent.id, { width: 50, height: 50 });
 const { data } = await figFormat.writeDocument(graph);
 await Bun.write(process.argv[1] + "/nested.fig", data);
 const { graph: saved } = await figFormat.readDocument({ name: "nested.fig", data });
-const root = saved.getChildren(saved.getPages()[0].id)[0];
+const root = saved.getChildren(saved.getPages()[0].id).find(node => node.type === "FRAME");
 await Bun.write(process.argv[1] + "/nested.id", root.childIds[0]);
 """, str(capture)], cwd=SOURCE, check=True)
             result = subprocess.run(["node", ROOT / "tools/agents/workspace.mjs", SOURCE, dist, capture])

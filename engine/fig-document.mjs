@@ -2850,7 +2850,15 @@ export function agentViews() {
     const root = graph.closest(intent.id, node => node.parentId === page);
     return withEditTrial(root, page, intent, checkTrialRaster);
   }
-  return { view: { ...agent, checkMove }, visible: () => view };
+  // A movable nested frame may be absent from the canvas hit-test rows.
+  // Its plain ancestors only translate the parent-local move.
+  function nestedMoveBounds(intent) {
+    const node = graph.getNode(intent.id);
+    if (!movableNestedFrame(graph, node, agent.sync(-1).page)) return;
+    const parent = graph.getAbsolutePosition(node.parentId);
+    return { x: parent.x + intent.x, y: parent.y + intent.y, width: node.width, height: node.height };
+  }
+  return { view: { ...agent, checkMove, nestedMoveBounds }, visible: () => view };
 }
 
 function checkTrialRaster(preview, node) {

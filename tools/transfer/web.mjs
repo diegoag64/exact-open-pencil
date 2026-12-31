@@ -171,6 +171,7 @@ try {
   else if (mode === "--boolean") await verifyBoolean();
   else if (mode === "--strokes") await verifyStrokes();
   else if (mode === "--effect-dependencies") await verifyEffect("drop-shadow", true);
+  else if (mode === "--effect-style") await verifyEffect("drop-shadow");
   else if (["--drop-shadow", "--inner-shadow", "--foreground-blur", "--background-blur",
     "--progressive-background-blur", "--glass", "--noise", "--texture"].includes(mode))
     await verifyEffect(mode.slice(2));
@@ -628,6 +629,7 @@ try {
   }
 
   async function verifyEffect(kind, refuseDependencies = false) {
+    const styled = mode === "--effect-style";
     const inner = kind === "inner-shadow", blur = kind === "foreground-blur";
     const progressive = kind === "progressive-background-blur";
     const glass = kind === "glass";
@@ -662,7 +664,7 @@ try {
           });
         }
       }
-      graph.createNode("RECTANGLE", host.id, {
+      const subject = graph.createNode("RECTANGLE", host.id, {
         name: "${layerName}", x: ${glass ? 28 : 40}, y: ${glass ? 28 : 40},
         width: ${glass ? 200 : 140}, height: ${glass ? 200 : 100},
         fills: ${glass} ? [] : ${noise} ? white : [{ type: "SOLID", color: { r: ${backdrop ? 1 : 0}, g: ${backdrop ? 1 : 0.5}, b: 1, a: 1 },
@@ -679,6 +681,13 @@ try {
           ...(${progressive} ? { progressive: { startRadius: 0, startOffset: { x: 0.5, y: 0.25 },
             endOffset: { x: 0.5, y: 0.75 } } } : {}) }],
       });
+      if (${styled}) {
+        const style = graph.createNode("RECTANGLE", page.id, {
+          name: "Shared shadow", sharedStyleType: "EFFECT", internalOnly: true, effects: subject.effects,
+        });
+        style.source.id = "1:500";
+        graph.updateNode(subject.id, { effectStyleId: style.source.id });
+      }
       await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
       if (${refuseDependencies}) {
         const { nodes, blobs } = await parseFigmaClipboard(await buildFigmaClipboardHTML(graph.getChildren(host.id), graph));
@@ -821,6 +830,17 @@ try {
       return [r > 190 && g < 60 && b < 100, fr < 20 && fg > 100 && fb > 230,
         Math.max(br, bg, bb) - Math.min(br, bg, bb) < 8];
     }, [Number(x), Number(y), inner, blur])).toEqual([true, true, true]);
+    if (styled) {
+      await layer(replacement).click();
+      const picker = page.locator('select[data-style-kind="effect"]');
+      await expect(picker.locator("option:checked")).toHaveText("Shared shadow");
+      const rename = page.locator('div[data-style-kind="effect"] .style-management input');
+      await rename.fill("Raised shadow");
+      await rename.press("Enter");
+      await expect(picker.locator("option:checked")).toHaveText("Raised shadow");
+      await picker.scrollIntoViewIfNeeded();
+      console.log("PASS pasted shadow remains linked and editable in the Design inspector");
+    }
     if (refuseDependencies) {
       const before = await snapshot(4);
       const beforePixels = await canvas.screenshot({ animations: "disabled" });

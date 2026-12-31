@@ -17,22 +17,27 @@ extension Board {
   private func holdDialogSave() async throws {}
   func testSave() { saveCopy() }
 
-  private struct Endpoint: Decodable, Equatable {
-    struct Point: Decodable, Equatable { let x, y: CGFloat }
+  private struct Endpoint: Codable, Equatable {
+    struct Point: Codable, Equatable { let x, y: CGFloat }
     let nodeId: String?
     let magnet: String
     let position: Point
   }
-  private struct GraphNode: Decodable, Equatable {
+  private struct GraphNode: Codable, Equatable {
     let type: String
     let text: String?
     let box: [CGFloat]
     let children: [GraphNode]
     let lists: [String]
+    let kinds, blockIds: [String]?
     let shapeKind: String?
     let start, end: Endpoint?
   }
   private struct SpecSource: Decodable { let markdown: String }
+  private struct MarkdownTrace: Encodable {
+    let phase, markdown, undo, redo: String
+    let tree: GraphNode
+  }
   private struct ModeTrace: Encodable {
     let mode, tool, type: String
     let thin: Bool
@@ -137,7 +142,7 @@ extension Board {
       guard let engine, let state, let id = state.specTarget else { throw Failure("Missing selected spec") }
       let source: SpecSource = try await engine.request(["op": "readSpec", "id": id,
                                                        "revision": state.revision, "visit": state.visit])
-      return source.markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+      return source.markdown
     }
     func capture(_ name: String) throws {
       guard let content = window.contentView else { throw Failure("Missing window content") }
@@ -213,8 +218,9 @@ extension Board {
     try await settle()
     try expect(testMarkdownSheet === sheet && state?.revision == initialRevision && !sheet.error.stringValue.isEmpty,
                "Empty Markdown must keep the editor open without publishing")
-    let edited = "# Release notes\n\nVerify the workspace.\n\n- [x] Native edit"
-    sheet.source.string = edited
+    let edited = "# Release notes\n\nVerify the workspace.\n\n- [x] Native edit\n"
+    // Keep the original no-newline input and require the canonical newline on readback.
+    sheet.source.string = String(edited.dropLast())
     sheet.apply.performClick(nil)
     try await settle()
     try await waitFor("Valid Markdown did not close the editor") { testMarkdownSheet == nil }
@@ -231,12 +237,43 @@ extension Board {
     if state?.specTarget == nil { try await draw(center(spec)) }
     let redone = try await markdown()
     try expect(redone == edited, "Redo did not restore Markdown edit")
+    func recordMarkdown(_ phase: String, _ expected: String) async throws -> GraphNode {
+      if state?.specTarget == nil { try await draw(center(spec)) }
+      let row = try await selected("SPEC")
+      let source = try await markdown()
+      try expect(row.id == spec.id && source == expected, "Spec identity or source changed at " + phase)
+      let tree = try await node(row)
+      let entry = MarkdownTrace(phase: phase, markdown: source, undo: state?.undo ?? "",
+                                redo: state?.redo ?? "", tree: tree)
+      print("0302 M " + String(decoding: try JSONEncoder().encode(entry), as: UTF8.self))
+      return tree
+    }
+    let before = try await recordMarkdown("before", edited)
+    try expect(before == editedTree, "Redo changed the generated tree")
+    editSpecButton.performClick(nil)
+    try await settle()
+    guard let editor = testMarkdownSheet, editor.source.string == edited else {
+      throw Failure("Edit Markdown did not show the current source")
+    }
+    let extra = " Review the updated toolbar and confirm that saved designs reopen with their latest edits."
+    let end = NSMaxRange((edited as NSString).range(of: "workspace."))
+    editor.source.insertText(extra, replacementRange: NSRange(location: end, length: 0))
+    editor.apply.performClick(nil)
+    try await settle()
+    try await waitFor("Paragraph edit did not close the editor") { testMarkdownSheet == nil }
+    let wrapped = edited.replacingOccurrences(of: "workspace.", with: "workspace." + extra)
+    let after = try await recordMarkdown("edited", wrapped)
+    key(6, "z", .command)
+    try await settle()
+    let restoredSpec = try await recordMarkdown("undo", edited)
+    try expect(restoredSpec == before, "Undo did not restore generated blocks and bounds")
+    key(6, "z", [.command, .shift])
+    try await settle()
+    let repeated = try await recordMarkdown("redo", wrapped)
+    try expect(repeated == after, "Redo did not restore generated blocks and bounds")
     try await reopen("fig")
-    try await draw(center(spec))
-    let reopenedSpec = try await selected("SPEC")
-    let reopenedSource = try await markdown()
-    let reopenedTree = try await node(reopenedSpec)
-    try expect(reopenedSource == edited && reopenedTree == editedTree, "FIG lost Markdown or its generated tree and bounds")
+    let reopenedTree = try await recordMarkdown("reopen", wrapped)
+    try expect(reopenedTree == after, "FIG lost the generated tree and bounds")
     try capture("0302-macos-spec.png")
     print("Design R draws Rectangle; D places Spec; empty source refused; Markdown undo/redo and FIG reopen preserve source and tree")
 

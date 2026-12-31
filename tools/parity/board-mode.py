@@ -1,4 +1,4 @@
-"""Compare board gestures in pinned OpenPencil and AppKit."""
+"""Compare board gestures and Markdown edits in pinned OpenPencil and AppKit."""
 import argparse
 import json
 import math
@@ -18,6 +18,7 @@ CONNECTOR_PREFIX = "0302 C "
 PHASES = ["connected", "moved", "deleted", "restored"]
 POST_DRAW_PREFIX = "0302 P "
 POST_DRAW_STEPS = ["shape", "stickyClick", "stickyDrag", "connector"]
+MARKDOWN_PHASES = ["before", "edited", "undo", "redo", "reopen"]
 
 
 def reference(visual_out):
@@ -65,6 +66,17 @@ def read_post_draw_trace(path):
     entries = read_entries(path, POST_DRAW_PREFIX)
     if [entry["step"] for entry in entries] != POST_DRAW_STEPS:
         raise ValueError(f"{path.name}: expected shape, stickyClick, stickyDrag, and connector post-draw observations")
+    return entries
+
+
+def read_markdown_trace(path):
+    entries = read_entries(path, "0302 M ")
+    if [entry["phase"] for entry in entries] != MARKDOWN_PHASES:
+        raise ValueError(f"{path.name}: expected Markdown edit, undo, redo and FIG reopen observations")
+    # Session IDs differ across documents. Each host must keep its own block IDs in order.
+    ids = entries[0]["tree"]["blockIds"]
+    if len(ids) != 3 or len(set(ids)) != 3 or any(entry["tree"]["blockIds"] != ids for entry in entries):
+        raise ValueError(f"{path.name}: generated block identities changed")
     return entries
 
 
@@ -120,6 +132,28 @@ def compare_post_draw(source, native):
                 raise ValueError(f"post-draw {step} {field}: OpenPencil {a!r}, AppKit {b!r}")
 
 
+def compare_markdown(source, native):
+    def compare_tree(path, a, b):
+        for field in ("type", "text", "lists"):
+            if a[field] != b[field]:
+                raise ValueError(f"{path} {field}: OpenPencil {a[field]!r}, AppKit {b[field]!r}")
+        if not same(a["box"], b["box"]):
+            raise ValueError(f"{path} bounds: OpenPencil {a['box']}, AppKit {b['box']}")
+        if len(a["children"]) != len(b["children"]):
+            raise ValueError(f"{path}: different child counts")
+        for index, (left, right) in enumerate(zip(a["children"], b["children"])):
+            compare_tree(f"{path}/{index}", left, right)
+
+    for expected, actual in zip(source, native):
+        phase = expected["phase"]
+        for field in ("markdown", "undo", "redo"):
+            if expected[field] != actual[field]:
+                raise ValueError(f"{phase} {field}: OpenPencil {expected[field]!r}, AppKit {actual[field]!r}")
+        if expected["tree"]["kinds"] != actual["tree"]["kinds"]:
+            raise ValueError(f"{phase}: different Markdown block kinds")
+        compare_tree(f"{phase} spec", expected["tree"], actual["tree"])
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
@@ -128,7 +162,8 @@ if __name__ == "__main__":
     comparison.add_argument("reference", type=Path)
     comparison.add_argument("native", type=Path)
     comparison.add_argument("--negative-control", nargs="?", const="width",
-                            choices=("width", "binding", "route", "post-draw-text", "post-draw-tool", "sticky-drag"))
+                            choices=("width", "binding", "route", "post-draw-text", "post-draw-tool", "sticky-drag",
+                                     "markdown-source", "markdown-tree", "markdown-bounds", "markdown-history"))
     args = parser.parse_args()
     if args.action == "reference":
         reference(args.visual_out)
@@ -139,6 +174,8 @@ if __name__ == "__main__":
             native_connector = read_connector_trace(args.native)
             source_post = read_post_draw_trace(args.reference)
             native_post = read_post_draw_trace(args.native)
+            source_markdown = read_markdown_trace(args.reference)
+            native_markdown = read_markdown_trace(args.native)
             if args.negative_control == "width":
                 native[1]["box"][2] += 1
             elif args.negative_control == "binding":
@@ -153,11 +190,21 @@ if __name__ == "__main__":
                 native_post[3]["toolAfterDraw"] = "SELECT"
             elif args.negative_control == "sticky-drag":
                 native_post[2]["box"][2] += 1
+            elif args.negative_control == "markdown-source":
+                native_markdown[4]["markdown"] = native_markdown[4]["markdown"].rstrip()
+            elif args.negative_control == "markdown-tree":
+                native_markdown[1]["tree"]["children"][1]["text"] = "Verify the workspace."
+            elif args.negative_control == "markdown-bounds":
+                native_markdown[3]["tree"]["children"][2]["box"][1] += 1
+            elif args.negative_control == "markdown-history":
+                native_markdown[2]["redo"] = ""
             compare(source, native)
             compare_connector(source_connector, native_connector)
             compare_post_draw(source_post, native_post)
+            compare_markdown(source_markdown, native_markdown)
         except ValueError as error:
             sys.exit(str(error))
         print("Design and board R: AppKit matches OpenPencil tool, node kind and bounds")
         print("Connected shape move, delete and undo: AppKit matches OpenPencil bounds, bindings and route")
         print("Post-draw typing, sticky drag sizing, and connector tool retention: AppKit matches OpenPencil")
+        print("Markdown edit, undo, redo and FIG reopen: AppKit matches OpenPencil source, tree, bounds and history")

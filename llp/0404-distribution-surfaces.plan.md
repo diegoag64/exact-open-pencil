@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `packages/embed/src`, `src/app/embed`, `src/app/document/io/embedder.ts`, `src/views/WorkspaceView.vue`, `src/views/embed/EmbedView.vue`, `src/views/widget`, `src/service-worker`, `vite/pwa.ts`, `src/app/shell/updater/web.ts`, `tests/integration/cloud/service-worker.test.ts`, `tests/app/shell/updater/web.test.ts`, `packages/feedback/src`, `src/app/telemetry`, `src/app/diagnostics`, `src/app/usage`, `src/app/reports`, `src/app/metrics`, `src/app/campaigns`, `src/app/donation`, `src/app/shell/menu/help.ts`, `src/components/settings`, `desktop/src/system/env.rs`, `packages/embed/tests/port.test.ts`, `packages/feedback/tests`
 **Related:** LLP 0202
-**Governs:** `engine/embed-protocol.mjs`, `engine/embed-port.mjs`, `engine/widget/`, `engine/fig-worker.mjs`, `engine/fig-document.mjs`, `tools/widget.py`, `tools/embed.py`, `tools/embed/`, `app/app.contract`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/updates.mjs`, `tools/file.py`, `tools/file/service-worker.js`, `tools/offline.py`, `tools/file/offline.mjs`, `tools/diagnostics.mjs`, `tools/diagnostics/`
+**Governs:** `engine/diagnostics-settings.mjs`, `engine/embed-protocol.mjs`, `engine/embed-port.mjs`, `engine/widget/`, `engine/fig-worker.mjs`, `engine/fig-document.mjs`, `tools/widget.py`, `tools/embed.py`, `tools/embed/`, `app/app.contract`, `app/modules/workspace/module.contract`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/macos/Workspace.swift`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/updates.mjs`, `tools/file.py`, `tools/file/service-worker.js`, `tools/offline.py`, `tools/file/offline.mjs`, `tools/diagnostics.mjs`, `tools/diagnostics/`
 
 ## Properties
 
@@ -17,6 +17,7 @@
 | `0404/background-reload` | A sole hidden editor reloads once into an installed update when clean. A dirty tab, open dialog, pending coordinate or comment draft blocks it. Returning or editing during activation prevents automatic navigation. (Step 5) | `python3 tools/parity/scratch.py run python3 tools/offline.py` | holds |
 | `0404/reference-consent` | In the pinned reference, local logging defaults on, the official anonymous ping is independent of opt-in usage and explicit reports carry only the selected data and consented ID. (Step 2) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs` | holds |
 | `0404/editable-frame` | A local FIG frame switches between edit and view, keeps newer edits dirty across host saves, refuses unsaved replacement and tears down outstanding work. (Step 3) | `python3 tools/parity/scratch.py run python3 tools/widget.py` | holds |
+| `0404/local-diagnostics` | Web General settings defaults local diagnostics on. Disabling it preserves earlier FIG failures and stops recording across windows and reload. Re-enabling records a failed Save Copy write. The sink sees no reports or usage requests. (Step 6) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -84,5 +85,14 @@ opening another FIG across an engine switch. The capture shows the
 reopened copy. Exact Contract, web, macOS and test passed. Hostless
 verification retained the same three findings as Step 4.
 
-Next open step: port the local diagnostics preference and verify that
-disabling it stops recording, using the Step 2 local sink (Step 6).
+[Local diagnostics](../evidence/0404.md#step-6-local-diagnostics) adds
+the web preference and connects FIG open and Save Copy write failures
+to the pinned recorder. On the previous publication, a malformed FIG
+produced zero events. Chromium and WebKit now keep the first event
+through disable and reload, then log a failed write after re-enabling.
+Both the always-on recorder and a raw error message failed the replay.
+The capture shows the enabled setting. Exact Contract, web, macOS and
+test passed. Hostless verify retained the Step 5 findings.
+
+Next open step: let users clear the local diagnostics log and verify
+that clearing it preserves the recording preference and saved copies (Step 7).
