@@ -298,7 +298,9 @@ Cloud and S3 remain deferred to LLP 0403.
 
 [Step 32 evidence](../evidence/0402.md#step-32-native-room-presence) records
 native guest names, the live peer list and cursor rendering, and following a
-peer's page and viewport. The background AppKit witness compared the detached
+peer's page and viewport. The background AppKit witness checks page
+synchronization when unfollow interrupts a page switch, cursor movement during
+a rectangle drag, and compares the detached
 scoped FIG with the original. Blocking outbound awareness after join failed
 the peer-name check as expected. The existing native room check passed on
 retest, but the second join has also timed out on the same code. Resolve the
