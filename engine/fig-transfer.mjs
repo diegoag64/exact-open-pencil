@@ -29,8 +29,9 @@ import { internalCanvas, newSharedStyleId } from "@open-pencil/scene-graph/share
 import { OPEN_PENCIL_PLUGIN_DATA, OPEN_PENCIL_PLUGIN_ID, readPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { POINT_COUNT_RANGE } from "@open-pencil/scene-graph/polygon";
 import { copyVariableTables, layerDependencies, libraryModeOf, matchLibraryResources,
-  withoutLibraryKey } from "@open-pencil/scene-graph/transfer";
-import { mapVariableValueReferences, variableValueReferences } from "@open-pencil/scene-graph/variables";
+  variableDependencies, withoutLibraryKey } from "@open-pencil/scene-graph/transfer";
+import { effectBindingField, effectBindingTarget, mapVariableValueReferences, resolvedEffectBindings,
+  variableValueReferences } from "@open-pencil/scene-graph/variables";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { inflateSync } from "fflate";
 import { preflight } from "./archive.mjs";
@@ -336,6 +337,9 @@ function clipboardEffect(effect, wire) {
     (wire ? effect.blurOpType === "PROGRESSIVE" : effect.progressive !== undefined);
   if ((!blur && !glass && !noise && !texture && !shadowTypes.has(type)) || Object.keys(effect).some(key =>
     !effectKeys.has(key) && !(key === "blurOpType" && uniformBlur) &&
+    !(wire && shadowTypes.has(type) && key === "radiusVar" &&
+      effect.radiusVar?.dataType === "ALIAS" && effect.radiusVar.resolvedDataType === "FLOAT" &&
+      effect.radiusVar.value?.alias) &&
     !(progressive && (wire ? key === "blurOpType" || rampKeys.has(key) : key === "progressive")) &&
     !(glass && (wire ? wireGlassKeys.has(key) : key === "glass")) &&
     !(noise && (wire ? noiseKeys.has(key) : key === "noise")) &&
@@ -372,7 +376,18 @@ function effectReference(style) {
   if (style?.guid && !isUnsetGuid(style.guid)) return guidToString(style.guid);
 }
 
-function validateSourceEffects(node) {
+function validateRadiusAliases(effects, node, graph) {
+  for (const [index, effect] of (effects ?? []).entries()) {
+    if (!effect.radiusVar) continue;
+    const alias = effect.radiusVar.value.alias;
+    const id = node?.boundVariables[effectBindingField(index, "radius")];
+    if (!id || (alias.guid && guidToString(alias.guid) !== id) ||
+        (alias.assetRef && alias.assetRef.key !== graph.variables.get(id)?.key) ||
+        (!alias.guid && !alias.assetRef?.key)) throw unsupportedEffect();
+  }
+}
+
+function validateSourceEffects(node, graph) {
   // FIG keeps unmodeled effects such as REPEAT even after the modeled effects are edited.
   const raw = node.source.fig.rawNodeFields.effects;
   if (raw !== undefined && (!Array.isArray(raw) ||
@@ -380,7 +395,10 @@ function validateSourceEffects(node) {
   const fields = effectiveFigmaRawNodeFields(node);
   const reference = effectReference(fields.styleIdForEffect);
   if (reference && reference !== node.effectStyleId) throw unsupportedEffect();
-  if (fields.effects !== undefined) clipboardEffects(fields.effects, true);
+  if (fields.effects !== undefined) {
+    clipboardEffects(fields.effects, true);
+    validateRadiusAliases(fields.effects, node, graph);
+  }
 }
 
 function localEffectStyle(node, id) {
@@ -394,7 +412,12 @@ function localEffectStyle(node, id) {
 
 function validateWireEffects(nodeChanges) {
   const definitions = new Set();
+  const variables = new Map();
   for (const change of nodeChanges) {
+    if (change.type === "VARIABLE" && change.guid && change.variableResolvedType === "FLOAT") {
+      variables.set(guidToString(change.guid), change);
+      if (change.key) variables.set(change.key, change);
+    }
     if (change.styleType !== "EFFECT") continue;
     if (change.key != null || change.type !== "RECTANGLE") throw unsupportedEffect();
     definitions.add(guidToString(change.guid));
@@ -404,7 +427,17 @@ function validateWireEffects(nodeChanges) {
     const change = pending.pop();
     const reference = effectReference(change.styleIdForEffect);
     if (reference && (!definitions.has(reference) || change.styleType || !change.guid)) throw unsupportedEffect();
-    if (change.effects !== undefined) clipboardEffects(change.effects, true);
+    if (change.effects !== undefined) {
+      clipboardEffects(change.effects, true);
+      for (const effect of change.effects) {
+        const alias = effect.radiusVar?.value.alias;
+        if (!alias) continue;
+        const variable = variables.get(alias.guid ? guidToString(alias.guid) : alias.assetRef?.key);
+        if (!variable || !change.guid || change.styleType || reference ||
+            (alias.assetRef && variable.key !== alias.assetRef.key) ||
+            (alias.assetRef?.version && variable.version !== alias.assetRef.version)) throw unsupportedEffect();
+      }
+    }
     for (const nested of change.symbolData?.symbolOverrides ?? []) pending.push(nested);
     for (const nested of change.derivedSymbolData ?? []) pending.push(nested);
   }
@@ -505,8 +538,14 @@ function layer(node) {
     ...fields(node, ["variableBindingScales"], recordOf(Number.isFinite)),
   };
   if (node.effectStyleId != null) result.effectStyleId = node.effectStyleId;
-  if ([result.boundVariables, result.variableBindingScales].some(record =>
-    Object.keys(record ?? {}).some(key => key.startsWith("effects/")))) throw unsupportedEffect();
+  if (Object.keys(result.variableBindingScales ?? {}).some(key => key.startsWith("effects/")))
+    throw unsupportedEffect();
+  for (const field of Object.keys(result.boundVariables ?? {})) {
+    if (!field.startsWith("effects/")) continue;
+    const target = effectBindingTarget(field);
+    if (node.effectStyleId != null || !target || field !== effectBindingField(target.index, "radius") ||
+        !shadowTypes.has(node.effects?.[target.index]?.type)) throw unsupportedEffect();
+  }
   if (node.effects !== undefined) {
     const effects = clipboardEffects(node.effects);
     if (effects.length) result.effects = effects;
@@ -581,10 +620,25 @@ function layer(node) {
   return result;
 }
 
-function capture(node, graph) {
-  validateSourceEffects(node);
+function localRadiusVariable(variable, collection) {
+  return variable && collection &&
+    (!variable.key || variable.key === variableAssetKey({ id: variable.id })) &&
+    (!collection.key || collection.key === collectionAssetKey({ id: collection.id }));
+}
+
+function capture(node, graph, radiusVariables) {
+  validateSourceEffects(node, graph);
   if (node.effectStyleId != null && !graph.getSharedStyleNode(node.effectStyleId, "EFFECT")) throw unsupportedEffect();
   const props = layer(node);
+  for (const [field, id] of Object.entries(node.boundVariables)) {
+    if (!field.startsWith("effects/")) continue;
+    const variable = graph.variables.get(id);
+    const collection = graph.variableCollections.get(variable?.collectionId);
+    const value = graph.resolveNumberVariableForNode(node.id, id);
+    if (!localRadiusVariable(variable, collection) || variable.type !== "FLOAT" || variable.deleted ||
+        collection.deleted || !finiteFloat(value) || value < 0) throw unsupportedEffect();
+    radiusVariables?.add(id);
+  }
   if (node.type === "GROUP" && ![node.x, node.y].every(finiteFloat)) throw bad();
   if (node.type === "BOOLEAN_OPERATION" && graph.getChildren(node.id).some(child => !booleanOperand(child.type)))
     throw unsupported();
@@ -643,20 +697,45 @@ function reuseOriginals(incoming, existing, assetKey) {
   });
 }
 
-function planVariables(graph, { variables, collections }, sameDocument, issued) {
-  const reuse = matchLibraryResources(graph, { variables, collections, styles: [] });
+function planVariables(graph, { variables, collections, radiusResources }, sameDocument, issued, destination) {
+  // Core gives local radii temporary Kiwi keys. Matching a prior keyed import makes the radius read-only.
+  const libraryItem = item => !radiusResources.has(item.id);
+  const reuse = matchLibraryResources(graph, {
+    variables: variables.filter(libraryItem), collections: collections.filter(libraryItem), styles: [],
+  });
+  for (const id of radiusResources) reuse.local.add(id);
+  const inheritedModes = {};
   if (sameDocument) {
     for (const [source, original] of reuseOriginals(collections, graph.variableCollections, collectionAssetKey)) {
-      reuse.collections.set(source.id, original.id);
+      const restore = radiusResources.has(source.id) && !source.deleted && original.deleted;
+      if (restore) {
+        // Restore every copied member together, including variables used by other fields.
+        for (const id of source.variableIds) reuse.local.add(id);
+      } else reuse.collections.set(source.id, original.id);
+      const inherited = restore && graph.getNodeVariableModeId(destination, original.id);
       for (const mode of source.modes) {
         const originalMode = original.modes.find(candidate => candidate.modeId === mode.modeId) ??
           original.modes.find(candidate => libraryModeOf(candidate) === libraryModeOf(mode)) ??
           original.modes.find(candidate => candidate.name === mode.name);
-        if (originalMode) reuse.modes.set(mode.modeId, originalMode.modeId);
+        if (!originalMode) continue;
+        if (!restore) reuse.modes.set(mode.modeId, originalMode.modeId);
+        else if (originalMode.modeId === inherited && mode.modeId !== source.defaultModeId)
+          inheritedModes[source.id] = mode.modeId;
       }
     }
-    for (const [source, original] of reuseOriginals(variables, graph.variables, variableAssetKey))
+    const originals = reuseOriginals(variables, graph.variables, variableAssetKey);
+    const deletedSinceCopy = new Set(originals
+      .filter(([source, original]) => !source.deleted && original.deleted)
+      .map(([, original]) => original.id));
+    for (const [source, original] of originals) {
+      if (radiusResources.has(source.collectionId) && !reuse.collections.has(source.collectionId)) continue;
+      // A reused alias would still point to a driver deleted since Copy instead of its new local copy.
+      if (deletedSinceCopy.size && radiusResources.has(source.id)) {
+        const chain = variableDependencies(graph, [original.id]).variables;
+        if ([...chain].some(id => deletedSinceCopy.has(id))) continue;
+      }
       reuse.variables.set(source.id, original.id);
+    }
   }
   // Leave dangling aliases dangling, even if the foreign GUID names something here.
   const present = new Set(variables.map(variable => variable.id));
@@ -690,9 +769,12 @@ function planVariables(graph, { variables, collections }, sameDocument, issued) 
       valuesByMode: Object.fromEntries(Object.entries(item.valuesByMode).map(([id, value]) =>
         [mode(id), mapVariableValueReferences(value, variable, mode)])),
     })),
-    remap(props) {
+    remap(props, root) {
       if (props.boundVariables) props.boundVariables = Object.fromEntries(
         Object.entries(props.boundVariables).map(([field, id]) => [field, variable(id)]));
+      // The parent still names the deleted collection. Carry its mode onto the restored root.
+      if (root && Object.keys(inheritedModes).length)
+        props.variableModes = { ...inheritedModes, ...props.variableModes };
       if (props.variableModes) props.variableModes = Object.fromEntries(
         Object.entries(props.variableModes).map(([id, modeId]) => [collection(id), mode(modeId)]));
     },
@@ -866,6 +948,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
       const node = graph.getNode(sources.get(guidToString(change.guid)));
       const reference = effectReference(change.styleIdForEffect);
       if (reference && node?.effectStyleId !== reference) throw unsupportedEffect();
+      validateRadiusAliases(change.effects, node, graph);
       if (isWireGroup(change) && node?.type !== "GROUP") throw bad();
       if (!node || (!shapeTypes.has(node.type) &&
           !graph.closest(node.id, item => item.type === "BOOLEAN_OPERATION" || item.type === "GROUP"))) continue;
@@ -921,6 +1004,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     effectStyles.set(id, original ? { props: localEffectStyle(original, originalId), reuse: true } : { props });
   }
   const nodes = [], seen = new Set();
+  const radiusVariables = new Set();
   const pending = rootIds.map(id => [id, sourcePageId]).reverse();
   for (const id of [...dependencyPageIds].reverse()) {
     const { name, childIds: children } = graph.getNode(id);
@@ -937,7 +1021,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     const node = graph.getNode(id);
     if (!node) throw bad();
     const { x, y, childIds, name, text } = node;
-    const captured = capture(node, graph);
+    const captured = capture(node, graph, radiusVariables);
     convertPaintColors(captured.props.fills, graph.documentColorSpace, destination.documentColorSpace);
     convertPaintColors(captured.props.strokes, graph.documentColorSpace, destination.documentColorSpace);
     if (captured.props.effects) captured.props.effects = mapEffectColors(captured.props.effects,
@@ -948,8 +1032,15 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     nodes.push({ id, parentId, x, y, childIds, name, text, dependencyIds, ...captured });
     for (let i = childIds.length - 1; i >= 0; i--) pending.push([childIds[i], id]);
   }
+  const radiusResources = new Set();
+  for (const id of variableDependencies(graph, radiusVariables).variables) {
+    const variable = graph.variables.get(id);
+    if (!localRadiusVariable(variable, graph.variableCollections.get(variable.collectionId))) continue;
+    radiusResources.add(id);
+    radiusResources.add(variable.collectionId);
+  }
   const variableResources = graph.variables.size || graph.variableCollections.size ? {
-    collections: [...graph.variableCollections.values()], variables: [...graph.variables.values()],
+    collections: [...graph.variableCollections.values()], variables: [...graph.variables.values()], radiusResources,
   } : undefined;
   return { sourcePageId, sourceDocId, nodes, variableResources, effectStyles,
     [placementApplied]: sameDocument, [destinationFrame]: frameId };
@@ -1308,10 +1399,10 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       for (const { type, props } of created.values()) {
         if (type === "INSTANCE" && created.get(props.componentId)?.type !== "COMPONENT") throw bad();
       }
-      const resources = payload?.variableResources && planVariables(
-        graph, payload.variableResources, payload.sourceDocId === id, issued);
-      if (resources) for (const { props } of created.values()) resources.remap(props);
       const frame = payload?.[destinationFrame];
+      const resources = payload?.variableResources && planVariables(
+        graph, payload.variableResources, payload.sourceDocId === id, issued, frame ?? page);
+      if (resources) for (const { props, parent } of created.values()) resources.remap(props, parent === page);
       await validateRaster?.(created, images, resources, frame);
       ensureActive();
       const addedImages = [];
@@ -1324,8 +1415,13 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
             graph.images.set(hash, bytes);
             addedImages.push(hash);
           }
-          for (const [id, { type, parent, props }] of created)
-            graph.createNode(type, parent === page && frame ? frame : parent, props, id);
+          for (const [id, { type, parent, props }] of created) {
+            const node = graph.createNode(type, parent === page && frame ? frame : parent, props, id);
+            if (props.effects && props.boundVariables) {
+              const { effects } = resolvedEffectBindings(graph, node);
+              if (effects) graph.updateNode(id, { effects });
+            }
+          }
           for (const [id, fields] of claims) {
             const node = graph.getNode(id);
             for (const field of fields) setLayerOverride(graph, node, field);

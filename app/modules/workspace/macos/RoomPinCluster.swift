@@ -2,6 +2,7 @@ import CoreGraphics
 
 /// Indices into the pane's filtered list and the mean of their bubble centers.
 struct RoomPinCluster {
+  private static let gap: CGFloat = 28
   let members: [Int]
   let center: CGPoint
 
@@ -16,7 +17,7 @@ struct RoomPinCluster {
 
   static func clusters(_ points: [CGPoint], excluding open: Int? = nil) -> [RoomPinCluster] {
     func crowds(_ a: CGPoint, _ b: CGPoint) -> Bool {
-      abs(a.x - b.x) < 28 && abs(a.y - b.y) < 28
+      abs(a.x - b.x) < gap && abs(a.y - b.y) < gap
     }
 
     // As in usePinClusters, a new member can bridge several distant groups.
@@ -46,5 +47,28 @@ struct RoomPinCluster {
       if merged.count == groups.count { return groups.filter { $0.members.count > 1 } }
       groups = merged
     }
+  }
+
+  // Match clusterView and Core's fitViewport in document space. The count's
+  // screen center includes the bubble offset and need not bisect the tips.
+  static func camera(for tips: [CGPoint], in size: CGSize) -> PaneCamera? {
+    guard tips.count > 1, size.width > 0, size.height > 0 else { return nil }
+    var bounds = CGRect.null
+    var nearest = CGFloat.infinity
+    for (index, tip) in tips.enumerated() {
+      bounds = bounds.union(CGRect(origin: tip, size: .zero))
+      for other in tips[..<index] {
+        nearest = min(nearest, max(abs(tip.x - other.x), abs(tip.y - other.y)))
+      }
+    }
+    // Core drops all four selection insets when either dimension is too small.
+    let inset = size.width > 100 && size.height > 110
+    let width = inset ? size.width - 100 : size.width
+    let height = inset ? size.height - 110 : size.height
+    let fit = min(width / bounds.width, height / bounds.height)
+    let cap = nearest > 0 ? gap * 1.25 / nearest : 256
+    let zoom = max(0.02, min(256, cap, fit))
+    return PaneCamera(x: bounds.midX - (inset ? 10 : 0) / zoom,
+                      y: bounds.midY - (inset ? 5 : 0) / zoom, zoom: zoom)
   }
 }

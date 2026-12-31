@@ -3877,10 +3877,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     paneCommand("zoomPane", index: index, zoom: item.tag == 0 ? nil : CGFloat(item.tag) / 100)
   }
 
-  private func paneCommand(_ op: String, index: Int, ids: [String]? = nil, zoom: CGFloat? = nil) {
+  private func paneCommand(_ op: String, index: Int, ids: [String]? = nil, zoom: CGFloat? = nil,
+                           cluster: RoomCount? = nil) {
     guard start == nil, resizing == nil else { return }
     let splitting = op == "splitRight" || op == "splitDown"
-    afterInspector { [weak self] in
+    afterInspector { [weak self, tab = active, roomID = room?.id] in
       guard let self, let state, !state.tour, let engine else { return }
       if !splitting && !(0..<(state.paneSelections?.count ?? 1)).contains(index) { return }
       if splitting && (state.paneSelections?.count ?? 1) >= 4 { return }
@@ -3888,9 +3889,6 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if (op == "previousPage" && !state.hasPreviousPage) || (op == "nextPage" && !state.hasNextPage) {
         self.window?.makeFirstResponder(self)
         return
-      }
-      if ["previousPage", "nextPage", "zoomPane", "zoomSelection", "previousFrame", "nextFrame"].contains(op) {
-        followRoomPeer(nil)
       }
       var message: [String: Any] = ["op": op, "revision": state.revision, "visit": state.visit, "index": index]
       if let ids { message["ids"] = ids }
@@ -3903,13 +3901,27 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if op == "zoomPane" {
         self.layoutSubtreeIfNeeded()
         let pane = self.panes.isEmpty ? self.singlePane : self.panes[index]
-        if let zoom {
+        if let cluster {
+          // An inspector commit can move a layer before the click runs.
+          // Re-read the clicked members in this pane's current projection.
+          guard active == tab, room?.id == roomID, room?.hasDocument == true,
+                (state.panePages?[index].page ?? state.page) == cluster.page else { return }
+          let tips = roomComments(on: cluster.page).filter { cluster.ids.contains($0.id) }
+            .map { CGPoint(x: $0.x, y: $0.y) }
+          guard tips.count == cluster.ids.count,
+                let camera = RoomPinCluster.camera(for: tips, in: pane.bounds.size) else { return }
+          clearHover()
+          message["camera"] = ["x": camera.x, "y": camera.y, "zoom": camera.zoom]
+        } else if let zoom {
           message["camera"] = ["x": (pane.bounds.midX - pane.origin.x) / pane.scale,
                                "y": (pane.bounds.midY - pane.origin.y) / pane.scale,
                                "zoom": min(256, max(self.minZoom, zoom))]
         } else {
           message["camera"] = NSNull()
         }
+      }
+      if ["previousPage", "nextPage", "zoomPane", "zoomSelection", "previousFrame", "nextFrame"].contains(op) {
+        followRoomPeer(nil)
       }
       self.run { [self] in
         self.retryingFonts = op == "fonts"
@@ -4795,8 +4807,23 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   private struct RoomCount {
-    let count: Int
+    let page: String
+    let ids: Set<String>
     let frame: CGRect
+
+    func numeral(avoiding selected: RoomPin?) -> (text: NSAttributedString, frame: CGRect) {
+      // The open pin can cover the mean. Move the numeral to the free rim.
+      var offset: CGFloat = 0
+      if let selected, selected.frame.intersects(frame.insetBy(dx: 20, dy: 24)) {
+        offset = selected.frame.midY < frame.midY ? 24 : -24
+      }
+      let text = NSAttributedString(string: String(ids.count), attributes: [
+        .font: NSFont.systemFont(ofSize: offset == 0 ? 14 : 12, weight: .medium), .foregroundColor: NSColor.labelColor
+      ])
+      let size = text.size()
+      let origin = CGPoint(x: frame.midX - size.width / 2, y: frame.midY + offset - size.height / 2)
+      return (text, CGRect(origin: origin, size: size))
+    }
   }
 
   private func roomPins(in pane: Pane, index: Int, page: String, pan: CGPoint) -> (pins: [RoomPin], counts: [RoomCount]) {
@@ -4817,7 +4844,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let grouped = Set(clusters.flatMap(\.members))
     let counts = clusters.compactMap { cluster -> RoomCount? in
       let box = frame(cluster.center, size: 64)
-      return pane.bounds.intersects(box) ? RoomCount(count: cluster.members.count, frame: box) : nil
+      guard pane.bounds.intersects(box) else { return nil }
+      return RoomCount(page: page, ids: Set(cluster.members.map { threads[$0].id }), frame: box)
     }
     let pins = threads.indices.compactMap { i -> RoomPin? in
       guard !grouped.contains(i) else { return nil }
@@ -4854,18 +4882,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     let selected = pins.first(where: \.selected)
     for count in counts {
-      // The open pin can sit exactly over the other pins' mean. Keep the
-      // count in the free half of the rim without moving either hit target.
-      let box = count.frame
-      var offset: CGFloat = 0
-      if let selected, selected.frame.intersects(box.insetBy(dx: 20, dy: 24)) {
-        offset = selected.frame.midY < box.midY ? 24 : -24
-      }
-      let label = NSAttributedString(string: String(count.count), attributes: [
-        .font: NSFont.systemFont(ofSize: offset == 0 ? 14 : 12, weight: .medium), .foregroundColor: NSColor.labelColor
-      ])
-      let size = label.size()
-      label.draw(at: CGPoint(x: box.midX - size.width / 2, y: box.midY + offset - size.height / 2))
+      let label = count.numeral(avoiding: selected)
+      label.text.draw(at: label.frame.origin)
     }
 
     for pin in pins {
@@ -8326,7 +8344,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let page = state.panePages?[index].page ?? state.page
     let (pins, counts) = roomPins(in: pane, index: index, page: page, pan: displayedPan(in: index))
     guard let pin = pins.reversed().first(where: { $0.frame.contains(point) && $0.path.contains(point) }) else {
-      return counts.contains { CGPath(ellipseIn: $0.frame, transform: nil).contains(point) }
+      // Match paint order: every numeral sits above all circle backgrounds.
+      let selected = pins.first(where: \.selected)
+      let hits = counts.reversed().filter { CGPath(ellipseIn: $0.frame, transform: nil).contains(point) }
+      guard let count = hits.first(where: { $0.numeral(avoiding: selected).frame.contains(point) }) ?? hits.first
+      else { return false }
+      paneCommand("zoomPane", index: index, cluster: count)
+      return true
     }
     let selection = RoomPinSelection(tab: active, room: room.id, page: page, thread: pin.thread.id, pane: index)
     afterInspector { [weak self, weak engine] in
