@@ -77,6 +77,8 @@
 
 **Step 38.** Stop Step 37's regenerated request during credential lookup. Require an abort for that request and a receipt for the late answer at revision 8. Keep X 96 and both Redo steps until document Redo restores the first reply move at X 180 and the manual replacement at X 320.
 
+**Step 39.** Regenerate again before the stopped lookup answers. Deliver the old value while the fresh lookup waits. Require the stopped ID's receipt, the manual Undo step and both Redo IDs through preview. Only the fresh ID and value may open a stream. Commit X 340 twice with the reused call ID, require one new step and undo the reply to X 96.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -155,4 +157,6 @@
 
 [Step 38 evidence](../evidence/0401.md#step-38-stop-the-regenerated-lookup) shows Stop aborting the regenerated lookup at revision 8. Chromium, WebKit and background AppKit acknowledged the late answer and kept X 96. Document Redo restored X 180 then X 320 with the same history IDs in the host replay. Six injected faults passed Step 37 and failed Step 38. Exact host checks passed. Hostless verification and ownership findings matched the base.
 
-Next, regenerate again before delivering the stopped lookup's answer. Keep both Redo steps through the late answer and the new preview. Verify only the fresh request commits X 340 and Undo reply returns to X 96. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 39 evidence](../evidence/0401.md#step-39-regenerate-before-the-stopped-lookup-answers) covers a fresh lookup waiting for its own answer. The stopped lookup's late answer left both Redo IDs intact through preview. The fresh stream committed X 340 once and Undo reply restored X 96. Six injected faults passed Step 38 and failed Step 39. Headless Chromium, WebKit, background AppKit and Exact host checks passed. Hostless verification and ownership findings matched the base.
+
+Next, stop the fresh request during preview and deliver its held commit after the abort. Check the overlay clears and document Redo restores X 180 then X 320 with the original step IDs. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
