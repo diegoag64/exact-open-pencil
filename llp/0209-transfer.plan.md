@@ -285,6 +285,15 @@ and effect order survive Copy, Cut, Paste, Undo, Redo and FIG reopen.
 Malformed fields, effect bindings, shared styles and custom effects still
 refuse the whole batch.
 
+[Step 40 imported effect dependencies](../evidence/0209.md#step-40)
+isolates local and unresolved effect styles and effect variable bindings.
+Mixed Copy, Cut and Kiwi Paste refuse the whole batch without changing
+the clipboard, document, or view. The links survive FIG reopen, and an
+ordinary unbound shadow still transfers.
+
+Step 41: measure editable transfer of a resolved local effect style
+separately from variable-bound effects and unresolved library links.
+
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
 keys are available.

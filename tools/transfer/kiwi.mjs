@@ -2268,6 +2268,116 @@ async function importedEffectRefusal() {
   console.log("PASS imported FIG repeats, blur, texture, effect style and binding refuse Copy/Cut atomically and survive FIG reopen");
 }
 
+async function effectDependencyIsolation() {
+  const seed = new SceneGraph();
+  const [page] = seed.getPages();
+  const effect = {
+    type: "DROP_SHADOW", color: BLACK, offset: { x: 3, y: 4 }, radius: 6,
+    spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: true,
+  };
+  const style = seed.createNode("RECTANGLE", page.id, {
+    name: "Shared shadow", sharedStyleType: "EFFECT", internalOnly: true, effects: [effect],
+  });
+  style.source.id = "1:500";
+  const token = seed.createVariable("Shadow radius", "FLOAT", seed.createCollection("Effects").id, 3);
+  const field = "effects/0/radius";
+  const libraryStyle = { assetRef: { key: "missing-effect-style" } };
+  const libraryAlias = {
+    dataType: "ALIAS", resolvedDataType: "FLOAT", value: { alias: { assetRef: { key: "missing-shadow-radius" } } },
+  };
+  const rawEffect = { ...effect, radiusVar: libraryAlias };
+  const cases = [
+    ["Unbound", {}],
+    ["Local style", { effectStyleId: style.source.id }],
+    ["Missing style", {}, { styleIdForEffect: libraryStyle }],
+    ["Local binding", { boundVariables: { [field]: token.id }, variableBindingScales: { [field]: 2 } }],
+    ["Missing binding", {}, { effects: [rawEffect] }],
+  ];
+  for (const [i, [name, props, raw]] of cases.entries()) {
+    const layer = seed.createNode("RECTANGLE", page.id, { name, x: i * 120, width: 80, height: 70, effects: [effect], ...props });
+    if (raw) {
+      layer.source.id = `1:${i + 1}`;
+      layer.source.fig.rawNodeFields = raw;
+    }
+  }
+  const archive = await archiveOf(seed);
+  try {
+    const { graph } = archive;
+    const layers = doc => cases.map(([name]) => [...doc.nodes.values()].find(node => node.name === name));
+    const verifyLinks = doc => {
+      const [, styled, missingStyle, bound, missingBinding] = layers(doc);
+      const definition = [...doc.nodes.values()].find(node => node.sharedStyleType === "EFFECT");
+      const variable = [...doc.variables.values()].find(item => item.name === token.name);
+      assert.equal(styled.effectStyleId, definition.source.id);
+      assert.equal(styled.effects[0].radius, effect.radius);
+      assert.equal(missingStyle.effectStyleId, null);
+      assert.deepEqual(missingStyle.source.fig.rawNodeFields.styleIdForEffect, libraryStyle);
+      assert.deepEqual(bound.boundVariables, { [field]: variable.id });
+      assert.deepEqual(bound.variableBindingScales, { [field]: 2 });
+      assert.deepEqual(missingBinding.boundVariables, {});
+      assert.deepEqual(missingBinding.source.fig.rawNodeFields.effects[0].radiusVar, libraryAlias);
+    };
+    verifyLinks(graph);
+    const [plain, styled, missingStyle, bound, missingBinding] = layers(graph);
+    const editor = createEditor({ graph });
+    editor.select([plain.id, styled.id, bound.id]);
+    const { html, snapshot } = await editor.prepareCopy();
+    assert.deepEqual(snapshot.styleDefinitions.map(node => node.name), [style.name]);
+    const reference = await parseFigmaClipboard(html);
+    const wireStyle = reference.nodes.find(node => node.name === styled.name).styleIdForEffect;
+    const wireBinding = reference.nodes.find(node => node.name === bound.name).effects[0].radiusVar;
+    assert.ok(wireStyle?.guid);
+    assert.deepEqual(reference.nodes.find(node => node.styleType === "EFFECT").guid, wireStyle.guid);
+    assert.equal(wireBinding?.dataType, "EXPRESSION");
+    assert.ok(reference.nodes.some(node => node.type === "VARIABLE" && node.name === token.name));
+    const external = await parseFigmaClipboard(await buildFigmaClipboardHTML([plain], graph));
+    const ordinary = external.nodes.find(node => node.name === plain.name);
+    const wireCases = [
+      [styled.name, { styleIdForEffect: wireStyle }],
+      [missingStyle.name, { styleIdForEffect: libraryStyle }],
+      [bound.name, { effects: [{ ...ordinary.effects[0], radiusVar: wireBinding }] }],
+      [missingBinding.name, { effects: [{ ...ordinary.effects[0], radiusVar: libraryAlias }] }],
+    ];
+    await withClipboard(graph, graph, async ({ copy, cut, paste, view }) => {
+      assert.equal(view.apply(view.request({ kind: "select", ids: [plain.id] })).reason, undefined);
+      const control = await copy([plain]);
+      const clipboard = written;
+      const before = view.snapshot();
+      const nodes = structuredClone([...graph.nodes]);
+      const resources = structuredClone([graph.variables, graph.variableCollections, graph.images]);
+      const unchanged = () => {
+        assert.equal(written, clipboard);
+        assert.deepEqual(view.snapshot(), before);
+        assert.deepEqual([...graph.nodes], nodes);
+        assert.deepEqual([graph.variables, graph.variableCollections, graph.images], resources);
+      };
+      for (const node of [styled, missingStyle, bound, missingBinding]) {
+        for (const action of [copy, cut]) {
+          await assert.rejects(action([plain, node]), { code: "UNSUPPORTED_CONTENT" }, `${action.name}: ${node.name}`);
+          unchanged();
+        }
+      }
+      await assert.rejects(paste(html), { code: "UNSUPPORTED_CONTENT" }, "Paste pinned copy with dependencies");
+      unchanged();
+      for (const [name, fields] of wireCases) {
+        const dependent = { ...ordinary, guid: { sessionID: 7, localID: 77 }, name, ...fields };
+        const mixed = encodeFigmaClipboard([...external.nodes, dependent], external.blobs, 40);
+        await assert.rejects(paste(mixed, undefined, false, "Do not paste this fallback"),
+          { code: "UNSUPPORTED_CONTENT" }, `Paste: ${name}`);
+        unchanged();
+      }
+      const { inserted: [node] } = await paste(control, undefined, true);
+      assert.deepEqual(graph.getNode(node.id).effects, plain.effects);
+      assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+      assert.equal(graph.getNode(node.id), undefined);
+    });
+    await reopen(archive, verifyLinks);
+  } finally {
+    archive.close();
+  }
+  console.log("PASS imported effect dependency isolation: pinned clipboard, atomic Copy/Cut/Paste refusals, unbound Paste and FIG reopen");
+}
+
 async function booleanClipboard() {
   const source = new SceneGraph();
   source.documentColorSpace = "display-p3";
@@ -2761,6 +2871,7 @@ await offscreenPasteModes();
 await pasteInPlaceOutsideFrame();
 await pasteInPlaceAtFrameEdge();
 await pastePageContainers();
+await effectDependencyIsolation();
 await paintedStrokeClipboard();
 await shadowClipboard("INNER_SHADOW");
 await shadowClipboard("DROP_SHADOW");
