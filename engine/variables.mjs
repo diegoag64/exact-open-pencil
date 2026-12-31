@@ -349,7 +349,7 @@ export function documentVariableValue(graph, id) {
       if (candidate.id === id || candidate.type !== "FLOAT" || !name) continue;
       const number = graph.resolveNumberVariable(candidate.id);
       const css = number === undefined ? "—" : tokenNumberToCSS(number, variableUnit(candidate));
-      projected.cssReferences.push(["--" + name, css]);
+      projected.cssReferences.push(["--" + name, css, candidate.id]);
     }
     for (const mode of projected.modes) mode.css = variable.expressions?.[mode.id]?.css ?? "";
   }

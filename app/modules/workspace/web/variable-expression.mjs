@@ -1,4 +1,22 @@
-import { cssExpressionPreview, cssExpressionProblem, cssLabels, tokenNumberToCSS, validator } from "./variable-css.mjs";
+import { cssExpressionPreview, cssExpressionProblem, cssLabels, cssTokenProperty, cssValueTokens, tokenNumberToCSS, validator } from "./variable-css.mjs";
+
+// A peer can claim a name before the worker accepts a queued edit. Keep the
+// previewed token IDs, rewriting only properties whose spelling changed.
+export function rebaseCssExpression(css, previous, current) {
+  if (!css.includes("--")) return css;
+  const ids = new Map(previous.map(([name, , id]) => [name, id]));
+  const names = new Map(current.map(([name, , id]) => [id, name]));
+  for (const token of cssValueTokens(css).reverse()) {
+    const property = cssTokenProperty(token);
+    if (!property) continue;
+    const name = names.get(ids.get(property));
+    if (!name) return;
+    if (name === property) continue;
+    const replacement = token.kind === "reference" ? `var(${name})` : name;
+    css = css.slice(0, token.from) + replacement + css.slice(token.to);
+  }
+  return css;
+}
 
 function measure(property, value, variables) {
   const probe = document.createElement("div");

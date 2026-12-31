@@ -1247,6 +1247,30 @@ try {
   await checkExpression(2);
   console.log("Per-mode CSS override, conversion to a live formula, history and two FIG reopens matched Core");
 
+  // A worker edit can change the owner of --radius between preview and blur.
+  await openAddFixture("rename-variables.fig");
+  await select("Child");
+  await browseForRename(coreRename.id);
+  await cssAction("Add", "Night").click();
+  await nightCss.fill(cssReference.arithmetic);
+  await holdVariableRefresh();
+  await tab.waitForFunction(() => !!window.releaseVariableRefresh);
+  await nightCss.press("Tab");
+  await tab.evaluate(async () => {
+    const { visit, revision } = workspace.state;
+    await workspace.ask(workspace.worker, { op: "apply", visit, revision, requestId: crypto.randomUUID(),
+      intent: { kind: "variableCssName", variableId: "910:14", cssName: "radius" } });
+  });
+  await releaseVariableRefresh();
+  await settled();
+  assert.equal((await snapshot()).childWidth, cssReference.width, "the queued formula follows the previewed Radius");
+  assert.equal(await formula("CardWidth", "Night").inputValue(), cssReference.formulaText);
+  await history("undo");
+  assert.equal((await snapshot()).childWidth, cssBefore.childWidth);
+  await history("redo");
+  assert.equal((await snapshot()).childWidth, cssReference.width);
+  console.log("A queued CSS formula kept its original token after a conflicting CSS name arrived");
+
   await openAddFixture("rename-variables.fig");
   const unit = tab.getByRole("combobox", { name: "Unit", exact: true });
   assert.equal(await unit.count(), 0, "no Unit before opening a variable");

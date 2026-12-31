@@ -98,7 +98,7 @@ def bundle_web_helpers(folder):
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                     "--external:node:*", "--outfile=" + str(folder / "variable-css.mjs")], cwd=SOURCE, check=True, text=True,
                    input=('export { parseCSSName } from "./packages/dom-css/src/tokens/names.ts";'
-                          'export { cssExpressionProblem } from "./packages/dom-css/src/tokens/expression.ts";'
+                          'export { cssExpressionProblem, cssTokenProperty, cssValueTokens } from "./packages/dom-css/src/tokens/expression.ts";'
                           'export { tokenNumberToCSS } from "./packages/dom-css/src/tokens/values.ts";'
                           'export { cssExpressionPreview } from "./src/app/editor/tokens/css-expression.ts";'
                           'export { TOKEN_UNITS } from "@open-pencil/scene-graph";'

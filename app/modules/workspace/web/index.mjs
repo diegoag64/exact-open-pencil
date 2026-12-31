@@ -33,7 +33,7 @@ import { style } from "./style.mjs";
 import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, sliderHex, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
 import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs";
 import { easingControls, easingEdit, showEasing } from "./variable-easing.mjs";
-import { showCssExpression } from "./variable-expression.mjs";
+import { rebaseCssExpression, showCssExpression } from "./variable-expression.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 import { documentDrafts } from "./drafts.mjs";
 import { createRoomId, createRoomLink, generateGuestName, listCommentThreads, nameForGuest, parseRoomLink, ROOM_LINK_DISCLOSURE } from "./room-info.mjs";
@@ -5166,17 +5166,11 @@ class Workspace {
       // A non-editing action (such as a zoom) can also own the worker.
       for (let i; !this.closed && (i = this.pendingEdits.findIndex(edit => edit.nudge)) >= 0;)
         await this.applyNudge(this.pendingEdits.splice(i, 1)[0]);
-      for (let i; !this.closed && (i = this.pendingEdits.findIndex(edit => edit.variableMetadata || edit.variableValue)) >= 0;) {
+      for (let i; !this.closed && (i = this.pendingEdits.findIndex(edit => edit.variableMetadata || edit.cssReferences)) >= 0;) {
         // Keep beforeUnload armed on a clean tab until the worker acknowledges the edit.
-        const { tab, variableMetadata, variableValue } = this.pendingEdits[i];
+        const { tab, variableMetadata, variableValue, cssReferences } = this.pendingEdits[i];
         if (variableMetadata) await this.applyBrowsedVariableMetadata(tab, variableMetadata);
-        else {
-          // A room refresh may have removed the browsed variable or mode before blur committed.
-          const variable = this.state?.browsedVariable;
-          if (this.active === tab && variable?.id === variableValue.id && !variable.readOnly &&
-              this.state.access === "edit" && variable.modes.some(mode => mode.id === variableValue.modeId))
-            await this.applyOnce(variableValue);
-        }
+        else await this.applyQueuedCss(tab, variableValue, cssReferences);
         this.pendingEdits.splice(i, 1);
       }
       followUp = this.afterEdit;
@@ -8239,6 +8233,13 @@ class Workspace {
         (intent.kind !== "variableScope" || variable.scopeOptions.includes(intent.scope)) &&
         this.state.access === "edit") await this.applyOnce(intent);
   }
+  async applyQueuedCss(tab, intent, cssReferences) {
+    const variable = this.state?.browsedVariable;
+    if (tab !== this.active || variable?.id !== intent.id || !variable.cssReferences ||
+        variable.readOnly || this.state.access !== "edit" || !variable.modes.some(mode => mode.id === intent.modeId)) return;
+    const cssSource = rebaseCssExpression(intent.value.cssSource, cssReferences, variable.cssReferences);
+    if (cssSource !== undefined) await this.applyOnce({ ...intent, value: { cssSource } });
+  }
   apply(intent, request, clearingGuide, draft) {
     if (intent?.kind !== "translateSelection" || !intent.gesture) this.clearNudge();
     return this.run(async () => {
@@ -8293,6 +8294,10 @@ class Workspace {
           continue;
         }
         if (variableValue) {
+          if (edit.cssReferences) {
+            await this.applyQueuedCss(edit.tab, variableValue, edit.cssReferences);
+            continue;
+          }
           const intent = detachAlias || edit.easingEdit
             ? this.variableValueIntent(variableValue.id, variableValue.modeId, edit.easingEdit)
             : variableValue;
@@ -9860,8 +9865,8 @@ class Workspace {
     const { variableId, modeId } = target.dataset;
     const intent = !target.disabled && this.variableValueIntent(variableId, modeId, readValue);
     if (!intent) return this.inspectVariableValues();
-    if (this.navigating && target.matches(".variable-css-source")) {
-      this.pendingEdits.push({ variableValue: intent, tab: this.active });
+    if ((this.navigating || this.editing) && target.matches(".variable-css-source")) {
+      this.pendingEdits.push({ variableValue: intent, tab: this.active, cssReferences: this.state.browsedVariable.cssReferences });
       return;
     }
     if (!this.editing) return this.apply(intent);
