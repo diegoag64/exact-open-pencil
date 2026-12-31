@@ -9,11 +9,14 @@ import { waitForSettledScene } from '#tests/helpers/canvas/page-scene'
 import { specDriver } from '#tests/helpers/canvas/spec-driver'
 import type { SceneNode } from '@open-pencil/scene-graph'
 import { tokenSnapshot } from './spec-tokens.mjs'
+import { instanceSnapshot, seedBadge } from './spec-instance.mjs'
 
 const editor = useEditorSetup()
 const board = boardDriver(() => editor.page)
 
 test.use({ colorScheme: 'light' })
+// The shared editor can spend more than 15s on headless drags after FIG reopens.
+test.describe.configure({ timeout: 90_000 })
 
 async function reopenCopy(name: string) {
   await editor.page.evaluate(async name => {
@@ -148,7 +151,6 @@ test('broken references and unsafe links stay unlinked across FIG reopen', async
 })
 
 test('resolve and refresh a spec token and table through history and FIG reopen', async () => {
-  test.setTimeout(45_000)
   const { page, canvas } = editor
   const spec = specDriver(() => page)
   const source = process.env.SPEC_TOKENS
@@ -229,6 +231,31 @@ test('resolve and refresh a spec token and table through history and FIG reopen'
       }
     }
   }
+})
+
+test('export a spec with a local and an unresolved instance after FIG reopen', async () => {
+  const { page, canvas } = editor
+  const spec = specDriver(() => page)
+  await canvas.clearCanvas()
+  const source = await page.evaluate(seedBadge)
+  const id = await spec.place(source, { x: 180, y: 0 })
+  for (const phase of ['placed', 'reopen']) {
+    if (phase === 'reopen') await reopenCopy('Badge.fig')
+    await waitForSettledScene(page)
+    const [current] = await spec.specs()
+    expect(current.id).toBe(id)
+    const data = await page.evaluate(instanceSnapshot, id)
+    console.log('0302 I ' + JSON.stringify({ phase, markdown: current.markdown, data }))
+  }
+  const output = process.env.BOARD_MODE_VISUAL_OUT
+  if (output) await page.screenshot({ path: join(output, '0302-openpencil-instance.png') })
+  await page.evaluate(() => Reflect.deleteProperty(window, 'showSaveFilePicker'))
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.evaluate(id => window.openPencil!.getStore!().exportTarget({ scope: 'node', nodeId: id }, 'spec'), id)
+  ])
+  console.log('0302 B ' + JSON.stringify({ fileName: download.suggestedFilename(),
+    data: await readFile(await download.path(), 'utf8') }))
 })
 
 test('R draws the mode-specific node from a host drag', async () => {

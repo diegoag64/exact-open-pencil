@@ -26,7 +26,7 @@ import { detectTextDirection, resolveNodeLayoutDirection } from "@open-pencil/sc
 import { textParagraphRanges, textVerticalOffset } from "@open-pencil/scene-graph/text";
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { componentPropertyDefinitions, exposableInstances, exposedInstances } from "@open-pencil/scene-graph/components";
-import { findLayerByPath, layerPath } from "@open-pencil/scene-graph/behaviours";
+import { behaviourOwner, findLayerByPath, layerPath, readBehaviour } from "@open-pencil/scene-graph/behaviours";
 import { behaviourControls, openedControls } from "@open-pencil/dom-css/export";
 import { instanceMainComponent } from "@open-pencil/scene-graph/instances";
 import { slotPropertyId } from "@open-pencil/scene-graph/slots";
@@ -62,7 +62,7 @@ import { TextEditor, automaticUnderline, getStyleAt, fontFeaturesSync, documentF
 
 import { readBrowserFonts } from "./browser-fonts.mjs";
 import { boardEdits, boardProfile, supportedShapeWithTextSize } from "./boards.mjs";
-import { behaviourBounds, playbackControls } from "./behaviours.mjs";
+import { behaviourBounds, isOverlay, playbackControls } from "./behaviours.mjs";
 import { statusEdits } from "./statuses.mjs";
 import { asyncSpecEdits, readSpec } from "./specs.mjs";
 import {
@@ -2983,6 +2983,32 @@ function behaviourPlacement(preview, rootId) {
   return { hitBounds, shown: path => order.has(findLayerByPath(preview, rootId, path)?.id) };
 }
 
+// Only the resolved playback graph is painted. Resolve paths and hit bounds
+// before lifting the panels, then retain their ancestor transforms and clips.
+function raiseDialogPanels(preview, rootId, panels) {
+  const root = preview.getNode(rootId);
+  const backdrop = preview.createNode("FRAME", rootId, {
+    width: root.width, height: root.height, clipsContent: false, layoutPositioning: "ABSOLUTE",
+    fills: [{ type: "SOLID", color: { r: 0, g: 0, b: 0, a: 1 }, opacity: 0.5, visible: true }],
+  });
+  if (paintOrder(root)[0] === backdrop.id) preview.insertChildAt(backdrop.id, rootId, 0);
+  for (const panel of panels) {
+    const ancestors = [];
+    for (let parent = preview.getNode(panel.parentId); parent && parent !== root && parent !== backdrop;
+      parent = preview.getNode(parent.parentId)) ancestors.push(parent);
+    let container = backdrop;
+    for (const ancestor of ancestors.reverse()) {
+      const { x, y, width, height, rotation, skew, flipX, flipY, opacity, cornerRadius } = ancestor;
+      container = preview.createNode("FRAME", container.id, {
+        x, y, width, height, rotation, skew, flipX, flipY, opacity, cornerRadius,
+        // Reparenting resolves bound paints against the new ancestor chain.
+        variableModes: ancestor.variableModes, clipsContent: clipsChildren(ancestor), fills: [],
+      });
+    }
+    preview.insertChildAt(panel.id, container.id, container.childIds.length);
+  }
+}
+
 async function renderBehaviour(run, viewport, time, triggers) {
   const { page, rootId } = run;
   const { width, height } = viewport;
@@ -3017,20 +3043,31 @@ async function renderBehaviour(run, viewport, time, triggers) {
     releaseStaleBehaviour(view.snapshot());
     if (behaviourRun !== run) throw Error("Stale behaviour run");
     const { hitBounds, shown } = behaviourPlacement(preview, rootId);
+    const panels = [];
     const controls = sample.controls.map(control => {
-      if (control.kind === "tooltip" || control.kind === "popover") {
+      // A variant may replace a control with a frame at the same path.
+      // Only install its hit targets when the sampled instance still owns it.
+      const node = findLayerByPath(preview, rootId, control.path);
+      const component = node?.type === "INSTANCE" && instanceMainComponent(preview, node);
+      const owner = component && behaviourOwner(preview, component);
+      if (!owner || readBehaviour(owner)?.kind !== control.kind) return { ...control, shown: false };
+      if (isOverlay(control.kind)) {
         const trigger = control.trigger && findLayerByPath(preview, rootId, control.trigger);
         const content = control.open && findLayerByPath(preview, rootId, control.content);
+        const dialog = control.kind === "dialog";
+        if (dialog && content && shown(control.content)) panels.push(content);
+        const partText = path => path && shown(path) ? behaviourText(preview, findLayerByPath(preview, rootId, path)) : "";
         return { ...control, name: behaviourText(preview, trigger) || trigger?.name,
           shown: shown(control.path),
           bounds: hitBounds(trigger),
-          description: behaviourText(preview, content) || content?.name,
+          ...(dialog && { title: partText(control.title) || content?.name }),
+          description: dialog ? partText(control.description) : behaviourText(preview, content) || content?.name,
           contentBounds: hitBounds(content) };
       }
-      const node = findLayerByPath(preview, rootId, control.path);
       return { ...control, name: node?.name,
         bounds: hitBounds(node) };
     });
+    if (panels.length) raiseDialogPanels(preview, rootId, panels);
     const data = renderToBytes(ck, renderer, {
       graph: preview, pageId: page, width, height,
       setup: canvas => paintPreviewPage(canvas, ck, preview, page, viewport),
