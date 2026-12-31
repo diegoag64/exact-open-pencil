@@ -3,6 +3,17 @@
   "bun": "1.5.0",
   "tests": [
     {
+      "id": "workspace.chat-outcomes",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/app/diagnostics/recorder.test.ts::records structured events and exports them",
+      "owner": "0404",
+      "expected": "A stopped reply records chat.stopped and a completed reply without a finish reason records chat.completed with a null reason. Late events and opt-out add no records or requests.",
+      "evidence": "evidence/0404.md#step-18-stopped-and-completed-chat-turns",
+      "target": "node tools/diagnostics.mjs --workspace",
+      "result": "matched"
+    },
+    {
       "id": "workspace.runtime-diagnostics",
       "host": "web",
       "mode": "browser",
