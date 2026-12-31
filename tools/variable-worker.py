@@ -43,6 +43,7 @@ def main():
     parser.add_argument("--write-variable-description-visual", type=Path, metavar="PNG")
     parser.add_argument("--write-variable-publishing-visibility-visual", type=Path, metavar="PNG")
     parser.add_argument("--write-variable-scopes-visual", type=Path, metavar="PNG")
+    parser.add_argument("--write-variable-css-name-visual", type=Path, metavar="PNG")
     control = parser.add_mutually_exclusive_group()
     control.add_argument("--negative-control", action="store_true", help="keep the saved boxes instead of measuring")
     control.add_argument("--base-admission", action="store_true", help="admit variable/style intents without installing the measurer")
@@ -107,6 +108,8 @@ def main():
         parser.error("--write-variable-publishing-visibility-visual requires --values")
     if args.write_variable_scopes_visual and not args.values:
         parser.error("--write-variable-scopes-visual requires --values")
+    if args.write_variable_css_name_visual and not args.values:
+        parser.error("--write-variable-css-name-visual requires --values")
     bun = runtime()
     print("OpenPencil", LEDGER["source"], "· Bun", LEDGER["bun"], flush=True)
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
@@ -203,6 +206,8 @@ def main():
             command.extend(["--write-variable-publishing-visibility-visual", args.write_variable_publishing_visibility_visual.resolve()])
         if args.write_variable_scopes_visual:
             command.extend(["--write-variable-scopes-visual", args.write_variable_scopes_visual.resolve()])
+        if args.write_variable_css_name_visual:
+            command.extend(["--write-variable-css-name-visual", args.write_variable_css_name_visual.resolve()])
         if args.base_admission:
             command.append("--base-admission")
         if args.values or args.styles:
