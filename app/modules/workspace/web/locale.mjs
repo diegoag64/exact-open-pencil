@@ -2561,6 +2561,36 @@ export const textPropertyLabels = {
   "zh-CN": ["文本属性", "创建文本属性", "应用"],
 };
 
+export const slotLabels = {
+  "en": ["Slots", "Slot name", "Description", "Minimum layers", "Maximum layers", "Preferred", "Preferred instances only", "Create slot", "Remove slot", "No limit"],
+  "ar": ["الفتحات", "اسم الفتحة", "الوصف", "الحد الأدنى للطبقات", "الحد الأقصى للطبقات", "المفضّلة", "النسخ المفضّلة فقط", "إنشاء فتحة", "إزالة الفتحة", "بلا حد"],
+  "de": ["Slots", "Slot-Name", "Beschreibung", "Mindestanzahl Ebenen", "Höchstanzahl Ebenen", "Bevorzugt", "Nur bevorzugte Instanzen", "Slot erstellen", "Slot entfernen", "Keine Grenze"],
+  "es": ["Slots", "Nombre del slot", "Descripción", "Mínimo de capas", "Máximo de capas", "Preferidos", "Solo instancias preferidas", "Crear slot", "Quitar slot", "Sin límite"],
+  "fr": ["Slots", "Nom du slot", "Description", "Calques minimum", "Calques maximum", "Préférés", "Instances préférées uniquement", "Créer un slot", "Supprimer le slot", "Sans limite"],
+  "it": ["Slot", "Nome dello slot", "Descrizione", "Livelli minimi", "Livelli massimi", "Preferiti", "Solo istanze preferite", "Crea slot", "Rimuovi slot", "Nessun limite"],
+  "ja": ["スロット", "スロット名", "説明", "最小レイヤー数", "最大レイヤー数", "優先", "優先インスタンスのみ", "スロットを作成", "スロットを削除", "制限なし"],
+  "ko": ["슬롯", "슬롯 이름", "설명", "최소 레이어 수", "최대 레이어 수", "선호", "선호 인스턴스만", "슬롯 만들기", "슬롯 제거", "제한 없음"],
+  "pl": ["Sloty", "Nazwa slotu", "Opis", "Minimalna liczba warstw", "Maksymalna liczba warstw", "Preferowane", "Tylko preferowane instancje", "Utwórz slot", "Usuń slot", "Bez limitu"],
+  "pt-BR": ["Slots", "Nome do slot", "Descrição", "Mínimo de camadas", "Máximo de camadas", "Preferidos", "Somente instâncias preferidas", "Criar slot", "Remover slot", "Sem limite"],
+  "ru": ["Слоты", "Название слота", "Описание", "Минимум слоёв", "Максимум слоёв", "Предпочтительные", "Только предпочтительные экземпляры", "Создать слот", "Удалить слот", "Без ограничения"],
+  "zh-CN": ["插槽", "插槽名称", "描述", "最少图层数", "最多图层数", "首选", "仅限首选实例", "创建插槽", "移除插槽", "无限制"],
+};
+
+export const slotRemovalWarning = {
+  "en": "Remove this slot? All instances will lose their custom content for this slot when the file is reopened.",
+  "ar": "هل تريد إزالة هذه الفتحة؟ ستفقد كل النسخ محتواها المخصّص لهذه الفتحة عند إعادة فتح الملف.",
+  "de": "Slot entfernen? Beim erneuten Öffnen der Datei verlieren alle Instanzen ihre eigenen Inhalte für diesen Slot.",
+  "es": "¿Quitar este slot? Al volver a abrir el archivo, todas las instancias perderán su contenido personalizado para este slot.",
+  "fr": "Supprimer ce slot ? À la réouverture du fichier, toutes les instances perdront le contenu personnalisé de ce slot.",
+  "it": "Rimuovere questo slot? Alla riapertura del file tutte le istanze perderanno il contenuto personalizzato di questo slot.",
+  "ja": "このスロットを削除しますか？ファイルを再度開くと、すべてのインスタンスでこのスロットのカスタムコンテンツが失われます。",
+  "ko": "이 슬롯을 제거할까요? 파일을 다시 열면 모든 인스턴스에서 이 슬롯의 사용자 지정 콘텐츠가 사라집니다.",
+  "pl": "Usunąć ten slot? Po ponownym otwarciu pliku wszystkie instancje utracą własną zawartość tego slotu.",
+  "pt-BR": "Remover este slot? Ao reabrir o arquivo, todas as instâncias perderão o conteúdo personalizado deste slot.",
+  "ru": "Удалить этот слот? При повторном открытии файла все экземпляры потеряют своё содержимое этого слота.",
+  "zh-CN": "移除此插槽？重新打开文件时，所有实例都将丢失此插槽的自定义内容。",
+};
+
 export const variantLabels = {
   "en": ["Variants", "Variant", "Property name", "Initial value", "Add variant property", "Add value", "Rename value", "Remove value", "Replacement"],
   "ar": ["المتغيرات", "متغير", "اسم الخاصية", "القيمة الأولية", "إضافة خاصية متغير", "إضافة قيمة", "إعادة تسمية القيمة", "إزالة القيمة", "البديل"],

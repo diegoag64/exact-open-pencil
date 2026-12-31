@@ -116,6 +116,17 @@ def package(work, out, test, scoped_files=False, automation=False, vectors=False
             script.write("""
 const boardSpecExchange = window.exchange;
 window.exchange = async message => {
+  if (message.op === "testSpecLinks") {
+    const graph = self.viewportTestGraph();
+    return JSON.stringify(graph.getChildren(message.id).map(({ text, styleRuns }) => ({
+      text,
+      runs: styleRuns.flatMap(({ start, length, style }) => {
+        const token = style.boundVariables?.characters;
+        const link = style.hyperlink;
+        return token || link ? [{ start, length, token, link, decoration: style.textDecoration }] : [];
+      })
+    })));
+  }
   if (message.op !== "testBoardSpecNode") return boardSpecExchange(message);
   const graph = self.viewportTestGraph();
   const visit = id => {
@@ -351,6 +362,11 @@ window.exchange = async message => {
                 assert source.count(original) == 1, original
                 storage.write_text(source.replace(original, replacement))
         engine = module / "Engine.swift"
+        if board_specs:
+            offline, count = re.subn(r"connect-src pencil:.*?;", "connect-src pencil:;",
+                                     engine.read_text(), flags=re.S)
+            assert count == 1
+            engine.write_text(offline)
         address = "URLRequest(url: url)"
         if engine.read_text().count(address) != 1:
             raise RuntimeError("Expected one font download to replace in the test engine")
@@ -4028,9 +4044,10 @@ def verify_vectors(product, folder, bun, visual_out=None):
 
 def verify_board_specs(product, folder, visual_out):
     (folder / "welcome.done").touch()
+    shutil.copy(ROOT / "tools/parity/spec-links.md", folder)
     output = launch(product, folder, "board-specs", "wait:18000", "light")
     assert "Passed background macOS boards and Markdown specs" in output, output
-    for name in ("0302-macos-board.png", "0302-macos-spec.png",
+    for name in ("0302-macos-board.png", "0302-macos-spec.png", "0302-macos-links.png",
                  "0302-macos-design-r.png", "0302-macos-board-r.png",
                  "0302-macos-connected.png", "0302-macos-moved.png",
                  "0302-macos-deleted.png", "0302-macos-restored.png",
