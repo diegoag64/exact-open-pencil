@@ -8217,7 +8217,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   private func pressRoomPin(at point: CGPoint) -> Bool {
     guard let state, !state.tour, let room, room.hasDocument, let engine,
-          start == nil, resizing == nil, panDrag == nil, !hand, zoomKey == nil else { return false }
+          start == nil, resizing == nil, panDrag == nil, drawTool == nil, !hand, zoomKey == nil else { return false }
     layoutSubtreeIfNeeded()
     let surfaces = panes.isEmpty ? [singlePane] : panes
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(point) }) else { return false }

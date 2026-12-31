@@ -350,6 +350,17 @@ extension Board {
     guard input.isHiddenOrHasHiddenAncestor, list.isHiddenOrHasHiddenAncestor else {
       throw Failure("Share was not closed before the first pin click")
     }
+    armVector(.pen)
+    try press(point(first, dx: -48))
+    guard penDraft?.points.count == 1 else { throw Failure("Pen did not start beside the pin") }
+    try press(point(first))
+    guard drawTool == .pen, penDraft?.points.count == 2, window.firstResponder === self,
+          list.isHiddenOrHasHiddenAncestor else {
+      throw Failure("Clicking the pin intercepted the unfinished Pen path")
+    }
+    cancelOperation(nil)
+    print("PASS active Pen added a vertex over the pin without opening Share")
+
     let idle = try edgeColor(first)
     try press(point(first))
     guard let field = editor(first), !list.isHiddenOrHasHiddenAncestor, !send.isEnabled else {
