@@ -91,4 +91,6 @@ The worker checks instance rasters across pages before committing a new default.
 
 [Step 31 evidence](../evidence/0301.md#step-31-edit-a-dormant-swap-on-plain) covers the disabled Badge picker on Plain. Editing Action from Custom to Basic now matches Core through undo, redo and FIG reopen. The Chromium captures show Basic in the inspector on Plain and both blue badges restored on Light. WebKit matched. The comparison caught a discarded assignment and a stale second badge. Packaged Exact checks passed with the existing hostless gaps.
 
+Review exposed a lock bypass when Light’s second badge was locked. The dormant picker and session now respect local locks on the layers that will return.
+
 `0301/components` remains `unmeasured` for the full authoring workflow. Next, choose a badge from a third page while Plain is active. Reopen the FIG and return to Light before visiting that page. Compare the assignment, both badges and undo with Core. Native workspace parity remains open.

@@ -504,6 +504,15 @@ export function propertySwapId(graph, { kind, id, propertyId, value }) {
   return kind === "componentSwapBind" ? resolveComponentPropertyValue(graph, def.defaultValue)?.id : value;
 }
 
+// A variant switch copies the layers below the member, including local locks.
+// Read-only library locks belong to the definition, as in propertyTargetError.
+function blockedSwapSource(graph, { node, field }) {
+  if (field !== "INSTANCE_SWAP" || node.type !== "INSTANCE") return true;
+  const boundary = graph.closest(node.id, layer => layer.type === "COMPONENT" || layer.internalOnly ||
+    (layer.locked && getNodeEditCapability(graph, layer.id).editable));
+  return boundary?.type !== "COMPONENT";
+}
+
 // Core can record the assignment even if one of the linked layers refuses the swap.
 // Check every destination before offering a component or accepting the edit.
 function swapParents(graph, page, owner, propertyId) {
@@ -521,6 +530,8 @@ function swapParents(graph, page, owner, propertyId) {
     set = main?.parentId && graph.getNode(main.parentId);
     if (set?.type !== "COMPONENT_SET" || !set.componentPropertyDefinitions.some(def => def.id === propertyId) ||
         propertyTargetError(graph, page, owner, true)) return [];
+    const sources = componentPropertySources(graph, set.id, propertyId);
+    if (sources.some(source => blockedSwapSource(graph, source))) return [];
     parents.add(owner.id);
   }
   // An unbound default must still fit every component that can use it.

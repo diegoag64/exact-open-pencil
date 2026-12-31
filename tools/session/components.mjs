@@ -1324,12 +1324,20 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
 
     setWithHistory(action, "Plain");
     const change = { kind: "instancePropertySet", id: action.id, propertyId, value: basic.id };
+    const picker = () => projectPropertyControls(graph, editable.parentId, editable, {
+      access: "edit", componentPropertyDefinitions: [],
+      exposedInstances: [{ id: action.id, componentPropertyDefinitions: componentPropertyDefinitions(graph, action) }],
+    }).exposedGroups[0].swaps[0];
     const before = writer.snapshot();
     for (const value of [pair.id, port.plain.id, light.member.id, dark.member.id, "missing"])
       equal(writer.apply(writer.request({ ...change, value })).reason, "invalid");
-    graph.updateNode(editable.id, { locked: true });
-    equal(writer.apply(writer.request(change)).reason, "invalid");
-    graph.updateNode(editable.id, { locked: false });
+    for (const id of [editable.id, light.member.childIds[1]]) {
+      graph.updateNode(id, { locked: true });
+      equal(picker().disabled, true);
+      equal(writer.apply(writer.request(change)).reason, "invalid");
+      graph.updateNode(id, { locked: false });
+      equal(picker().disabled, false);
+    }
     equal(writer.snapshot(), before);
     setWithHistory(action, basic.id, propertyId, coreId);
     await checkArchive({ member: port.plain.id, assignments: [[true, basic.id]], badges: [] });
