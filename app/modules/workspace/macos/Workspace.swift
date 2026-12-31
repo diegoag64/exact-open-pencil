@@ -941,6 +941,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if let search = module.forProperty("roomSearchLabels")?.forProperty(code)?.toArray() as? [String] {
       for (key, label) in zip(["searchComments", "noMatches", "onlyMine", "onlyPage"], search) { rooms[key] = label }
     }
+    rooms["copyText"] = module.forProperty("roomCopyTextLabels")?.forProperty(code)?.toString()
     rooms["hideComments"] = module.forProperty("roomHideLabels")?.forProperty(code)?.toString()
     if let sort = module.forProperty("roomSortLabels")?.forProperty(code)?.toArray() as? [String] {
       for (key, label) in zip(["filterAndSort", "newestFirst", "oldestFirst"], sort) { rooms[key] = label }
