@@ -14,7 +14,8 @@ import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterP
 import { tabPreviews } from "./previews.mjs";
 import { createChatPanel, drawAgentPreview } from "./chat.mjs";
 import { watchUpdates } from "./updates.mjs";
-import { diagnostics, diagnosticsKey, diagnosticsState, setDiagnostics, recordDocumentFailure } from "./diagnostics.mjs";
+import { diagnostics, diagnosticsKey, diagnosticsState, setDiagnostics, recordDocumentFailure,
+  retentionKey, getDiagnosticsRetention, setDiagnosticsRetention } from "./diagnostics.mjs";
 import { diagnosticsLabels } from "./locale.mjs";
 import { Statuses } from "./statuses.mjs";
 import { VariantInspector } from "./variants.mjs";
@@ -3805,6 +3806,8 @@ class Workspace {
     this.refreshShelf = (event) => {
       if (!event?.key || event.key === diagnosticsKey)
         this.events.emit("diagnosticsState", diagnosticsState());
+      if (event && (!event.key || event.key === retentionKey))
+        this.events.emit("diagnosticsRetention", String(getDiagnosticsRetention()));
       if (!event?.key || event.key === recentViewKey) {
         try {
           this.events.emit("recentView", localStorage.getItem(recentViewKey) === "list" ? "list" : "grid");
@@ -5977,6 +5980,7 @@ class Workspace {
       return this.events.emit("diagnosticsState", setDiagnostics(args.enabled));
     }
     if (name === "watchDiagnostics") return this.watchDiagnostics(args.shown);
+    if (name === "setDiagnosticsRetention") return void this.changeDiagnosticsRetention(args.value);
     if (name === "clearDiagnostics") return void this.clearDiagnostics();
     if (name === "setOnlineFonts") {
       if (args.value !== "off" && args.value !== "on") return;
@@ -6386,6 +6390,7 @@ class Workspace {
     this.stopDiagnostics = null;
     this.diagnosticsRead = null;
     if (!shown) return;
+    this.events.emit("diagnosticsRetention", String(getDiagnosticsRetention()));
     const refresh = () => this.refreshDiagnostics();
     const unsubscribe = diagnostics.subscribe(refresh);
     window.addEventListener("focus", refresh);
@@ -6395,13 +6400,27 @@ class Workspace {
     };
     refresh();
   }
+  async changeDiagnosticsRetention(value) {
+    if (this.closed) return;
+    const result = setDiagnosticsRetention(value);
+    this.events.emit("diagnosticsRetention", String(result));
+    if (typeof result !== "number") return;
+    try {
+      await diagnostics.prune(result);
+    } catch {
+      if (this.stopDiagnostics && !this.clearingDiagnostics && getDiagnosticsRetention() === result)
+        this.events.emit("diagnosticsLog", "overflow");
+    }
+  }
   async refreshDiagnostics(empty = "empty") {
     if (this.clearingDiagnostics || !this.stopDiagnostics) return;
     const read = diagnostics.list();
     this.diagnosticsRead = read;
     let status;
     try {
-      status = (await read).length ? "ready" : empty;
+      // Offer the same retry after reload if the previous prune was interrupted.
+      const count = (await read).length;
+      status = count > getDiagnosticsRetention() ? "overflow" : count ? "ready" : empty;
     } catch {
       // Let the user try clearing even when the log cannot be read.
       status = "ready";

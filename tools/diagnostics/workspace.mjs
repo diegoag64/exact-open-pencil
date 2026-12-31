@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 const preference = "open-pencil:diagnostics-enabled";
+const retentionKey = "open-pencil:diagnostics-retention";
 const toggle = page => page.getByRole("button", { name: "Local diagnostics", exact: true });
 
 async function failedOpen(page) {
@@ -91,7 +92,112 @@ function checkFailure(event, operation, errorName, errorCode) {
   });
 }
 
-export async function exerciseWorkspace(context, origin, expect, capture) {
+async function retention(settings, writer, failure, expect, capture) {
+  const select = page => page.getByRole("combobox", { name: "Diagnostics retention", exact: true });
+  const field = settings.getByRole("textbox", { name: "Diagnostics retention: Custom…" });
+  const stored = () => settings.evaluate(key => localStorage.getItem(key), retentionKey);
+  await expect(select(settings)).toHaveValue("500");
+  await writer.getByTestId("settings-open").click();
+  await select(settings).selectOption("1000");
+  await expect(select(writer)).toHaveValue("1000");
+  await settings.getByRole("button", { name: /Reset.*Diagnostics retention/ }).click();
+  await expect(select(writer)).toHaveValue("500");
+
+  // Seed the real schema with chronological events in reverse insertion order.
+  const initial = Array.from({ length: 102 }, (_, index) => ({
+    ...failure, timestamp: index + 1, id: failure.id.slice(0, -3) + String(102 - index).padStart(3, "0"),
+  }));
+  await settings.evaluate(events => new Promise((resolve, reject) => {
+    const request = indexedDB.open("open-pencil-diagnostics");
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const transaction = db.transaction("events", "readwrite");
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error);
+      for (const event of events.reverse()) transaction.objectStore("events").add(event);
+      db.close();
+    };
+  }), initial);
+  await select(settings).selectOption("100");
+  await expect.poll(() => events(settings)).toEqual(initial.slice(-100));
+  await select(settings).selectOption("custom");
+  await expect(field).toBeFocused();
+  await field.fill("50");
+  await settings.getByRole("button", { name: /Reset.*Diagnostics retention/ }).click();
+  await expect(select(writer)).toHaveValue("500");
+  await expect(select(settings)).toHaveValue("500");
+  // Wait for any pruning started by the field or reset before checking the log.
+  await settings.evaluate(() => navigator.locks.request("open-pencil-diagnostics", () => {}));
+  assert.deepEqual(await events(settings), initial.slice(-100));
+  await select(settings).selectOption("100");
+  await select(settings).selectOption("custom");
+  for (const invalid of ["49", "20001", "50.5", "0x32", ""]) {
+    await field.fill(invalid);
+    await field.press("Enter");
+    await expect(field).toHaveAccessibleDescription("Enter a whole number from 50 to 20000.");
+    assert.equal(await stored(), "100");
+  }
+  await field.fill("20000");
+  await field.press("Tab");
+  const apply = settings.getByRole("button", { name: /Apply.*Diagnostics retention/ });
+  await expect(apply).toBeFocused();
+  assert.equal(await stored(), "100");
+  await apply.press("Space");
+  await expect.poll(stored).toBe("20000");
+  assert.deepEqual(await events(settings), initial.slice(-100));
+  await rejectPreference(settings, retentionKey);
+  await field.fill("50");
+  await field.press("Enter");
+  await settings.getByTestId("retention-error").waitFor();
+  assert.equal(await stored(), "20000");
+  assert.deepEqual(await events(settings), initial.slice(-100));
+  await settings.evaluate(() => {
+    const remove = IDBObjectStore.prototype.delete;
+    IDBObjectStore.prototype.delete = function (...args) {
+      if (this.name !== "events") return remove.apply(this, args);
+      IDBObjectStore.prototype.delete = remove;
+      throw new DOMException("Denied", "SecurityError");
+    };
+  });
+  await field.fill("50");
+  await field.press("Enter");
+  await settings.getByTestId("retention-prune-error").waitFor();
+  assert.equal(await stored(), "50");
+  assert.deepEqual(await events(settings), initial.slice(-100));
+  await settings.reload();
+  await settings.getByTestId("settings-open").click();
+  await settings.getByTestId("retention-retry").click();
+  await expect.poll(() => events(settings)).toEqual(initial.slice(-50));
+  await expect(settings.getByTestId("retention-retry")).toBeHidden();
+  await settings.reload();
+  await settings.getByTestId("settings-open").click();
+  await expect(field).toHaveValue("50");
+  await expect(toggle(settings)).toHaveAttribute("aria-pressed", "false");
+  assert.deepEqual(await events(settings), initial.slice(-50));
+  if (capture) await settings.screenshot({ path: capture });
+  await toggle(settings).click();
+  await writer.keyboard.press("Escape");
+  await failedOpen(writer);
+  await expect.poll(async () => (await events(settings)).at(-1)?.timestamp).toBeGreaterThan(102);
+  await expect.poll(() => events(settings)).toHaveLength(50);
+  const after = await events(settings);
+  assert.deepEqual(after.slice(0, -1), initial.slice(-49));
+  checkFailure(after.at(-1), "open", "Error", null);
+}
+
+async function rejectPreference(page, preference) {
+  await page.evaluate(key => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (name !== key) return write.call(this, name, value);
+      Storage.prototype.setItem = write;
+      throw new DOMException("Full", "QuotaExceededError");
+    };
+  }, preference);
+}
+
+export async function exerciseWorkspace(context, origin, expect, capture, retentionCapture) {
   const page = await context.newPage();
   await page.goto(origin);
   await page.getByTestId("welcome-skip").click();
@@ -138,14 +244,7 @@ export async function exerciseWorkspace(context, origin, expect, capture) {
   assert.deepEqual(resumed[0], first[0]);
   checkFailure(resumed[1], "save", "QuotaExceededError", "22");
 
-  await settings.evaluate(key => {
-    const write = Storage.prototype.setItem;
-    Storage.prototype.setItem = function (name, value) {
-      if (name !== key) return write.call(this, name, value);
-      Storage.prototype.setItem = write;
-      throw new DOMException("Full", "QuotaExceededError");
-    };
-  }, preference);
+  await rejectPreference(settings, preference);
   await toggle(settings).press("Enter");
   await expect(toggle(settings)).toHaveAttribute("aria-pressed", "false");
   await settings.getByTestId("diagnostics-error").waitFor();
@@ -242,4 +341,6 @@ export async function exerciseWorkspace(context, origin, expect, capture) {
   await settings.getByText("Diagnostics cleared.", { exact: true }).waitFor();
   assert.deepEqual(await events(settings), []);
   assert.equal(await writer.evaluate(key => localStorage.getItem(key), preference), "false");
+  await retention(settings, writer, first[0], expect, retentionCapture);
+  assert.deepEqual(await savedCopy(settings), copy);
 }
