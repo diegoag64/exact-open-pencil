@@ -353,6 +353,9 @@ update left it absent on the peer.
 
 [Step 39 evidence](../evidence/0402.md#step-39-native-room-pin-clustering)
 shows three native comments as a single count at 100% and separate pins at
-200% in the same workspace. The Step 38 overlay lacked the count. Dropping
-the bridge resolution left only the peer clustered. Next, qualify native
-count activation and camera fitting, including coincident pins.
+200% in the same workspace. At 50% the two endpoints show a count above
+the selected midpoint. The Step 38 overlay lacked the count. Dropping
+the bridge resolution left only the peer clustered. The resolution
+witness now waits for the board to finish refreshing before Save Copy.
+Next, qualify native count activation and camera fitting, including
+coincident pins.
