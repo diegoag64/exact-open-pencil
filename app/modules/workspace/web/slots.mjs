@@ -1,4 +1,6 @@
-import { slotLabels, slotRemovalWarning, textPropertyLabels, visibilityPropertyLabels } from "./locale.mjs";
+import {
+  instanceSlotLabels, slotLabels, slotRemovalWarning, textPropertyLabels, visibilityPropertyLabels,
+} from "./locale.mjs";
 
 function field(parent, label, type, value) {
   const row = document.createElement("label");
@@ -130,6 +132,62 @@ function settings(slot, names, options, language, apply) {
   return form;
 }
 
+function contents(slot, options, language, apply) {
+  const [inherited, modified, add, reset, clear, empty, all] = instanceSlotLabels[language];
+  const [, , , minimum, maximum, preferred, only] = slotLabels[language];
+  const group = document.createElement("fieldset");
+  group.className = "slot-content";
+  group.setAttribute("aria-label", slot.label);
+  group.disabled = slot.disabled;
+  const status = document.createElement("strong");
+  status.textContent = `${slot.modified ? modified : inherited} · ${slot.count}`;
+  group.append(status);
+  for (const [key, label, limit] of [
+    ["BELOW_MIN", minimum, slot.slotSettings?.minChildren],
+    ["ABOVE_MAX", maximum, slot.slotSettings?.maxChildren],
+    ["HAS_NON_PREFERRED", only, slot.slotSettings?.allowPreferredValuesOnly || undefined],
+  ]) {
+    if (limit === undefined) continue;
+    const line = document.createElement("span");
+    const value = limit === true ? label : `${label} · ${limit}`;
+    line.textContent = slot.violations.includes(key) ? `⚠ ${value}` : value;
+    group.append(line);
+  }
+  const picker = document.createElement("select");
+  picker.setAttribute("aria-label", add);
+  const first = document.createElement("optgroup");
+  first.label = preferred;
+  const rest = document.createElement("optgroup");
+  rest.label = all;
+  for (const option of options) {
+    const matches = option.keys.some(key => slot.preferredValues.includes(key));
+    if (matches || !slot.slotSettings?.allowPreferredValuesOnly)
+      (matches ? first : rest).append(new Option(option.label, option.id));
+  }
+  picker.disabled = !first.childElementCount && !rest.childElementCount;
+  picker.add(new Option(picker.disabled ? empty : "—", ""));
+  if (first.childElementCount) picker.append(first);
+  if (rest.childElementCount) picker.append(rest);
+  const insert = document.createElement("button");
+  insert.type = "button";
+  insert.textContent = add;
+  insert.disabled = true;
+  picker.onchange = () => { insert.disabled = !picker.value; };
+  insert.onclick = () => apply({ kind: "slotAddInstance", componentId: picker.value });
+  const actions = document.createElement("div");
+  actions.className = "slot-actions";
+  for (const [kind, label, enabled] of [["slotReset", reset, slot.modified], ["slotClear", clear, slot.count]]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.disabled = !enabled;
+    button.onclick = () => apply({ kind });
+    actions.append(button);
+  }
+  group.append(picker, insert, actions);
+  return group;
+}
+
 export class SlotInspector {
   constructor(workspace, panel) {
     this.workspace = workspace;
@@ -172,13 +230,14 @@ export class SlotInspector {
       summary.dir = "auto";
       row.append(summary);
       row.ontoggle = () => {
-        if (row.open && row.childElementCount === 1)
-          row.append(settings(slot, slots.names, options, language, intent =>
-            apply({ id: slots.owner, propertyId: slot.id, ...intent })));
+        if (!row.open || row.childElementCount !== 1) return;
+        const edit = intent => apply({ id: slots.owner, propertyId: slot.id, ...intent });
+        row.append(slots.instance ? contents(slot, options, language, edit) :
+          settings(slot, slots.names, options, language, edit));
       };
       row.open = open.has(slot.id);
       this.fields.append(row);
     }
-    if (slots.sources.length) this.fields.append(creation(slots.sources, language, create, apply));
+    if (slots.sources?.length) this.fields.append(creation(slots.sources, language, create, apply));
   }
 }
