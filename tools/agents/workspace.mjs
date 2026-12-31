@@ -73,6 +73,9 @@ async function run(engine, origin) {
     const credentials = { A: secret, B: secret, nested: secret };
     async function turn(key) {
       const { id } = await next(key, "credential");
+      return resolveLookup(key, id);
+    }
+    async function resolveLookup(key, id) {
       const credential = credentials[key];
       await reply(key, { id, type: "credential", credential });
       const open = await next(key, "open");
@@ -339,8 +342,36 @@ async function run(engine, origin) {
     await expect.poll(previewPixels).toBeGreaterThan(100);
     await checkRevision(6);
     await stopRetry(stopped, 6, 4, "retry");
+
+    // Stop again before the provider answers. Both lookups share the same port.
     await button("Regenerate").click();
-    const live = await turn("B");
+    const pending = await next("B", "credential");
+    assert.notEqual(pending.id, stopped.open.id);
+    await button("Stop").click();
+    assert.equal((await next("B", "abort")).id, pending.id);
+    const stoppedLookup = { state: "stopped", calls: [] };
+    assert.deepEqual((await settled(b.id, 5)).at(-1), stoppedLookup);
+    await expect(latest).toContainText("Stopped");
+    await button("Regenerate").click();
+    const replacement = await next("B", "credential");
+    assert.notEqual(replacement.id, pending.id);
+    const lookupOpens = () => page.evaluate(ids => window.providers.B.received
+      .filter(message => message.type === "open" && ids.includes(message.id))
+      .map(message => message.id), [pending.id, replacement.id]);
+    await reply("B", { type: "credential", id: pending.id, credential: secret, witness: true });
+    assert.deepEqual(await next("B", "observed"), { type: "observed", id: pending.id, revision: 6 });
+    await expect(button("Stop")).toBeVisible();
+    assert.deepEqual(await lookupOpens(), []);
+    const waiting = await state(b.id);
+    assert.equal(waiting.conversation.at(-1).state, "streaming");
+    assert.deepEqual(waiting.conversation.at(-1).calls, []);
+    assert.equal(waiting.preview, null);
+    assert.deepEqual(await projection(b.id), beforeRotation);
+    await expect(button("Stop")).toBeEnabled();
+    await expect.poll(previewPixels).toBe(0);
+    await shot("lookup-late");
+
+    const live = await resolveLookup("B", replacement.id);
     assert.notEqual(live.open.id, stopped.open.id);
     assert.equal(live.open.prompt, stopped.open.prompt);
     await live.preview("replacement", move(b, 300, 160));
@@ -360,9 +391,10 @@ async function run(engine, origin) {
     await live.commit("replacement", fresh);
     await live.commit("replacement", fresh);
     await live.done();
-    assert.deepEqual((await settled(b.id, 5)).slice(-2), [
-      discarded, { state: "completed", calls: ["committed"] },
+    assert.deepEqual((await settled(b.id, 6)).slice(-3), [
+      discarded, stoppedLookup, { state: "completed", calls: ["committed"] },
     ]);
+    assert.deepEqual(await lookupOpens(), [replacement.id]);
     await checkRevision(7);
     await expect(latest).toContainText("Previous [redacted], current [redacted]");
     await expect.poll(previewPixels).toBe(0);
@@ -380,7 +412,7 @@ async function run(engine, origin) {
     const manual = await projection(b.id);
     assert.ok(manual.redo);
     const prior = await previewRetry(8);
-    await stopRetry(prior, 8, 6, "before-revoke");
+    await stopRetry(prior, 8, 7, "before-revoke");
     await button("Regenerate").click();
     const revoked = await turn("B");
     assert.notEqual(revoked.open.id, prior.open.id);
@@ -397,7 +429,7 @@ async function run(engine, origin) {
     await expect.poll(previewPixels).toBe(0);
     await deliverLate(prior, abandoned, manual);
     await deliverLate(revoked, fresh, manual);
-    assert.deepEqual((await settled(b.id, 7)).slice(-2), [discarded, { state: "revoked", calls: ["refused"] }]);
+    assert.deepEqual((await settled(b.id, 8)).slice(-2), [discarded, { state: "revoked", calls: ["refused"] }]);
     const ended = await state(b.id);
     assert.deepEqual([ended.granted, ended.canUndo, ended.preview], [false, false, null]);
     assert.equal(ended.conversation.at(-1).calls[0].reason, "revoked");

@@ -508,7 +508,7 @@ def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_conte
     engine.mkdir(parents=True)
     shutil.copytree(ROOT / "engine", work / "engine")
     if agents:
-        # The real receiver silently drops late commits. In the two witness builds
+        # The real receiver silently drops late replies. In the two witness builds
         # observe their arrival on the same port and read the queued document revision.
         host = work / "engine/agent-host.mjs"
         source = host.read_text()
@@ -516,7 +516,9 @@ def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_conte
         assert source.count(listener) == 1
         host.write_text(source.replace(listener, listener + """
       next.addEventListener("message", ({ data }) => {
-        if (data.witness && data.event?.type === "commit") {
+        if (data.witness && data.type === "credential") {
+          enqueue(() => next.postMessage({ type: "observed", id: data.id, revision: view.sync(-1).revision }));
+        } else if (data.witness && data.event?.type === "commit") {
           enqueue(() => next.postMessage({ type: "observed", id: data.id, callId: data.event.callId,
             x: data.event.intent.x, revision: view.sync(-1).revision }));
         }
