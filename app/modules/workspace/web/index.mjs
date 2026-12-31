@@ -1419,18 +1419,17 @@ function recordFigFailure(operation, error) {
   });
 }
 
-// Match the pinned first page and summary fields for the local FIG recorder.
-// Keep the Contract projection bounded, even at the 20,000-event limit.
+const diagnosticsPageSize = 20;
+
 function recentDiagnostics(events, language) {
   const clock = new Intl.DateTimeFormat(language, { timeStyle: "medium" });
   const rows = [];
-  for (const { id, timestamp, name, attributes } of events.slice(0, 20)) {
-    if (name !== "document.operation.failed" || !attributes) continue;
+  for (const { id, timestamp, attributes } of events) {
     const fields = ["operation", "format", "errorName", "errorCode", "retryable"]
       .filter(key => attributes[key] != null && attributes[key] !== "")
       .map(key => `${key}: ${attributes[key]}`);
     rows.push([id, attributes.errorName, clock.format(timestamp), fields.join(" · ")]
-      .map(value => String(value).replace(/[|\r\n]/g, " ")).join("|"));
+      .map(value => String(value).replace(/[|\r\n]/g, " ")).join("|").slice(0, 256));
   }
   return rows;
 }
@@ -6006,6 +6005,7 @@ class Workspace {
       return this.events.emit("diagnosticsState", setDiagnostics(args.enabled));
     }
     if (name === "watchDiagnostics") return this.watchDiagnostics(args.shown);
+    if (name === "showMoreDiagnostics") return this.showMoreDiagnostics();
     if (name === "setDiagnosticsRetention") return void this.changeDiagnosticsRetention(args.value);
     if (name === "clearDiagnostics") return void this.clearDiagnostics();
     if (name === "setOnlineFonts") {
@@ -6415,9 +6415,13 @@ class Workspace {
     this.stopDiagnostics?.();
     this.stopDiagnostics = null;
     this.diagnosticsRead = null;
+    this.diagnosticsPage = null;
     if (!shown) return;
     this.events.emit("diagnosticsRetention", String(getDiagnosticsRetention()));
-    const refresh = () => this.refreshDiagnostics();
+    const refresh = event => {
+      if (event?.data === "cleared") this.diagnosticsPage = null;
+      this.refreshDiagnostics();
+    };
     const unsubscribe = diagnostics.subscribe(refresh);
     diagnosticsChanges?.addEventListener("message", refresh);
     window.addEventListener("focus", refresh);
@@ -6440,11 +6444,32 @@ class Workspace {
         this.events.emit("diagnosticsLog", "overflow");
     }
   }
+  showMoreDiagnostics() {
+    const page = this.diagnosticsPage;
+    if (this.clearingDiagnostics || !page || page.limit >= page.events.length) return;
+    const offset = page.limit;
+    page.limit += diagnosticsPageSize;
+    this.publishDiagnostics("added", offset);
+  }
+  publishDiagnostics(status, offset = 0) {
+    const { events, limit, count, size } = this.diagnosticsPage;
+    const rows = recentDiagnostics(events.slice(offset, limit), this.language);
+    const more = limit < events.length ? events.length : "";
+    // A refresh replaces all visible rows. Stage it in page-sized batches so
+    // Contract never parses more than 20 records in a single event.
+    let start = 0;
+    while (rows.length - start > diagnosticsPageSize) {
+      const batch = rows.slice(start, start + diagnosticsPageSize);
+      this.events.emit("diagnosticsLog", ["partial", ...batch].join("\n"));
+      start += diagnosticsPageSize;
+    }
+    const summary = [status, count, size, more].join("|");
+    this.events.emit("diagnosticsLog", [summary, ...rows.slice(start)].join("\n"));
+  }
   async refreshDiagnostics(empty = "empty") {
     if (this.clearingDiagnostics || !this.stopDiagnostics) return;
     const read = diagnostics.list();
     this.diagnosticsRead = read;
-    let summary;
     try {
       const events = await read;
       if (read !== this.diagnosticsRead) return;
@@ -6453,14 +6478,17 @@ class Workspace {
       const status = count > getDiagnosticsRetention() ? "overflow" : count ? "ready" : empty;
       // Match DiagnosticsSettingsPanel's compact JSON length, including [].
       const size = Math.ceil(JSON.stringify(events).length / 1024);
-      summary = [[status, count, size].join("|"), ...recentDiagnostics(events, this.language)].join("\n");
+      const failures = events.filter(event => event.name === "document.operation.failed" && event.attributes);
+      const limit = failures.length && this.diagnosticsPage ? this.diagnosticsPage.limit : diagnosticsPageSize;
+      this.diagnosticsPage = { events: failures, limit, count, size };
+      this.publishDiagnostics(status);
     } catch {
+      if (read !== this.diagnosticsRead) return;
       // Let the user try clearing even when the log cannot be read.
-      summary = "ready";
-    }
-    if (read === this.diagnosticsRead) {
-      this.diagnosticsRead = null;
-      this.events.emit("diagnosticsLog", summary);
+      this.diagnosticsPage = null;
+      this.events.emit("diagnosticsLog", "ready");
+    } finally {
+      if (read === this.diagnosticsRead) this.diagnosticsRead = null;
     }
   }
   async clearDiagnostics() {
@@ -6469,6 +6497,10 @@ class Workspace {
     this.clearingDiagnostics = true;
     try {
       await diagnostics.clear();
+      this.diagnosticsPage = null;
+      // A second panel may next read a log that's already been repopulated.
+      try { diagnosticsChanges?.postMessage("cleared"); }
+      catch { /* An empty refresh also resets the page. */ }
     } catch {
       if (this.stopDiagnostics) this.events.emit("diagnosticsLog", "failed");
       return;
