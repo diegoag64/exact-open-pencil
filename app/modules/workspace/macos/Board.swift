@@ -683,6 +683,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   var roomsChanged: (() -> Void)?
   var room: RoomStatus? { engine?.room }
+  var openTabIds: Set<String> { Set(order) }
   var roomCommentTab: String { active }
   var roomCommentPage: String? { state?.page }
   var roomComments: [RoomComment] {
@@ -711,6 +712,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let pane = panes.indices.contains(index) ? panes[index] : singlePane
     let point = pane.unproject(CGPoint(x: pane.bounds.midX, y: pane.bounds.midY))
     return try await engine.addRoomComment(text: text, roomId: room.id, pageId: state.page, visit: state.visit, at: point)
+  }
+
+  func addRoomReply(text: String, tab: String, roomId: String, pageId: String, visit: Int, threadId: String) async throws -> Bool {
+    guard canPostRoomComment, active == tab, room?.id == roomId, state?.page == pageId, state?.visit == visit,
+          roomComments.contains(where: { $0.id == threadId }), let engine,
+          !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+    return try await engine.addRoomReply(text: text, roomId: roomId, pageId: pageId, visit: visit, threadId: threadId)
   }
 
   func followRoomPeer(_ peerId: String?) {
@@ -5414,6 +5422,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     removed?(id)
     if id == active { activate(order.isEmpty ? "" : order[min(index, order.count - 1)]) }
     tabs.removeValue(forKey: id)?.engine.close()
+    roomsChanged?()
   }
 
   func choose() {

@@ -1287,7 +1287,11 @@ struct RoomPeer: Decodable, Equatable {
 }
 
 struct RoomComment: Decodable, Equatable {
+  struct Reply: Decodable, Equatable {
+    let id, author, text: String
+  }
   let id, author, text: String
+  let replies: [Reply]
 }
 
 struct RoomStatus: Decodable, Equatable {
@@ -1469,6 +1473,11 @@ struct RoomStatus: Decodable, Equatable {
   func addRoomComment(text: String, roomId: String, pageId: String, visit: Int, at point: CGPoint) async throws -> Bool {
     try await request(["op": "addRoomComment", "roomId": roomId, "pageId": pageId,
                        "visit": visit, "x": point.x, "y": point.y, "text": text])
+  }
+
+  func addRoomReply(text: String, roomId: String, pageId: String, visit: Int, threadId: String) async throws -> Bool {
+    try await request(["op": "addRoomComment", "roomId": roomId, "pageId": pageId,
+                       "visit": visit, "threadId": threadId, "text": text])
   }
 
   func request<T: Decodable>(_ request: [String: Any]) async throws -> T {

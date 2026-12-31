@@ -12,7 +12,7 @@ extension Board {
   func testSave() { saveCopy() }
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
     if !["native-room-copy.fig", "native-interop-copy.fig", "native-presence-copy.fig",
-         "native-comments-copy.fig"].contains(Self.roomSaveName) {
+         "native-comments-copy.fig", "native-replies-copy.fig"].contains(Self.roomSaveName) {
       Self.roomSavePanel = completion
     } else {
       completion(folder.appendingPathComponent(Self.roomSaveName))
@@ -26,6 +26,7 @@ extension Board {
         if trial.hasPrefix("native-rooms-interop") { try await testRoomsInterop() }
         else if trial.hasPrefix("native-rooms-presence") { try await testRoomsPresence() }
         else if trial.hasPrefix("native-rooms-comments") { try await testRoomsComments() }
+        else if trial.hasPrefix("native-rooms-replies") { try await testRoomsComments(replies: true) }
         else { try await testRooms() }
       } catch {
         print("FAIL native rooms:", error.localizedDescription)
@@ -249,7 +250,7 @@ extension Board {
     print("PASS native presence cleared and scoped FIG saved without document or history changes")
   }
 
-  private func testRoomsComments() async throws {
+  private func testRoomsComments(replies: Bool = false) async throws {
     struct Comment: Decodable, Equatable {
       let author, text: String
     }
@@ -288,6 +289,10 @@ extension Board {
       !busy && room?.id == remote.id && room?.hasDocument == true && room?.peers.count == 1
     }
     print("PASS native guest joined the host document")
+    if replies {
+      try await testRoomsReplies(peer, roomId: remote.id, controls: controls, window: window, content: content, find: find)
+      return
+    }
     guard let composer = find(controls, "room-comment-input") as? NSTextField,
           let send = find(controls, "room-comment-send") as? NSButton,
           let list = find(controls, "room-comment-list") as? NSTextView,
@@ -430,6 +435,178 @@ extension Board {
                                                   "revision": peerSnapshot.revision, "visit": peerSnapshot.visit])
     guard !saved.dirty else { throw Failure("Peer comment save was not acknowledged") }
     print("PASS both native room peers saved scoped FIG copies")
+  }
+
+  private func testRoomsReplies(_ peer: Engine, roomId: String, controls: NSView, window: NSWindow, content: NSView,
+                                find: (NSView, String) -> NSView?) async throws {
+    struct Reply: Decodable, Equatable { let id, author, text: String }
+    struct Thread: Decodable, Equatable {
+      let id, author, text: String
+      let replies: [Reply]
+    }
+    struct Status: Decodable {
+      struct Comments: Decodable { let threads: [Thread] }
+      let comments: Comments?
+    }
+    guard let picker = find(controls, "room-reply-thread") as? NSPopUpButton,
+          let input = find(controls, "room-reply-input") as? NSTextField,
+          let send = find(controls, "room-reply-send") as? NSButton,
+          let list = find(controls, "room-comment-list") as? NSTextView, let native = engine, let baseline = state else {
+      throw Failure("Joined room is missing native reply controls")
+    }
+    guard picker.isHiddenOrHasHiddenAncestor, input.isHiddenOrHasHiddenAncestor, !send.isEnabled else {
+      throw Failure("An empty page exposed reply controls")
+    }
+    let _: Bool = try await native.request(["op": "roomSetGuestName", "roomId": roomId, "name": "Native Amber"])
+    try await untilRoom("Guest name was not updated") { room?.guestName == "Native Amber" }
+    func threads(_ host: Engine) async throws -> [Thread] {
+      let room: Status = try await host.request(["op": "roomStatus"])
+      guard let threads = room.comments?.threads else { throw Failure("Missing room thread projection") }
+      return threads
+    }
+    func reply(_ engine: Engine, text: String, page: String, visit: Int, threadId: String, roomId: String) async throws {
+      let accepted: Bool = try await engine.request(["op": "addRoomComment", "roomId": roomId,
+        "pageId": page, "visit": visit, "threadId": threadId, "text": text])
+      guard accepted else { throw Failure("Room refused reply") }
+    }
+    let host: Snapshot = try await peer.request(["op": "automationSnapshot"])
+    for text in ["Check layout", "Check color"] {
+      let accepted: Bool = try await peer.request(["op": "addRoomComment", "roomId": roomId,
+        "pageId": host.page, "visit": host.visit, "x": 10, "y": 20, "text": text])
+      guard accepted else { throw Failure("Peer refused thread") }
+    }
+    try await untilRoom("Two reply targets did not reach Share") { !picker.isHiddenOrHasHiddenAncestor && picker.numberOfItems == 3 }
+    let original = try await threads(peer)
+    guard let layout = original.first(where: { $0.text == "Check layout" }) else { throw Failure("Missing layout thread") }
+    func select(_ text: String) throws {
+      guard let index = picker.itemArray.firstIndex(where: { $0.title.contains(text) }),
+            let menu = picker.menu else { throw Failure("Missing thread choice: " + text) }
+      menu.performActionForItem(at: index)
+      guard picker.indexOfSelectedItem == index,
+            !input.isHiddenOrHasHiddenAncestor, window.firstResponder === input.currentEditor() else {
+        throw Failure("Thread selection did not open and focus Reply")
+      }
+    }
+    func field() throws -> NSTextView {
+      guard window.makeFirstResponder(input), let field = input.currentEditor() as? NSTextView else {
+        throw Failure("Could not focus Reply")
+      }
+      return field
+    }
+    func type(_ text: String) throws {
+      let field = try field()
+      field.selectAll(nil)
+      field.insertText(text, replacementRange: field.selectedRange())
+    }
+    func draft() -> String { input.currentEditor()?.string ?? input.stringValue }
+    try select("Check layout")
+    try type("    ")
+    guard !send.isEnabled else { throw Failure("Whitespace reply enabled Post reply") }
+    try field().doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    try type("  Native reply <24 px>  ")
+    try select("Check color")
+    guard draft().isEmpty, !send.isEnabled else { throw Failure("Reply draft crossed threads") }
+    try type("Color draft")
+    try select("Check layout")
+    guard draft() == "  Native reply <24 px>  " && send.isEnabled else { throw Failure("Switching threads lost a draft") }
+    changePage(next: true)
+    try await untilRoom("Native did not switch to an empty page") {
+      !busy && state?.page != baseline.page && picker.isHiddenOrHasHiddenAncestor && input.isHiddenOrHasHiddenAncestor
+    }
+    changePage(next: false)
+    try await untilRoom("Returning to the page did not restore Reply with its draft") {
+      !busy && state?.page == baseline.page && !input.isHiddenOrHasHiddenAncestor && draft() == "  Native reply <24 px>  "
+    }
+    guard let current = state, current.visit != baseline.visit else { throw Failure("Missing new page visit") }
+    for (text, visit, target, id, reason) in [
+      ("  \n", current.visit, layout.id, roomId, "invalid comment text"),
+      ("stale page", baseline.visit, layout.id, roomId, "Page changed"),
+      ("missing thread", current.visit, "missing", roomId, "Thread changed"),
+      ("wrong room", current.visit, layout.id, "wrong", "Room changed"),
+    ] {
+      do {
+        try await reply(native, text: text, page: current.page, visit: visit, threadId: target, roomId: id)
+        throw Failure("Invalid reply was accepted: " + reason)
+      } catch {
+        guard error.localizedDescription.contains(reason) else { throw error }
+      }
+    }
+    let before = try await threads(native)
+    guard before == original, state?.revision == current.revision else { throw Failure("A refused reply changed the document") }
+    print("PASS native Reply rejected blank, stale page, wrong room and missing thread requests")
+    let negative = trial.hasSuffix("negative")
+    let editor = try field()
+    let peerReply = "Peer reply"
+    try await reply(peer, text: peerReply, page: host.page, visit: host.visit, threadId: layout.id, roomId: roomId)
+    try await untilRoom("Peer reply not displayed under its thread") {
+      list.string.contains("Check layout\n    \u{2068}Peer Indigo\u{2069}: " + peerReply)
+    }
+    guard window.firstResponder === editor, draft() == "  Native reply <24 px>  ", send.isEnabled else {
+      throw Failure("Incoming peer reply changed native focus or draft")
+    }
+    print("PASS native Reply preserved separate drafts on thread and page switches and kept focus through a peer reply")
+    let peerBefore = try await threads(peer)
+    if negative { let _: Bool = try await native.request(["op": "testDropRoomUpdates"]) }
+    editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    let nativeReply = "Native reply <24 px>"
+    try await untilRoom("Enter did not post and clear native Reply") {
+      list.string.contains("\u{2068}Native Amber\u{2069}: " + nativeReply) && draft().isEmpty && !send.isEnabled
+    }
+    func delivered() async throws -> Bool {
+      try await threads(peer).first(where: { $0.id == layout.id })?.replies.contains {
+        $0.author == "Native Amber" && $0.text == nativeReply
+      } == true
+    }
+    if negative {
+      try await untilRoom("Negative control did not drop a Yjs update") {
+        let drops: Int = try await native.request(["op": "testDroppedRoomUpdates"])
+        return drops > 0
+      }
+      do {
+        try await untilRoom("dropped Yjs update left the host without the native reply", timeout: .seconds(2), delivered)
+      } catch {
+        guard try await threads(peer) == peerBefore else { throw error }
+        print("PASS negative control: native Share displayed its own reply; host kept its original replies")
+        throw error
+      }
+      throw Failure("Negative control delivered the dropped reply")
+    }
+    try await untilRoom("Enter reply did not reach the host", delivered)
+    try select("Check color")
+    guard draft() == "Color draft" else { throw Failure("Posting cleared a different thread's draft") }
+    try select("Check layout")
+    guard draft().isEmpty else { throw Failure("Sent reply returned as a draft") }
+    try type("Button reply")
+    send.performClick(nil)
+    try await untilRoom("Post reply button did not publish and clear the draft") {
+      let remoteThreads = try await threads(peer)
+      return draft().isEmpty && !send.isEnabled && list.string.contains("\u{2068}Native Amber\u{2069}: Button reply") &&
+        remoteThreads.first(where: { $0.id == layout.id })?.replies.contains {
+          $0.author == "Native Amber" && $0.text == "Button reply"
+        } == true
+    }
+    print("PASS native Enter and Post reply both published to the selected thread and cleared its draft")
+    content.layoutSubtreeIfNeeded()
+    guard let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { throw Failure("Missing reply capture") }
+    content.cacheDisplay(in: content.bounds, to: bitmap)
+    guard let png = bitmap.representation(using: .png, properties: [:]) else { throw Failure("Missing reply PNG") }
+    try png.write(to: folder.appendingPathComponent("native-rooms-replies.png"))
+    try await untilRoom("Native replies did not dirty the document") { !busy && state?.dirty == true }
+    Self.roomSaveName = "native-replies-copy.fig"
+    let copy = folder.appendingPathComponent(Self.roomSaveName)
+    saveCopy()
+    try await untilRoom("Native reply save was not acknowledged") {
+      !busy && state?.dirty == false && FileManager.default.fileExists(atPath: copy.path)
+    }
+    let peerSnapshot: Snapshot = try await peer.request(["op": "automationSnapshot"])
+    guard peerSnapshot.dirty else { throw Failure("Room replies did not dirty the host") }
+    let grant = ScopedFile(folder.appendingPathComponent("peer-replies-copy.fig"), access: .create)
+    peer.scopedFiles.grant(grant)
+    defer { peer.scopedFiles.revoke(grant.id) }
+    let saved: Snapshot = try await peer.request(["op": "scopedSave", "id": grant.id, "roomId": roomId,
+                                                  "revision": peerSnapshot.revision, "visit": peerSnapshot.visit])
+    guard !saved.dirty else { throw Failure("Peer reply save was not acknowledged") }
+    print("PASS both native reply peers saved scoped FIG copies")
   }
 
   private func testRooms() async throws {
