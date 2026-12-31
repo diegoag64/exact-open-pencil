@@ -57,7 +57,7 @@ assert(source.includes('class="slide-size-preset"'), "missing slide size preset 
 assert(source.includes('class="slide-filmstrip"'), "missing DECK filmstrip");
 const generated = new Set(["snap", "minimap", "hits", "cursors", "zoom", "wheel", "palette", "text-input", "drafts", "room-info", "transfer", "easing-data", "diagnostics", "variable-css"]);
 const imports = new Map();
-const dependencies = ["./paint-channels.mjs", "./comment-pins.mjs", "./variable-easing.mjs"]
+const dependencies = ["./paint-channels.mjs", "./comment-pins.mjs", "./variable-easing.mjs", "./variable-expression.mjs"]
   .map(path => readFileSync(new URL(path, workspaceURL), "utf8"));
 for (const [, names, path, module] of [source, ...dependencies].join("\n").matchAll(/import\s*\{([^}]+)\}\s*from\s*"(\.\/([\w-]+)\.mjs)";/g)) {
   if (!generated.has(module)) continue;

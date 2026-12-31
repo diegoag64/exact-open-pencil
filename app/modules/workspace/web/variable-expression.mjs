@@ -1,4 +1,4 @@
-import { cssExpressionPreview, cssExpressionProblem, cssLabels, cssTokenProperty, cssValueTokens, tokenNumberToCSS, validator } from "./variable-css.mjs";
+import { cssExpressionPreview, cssExpressionProblem, cssLabels, cssTokenProperty, cssValueTokens, fuzzySearch, tokenNumberToCSS, validator } from "./variable-css.mjs";
 
 // A peer can claim a name before the worker accepts a queued edit. Keep the
 // previewed token IDs, rewriting only properties whose spelling changed.
@@ -56,33 +56,160 @@ function createControls(row, variable, mode) {
   error.setAttribute("role", "alert");
   error.id = "css-error-" + mode.id;
   input.setAttribute("aria-errormessage", error.id);
+  input.setAttribute("aria-keyshortcuts", "Alt+ArrowDown");
   // Workspace notices target the inspector's output element.
   const preview = document.createElement("span");
   preview.setAttribute("role", "status");
   preview.dir = "ltr";
-  controls.append(input, error, button, preview);
+  const editor = document.createElement("div");
+  editor.className = "variable-css-editor";
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.setAttribute("aria-haspopup", "listbox");
+  const picker = document.createElement("div");
+  picker.className = "variable-css-picker";
+  picker.hidden = true;
+  const search = document.createElement("input");
+  search.setAttribute("role", "combobox");
+  search.setAttribute("aria-expanded", "true");
+  search.setAttribute("aria-autocomplete", "list");
+  search.dir = "auto";
+  const list = document.createElement("div");
+  list.id = "css-references-" + mode.id;
+  list.setAttribute("role", "listbox");
+  search.setAttribute("aria-controls", list.id);
+  trigger.setAttribute("aria-controls", list.id);
+  const empty = document.createElement("div");
+  empty.setAttribute("aria-live", "polite");
+  picker.append(search, list, empty);
+  editor.append(trigger, input, error, picker);
+  controls.append(editor, button, preview);
   row.append(controls);
   // A CSS draft is separate from both the literal and formula controls on this row.
   input.onchange = event => event.stopPropagation();
+  search.onchange = event => event.stopPropagation();
+  trigger.onmousedown = list.onmousedown = event => event.preventDefault();
   button.onmousedown = event => {
-    if (input.matches(":focus")) event.preventDefault();
+    if (editor.matches(":focus-within")) event.preventDefault();
   };
   return controls;
 }
 
-export function showCssExpression(row, variable, mode, language, disabled, edit) {
+function showReferences(editor, references, catalog, labels, modeLabel) {
+  const [trigger, input, , picker] = editor.children;
+  const [search, list, empty] = picker.children;
+  trigger.textContent = labels.useVariable;
+  trigger.setAttribute("aria-label", modeLabel(labels.useVariable));
+  search.placeholder = labels.searchVariables;
+  search.setAttribute("aria-label", labels.searchVariables);
+  list.setAttribute("aria-label", labels.useVariable);
+  trigger.disabled = search.disabled = input.disabled;
+
+  function close() {
+    trigger.setAttribute("aria-expanded", "false");
+    picker.hidden = true;
+    list.replaceChildren();
+    search.removeAttribute("aria-activedescendant");
+  }
+  function choose(option) {
+    if (!option || input.disabled || picker.hidden) return;
+    const property = option.dataset.property;
+    input.setRangeText(`var(${property})`, input.selectionStart, input.selectionEnd, "end");
+    input.focus();
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  function highlight(option) {
+    list.querySelector('[aria-selected="true"]')?.setAttribute("aria-selected", "false");
+    if (!option) return search.removeAttribute("aria-activedescendant");
+    option.setAttribute("aria-selected", "true");
+    search.setAttribute("aria-activedescendant", option.id);
+    option.scrollIntoView({ block: "nearest" });
+  }
+  function filter(selectedId) {
+    const variables = new Map(catalog.map(item => [item.id, item]));
+    const items = references.map(([property, text, id]) => {
+      const variable = variables.get(id);
+      return { id, property, text, label: variable?.name ?? property, group: variable?.collectionName ?? "" };
+    });
+    const term = search.value.trim();
+    const matches = term ? fuzzySearch(items, ["label", "group"], term) : items;
+    const groups = new Map();
+    let selected;
+    list.replaceChildren();
+    for (const [index, item] of matches.entries()) {
+      if (!groups.has(item.group)) {
+        const group = document.createElement("div");
+        group.setAttribute("role", "group");
+        group.setAttribute("aria-label", item.group);
+        group.textContent = item.group;
+        groups.set(item.group, group);
+        list.append(group);
+      }
+      const option = document.createElement("div");
+      option.id = list.id + "-" + index;
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", "false");
+      option.dataset.property = item.property;
+      option.dataset.id = item.id;
+      if (option.dataset.id === selectedId) selected = option;
+      option.title = item.property;
+      const name = document.createElement("bdi");
+      name.textContent = item.label;
+      const value = document.createElement("bdi");
+      value.textContent = item.text;
+      option.append(name, value);
+      groups.get(item.group).append(option);
+    }
+    empty.textContent = matches.length ? "" : labels.noMatchingVariables;
+    highlight(selected ?? list.querySelector('[role="option"]'));
+  }
+  trigger.onclick = () => {
+    if (input.disabled) return;
+    if (!picker.hidden) return input.focus();
+    search.value = "";
+    picker.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+    search.focus();
+    filter();
+    picker.scrollIntoView({ block: "nearest" });
+  };
+  search.oninput = event => {
+    event.stopPropagation();
+    filter();
+  };
+  search.onkeydown = event => {
+    if (event.isComposing || !["Escape", "Enter", "ArrowDown", "ArrowUp"].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "Escape") return input.focus();
+    const options = [...list.querySelectorAll('[role="option"]')];
+    const current = options.findIndex(option => option.getAttribute("aria-selected") === "true");
+    if (event.key === "Enter") return choose(options[current]);
+    highlight(options[current + (event.key === "ArrowDown" ? 1 : -1)] ?? options[current]);
+  };
+  list.onclick = event => choose(event.target.closest('[role="option"]'));
+  if (input.disabled || picker.hidden) close();
+  else filter(list.querySelector('[aria-selected="true"]')?.dataset.id);
+  return close;
+}
+
+export function showCssExpression(row, variable, mode, catalog, language, disabled, edit) {
   const controls = row.querySelector(".variable-css-expression") ?? createControls(row, variable, mode);
-  const [input, error, button, preview] = controls.children;
+  const [editor, button, preview] = controls.children;
+  const [trigger, input, error, picker] = editor.children;
+  const search = picker.firstElementChild;
   const labels = cssLabels[language.toLowerCase()] ?? cssLabels.en;
   const multiple = variable.modes.length > 1;
   input.setAttribute("aria-label", multiple ? mode.name + ": " + labels.expression : labels.expression);
   input.title = labels.expressionHint;
   input.disabled = button.disabled = disabled;
+  const modeLabel = action => multiple ? action + ": " + mode.name : action;
+  const close = showReferences(editor, variable.cssReferences, catalog, labels, modeLabel);
   const show = visible => {
-    input.hidden = !visible;
+    editor.hidden = !visible;
     const action = visible ? labels.removeExpression : labels.addExpression;
     button.textContent = action;
-    button.setAttribute("aria-label", multiple ? action + ": " + mode.name : action);
+    button.setAttribute("aria-label", modeLabel(action));
   };
   const report = message => {
     input.setAttribute("aria-invalid", String(!!message));
@@ -97,10 +224,11 @@ export function showCssExpression(row, variable, mode, language, disabled, edit)
   };
   const reset = () => {
     input.defaultValue = input.value = mode.css;
+    input.setSelectionRange(input.value.length, input.value.length);
     report("");
     show(!!mode.css);
   };
-  if (!input.matches(":focus") || disabled) reset();
+  if (!editor.matches(":focus-within") || disabled) reset();
   const validate = () => {
     const css = input.value.trim();
     const problem = css && cssExpressionProblem(css, variable.effectiveUnit,
@@ -110,25 +238,35 @@ export function showCssExpression(row, variable, mode, language, disabled, edit)
   };
   input.oninput = () => report("");
   input.onkeydown = event => {
-    if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+    if (event.isComposing) return;
+    if (event.altKey && event.key === "ArrowDown") {
+      event.preventDefault();
+      event.stopPropagation();
+      return trigger.click();
+    }
+    if (!["Enter", "Escape"].includes(event.key)) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.key === "Escape") reset();
     else if (!validate()) return;
     input.blur();
   };
-  input.onblur = () => {
-    if (input.disabled || !validate()) return;
+  // Moving focus into the picker must not commit a partial expression.
+  input.onblur = trigger.onblur = search.onblur = event => {
+    if (event.target === search) close();
+    if (editor.contains(event.relatedTarget)) return;
+    if (event.target.disabled || input.disabled || !validate()) return;
     const css = input.value.trim();
     if (css === mode.css) reset();
     else edit(input, css);
   };
   button.onclick = () => {
     if (button.disabled) return;
-    if (input.hidden) {
+    if (editor.hidden) {
       show(true);
       input.focus();
     } else {
+      close();
       reset();
       if (mode.css) edit(input, "");
     }
