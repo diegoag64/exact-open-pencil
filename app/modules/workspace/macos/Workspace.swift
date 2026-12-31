@@ -954,6 +954,19 @@ private final class Drawing: LocalWorkspace_DrawingView {
 
   private var diagnosticsUpdate: Task<Void, Never>?
   private var displayedRetention: Int?
+  private var displayedDiagnostics: ScopedFileRecords.DiagnosticsStats?
+  private var documentFailureLabel = ""
+
+  private func publishDiagnostics(_ stats: ScopedFileRecords.DiagnosticsStats, status: String) {
+    let clock = DateFormatter()
+    clock.locale = Locale(identifier: settingsLanguage)
+    clock.timeStyle = .medium
+    let summary = "\(status)|\(stats.count)|\(stats.sizeKB)"
+    let rows = stats.recent.map { row in
+      [row.id, clock.string(from: row.date), "error", documentFailureLabel, row.errorName].joined(separator: "|")
+    }
+    try? emitDiagnosticsLog(([summary] + rows).joined(separator: "\n"))
+  }
 
   @objc private func refreshDiagnostics(_ change: Notification? = nil) {
     let cleared = change?.object as? Drawing === self
@@ -961,6 +974,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     diagnosticsUpdate = Task { [weak self] in
       let (limit, stats, retryUnreadable) = await ScopedFileRecords.shared.diagnosticsSnapshot()
       guard !Task.isCancelled, let self else { return }
+      displayedDiagnostics = stats
       // A new event or Clear must not discard an in-progress custom edit.
       if limit == nil || displayedRetention != limit {
         displayedRetention = limit
@@ -976,11 +990,11 @@ private final class Drawing: LocalWorkspace_DrawingView {
       } else {
         status = stats.count == 0 ? (cleared ? "cleared" : "empty") : "ready"
       }
-      try? emitDiagnosticsLog("\(status)|\(stats.count)|\(stats.sizeKB)")
+      publishDiagnostics(stats, status: status)
     }
   }
 
-  private var cacheLanguage = "en"
+  private var settingsLanguage = "en"
   private var watchingCache = false
   private var cacheNote = ""
   private var cacheUpdate: Task<Void, Never>?
@@ -991,8 +1005,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
     cacheUpdate = Task { [weak self] in
       let (files, bytes) = await FontCache.shared.usage()
       guard !Task.isCancelled, let self, let module = localeModule,
-            let forms = module.forProperty("keptFontCounts")?.forProperty(cacheLanguage),
-            let count = module.forProperty("plural")?.call(withArguments: [cacheLanguage, forms, files])?.toString() else { return }
+            let forms = module.forProperty("keptFontCounts")?.forProperty(settingsLanguage),
+            let count = module.forProperty("plural")?.call(withArguments: [settingsLanguage, forms, files])?.toString() else { return }
       if files > 0 && cacheNote == "cleared" { cacheNote = "" }
       let size = bytes == 0 ? "0" : String(format: "%.1f", Double(bytes) / 1048576)
       try? emitFontCache([String(files), count + " · " + size + " MB", cacheNote].joined(separator: "|"))
@@ -1243,9 +1257,15 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitCloseLabels(closing.toString())
     try? emitThemeLabels(theme.toString())
     try? emitMotionLabels(motion.toString())
-    try? emitDiagnosticsLabels(diagnostics.toString())
+    let diagnosticLabels = diagnostics.toString() ?? ""
+    try? emitDiagnosticsLabels(diagnosticLabels)
     try? emitFallbackLabels(module.forProperty("fallbackLabels")?.forProperty(code)?.toString() ?? "")
-    cacheLanguage = code
+    settingsLanguage = code
+    documentFailureLabel = diagnosticLabels.components(separatedBy: "|").dropFirst(14).first ?? ""
+    if let displayedDiagnostics, !displayedDiagnostics.recent.isEmpty {
+      // Reformat the same rows without replacing a failed Clear or pending Retry.
+      publishDiagnostics(displayedDiagnostics, status: "filtered")
+    }
     try? emitFontCacheLabels(module.forProperty("fontCacheLabels")?.forProperty(code)?.toString() ?? "")
     refreshCache()
     if let labels = module.forProperty("onlineFontLabels")?.forProperty(code), labels.isString {
@@ -1358,11 +1378,18 @@ private final class Drawing: LocalWorkspace_DrawingView {
       let changed = ScopedFileRecords.diagnosticsChanged
       NotificationCenter.default.removeObserver(self, name: changed, object: nil)
       diagnosticsUpdate?.cancel()
+      displayedDiagnostics = nil
       if shown {
         displayedRetention = nil
         try emitDiagnosticsState(board.diagnosticsEnabled ? "on" : "off")
         NotificationCenter.default.addObserver(self, selector: #selector(refreshDiagnostics), name: changed, object: nil)
         refreshDiagnostics()
+      }
+      return
+    }
+    if case .inspectDiagnostic(let id) = command {
+      if let row = displayedDiagnostics?.recent.first(where: { $0.id == id }) {
+        try emitDiagnosticFields(row.fields)
       }
       return
     }
