@@ -29,7 +29,8 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
   private var searches: [String: (room: String, query: String)] = [:]
   private let showResolved = RoomButton(title: "", target: nil, action: nil)
   private let onlyMine = RoomButton(title: "", target: nil, action: nil)
-  private lazy var filters = NSStackView(views: [commentSearch, showResolved, onlyMine])
+  private let onlyPage = RoomButton(title: "", target: nil, action: nil)
+  private lazy var filters = NSStackView(views: [commentSearch, showResolved, onlyMine, onlyPage])
   private let commentInput = NSTextField()
   private let commentSend = RoomButton(title: "", target: nil, action: nil)
   private let commentError = NSTextField(wrappingLabelWithString: "")
@@ -60,10 +61,9 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
   private var resolutionRequests: [ReplyTarget: UUID] = [:]
   private var resolutionFailure: String?
   private var replyChoices: [(id: String, number: Int)] = []
-  private var commentRoom: String?
-  private var commentTab: String?
-  private var commentPage: String?
-  private var commentRequest: UUID?
+  private var commentPage: ReplyPage?
+  private var commentDrafts: [ReplyPage: String] = [:]
+  private var commentRequests: [ReplyPage: UUID] = [:]
   private lazy var roomRow = NSStackView(views: [share, link, copy, leave, status])
   private lazy var joinRow = NSStackView(views: [input, join])
   private lazy var presence = NSStackView(views: [guestName, peersTitle, peerScroll])
@@ -92,11 +92,15 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     onlyMine.identifier = .init("room-only-mine")
     onlyMine.setButtonType(.switch)
     onlyMine.state = board.onlyMyThreads ? .on : .off
+    onlyPage.identifier = .init("room-only-page")
+    onlyPage.setButtonType(.switch)
+    onlyPage.state = board.onlyCurrentPage ? .on : .off
     resolveThread.identifier = .init("room-resolve-thread")
     for (button, action) in [(toggle, #selector(toggleDetails)), (share, #selector(shareRoom)),
                              (copy, #selector(copyRoom)), (leave, #selector(leaveRoom)), (join, #selector(joinRoom)),
                              (commentSend, #selector(sendRoomComment)), (replySend, #selector(sendRoomReply)),
                              (showResolved, #selector(toggleResolvedComments)), (onlyMine, #selector(toggleOnlyMine)),
+                             (onlyPage, #selector(toggleOnlyPage)),
                              (resolveThread, #selector(changeThreadResolution))] {
       button.setAccessibilityIdentifier(button.identifier!.rawValue)
       button.target = self
@@ -201,7 +205,7 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     guard !isHidden else { return [] }
     let fields: [NSControl] = [share, copy, leave, input, join, guestName]
     let peers = peerList.arrangedSubviews.compactMap { $0 as? NSControl }
-    return [toggle] + (open ? (fields + peers + [commentSort, commentSearch, showResolved, onlyMine,
+    return [toggle] + (open ? (fields + peers + [commentSort, commentSearch, showResolved, onlyMine, onlyPage,
                                                 commentInput, commentSend, replyThread, resolveThread, replyInput, replySend])
       .filter { !$0.isHiddenOrHasHiddenAncestor && $0.isEnabled } : [])
   }
@@ -229,6 +233,7 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     commentSearch.setAccessibilityLabel(commentSearch.placeholderString)
     showResolved.title = labels["showResolved"] ?? "Show resolved comments"
     onlyMine.title = labels["onlyMine"] ?? "Only my threads"
+    onlyPage.title = labels["onlyPage"] ?? "Only current page"
     commentInput.placeholderString = labels["addComment"] ?? "Add a comment"
     commentInput.setAccessibilityLabel(commentInput.placeholderString)
     commentSend.title = labels["postComment"] ?? "Post comment"
@@ -242,7 +247,7 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     replyError.stringValue = commentError.stringValue
     for view in [details, presence, peerList, roomRow, joinRow, guestName, peersTitle,
                  comments, commentRow, commentInput, commentHeader, commentTitle, commentSort, commentList, commentError,
-                 filters, commentSearch, showResolved, onlyMine, threadRow, replyThread, resolveThread, resolutionError, replyRow, replyInput, replyError] {
+                 filters, commentSearch, showResolved, onlyMine, onlyPage, threadRow, replyThread, resolveThread, resolutionError, replyRow, replyInput, replyError] {
       view.userInterfaceLayoutDirection = userInterfaceLayoutDirection
     }
     link.setAccessibilityLabel(labels["roomLink"] ?? "Room link")
@@ -280,25 +285,24 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     let tab = board.roomCommentTab
     let openTabIds = board.openTabIds
     searches = searches.filter { openTabIds.contains($0.key) && ($0.key != tab || $0.value.room == room?.id) }
-    if commentRoom != room?.id || commentTab != tab {
+    let page = room.flatMap { room in
+      room.hasDocument && openTabIds.contains(tab) ? board.roomCommentPage.map { ReplyPage(tab: tab, room: room.id, page: $0) } : nil
+    }
+    if commentPage?.room != page?.room || commentPage?.tab != page?.tab {
       commentSearch.abortEditing()
       commentSearch.stringValue = searches[tab]?.query ?? ""
     }
-    if commentRoom != room?.id || commentTab != board.roomCommentTab ||
-       commentPage != board.roomCommentPage || room?.hasDocument != true {
-      commentInput.currentEditor()?.string = ""
+    if commentPage != page {
+      if let commentPage { commentDrafts[commentPage] = commentDraft.isEmpty ? nil : commentDraft }
       commentInput.abortEditing()
-      commentInput.stringValue = ""
+      commentPage = page
+      commentInput.stringValue = page.flatMap { commentDrafts[$0] } ?? ""
       commentError.isHidden = true
-      commentRoom = room?.id
-      commentTab = board.roomCommentTab
-      commentPage = board.roomCommentPage
-      commentRequest = nil
     }
     comments.isHidden = room?.hasDocument != true
     showResolved.state = board.showResolvedRoomComments ? .on : .off
     // The room supplies oldest first. Sort only Share, keeping ties in the same order in both directions.
-    var threads = board.roomComments
+    var threads = board.listedRoomComments
     if !board.oldestCommentsFirst {
       threads.sort { $1.createdAt.utf16.lexicographicallyPrecedes($0.createdAt.utf16) }
     }
@@ -321,13 +325,11 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
         "    \u{2068}\($0.author)\u{2069}: \($0.text)"
       }).joined(separator: "\n")
     }.joined(separator: "\n\n")
-    let message = (board.onlyMyThreads || !query.isEmpty) && matches.isEmpty ? labels["noMatches"] ?? "No comments match." : body
+    let filtered = board.onlyCurrentPage || board.onlyMyThreads || !query.isEmpty
+    let message = filtered && matches.isEmpty ? labels["noMatches"] ?? "No comments match." : body
     if commentList.string != message { commentList.string = message }
     commentScroll.isHidden = message.isEmpty
     refreshCommentSend()
-    let page = room.flatMap { room in
-      room.hasDocument && openTabIds.contains(tab) ? board.roomCommentPage.map { ReplyPage(tab: tab, room: room.id, page: $0) } : nil
-    }
     // An earlier thread arriving on another page can change numbers without changing these IDs.
     let choices = threads.map { (id: $0.id, number: $0.number) }
     if !replyChoices.elementsEqual(choices, by: ==) {
@@ -349,7 +351,8 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     let lostFocus = window?.firstResponder === resolveThread ||
       (replyInput.currentEditor().map { window?.firstResponder === $0 } ?? false)
     let previousTarget = replyTarget
-    if let page, let thread = selectedThreads[page], let index = choices.firstIndex(where: { $0.id == thread }) {
+    if let page, let thread = selectedThreads[page],
+       let index = threads.firstIndex(where: { $0.pageId == page.page && $0.id == thread }) {
       replyThread.selectItem(at: index + 1)
       setReplyTarget(ReplyTarget(page: page, thread: thread))
     } else {
@@ -381,6 +384,8 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
       openTabIds.contains(page.tab) && (page.tab != tab || page.room == room?.id)
     }
     selectedThreads = selectedThreads.filter { isOpen($0.key) }
+    commentDrafts = commentDrafts.filter { isOpen($0.key) }
+    commentRequests = commentRequests.filter { isOpen($0.key) }
     replyDrafts = replyDrafts.filter { isOpen($0.key.page) }
     replyRequests = replyRequests.filter { isOpen($0.key.page) }
     resolutionRequests = resolutionRequests.filter { isOpen($0.key.page) }
@@ -402,11 +407,30 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
 
   @objc private func selectReplyThread() {
     let index = replyThread.indexOfSelectedItem - 1
-    let thread = replyChoices.indices.contains(index) ? replyChoices[index].id : nil
+    guard replyChoices.indices.contains(index) else { selectThread(nil); return }
+    let id = replyChoices[index].id
+    guard let thread = board.listedRoomComments.first(where: { $0.id == id }) else { refresh(); return }
+    if thread.pageId == board.roomCommentPage {
+      focusThread(id)
+    } else {
+      // Keep the current picker and editor paired until the destination visit succeeds.
+      refresh()
+      board.visitRoomThread(thread) { [weak self] in
+        guard let self, open else { return }
+        // A page visit can restore its previous Reply row. Measure Fit before
+        // opening the requested reply, just as for a fresh destination.
+        if replyTarget != nil { selectThread(nil) }
+        window?.contentView?.layoutSubtreeIfNeeded()
+        focusThread(id)
+      }
+    }
+  }
+
+  private func focusThread(_ thread: String) {
     // Showing Reply can reduce a height-fitted pane's scale.
     let zoom = board.scale
     selectThread(thread)
-    if let thread { board.centerRoomPin(thread, zoom: zoom) }
+    board.centerRoomPin(thread, zoom: zoom)
   }
 
   func openPinThread(_ thread: String?) {
@@ -432,6 +456,11 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
 
   @objc private func toggleOnlyMine() {
     board.onlyMyThreads = onlyMine.state == .on
+    refresh()
+  }
+
+  @objc private func toggleOnlyPage() {
+    board.onlyCurrentPage = onlyPage.state == .on
     refresh()
   }
 
@@ -497,28 +526,32 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
   private var commentDraft: String { commentInput.currentEditor()?.string ?? commentInput.stringValue }
 
   private func refreshCommentSend() {
-    commentSend.isEnabled = board.canPostRoomComment && commentRequest == nil &&
-      !commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    commentSend.isEnabled = commentPage.map { board.canPostRoomComment && commentRequests[$0] == nil &&
+      !commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false
   }
 
   @objc private func sendRoomComment() {
     refreshCommentSend()
-    guard commentSend.isEnabled else { return }
+    guard commentSend.isEnabled, let page = commentPage, let visit = board.state?.visit else { return }
     let draft = commentDraft, request = UUID()
-    commentRequest = request
+    commentRequests[page] = request
     commentError.isHidden = true
     refreshCommentSend()
     Task { @MainActor [weak self] in
-      guard let self, commentRequest == request else { return }
-      let sent = (try? await board.addRoomComment(text: draft)) == true
-      guard commentRequest == request else { return }
-      commentRequest = nil
+      guard let self, commentRequests[page] == request else { return }
+      var sent = false
+      if commentPage == page, board.state?.visit == visit {
+        sent = (try? await board.addRoomComment(text: draft)) == true
+      }
+      guard commentRequests[page] == request else { return }
+      commentRequests[page] = nil
       if sent {
-        if commentDraft == draft {
+        if commentPage == page, commentDraft == draft {
           commentInput.currentEditor()?.string = ""
           commentInput.stringValue = ""
         }
-      } else {
+        if commentDrafts[page] == draft { commentDrafts[page] = nil }
+      } else if commentPage == page {
         commentError.isHidden = false
       }
       refresh()
@@ -584,8 +617,8 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
   }
 
   func controlTextDidChange(_ note: Notification) {
-    if note.object as? NSTextField === commentSearch, let tab = commentTab, let room = commentRoom {
-      searches[tab] = (room, commentSearch.stringValue)
+    if note.object as? NSTextField === commentSearch, let page = commentPage {
+      searches[page.tab] = (page.room, commentSearch.stringValue)
       refresh()
     }
     if note.object as? NSTextField === commentInput { refreshCommentSend() }
@@ -864,7 +897,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
       for (key, label) in zip(["reopen", "reopenError", "showResolved"], reopen) { rooms[key] = label }
     }
     if let search = module.forProperty("roomSearchLabels")?.forProperty(code)?.toArray() as? [String] {
-      for (key, label) in zip(["searchComments", "noMatches", "onlyMine"], search) { rooms[key] = label }
+      for (key, label) in zip(["searchComments", "noMatches", "onlyMine", "onlyPage"], search) { rooms[key] = label }
     }
     if let sort = module.forProperty("roomSortLabels")?.forProperty(code)?.toArray() as? [String] {
       for (key, label) in zip(["filterAndSort", "newestFirst", "oldestFirst"], sort) { rooms[key] = label }
