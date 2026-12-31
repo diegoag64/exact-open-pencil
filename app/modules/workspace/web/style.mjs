@@ -437,6 +437,12 @@ input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums
 .variable-browser label + label,.variable-browser select {margin-top:4px}
 .variable-browser select {text-overflow:ellipsis}
 .variable-duplicate,.variable-remove {display:block;max-width:100%;margin-top:4px;overflow-wrap:anywhere}
+.variable-order {margin-top:8px}
+.variable-order ol {max-block-size:12rem;overflow:auto;margin-block:4px;padding-inline-start:1.5em}
+.variable-order li {padding-block:2px;overflow-wrap:anywhere}
+.variable-order li > span {display:block}
+.variable-order li[aria-current=true] > span {font-weight:600}
+.variable-order button {max-inline-size:100%;margin-inline-end:4px;overflow-wrap:anywhere}
 .variable-alias,.variable-expression {min-width:0;overflow-wrap:anywhere;color:var(--muted);font-size:12px}
 .variable-expression label {display:block}
 .variable-easing {grid-column:1/-1}
@@ -498,6 +504,7 @@ select {width:100%}
 a {display:inline-block;margin:10px 0;color:var(--primary)}
 [hidden] {display:none!important}
 .presentation-notes {white-space:pre-wrap;overflow-wrap:anywhere}
+.slide-filmstrip-header {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-block-start:8px}
 .slide-filmstrip {display:grid;gap:8px;max-block-size:14rem;overflow:auto;margin-block:8px;padding:4px}
 .slide-filmstrip [role=group] {display:grid;gap:4px;min-width:0}
 .slide-filmstrip [role=group] > span,.slide-filmstrip-skipped {font-size:.85em}

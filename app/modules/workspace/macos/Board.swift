@@ -115,7 +115,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           let root = state.rows.first, let source = state.rows.layer(id),
           source.movableFrame == true, state.rows.ancestors(of: id).contains(root.id),
           let parent = state.rows.layer(target.layerID), parent.frame == true,
-          parent.locked != true, parent.ownsGaps != true,
+          parent.locked != true, parent.ownsGaps != true || (parent.id == root.id && parent.parts != nil),
           !state.rows.ancestors(of: parent.id).contains(id) else { return }
     // Only nest where the engine can still project both subtrees in Layers.
     if parent.id != root.id {

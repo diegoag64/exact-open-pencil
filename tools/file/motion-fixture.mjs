@@ -74,6 +74,9 @@ if (process.argv.includes("compare")) {
   for (const name of ["deck-filmstrip-fold", "deck-filmstrip-fold-webkit"])
     assert.deepEqual(await savedDeck(name), await savedDeck("deck"));
   console.log("PASS Core reopens copies saved with a folded section and finds the original DECK layers and presenter order");
+  for (const name of ["deck-stage-view", "deck-stage-view-webkit"])
+    assert.deepEqual(await savedDeck(name), await savedDeck("deck"));
+  console.log("PASS Core reopens copies saved in Slide view with unchanged DECK layers and presenter order");
   const resizeBefore = await savedDeck("resize-slide");
   const resizeExpected = structuredClone(resizeBefore);
   const resizeTarget = resizeExpected.layers.find(node => node.type === "SLIDE" && node.name === "Blue");

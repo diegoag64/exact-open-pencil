@@ -286,13 +286,14 @@ struct Layer: Decodable {
       if inside && hasPaint == true { return self }
       return frameCoverage.contains { $0.hit(at: point, scale: scale, secondary: secondary, guide: guide) != nil } ? self : nil
     }
-    if !guide, !(secondary && boundTextContents == true), nested != true, let contents {
+    if !guide, nested != true, let contents {
       let pad = clip == true ? 0 : 3.5 / scale
       if (clip != true && childrenInside != true) ||
           (point.x >= box.minX - pad && point.x <= box.maxX + pad &&
            point.y >= box.minY - pad && point.y <= box.maxY + pad) {
         for i in contents.indices {
           let child = contents[firstOnTop == true ? i : contents.count - 1 - i]
+          if secondary && boundTextContents == true && child.editableText == true { continue }
           if let leaf = child.hit(at: point, scale: scale, secondary: secondary) {
             return locked == true ? self : leaf
           }
@@ -344,6 +345,7 @@ struct Layer: Decodable {
         return locked == true ? self : hit
       }
       if let empty { return locked == true ? self : empty }
+      if ownsGaps == true && containsPoint(point) { return self }
       guard secondary || guide || deep, hasPaint == true else { return nil }
     }
     let placement = transform(at: box.origin)

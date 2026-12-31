@@ -301,6 +301,54 @@ async function checkSlideResize(browser, save, name, screenshot) {
   console.log("PASS", name, "square slide preset, Undo/Redo and clean reopen");
 }
 
+async function checkSlideStage(browser, save, artifact, name, screenshot) {
+  const { page, open, errors } = await openWorkspace(browser);
+  await open("deck", "deck");
+  const board = page.locator("[data-page][data-revision]");
+  const canvas = page.getByLabel("Drawing", { exact: true });
+  const strip = page.getByRole("listbox", { name: "Slides", exact: true });
+  const slides = strip.getByRole("option");
+  const slideView = page.getByRole("button", { name: "Slide view", exact: true });
+  const gridView = page.getByRole("button", { name: "Grid view", exact: true });
+  await expect(board).toHaveAttribute("aria-busy", "false");
+  await expect(slideView).toBeEnabled();
+  const before = await workspaceState(board);
+  const pixels = () => canvas.evaluate(c => {
+    const ctx = c.getContext("2d");
+    const at = (x, y) => Array.from(ctx.getImageData(x, y, 1, 1).data);
+    return [at(c.width >> 1, c.height >> 1), at(c.width >> 1, 24), at(24, c.height >> 1)];
+  });
+  const expectStage = color => expect.poll(pixels).toEqual([color, [0, 0, 0, 0], [0, 0, 0, 0]]);
+  await slideView.click();
+  await expect(gridView).toBeVisible();
+  await expectStage([0, 0, 255, 255]);
+  await canvas.click({ position: { x: 24, y: 24 } });
+  assert.deepEqual(await workspaceState(board), before, "off-stage canvas press must not select anything");
+  await slides.nth(1).click();
+  await expectStage([255, 0, 255, 255]);
+  await page.keyboard.press("ArrowDown");
+  await expect(slides.nth(2)).toHaveAttribute("aria-selected", "true");
+  await expectStage([0, 255, 0, 255]);
+  if (screenshot) await page.screenshot({ path: screenshot + ".stage-view.png" });
+  await page.getByRole("button", { name: "Present", exact: true }).click();
+  const bar = page.locator("#presentation-bar");
+  await expect(bar.getByRole("status")).toHaveText("Slide 1 / 3");
+  await expect(gridView).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(gridView).toBeVisible();
+  await expectStage([0, 255, 0, 255]);
+  assert.deepEqual(await workspaceState(board), before);
+  await save(artifact, "deck", 0, page);
+  await gridView.click();
+  await expect(slideView).toBeVisible();
+  await open(artifact, "deck");
+  await expect(slideView).toBeVisible();
+  assert.deepEqual(await workspaceState(board), before, "saved-copy reopen defaults to the original Grid");
+  assert.deepEqual(errors, []);
+  console.log("PASS", name, "DECK stage pixels, off-stage press, navigation, presenter exit, and saved-copy reopen");
+  await page.close();
+}
+
 async function checkSlideFilmstrip(browser, save, artifact, name, screenshot) {
   const { page, open, errors } = await openWorkspace(browser);
   await open("deck", "deck");
@@ -1410,6 +1458,7 @@ try {
   await checkSlideRowMove(browser, save, "deck-rows", process.env.PRESENTATION_ROWS_SCREENSHOT);
   await checkSlideResize(browser, save, "deck-resize", process.env.PRESENTATION_ROWS_SCREENSHOT);
   await checkSlideFilmstrip(browser, save, "deck-filmstrip-fold", `Chromium ${browser.version()}`, process.env.PRESENTATION_ROWS_SCREENSHOT);
+  await checkSlideStage(browser, save, "deck-stage-view", `Chromium ${browser.version()}`, process.env.PRESENTATION_ROWS_SCREENSHOT);
 
   assert.deepEqual(errors, []);
   console.log("PASS scrub is transient and selection changes dismiss it", browser.version());
@@ -1433,6 +1482,7 @@ try {
     await checkSlideRowMove(profile, save, "deck-rows-webkit");
     await checkSlideResize(profile, save, "deck-resize-webkit");
     await checkSlideFilmstrip(profile, save, "deck-filmstrip-fold-webkit", `WebKit ${browser.version()}`);
+    await checkSlideStage(profile, save, "deck-stage-view-webkit", `WebKit ${browser.version()}`);
   } finally {
     await profile.close();
   }

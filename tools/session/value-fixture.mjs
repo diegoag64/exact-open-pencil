@@ -85,6 +85,20 @@ assert.ok(duplicateId);
 const { name: copiedName, type: copiedType, valuesByMode: copiedValues } = duplicateGraph.variables.get(duplicateId);
 await Bun.write(join(work, "duplicate-variable.json"), JSON.stringify({ name: copiedName, type: copiedType, valuesByMode: copiedValues }));
 
+const { graph: reorderGraph } = await figFormat.readDocument({ name: "Reorder.fig", data });
+reorderGraph.addCollection({ id: "960:1", name: "Single", defaultModeId: "960:2",
+  modes: [{ modeId: "960:2", name: "Default" }], variableIds: [] });
+reorderGraph.addVariable({ id: "960:3", name: "Only", type: "FLOAT", collectionId: "960:1",
+  description: "", hiddenFromPublishing: false, valuesByMode: { "960:2": 12 } });
+await Bun.write(join(work, "reorder-variables.fig"), (await figFormat.writeDocument(reorderGraph)).data);
+const reorderRows = g => g.variableCollections.get(theme).variableIds.map(id => [id, g.variables.get(id).name]);
+const initialOrder = reorderRows(reorderGraph);
+const [brand, accent, width, ...remaining] = initialOrder.map(([id]) => id);
+const reorderEditor = createEditor({ graph: reorderGraph });
+reorderEditor.setVariableOrder(theme, [brand, width, accent, ...remaining]);
+const movedOrder = reorderRows(reorderGraph);
+await Bun.write(join(work, "reorder-variables.json"), JSON.stringify({ initialOrder, movedOrder }));
+
 const { graph: removalGraph } = await figFormat.readDocument({ name: "Remove.fig", data });
 const removalEditor = createEditor({ graph: removalGraph });
 const removeId = "910:6";

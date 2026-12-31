@@ -3961,6 +3961,116 @@ test("variable duplication journal remaps both the source and the copy", () => {
   doc.close();
 });
 
+test("reorder variable matches Core order and history without measuring or changing layout", () => {
+  const port = variables(), reference = variables();
+  for (const { graph, variable, page, leaf, red } of [port, reference]) {
+    variable("gap", "FLOAT", "theme", { light: { aliasId: "space" }, dark: 16 });
+    graph.updateNode(leaf, { width: 17, variableModes: { theme: "dark" },
+      fills: [{ type: "SOLID", visible: true, opacity: 1, color: red }],
+      boundVariables: { width: "gap", "fills/0/color": "accent" } });
+    graph.createNode("TEXT", page, { text: "Autosized", textAutoResize: "WIDTH_AND_HEIGHT" });
+  }
+  const source = createEditor({ graph: reference.graph });
+  const doc = bindDocument("reorder variable", port.graph);
+  const view = doc.attach("writer");
+  send(view, select(port.leaf));
+  const before = ["accent", "size", "gap"], moved = ["gap", "accent", "size"];
+  const layout = ({ graph, leaf }) => {
+    const { x, y, width, height, fills, boundVariables, variableModes } = graph.getNode(leaf);
+    return [x, y, width, height, fills, boundVariables, variableModes];
+  };
+  const original = structuredClone(layout(port));
+  const records = structuredClone([...port.graph.variables]);
+  const intent = { kind: "variableReorder", collectionId: "theme", variableId: "gap", index: 0 };
+  const check = order => {
+    equal(port.graph.variableCollections.get("theme").variableIds, order);
+    equal([...port.graph.variableCollections], [...reference.graph.variableCollections]);
+    equal([...port.graph.variables], records);
+    equal(layout(port), original);
+    equal(layout(port), layout(reference));
+    equal(view.resolveVariable(port.leaf, "gap").value, 16);
+    equal(view.resolveVariable(port.leaf, "accent").value, port.blue);
+    const { undo, redo, selection } = view.snapshot();
+    equal([undo, redo, selection], [source.undo.undoLabel, source.undo.redoLabel, [port.leaf]]);
+  };
+  send(view, intent);
+  source.setVariableOrder(intent.collectionId, moved);
+  check(moved);
+  equal(view.snapshot().undo, "Reorder variables");
+  send(view, { ...intent, index: 500 });
+  source.setVariableOrder(intent.collectionId, before);
+  check(before);
+  for (const [command, method, order] of [
+    [undo, "undo", moved], [undo, "undo", before], [redo, "redo", moved], [redo, "redo", before],
+  ]) {
+    send(view, command);
+    source.undo[method]();
+    check(order);
+  }
+  doc.close();
+});
+
+test("variable reorder refuses unavailable, cross-collection and library targets and ignores unchanged positions", () => {
+  const { graph, variable } = variables();
+  graph.variableCollections.get("theme").key = "library";
+  graph.variables.get("size").key = "library-size";
+  variable("deleted", "FLOAT", "primitives", { base: 0 }, { deleted: true });
+  graph.addCollection({ id: "removed", name: "Removed", deleted: true, variableIds: [], modes: [], defaultModeId: "" });
+  graph.addCollection({ id: "empty", name: "Empty", variableIds: [], modes: [], defaultModeId: "" });
+  variable("unlisted", "FLOAT", "primitives", { base: 0 });
+  graph.variableCollections.get("primitives").variableIds.pop();
+  graph.variables.get("label").collectionId = "missing-collection";
+  const doc = bindDocument("reorder variable refusals", graph);
+  const view = doc.attach("writer");
+  const intent = { kind: "variableReorder", collectionId: "primitives", variableId: "space", index: 0 };
+  const restricted = ["read", "move"].map(access => doc.attach(access, access));
+  const before = view.snapshot(), journal = doc.log();
+  const records = structuredClone([...graph.variables]), collections = structuredClone([...graph.variableCollections]);
+  for (const reader of restricted) reject(reader, intent, "forbidden");
+  for (const collectionId of [undefined, "missing-collection", "removed"])
+    reject(view, { ...intent, collectionId }, "unknown-collection");
+  reject(view, { ...intent, collectionId: "empty" }, "unknown-variable");
+  for (const variableId of [undefined, "missing", "deleted", "size", "label", "unlisted"])
+    reject(view, { ...intent, variableId }, "unknown-variable");
+  for (const variableId of ["accent", "size"])
+    reject(view, { ...intent, collectionId: "theme", variableId }, "read-only");
+  for (const index of [undefined, null, "0", -1, 0.5, Number.MAX_SAFE_INTEGER + 1])
+    reject(view, { ...intent, index }, "invalid");
+  send(view, { ...intent, index: 2 });
+  send(view, { ...intent, variableId: "curve", index: 500 });
+  equal(view.snapshot(), before);
+  equal(doc.log(), journal);
+  equal([...graph.variables], records);
+  equal([...graph.variableCollections], collections);
+  doc.close();
+});
+
+test("variable reorder journal remaps newly created collection and variable IDs", () => {
+  const { graph } = variables(ids(4800));
+  const doc = bindDocument("reorder created variables", graph);
+  const view = doc.attach("writer");
+  const { created: collectionId } = send(view, { kind: "variableCollectionAdd", name: "New collection" });
+  const add = { kind: "variableAdd", collectionId, type: "FLOAT" };
+  const { created: first } = send(view, { ...add, name: "First" });
+  const { created: second } = send(view, { ...add, name: "Second" });
+  send(view, { kind: "variableReorder", collectionId, variableId: second, index: 0 });
+  const copy = variables(ids(4900)).graph;
+  const playback = replay("replay reordered variables", doc.log(), undefined, copy);
+  const collection = [...copy.variableCollections.values()].find(({ name }) => name === "New collection");
+  const order = () => copy.variableCollections.get(collection.id).variableIds;
+  const [replayedSecond, replayedFirst] = order();
+  equal([collection.id === collectionId, replayedFirst === first, replayedSecond === second], [false, false, false]);
+  equal(order().map(id => copy.variables.get(id).name), ["Second", "First"]);
+  const writer = playback.views.get("writer");
+  equal(writer.snapshot().revision, view.snapshot().revision);
+  send(writer, undo);
+  equal(order(), [replayedFirst, replayedSecond]);
+  send(writer, redo);
+  equal(order(), [replayedSecond, replayedFirst]);
+  playback.session.close();
+  doc.close();
+});
+
 test("remove variable matches Core records, layout and history", () => {
   const port = variables(), reference = variables();
   for (const { graph, leaf, page, variable } of [port, reference]) {
@@ -5220,6 +5330,31 @@ test("FIG guide identities stay distinct after transfer", () => {
   await refused(() => controller.cut(options()), "UNSUPPORTED_FLAVOR");
   equal(clipboard, previousClipboard);
   equal(order(), [leaf.id]);
+
+  const mixed = graph.createNode("FRAME", page.id, { name: "Mixed vector frame" });
+  const vector = graph.createNode("VECTOR", mixed.id, { name: "Curve", width: 30, height: 24 });
+  send(canvas, select(vector.id));
+  equal(canvas.snapshot().selection, [vector.id]);
+  const background = graph.createNode("RECTANGLE", mixed.id, { width: 24, height: 24 });
+  const inset = graph.createNode("FRAME", mixed.id, { width: 16, height: 16 });
+  const children = () => graph.getChildren(mixed.id).map(node => node.id);
+  send(canvas, select());
+  send(canvas, select(vector.id));
+  equal(canvas.snapshot().selection, [vector.id]);
+  graph.updateNode(mixed.id, { locked: true });
+  await refused(() => controller.cut(options()), "UNSUPPORTED_FLAVOR");
+  equal(clipboard, previousClipboard);
+  equal(children(), [vector.id, background.id, inset.id]);
+  graph.updateNode(mixed.id, { locked: false });
+  await controller.cut(options());
+  equal(canvas.snapshot().undo, "Cut");
+  equal(children(), [background.id, inset.id]);
+  send(canvas, undo);
+  equal(children(), [vector.id, background.id, inset.id]);
+  equal(canvas.snapshot().selection, [vector.id]);
+  send(canvas, redo);
+  equal(children(), [background.id, inset.id]);
+  equal((await controller.cut(options())).copied, []);
   session.close();
   passed.push("FIG workspace clipboard graph, guarded writes and one-step history");
 }
@@ -5393,7 +5528,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 143 : 142;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 146 : 145;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
@@ -5404,7 +5539,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 217 : 200;
+const expected = typeof WorkerGlobalScope === "undefined" ? 220 : 203;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");

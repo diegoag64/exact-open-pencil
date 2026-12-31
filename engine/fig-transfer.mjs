@@ -715,7 +715,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
         getNodeEditCapability(destination, targetId).editable &&
         rootIds.every(id => {
           const { type } = graph.getNode(id);
-          return shapeTypes.has(type) || ["RECTANGLE", "FRAME", "GROUP", "TEXT", "BOOLEAN_OPERATION"].includes(type);
+          return shapeTypes.has(type) || ["RECTANGLE", "FRAME", "GROUP", "TEXT", "BOOLEAN_OPERATION", "VECTOR"].includes(type);
         })
       ? target : undefined;
     frameId = placeFragment(fragment, viewport, frame, sources, returningTo === targetId, pasteInPlace);
@@ -790,6 +790,10 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       if (!node || graph.pageOf(id) !== page || node.locked) throw unsupported();
       const parent = graph.getNode(node.parentId);
       if (!selected.has(parent?.id)) {
+        if (node.type === "VECTOR" && (!getNodeEditCapability(graph, id).editable ||
+            graph.closest(node.parentId, ancestor =>
+              ancestor.locked || ancestor.internalOnly || ancestor.isMask || ancestor.type === "INSTANCE")))
+          throw unsupported();
         if (parent?.id !== page && !containers.has(parent?.type) &&
             !(node.type === "GROUP" && parent?.type === "GROUP" &&
               !graph.closest(parent.id, ancestor => ancestor.locked || ancestor.internalOnly ||

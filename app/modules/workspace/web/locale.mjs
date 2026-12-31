@@ -660,6 +660,21 @@ export const variableDuplicateLabels = {
   "zh-CN": ["复制", "{name} 副本"],
 };
 
+export const variableOrderLabels = {
+  "en": ["Collection order", "Move up", "Move down"],
+  "ar": ["ترتيب المجموعة", "نقل لأعلى", "نقل لأسفل"],
+  "de": ["Sammlungsreihenfolge", "Nach oben", "Nach unten"],
+  "es": ["Orden de la colección", "Subir", "Bajar"],
+  "fr": ["Ordre de la collection", "Monter", "Descendre"],
+  "it": ["Ordine della raccolta", "Sposta in alto", "Sposta in basso"],
+  "ja": ["コレクションの順序", "上へ移動", "下へ移動"],
+  "ko": ["컬렉션 순서", "위로 이동", "아래로 이동"],
+  "pl": ["Kolejność kolekcji", "Przenieś w górę", "Przenieś w dół"],
+  "pt-BR": ["Ordem da coleção", "Mover para cima", "Mover para baixo"],
+  "ru": ["Порядок коллекции", "Переместить вверх", "Переместить вниз"],
+  "zh-CN": ["集合顺序", "上移", "下移"],
+};
+
 export const variableFormulaLabels = {
   "en": ["Formula", "Edit formula", "The formula could not be applied."],
   "ar": ["الصيغة", "تحرير الصيغة", "تعذر تطبيق الصيغة."],
@@ -2031,6 +2046,21 @@ export const slideFilmstripLabels = {
   "pt-BR": ["Slides", "Ignorado", "Recolher seção", "Expandir seção"],
   ru: ["Слайды", "Пропущен", "Свернуть раздел", "Развернуть раздел"],
   "zh-CN": ["幻灯片", "已跳过", "折叠分区", "展开分区"],
+};
+
+export const slideStageLabels = {
+  en: ["Slide view", "Grid view"],
+  ar: ["عرض الشريحة", "عرض الشبكة"],
+  de: ["Folienansicht", "Rasteransicht"],
+  es: ["Vista de diapositiva", "Vista de cuadrícula"],
+  fr: ["Vue diapositive", "Vue grille"],
+  it: ["Vista diapositiva", "Vista griglia"],
+  ja: ["スライド表示", "グリッド表示"],
+  ko: ["슬라이드 보기", "그리드 보기"],
+  pl: ["Widok slajdu", "Widok siatki"],
+  "pt-BR": ["Visualização de slide", "Visualização em grade"],
+  ru: ["Вид слайда", "Вид сетки"],
+  "zh-CN": ["幻灯片视图", "网格视图"],
 };
 
 export const slideSkipLabels = {

@@ -38,8 +38,8 @@ import { createSlide, createSlideGrid, createSlideRow, defaultSlideSettings, sli
 import { markSourceFieldsEdited } from "@open-pencil/scene-graph/source-metadata";
 import { resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { bindingError, collectionEdits, collectionError, editCollection, importedTokenIds, losesPathLettering, modeError, needsTextMeasurer,
-  onPage, planDesignTokens, remapVariableValue, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, validDesignTokenFiles,
-  variableDefinition, variableTargetError, variableRenameError, variableDuplicateError } from "./variables.mjs";
+  onPage, planDesignTokens, remapVariableValue, reorderVariable, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, validDesignTokenFiles,
+  variableDefinition, variableTargetError, variableRenameError, variableDuplicateError, variableReorderError } from "./variables.mjs";
 import { editStyle, styleEdits, styleError, unchangedStyle } from "./styles.mjs";
 import { editStatus, projectStatuses, statusEdits, statusError, statusReview, unchangedStatus } from "./statuses.mjs";
 import {
@@ -300,7 +300,7 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "variableRename", "variableDuplicate", "variableRemove", "designTokensImport", ...collectionEdits, ...styleEdits]);
+export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "variableRename", "variableDuplicate", "variableReorder", "variableRemove", "designTokensImport", ...collectionEdits, ...styleEdits]);
 const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "slideAddFirst", "slideAdd", "slideDuplicate", "slideDelete", "slideResize", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
@@ -898,11 +898,18 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     if (!node || node.internalOnly) return false;
     if (node.parentId === page) return true;
     if (node.type === "SLIDE" && deckSlideTarget(graph, page, id)) return true;
+    const slide = !node.isMask && graph.closest(node.parentId, ancestor => ancestor.type === "SLIDE" ||
+      ancestor.internalOnly || ancestor.isMask);
+    if (slide?.type === "SLIDE" && deckSlideTarget(graph, page, slide.id)) return true;
     if (slotOwner(graph, node)?.parentId === page &&
       !graph.closest(id, layer => layer.internalOnly)) return true;
     if (editableLabel(node, page, graph)) return true;
     if (["GROUP", "VECTOR", "TEXT", "BOOLEAN_OPERATION"].includes(node.type) &&
         !node.isMask && vectorArtworkParent(page, node)) return true;
+    if (node.type === "VECTOR" && !node.isMask) {
+      const parent = graph.getNode(node.parentId);
+      if (parent?.parentId === page && plainFrame(parent)) return true;
+    }
     if (selectableFrameShapes.has(node.type) && !node.isMask && plainFrameAncestry(graph, node.parentId, page)) return true;
     if (node.type === "RECTANGLE" && rectangleParent(page, node.parentId)) return true;
     // Frame navigation reaches every frame placed in sections, however deep.
@@ -1407,6 +1414,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return variableRenameError(graph, intent);
       case "variableDuplicate":
         return variableDuplicateError(graph, intent);
+      case "variableReorder":
+        return variableReorderError(graph, intent);
       case "variableRemove":
         return variableTargetError(graph, intent.variableId);
       case "variableBinding":
@@ -2229,6 +2238,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "variableDuplicate":
         created = editor.duplicateVariable(intent.variableId, intent.name.trim());
         break;
+      case "variableReorder":
+        reorderVariable(editor, intent);
+        break;
       case "variableRemove":
         editor.removeVariable(intent.variableId);
         break;
@@ -2288,7 +2300,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
           (!gesturedMove || step.coalesceKey === moveGesture.key)) {
         moveOwners.set(step, view.token);
       }
-      if (variableEdits.has(kind) && kind !== "variableDuplicate") variableEntries.add(history.peekUndo());
+      if (variableEdits.has(kind) && kind !== "variableDuplicate" && kind !== "variableReorder") variableEntries.add(history.peekUndo());
       if (findReplaceMeasured) measuredEntries.add(history.peekUndo());
       emptied = removed;
       updateRevision(view, previous, kind === "undo" || kind === "redo" ? null : oldest);
@@ -2390,7 +2402,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   }
 
   function laysVariables(kind) {
-    return (kind !== "variableRename" && kind !== "variableDuplicate" && variableEdits.has(kind)) || kind === "replaceFindMatches" ||
+    return (kind !== "variableRename" && kind !== "variableDuplicate" && kind !== "variableReorder" && variableEdits.has(kind)) || kind === "replaceFindMatches" ||
       (kind === "undo" && (variableEntries.has(history.peekUndo()) || measuredEntries.has(history.peekUndo()))) ||
       (kind === "redo" && (variableEntries.has(history.peekRedo()) || measuredEntries.has(history.peekRedo())));
   }

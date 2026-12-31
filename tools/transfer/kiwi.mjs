@@ -1124,6 +1124,9 @@ async function vectorAndIconClipboard() {
   const target = archive.graph;
   const [targetPage] = target.getPages();
   const container = target.createNode("FRAME", targetPage.id, { name: "Host", x: 10, y: 10, width: 200, height: 120 });
+  const tile = target.createNode("RECTANGLE", container.id, { name: "Host tile", width: 20, height: 20 });
+  const inset = target.createNode("FRAME", container.id, { name: "Inset", x: 140, y: 70, width: 50, height: 40 });
+  target.createNode("RECTANGLE", inset.id, { width: 12, height: 12 });
   try {
     // 1. Port -> pinned OpenPencil reader & pinned OpenPencil writer -> port, plus Undo/Redo & FIG reopen.
     await withClipboard(source, target, async ({ copy, paste, view }) => {
@@ -1150,8 +1153,9 @@ async function vectorAndIconClipboard() {
       verifyCurve(target.getNode(pastedCurve.id));
     });
 
-    // 2. Same-document selection precedence: icon pastes into selected frame, standalone VECTOR stays on page.
-    await withClipboard(target, target, async ({ copy, paste, view }) => {
+    // 2. Same-document selection precedence: icons and vectors paste into a selected plain frame.
+    await withClipboard(target, target, async ({ copy, cut, paste, view }) => {
+      const select = (...ids) => assert.equal(view.apply(view.request({ kind: "select", ids })).reason, undefined);
       const [, liveIcon, liveCurve] = target.getChildren(targetPage.id);
       const iconHtml = await copy([liveIcon]);
       const curveHtml = await copy([liveCurve]);
@@ -1170,12 +1174,37 @@ async function vectorAndIconClipboard() {
       verifyIcon(target, target.getNode(siblingIcon.id));
 
       assert.equal(view.apply(view.request({ kind: "select", ids: [container.id] })).reason, undefined);
-      const { inserted: [pageCurve] } = await paste(curveHtml);
-      assert.equal(target.getNode(pageCurve.id).parentId, targetPage.id, "standalone VECTOR stays on page for selectability");
-      assert.deepEqual(view.snapshot().selection, [pageCurve.id]);
+      const { inserted: [nestedCurve] } = await paste(curveHtml);
+      assert.equal(target.getNode(nestedCurve.id).parentId, container.id, "VECTOR pastes into the selected plain frame");
+      assert.deepEqual(view.snapshot().selection, [nestedCurve.id]);
+      verifyCurve(target.getNode(nestedCurve.id));
       assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+      assert.equal(target.getNode(nestedCurve.id), undefined);
       assert.equal(view.apply(view.request({ kind: "redo" })).reason, undefined);
-      assert.deepEqual(view.snapshot().selection, [pageCurve.id]);
+      assert.deepEqual(view.snapshot().selection, [nestedCurve.id]);
+      select();
+      select(nestedCurve.id);
+      assert.deepEqual(view.snapshot().selection, [nestedCurve.id]);
+      const before = view.snapshot();
+      const clipboard = written;
+      const ids = () => target.getChildren(container.id).map(node => node.id);
+      const order = [tile.id, inset.id, nestedIcon.id, nestedCurve.id];
+      assert.deepEqual(ids(), order);
+      target.updateNode(container.id, { locked: true });
+      await assert.rejects(cut([nestedCurve]), { code: "UNSUPPORTED_FLAVOR" });
+      assert.equal(written, clipboard);
+      assert.deepEqual(ids(), order);
+      assert.equal(view.snapshot().revision, before.revision);
+      target.updateNode(container.id, { locked: false });
+      const cutHtml = await cut([nestedCurve]);
+      assert.deepEqual(ids(), order.slice(0, -1));
+      assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+      assert.deepEqual(ids(), order);
+      assert.equal(view.apply(view.request({ kind: "redo" })).reason, undefined);
+      select(container.id);
+      const { inserted: [returnedCurve] } = await paste(cutHtml);
+      assert.equal(target.getNode(returnedCurve.id).parentId, container.id);
+      verifyCurve(target.getNode(returnedCurve.id));
     });
 
     // 3. Same-document Cut + Paste + Undo/Redo on placed icon and standalone VECTOR.
@@ -1199,7 +1228,18 @@ async function vectorAndIconClipboard() {
       const [page] = graph.getPages();
       const children = graph.getChildren(page.id);
       const reopenedHost = children.find(node => node.name === "Host");
-      verifyIcon(graph, graph.getChildren(reopenedHost.id)[0]);
+      const hostChildren = graph.getChildren(reopenedHost.id);
+      verifyIcon(graph, hostChildren.find(node => node.name === "check"));
+      const nestedCurve = hostChildren.find(node => node.name === "Curve");
+      verifyCurve(nestedCurve);
+      const reopened = bindDocument("reopened-vector-frame", graph);
+      try {
+        const view = reopened.attach("clipboard");
+        assert.equal(view.apply(view.request({ kind: "select", ids: [nestedCurve.id] })).reason, undefined);
+        assert.deepEqual(view.snapshot().selection, [nestedCurve.id]);
+      } finally {
+        reopened.close();
+      }
       verifyIcon(graph, children.find(node => node.name === "check"));
       verifyCurve(children.find(node => node.name === "Curve"));
     });
@@ -1242,7 +1282,7 @@ async function vectorAndIconClipboard() {
   } finally {
     archive.close();
   }
-  console.log("PASS placed icons and VECTOR layers round-trip through port/Core Kiwi, Cut/Paste, Undo/Redo, FIG reopen and negative controls");
+  console.log("PASS placed icons and VECTOR layers round-trip through port/Core Kiwi, mixed frame placement, Cut/Paste, Undo/Redo, locked refusal and FIG reopen");
 }
 
 async function paintedStrokeClipboard() {
