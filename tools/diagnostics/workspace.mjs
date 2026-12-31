@@ -250,13 +250,13 @@ async function savedCopy(page) {
   });
 }
 
-function checkFailure(event, operation, errorName, errorCode) {
+export function checkFailure(event, operation, errorName, errorCode, format = "fig") {
   const { id, timestamp, ...body } = event;
   assert.match(id, /^[a-f0-9-]{36}$/);
   assert(Number.isFinite(timestamp));
   assert.deepEqual(body, {
     name: "document.operation.failed", category: "document", level: "error",
-    attributes: { operation, format: "fig", errorName, errorCode, retryable: null },
+    attributes: { operation, format, errorName, errorCode, retryable: null },
   });
 }
 
