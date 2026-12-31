@@ -54,6 +54,7 @@
 | `0402/native-thread-sort` | Native Share lists current-page threads and Reply choices newest first by start time and restores oldest first locally. Ties keep input order. Sorting preserves the selected pin and drafts through filters and live replies. Peers choose independently. (Step 45) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-thread-numbers` | Native Share labels current-page threads with the live page name and document-wide creation number. Reply uses the same numbers. Deleted threads reserve slots across pages, filters, both sort directions and scoped FIG saves. (Step 46) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-thread-pages` | Native Share lists all pages by default and restores Only current page locally. Opening another page's thread clears selection, centers the pin at that page's zoom in the active pane and focuses Reply. Page and reply drafts survive the round trip. (Step 47) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
+| `0402/native-hide-comments` | Hide comments persists locally and hides pins and counts across panes. Share centers hidden results on either page and keeps picker focus. Showing pins restores the draft for the live thread in the same view and visit, even after a sibling closes. (Step 48) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 
 ## Implementation
 
@@ -437,5 +438,15 @@ The review regression caught a remembered Reply shrinking Fit from
 89% to 81%. Measuring before opening Reply preserved 89% and the draft.
 The signed Exact build passed. Hostless verify and governs repeated
 the existing findings. Foreground interaction remains open.
-Next, qualify native Hide comments across panes and Share navigation
-with hidden pins as in Step 22.
+
+[Step 48 evidence](../evidence/0402.md#step-48-native-hide-comments)
+shows #4 selected in Share with both canvases clear. The previous
+app lacked Hide comments. The switch, pin menu and Shift+C now
+control local visibility. Hidden results keep picker focus and
+restore Reply on showing pins. Dropping the view check reopened
+the draft in a replacement pane. The signed Exact build passed.
+Hostless verify and governs repeated the baseline findings.
+Background AppKit exercised menu actions and a fresh board.
+Foreground tracking and relaunch remain open. Next, qualify
+native Resolve and Reopen from the pin menu with a concurrent
+peer edit as in Step 23.

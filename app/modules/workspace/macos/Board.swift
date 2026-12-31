@@ -724,6 +724,38 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   private var selectedRoomPin: RoomPinSelection? {
     didSet { if oldValue != selectedRoomPin { needsDisplay = true } }
   }
+  private let hideCommentsKey = "pencil.hideComments"
+  private(set) lazy var hideRoomComments = recentStore.bool(forKey: hideCommentsKey)
+  private var hiddenRoomPin: (pin: RoomPinSelection, view: String, visit: Int)?
+
+  // A sibling can close and renumber the pane while its pins are hidden.
+  var hiddenRoomThread: String? {
+    guard let target = hiddenRoomPin, let state,
+          target.pin.tab == active, target.pin.room == room?.id, target.pin.page == state.page,
+          target.view == state.view, target.visit == state.visit,
+          roomComments.contains(where: { $0.id == target.pin.thread }) else { return nil }
+    return target.pin.thread
+  }
+
+  func clearHiddenRoomPin() { hiddenRoomPin = nil }
+
+  func toggleRoomComments() {
+    guard room?.hasDocument == true else { return }
+    hideRoomComments.toggle()
+    recentStore.set(hideRoomComments, forKey: hideCommentsKey)
+    roomPinPress = nil
+    needsDisplay = true
+    let thread = hiddenRoomThread
+    hiddenRoomPin = nil
+    if !hideRoomComments, let thread, let room, let state {
+      selectedRoomPin = RoomPinSelection(tab: active, room: room.id, page: state.page,
+                                         thread: thread, pane: state.activePane ?? 0)
+      roomPinOpened?(thread)
+    } else {
+      roomsChanged?()
+    }
+  }
+
   func retainRoomPin(for thread: String?) {
     guard let pin = selectedRoomPin else { return }
     if pin.tab != active || pin.room != room?.id || pin.page != state?.page ||
@@ -738,7 +770,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard let state, let room, room.hasDocument else { return }
     let pin = RoomPinSelection(tab: active, room: room.id, page: state.page,
                                thread: thread, pane: state.activePane ?? 0)
-    selectedRoomPin = pin
+    if hideRoomComments {
+      hiddenRoomPin = (pin, state.view, state.visit)
+      roomsChanged?()
+    } else {
+      selectedRoomPin = pin
+    }
     paneCommand("zoomPane", index: pin.pane, zoom: zoom, pin: pin)
   }
 
@@ -3994,7 +4031,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         if let pin, let zoom {
           // Resolve the live tip after any inspector commit. Closing Share
           // or switching panes while the edit settles clears the selection.
-          guard selectedRoomPin == pin, let thread = roomComments.first(where: { $0.id == pin.thread }) else { return }
+          guard selectedRoomPin == pin || (hiddenRoomPin?.pin == pin && hiddenRoomThread != nil),
+                let thread = roomComments.first(where: { $0.id == pin.thread }) else { return }
           let scale = min(256, max(minZoom, zoom))
           guard (thread.x * scale).isFinite, (thread.y * scale).isFinite else { return }
           clearHover()
@@ -4925,6 +4963,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   private func roomPins(in pane: Pane, index: Int, page: String, pan: CGPoint) -> (pins: [RoomPin], counts: [RoomCount]) {
+    guard !hideRoomComments else { return ([], []) }
     let threads = roomComments(on: page)
     guard !threads.isEmpty else { return ([], []) }
     let selected = selectedRoomPin.flatMap { pin -> Int? in
@@ -7465,6 +7504,12 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if let state { showRevision(state) }
       return
     }
+    if event.charactersIgnoringModifiers?.lowercased() == "c",
+       event.modifierFlags.intersection([.command, .control, .option, .shift]) == .shift,
+       window?.firstResponder === self, room?.hasDocument == true, state?.tour == false {
+      if !event.isARepeat { toggleRoomComments() }
+      return
+    }
     if event.charactersIgnoringModifiers?.lowercased() == "z",
        event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
        state?.tour == false, window?.firstResponder === self {
@@ -8449,7 +8494,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     labelDrag = (drag.id, drag.index, world)
   }
 
-  private func pressRoomPin(at point: CGPoint) -> Bool {
+  var presentRoomPinMenu: (NSMenu, NSEvent, NSView) -> Void = {
+    NSMenu.popUpContextMenu($0, with: $1, for: $2)
+  }
+
+  @objc private func hidePins() {
+    if !hideRoomComments { toggleRoomComments() }
+  }
+
+  private func pressRoomPin(at point: CGPoint, menuEvent: NSEvent?) -> Bool {
     guard let state, !state.tour, let room, room.hasDocument,
           start == nil, resizing == nil, panDrag == nil, drawTool == nil, !hand, zoomKey == nil else { return false }
     layoutSubtreeIfNeeded()
@@ -8461,6 +8514,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let page = state.panePages?[index].page ?? state.page
     let (pins, counts) = roomPins(in: pane, index: index, page: page, pan: displayedPan(in: index))
     guard let pin = pins.reversed().first(where: { $0.frame.contains(point) && $0.path.contains(point) }) else {
+      guard menuEvent == nil else { return false }
       // Match paint order: every numeral sits above all circle backgrounds.
       let selected = pins.first(where: \.selected)
       let hits = counts.reversed().filter { CGPath(ellipseIn: $0.frame, transform: nil).contains(point) }
@@ -8472,6 +8526,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let selection = RoomPinSelection(tab: active, room: room.id, page: page, thread: pin.thread.id, pane: index)
     guard window?.makeFirstResponder(self) == true else { return true }
     clearHover()
+    if let menuEvent {
+      let menu = NSMenu()
+      menu.addItem(withTitle: roomLabels["hideComments"] ?? "Hide comments",
+                   action: #selector(hidePins), keyEquivalent: "").target = self
+      presentRoomPinMenu(menu, menuEvent, self)
+      return true
+    }
     roomPinPress = RoomPinPress(pin: selection, revision: state.revision,
       visit: state.paneVisits?[index] ?? state.visit, pane: pane, start: point,
       origin: CGPoint(x: pin.thread.x, y: pin.thread.y))
@@ -8526,7 +8587,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if !secondary && samplePaint(at: point) { return }
     cancelPaintSample()
     labelDrag = nil
-    if !secondary, pressRoomPin(at: point) { return }
+    if pressRoomPin(at: point, menuEvent: secondary ? event : nil) { return }
     let composed = markedPreview
     finishMarkedInput()
     if !secondary, placeLabelCaret(event, preview: composed) { return }

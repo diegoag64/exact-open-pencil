@@ -116,15 +116,16 @@ extension Board {
       !light(color(1, 2)) && !light(color(16, -34)) && !light(color(34, -16))
   }
 
-  private func roomMouse(_ type: NSEvent.EventType, at point: CGPoint) throws {
+  private func roomMouse(_ type: NSEvent.EventType, at point: CGPoint, modifiers: NSEvent.ModifierFlags = []) throws {
     guard let window, let content = window.contentView,
           type != .leftMouseDown || content.hitTest(convert(point, to: content.superview)) === self else {
       throw Failure("The native witness point was not on the canvas")
     }
-    guard let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: [],
+    guard let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: modifiers,
       timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
     else { throw Failure("Missing background pin mouse event") }
     if type == .leftMouseDown { mouseDown(with: event) }
+    else if type == .rightMouseDown { rightMouseDown(with: event) }
     else if type == .leftMouseDragged { mouseDragged(with: event) }
     else { mouseUp(with: event) }
   }
@@ -875,6 +876,10 @@ extension Board {
           picker.itemArray.last?.title.contains(margins.text) == true else {
       throw Failure("Missing Only current page or default all-page Share results")
     }
+    guard let hide = find(controls, "room-hide-comments") as? NSButton, hide.state == .off,
+          hide.title == "Hide comments", controls.stops.dropFirst(searchIndex + 4).first === hide else {
+      throw Failure("Missing native Hide comments in Share")
+    }
     try click("room-only-page")
     try checkOrder([second.text, first.text])
     // Exercise equal start times without depending on two real posts sharing a millisecond.
@@ -967,6 +972,10 @@ extension Board {
           restoredSort.indexOfSelectedItem == 1 else { throw Failure("Oldest first was not restored") }
     guard let restoredFilter = find(restoredControls, "room-only-mine") as? NSButton,
           restoredFilter.state == .on else { throw Failure("Only my threads preference was not restored") }
+    try click("room-hide-comments")
+    guard hide.state == .on, roomPins(in: singlePane, index: 0, page: page, pan: .zero).pins.isEmpty else {
+      throw Failure("Hide comments left a pin on the canvas")
+    }
     try searchFor("Adjusted", [])
     query.doCommand(by: #selector(NSResponder.insertNewline(_:)))
     guard list.string == "No comments match.", window.firstResponder === query else {
@@ -998,6 +1007,10 @@ extension Board {
           peerList.string.contains(second.text), peerList.string.contains("Adjusted the layout") else {
       throw Failure("Peer reply changed search focus, drafts or the other peer's list")
     }
+    guard hide.state == .on, let peerHide = find(peerControls, "room-hide-comments") as? NSButton,
+          peerHide.state == .off, peer.roomPins(in: peer.singlePane, index: 0, page: page, pan: .zero).pins.count == 2
+    else { throw Failure("Hide comments leaked to the other peer") }
+    try click("room-hide-comments")
     content.layoutSubtreeIfNeeded()
     guard let searchPNG = try capture(content, content.bounds).representation(using: .png, properties: [:])
     else { throw Failure("Missing search PNG") }
@@ -1021,6 +1034,11 @@ extension Board {
     try searchFor("indigo", [first])
     try await chooseRoomThread(first.text, picker: picker)
     guard editor(first)?.string == "Keep anchor draft" else { throw Failure("Filtered result lost Reply focus") }
+    try click("room-hide-comments")
+    try await chooseRoomThread(first.text, picker: picker)
+    guard window.firstResponder === picker, input.isHiddenOrHasHiddenAncestor else {
+      throw Failure("Hidden result focus \(String(describing: window.firstResponder)), Reply hidden \(input.isHiddenOrHasHiddenAncestor)")
+    }
     print("PASS native Share searched text, authors and anchors with local pins, drafts and live reply focus")
     guard let visit = peer.state?.visit, let revision = state?.revision else {
       throw Failure("Missing remote resolution snapshot")
@@ -1033,6 +1051,11 @@ extension Board {
         picker.indexOfSelectedItem == 0 && input.isHiddenOrHasHiddenAncestor
     }
     guard list.string == "No comments match." else { throw Failure("Search included a hidden resolved reply") }
+    try click("room-hide-comments")
+    guard selectedRoomPin == nil, input.isHiddenOrHasHiddenAncestor else {
+      throw Failure("Showing pins reopened a remotely resolved thread")
+    }
+    print("PASS hidden Share received the peer reply and rejected the resolved target")
     try click("room-show-resolved")
     try checkOrder([first.text])
     guard list.string.contains(first.text), !list.string.contains(second.text) else {
@@ -1176,7 +1199,7 @@ extension Board {
         guard error.localizedDescription.contains(reason) else { throw error }
       }
     }
-    func crossPage(_ thread: RoomComment, zoom: CGFloat, pageDraft: String, reply: String) async throws {
+    func crossPage(_ thread: RoomComment, zoom: CGFloat, pageDraft: String, reply: String?) async throws {
       guard let source = state, source.page != thread.pageId else { throw Failure("Expected an off-page result") }
       try await chooseRoomThread(thread.text, picker: picker)
       content.layoutSubtreeIfNeeded()
@@ -1184,12 +1207,21 @@ extension Board {
       let pane = panes[1]
       guard let result = state, result.page == thread.pageId, result.activePane == 1,
             result.selection.isEmpty, result.visit != source.visit, pane.scale == zoom,
-            abs(tip.x - pane.bounds.midX) < 0.01, abs(tip.y - pane.bounds.midY) < 0.01,
-            selectedRoomPin?.thread == thread.id else {
+            abs(tip.x - pane.bounds.midX) < 0.01, abs(tip.y - pane.bounds.midY) < 0.01 else {
         throw Failure("Share did not switch and center \(thread.text) at \(zoom) in the active pane")
       }
-      guard editor(thread)?.string == reply, pageInput.stringValue == pageDraft else {
-        throw Failure("Cross-page Share lost Reply focus or drafts for \(thread.text)")
+      guard pageInput.stringValue == pageDraft else { throw Failure("Cross-page Share lost the page draft") }
+      if let reply {
+        guard selectedRoomPin?.thread == thread.id, editor(thread)?.string == reply else {
+          throw Failure("Cross-page Share lost Reply focus or drafts for \(thread.text)")
+        }
+      } else {
+        guard hide.state == .on, window.firstResponder === picker, selectedRoomPin == nil,
+              input.isHiddenOrHasHiddenAncestor,
+              roomPins(in: pane, index: 1, page: thread.pageId, pan: .zero).pins.isEmpty,
+              roomPins(in: panes[0], index: 0, page: page, pan: .zero).pins.isEmpty else {
+          throw Failure("Hidden Share lost focus or showed a pin for \(thread.text)")
+        }
       }
       guard (result.panePages?[0].page ?? result.page) == page, result.paneCameras?[0] == source.paneCameras?[0],
             result.paneSelections?[0] == source.paneSelections?[0], result.revision == source.revision,
@@ -1219,6 +1251,17 @@ extension Board {
     else { throw Failure("Missing cross-page Share PNG") }
     try crossPNG.write(to: folder.appendingPathComponent("native-rooms-thread-pages.png"))
     print("PASS native Share switched pages at destination zoom with local filters, selection cleared and drafts restored")
+    try click("room-hide-comments")
+    try await crossPage(second, zoom: 1, pageDraft: "Page draft", reply: nil)
+    guard let hiddenPNG = try capture(content, content.bounds).representation(using: .png, properties: [:])
+    else { throw Failure("Missing hidden Share PNG") }
+    try hiddenPNG.write(to: folder.appendingPathComponent("native-rooms-hidden.png"))
+    try await crossPage(margins, zoom: 2, pageDraft: "Margins page draft", reply: nil)
+    try click("room-hide-comments")
+    guard editor(margins)?.string == "Margins reply draft", selectedRoomPin?.pane == 1 else {
+      throw Failure("Showing pins lost the destination Reply draft")
+    }
+    print("PASS hidden Share centered both pages and restored the destination draft")
     let distant: Snapshot = try await remote.request(["op": "zoomPane", "index": 0,
       "revision": other.revision, "visit": other.visit, "camera": ["x": -900, "y": 500, "zoom": 2]])
     try peer.show(distant)
@@ -1262,6 +1305,41 @@ extension Board {
     guard roomPins(in: panes[1], index: 1, page: page, pan: .zero).counts.count == 1 else {
       throw Failure("Expected a cluster at 50%")
     }
+    func shiftC() throws {
+      guard window.makeFirstResponder(self),
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .shift, timestamp: 0,
+              windowNumber: window.windowNumber, context: nil, characters: "C", charactersIgnoringModifiers: "C",
+              isARepeat: false, keyCode: 8) else { throw Failure("Missing Shift+C event") }
+      keyDown(with: event)
+    }
+    var menu: NSMenu?
+    let present = presentRoomPinMenu
+    presentRoomPinMenu = { captured, _, _ in menu = captured }
+    defer { presentRoomPinMenu = present }
+    try roomMouse(.leftMouseDown, at: point(second), modifiers: .control)
+    guard menu?.item(withTitle: "Hide comments") != nil, roomPinPress == nil, hide.state == .off else {
+      throw Failure("Control-click did not offer Hide comments without dragging")
+    }
+    menu = nil
+    try roomMouse(.rightMouseDown, at: point(second))
+    guard let item = menu?.item(withTitle: "Hide comments"), let action = item.action,
+          NSApp.sendAction(action, to: item.target, from: item), hide.state == .on,
+          roomPins(in: panes[0], index: 0, page: page, pan: .zero).pins.isEmpty,
+          roomPins(in: panes[1], index: 1, page: page, pan: .zero).counts.isEmpty,
+          list.string.contains(first.text), list.string.contains(second.text) else {
+      throw Failure("Pin menu did not hide pins and counts across panes")
+    }
+    let fresh = Board(frame: .zero)
+    defer { fresh.dispose() }
+    guard (find(RoomControls(board: fresh), "room-hide-comments") as? NSButton)?.state == .on else {
+      throw Failure("Hide comments preference was not restored")
+    }
+    try shiftC()
+    guard hide.state == .off, roomPins(in: panes[0], index: 0, page: page, pan: .zero).pins.count == 2,
+          roomPins(in: panes[1], index: 1, page: page, pan: .zero).counts.count == 1 else {
+      throw Failure("Shift+C did not restore both panes")
+    }
+    print("PASS native pin menu and Shift+C hid and restored split pins and counts")
     try await choose(second, zoom: 0.5, draft: "Keep spacing draft")
     print("PASS Share centered offscreen and clustered tips at 200% and 50% with Reply focused")
 
@@ -1317,6 +1395,30 @@ extension Board {
       throw Failure("Restoring Reply across pages changed Fit from \(fitted.scale) to \(panes[2].scale)")
     }
     print("PASS cross-page Share preserved Fit with a remembered reply")
+    try shiftC()
+    try await chooseRoomThread(second.text, picker: picker)
+    try click("room-panel")
+    paneCommand("closePane", index: 0)
+    try await untilRoom("Hidden view did not shift left") { !busy && state?.activePane == 1 }
+    try shiftC()
+    guard selectedRoomPin?.pane == 1, editor(second)?.string == "Keep spacing draft" else {
+      throw Failure("Closing a sibling lost the hidden view's draft")
+    }
+    // Start from a fresh view so both the closed and replacement visits are zero.
+    split(down: false)
+    try await untilRoom("Missing fresh split") { !busy && state?.activePane == 2 }
+    try shiftC()
+    try await chooseRoomThread(second.text, picker: picker)
+    let oldVisit = state?.visit
+    split(down: false)
+    try await untilRoom("Missing replacement split") { !busy && state?.activePane == 3 }
+    paneCommand("closePane", index: 2)
+    try await untilRoom("Replacement view did not shift left") { !busy && state?.activePane == 2 }
+    try shiftC()
+    guard state?.visit == oldVisit, selectedRoomPin == nil, input.isHiddenOrHasHiddenAncestor else {
+      throw Failure("A replacement pane inherited a hidden pin")
+    }
+    print("PASS hidden Share followed its view through reindexing and rejected a replacement")
     try click("room-leave")
     try await untilRoom("Leaving did not clear the selected pin thread") {
       !busy && room == nil && picker.indexOfSelectedItem == 0 && input.isHiddenOrHasHiddenAncestor
