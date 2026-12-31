@@ -36,6 +36,7 @@ function popoverDocument(generateId, fixture) {
   const panelOnly = fixture === "panel-only-popover" || overflow;
   const replacement = fixture === "replacement-popover";
   const replacedChild = fixture === "replaced-child-popover";
+  const dialogParent = fixture === "stacked-dialog" || fixture === "dialog-closed-popover";
   const initiallyOpen = fixture === "open-popover" || unbound || panelOnly;
   const graph = new SceneGraph(generateId);
   const [page] = graph.getPages();
@@ -98,12 +99,12 @@ function popoverDocument(generateId, fixture) {
   const root = graph.createNode("FRAME", page.id, {
     name: "Popover stage", width: 440, height: 280, fills: solid(245, 247, 255),
   });
-  if (replacedChild || fixture === "stacked-popover" || fixture === "stacked-dialog") {
+  if (replacedChild || fixture === "stacked-popover" || dialogParent) {
     const parent = graph.createNode("COMPONENT_SET", page.id, {
       name: "Account", y: 1010, width: 600, height: 280,
       componentPropertyDefinitions: set.componentPropertyDefinitions, pluginData: graph.getNode(set.id).pluginData,
     });
-    if (fixture === "stacked-dialog") graph.updateNode(parent.id, { pluginData: withBehaviour(parent, {
+    if (dialogParent) graph.updateNode(parent.id, { pluginData: withBehaviour(parent, {
       kind: "dialog", booleans: { open: { propertyId: "Open", off: "Off", on: "On" } },
       parts: { trigger: "target", content: "panel" }, texts: {}, numbers: {},
     }) });
@@ -130,7 +131,7 @@ function popoverDocument(generateId, fixture) {
         const frame = graph.createNode("FRAME", panel.id, { ...child, width: 240, height: 160 });
         graph.createInstance(toggle[0].id, frame.id, { name: "Wi-Fi", x: 72, y: 56 });
       } else {
-        graph.createInstance(opened.id, panel.id, child);
+        graph.createInstance(fixture === "dialog-closed-popover" ? closed.id : opened.id, panel.id, child);
       }
     }
     graph.createInstance(graph.getChildren(parent.id)[0].id, root.id, { x: 80, y: 12 });
@@ -343,7 +344,7 @@ if (mode === "compare") {
   }
   for (const fixture of ["popover", "nested-popover", "open-popover", "unbound-popover",
     "replacement-popover", "panel-only-popover", "overflow-popover", "unreachable-popover",
-    "replaced-child-popover", "stacked-popover", "stacked-dialog"]) {
+    "replaced-child-popover", "stacked-popover", "stacked-dialog", "dialog-closed-popover"]) {
     const popover = popoverDocument(() => `2:${++localId}`, fixture);
     await Bun.write(file(fixture), (await figFormat.writeDocument(popover)).data);
   }

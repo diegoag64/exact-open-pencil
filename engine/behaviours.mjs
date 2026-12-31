@@ -58,19 +58,28 @@ function playbackOrder(controls, designed, other) {
   return new Map([leading, ...groups.values()].flat());
 }
 
-export function playbackControls(graph, rootId, { behaviourControls, openedControls, resolvePlayState, findLayerByPath }) {
+export function playbackControls(graph, rootId, resolvers) {
+  const controls = variantControls(graph, rootId, resolvers);
+  return new Map([...controls].filter(([, control]) => playableControl(control)));
+}
+
+function variantControls(graph, rootId, resolvers, outer) {
+  const { behaviourControls, openedControls, resolvePlayState, findLayerByPath } = resolvers;
   const designed = behaviourControls(graph, rootId);
   // Either layout can introduce controls or move slots. Inspect the other
   // layout on a private graph and keep the authored values for playback.
   const alternate = new Map();
   for (const [path, control] of designed) {
+    if (outer?.has(path)) continue;
     if (isOverlay(control.kind) && control.booleans.open?.definition.type === "VARIANT")
       alternate.set(path, instanceState(control, { open: !control.booleans.open.designed }));
   }
   let controls = designed;
   if (alternate.size) {
     const preview = resolvePlayState(graph, rootId, alternate);
-    const other = behaviourControls(preview, rootId);
+    // A Dialog can introduce a closed Popover. Inspect the variants of
+    // newly revealed controls once, with the parent still open.
+    const other = outer ? behaviourControls(preview, rootId) : variantControls(preview, rootId, resolvers, designed);
     controls = openedControls(designed, other);
     for (const path of alternate.keys()) {
       const control = controls.get(path);
@@ -94,7 +103,7 @@ export function playbackControls(graph, rootId, { behaviourControls, openedContr
     }
     controls = playbackOrder(controls, designed, other);
   }
-  return new Map([...controls].filter(([, control]) => playableControl(control)));
+  return controls;
 }
 
 function describe(control, state) {
