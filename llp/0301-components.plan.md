@@ -115,4 +115,6 @@ Chromium and WebKit reopened both Orbit badges without their stars. The captures
 
 [Step 40 evidence](../evidence/0301.md#step-40-edit-show-star-in-the-reopened-fig) covers turning off Show star in the renamed FIG on Parts while Choices is pending. Step 39 could read the binding even with edits disabled. Saving hides the Marks in both badges and the assigned slot. Undo restores all five Marks and makes the document dirty. Both saved copies match Core on reopen.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next, let authors link a second layer’s visibility to an existing Boolean in the workspace. Check an instance with a false override against an inheriting instance, then Undo and reopen the saved FIG against Core. Native workspace parity remains open.
+[Step 41 evidence](../evidence/0301.md#step-41-link-a-second-layer-to-show-badge) covers Link layer on an existing Boolean. Previously only instance swaps had this picker. A false override now hides both bound layers while the inheriting instance follows the default. The session matches Core through Undo and FIG reopen and rejects locked or already bound targets. Removing the second reference failed the comparison even with both layers still hidden.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next, let authors detach one visibility binding while keeping the Boolean, its other layer and existing instance assignments. Check Undo and FIG reopen against Core. Native workspace parity remains open.
