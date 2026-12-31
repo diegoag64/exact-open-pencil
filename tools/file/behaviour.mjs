@@ -389,11 +389,15 @@ async function check(browser, name) {
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
 
-    async function popoverPreview(file) {
+    async function selectPopover(file) {
       await open(file);
       await expect(page.getByTestId("document")).toContainText(file + ".fig");
       await board.waitFor();
       await page.locator(".layers button").filter({ hasText: "Popover stage" }).click();
+      await expect(page.locator("strong#name")).toHaveText("Popover stage");
+    }
+    async function popoverPreview(file) {
+      await selectPopover(file);
       await expect(preview, "Popover alone enables preview").toBeVisible();
       const baseline = await state();
       await preview.click();
@@ -493,6 +497,8 @@ async function check(browser, name) {
       await expect(settings).toHaveAttribute("aria-expanded", "false");
       await stop.click();
     }
+    await selectPopover("unreachable-popover");
+    await expect(preview, "an unreachable panel cannot enable preview").toHaveCount(0);
     await popoverPreview("nested-popover");
     await page.keyboard.press(tab);
     await expect(settings).toBeFocused();

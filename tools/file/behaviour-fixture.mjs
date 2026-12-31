@@ -72,7 +72,8 @@ function popoverDocument(generateId, fixture) {
       name: `Open=${value}, Interaction=${interaction}`, x: 12 + index * 264, y: 12 + row * 180,
       width: 240, height: 160, componentPropertyValues: { Open: value, Interaction: interaction },
     });
-    if (!index || !(panelOnly || replacement)) {
+    const hasTrigger = index ? !(panelOnly || replacement) : fixture !== "unreachable-popover";
+    if (hasTrigger) {
       const trigger = graph.createNode("FRAME", component.id, {
         name: fixture === "open-popover" && !index ? "Panel" : "Trigger",
         x: 48, y: 8, width: 144, height: 48, cornerRadius: 10,
@@ -221,7 +222,7 @@ if (mode === "compare") {
   const tooltip = tooltipDocument(() => `2:${++localId}`);
   await Bun.write(file("tooltip"), (await figFormat.writeDocument(tooltip)).data);
   for (const fixture of ["popover", "nested-popover", "open-popover", "unbound-popover",
-    "replacement-popover", "panel-only-popover"]) {
+    "replacement-popover", "panel-only-popover", "unreachable-popover"]) {
     const popover = popoverDocument(() => `2:${++localId}`, fixture);
     await Bun.write(file(fixture), (await figFormat.writeDocument(popover)).data);
   }

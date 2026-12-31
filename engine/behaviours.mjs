@@ -40,12 +40,19 @@ function playableControl({ kind, parts, openParts = parts }) {
 // before moving on to the next sibling in the authored layout.
 function playbackOrder(controls, designed, other) {
   const groups = new Map();
-  for (const path of designed.keys()) groups.set(path, [[path, controls.get(path)]]);
+  const unreachable = [];
+  for (const path of designed.keys()) {
+    const control = controls.get(path);
+    groups.set(path, [[path, control]]);
+    // Controls found only in the alternate layout need a playable owner.
+    if (isOverlay(control.kind) && !playableControl(control))
+      unreachable.push(path ? path + "/" : "");
+  }
   const leading = [];
   let group = leading;
   for (const path of other.keys()) {
     if (groups.has(path)) group = groups.get(path);
-    else group.push([path, controls.get(path)]);
+    else if (!unreachable.some(prefix => path.startsWith(prefix))) group.push([path, controls.get(path)]);
   }
   return new Map([leading, ...groups.values()].flat());
 }
