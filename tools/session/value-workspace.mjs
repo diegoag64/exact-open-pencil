@@ -1229,7 +1229,11 @@ try {
   assert.deepEqual(await range(dayCss), [true, to, to]);
   await dayCss.press("ArrowLeft");
   assert.deepEqual(await range(dayCss), [true, from, from]);
-  await dayCss.press("Alt+ArrowRight");
+  assert.ok(await dayCss.evaluate(input => input.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "ArrowRight", altKey: true, bubbles: true, cancelable: true
+  }))), "the editor leaves modified browser shortcuts available");
+  assert.deepEqual(await range(dayCss), [true, from, from]);
+  await dayCss.press(process.platform === "darwin" ? "Alt+ArrowRight" : "Control+ArrowRight");
   assert.deepEqual(await range(dayCss), [true, to, to], "word movement crosses a resolved name");
   await dayCss.press("ArrowLeft");
   await dayCss.press("ArrowRight");

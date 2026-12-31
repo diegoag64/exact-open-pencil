@@ -183,7 +183,8 @@ function referencePills(input, references, catalog) {
       return;
     }
     const backward = event.key === "ArrowLeft";
-    if ((!backward && event.key !== "ArrowRight") || event.metaKey) return;
+    // Let the browser handle modified arrows (word moves or history navigation).
+    if ((!backward && event.key !== "ArrowRight") || event.metaKey || event.ctrlKey || event.altKey) return;
     const { selectionStart: start, selectionEnd: end, selectionDirection } = input;
     if (!event.shiftKey && start !== end) return;
     const reverse = selectionDirection === "backward";
