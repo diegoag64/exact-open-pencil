@@ -176,6 +176,26 @@ export function motionCases(test, equal, ids, send) {
     }
   });
 
+  test("a timed Switch reversal uses the input clock, not the last sampled frame", () => {
+    const { graph, root, control } = behaviourTransitionDocument(ids());
+    const session = bindDocument("reversing behaviour", graph);
+    try {
+      const play = session.attach("reader", "read").startBehaviourPlayback(root.id);
+      const path = layerPath(graph, root.id, control.id);
+      const opacity = time => play.sample(time).layers.find(node => node.name === "Thumb").opacity;
+      equal(play.trigger(path, "Space", 0).checked, true);
+      equal(opacity(0), 0.25);
+      equal(play.trigger(path, "Enter", 0.2).checked, false);
+      const duration = play.sample(0).duration;
+      equal(Math.abs(duration - 0.2738573) < 1e-5, true);
+      equal(Math.abs(opacity(0) - 0.763482) < 1e-5, true);
+      equal(Math.abs(opacity(0.1) - 0.492167) < 1e-5, true);
+      equal(opacity(duration), 0.25);
+    } finally {
+      session.close();
+    }
+  });
+
   test("interactive behaviour playback projects pinned Core variants without editing either view", () => {
     const { graph, page, otherPage, root, nested, button, first, second, hover, on, off } = behaviourDocument(ids);
     const session = bindDocument("behaviours", graph);

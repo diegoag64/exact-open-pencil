@@ -26,10 +26,10 @@ const instance = findLayerByPath(graph, root.id, path);
 const css = transitionCSS(resolveTransition(graph, readBehaviour(owner), instance.id));
 const clocks = [0, 0.2, 0.4];
 const browser = await chromium.launch({ headless: true });
-let oracle;
+let oracle, reverse;
 try {
   const page = await browser.newPage();
-  oracle = await page.evaluate(async ({ css, clocks }) => {
+  ({ oracle, reverse } = await page.evaluate(async ({ css, clocks }) => {
     const thumb = document.body.appendChild(document.createElement("div"));
     Object.assign(thumb.style, {
       opacity: "0.25", transitionProperty: "all",
@@ -43,11 +43,26 @@ try {
       throw Error("missing reference opacity transition");
     animation.pause();
     await animation.ready;
-    return clocks.map(time => {
+    const oracle = clocks.map(time => {
       animation.currentTime = time * 1000;
       return Number(getComputedStyle(thumb).opacity);
     });
-  }, { css, clocks });
+    animation.currentTime = 200;
+    getComputedStyle(thumb).opacity;
+    thumb.style.opacity = "0.25";
+    getComputedStyle(thumb).opacity;
+    const [reversal] = thumb.getAnimations();
+    if (!(reversal instanceof CSSTransition) || reversal === animation)
+      throw Error("missing reference reversal");
+    reversal.pause();
+    await reversal.ready;
+    const duration = reversal.effect.getTiming().duration / 1000;
+    const opacities = [0, 0.1, duration].map(time => {
+      reversal.currentTime = time * 1000;
+      return Number(getComputedStyle(thumb).opacity);
+    });
+    return { oracle, reverse: { duration, opacities } };
+  }, { css, clocks }));
 } finally {
   await browser.close();
 }
@@ -110,6 +125,16 @@ try {
     } finally {
       image.delete();
     }
+  }
+  assert.equal(playback.trigger(path, "Enter", 0.2, project).checked, false);
+  assert.ok(reverse.duration > 0.1 && reverse.duration < 0.4, "CSS shortens the reverse transition");
+  for (const [index, time] of [0, 0.1, reverse.duration + 1e-5].entries()) {
+    const sample = playback.sampleGraph(project, time);
+    assert.ok(Math.abs(sample.duration - reverse.duration) < 1e-5, "CSS vs reverse duration");
+    const thumb = findLayerByPath(sample.preview, root.id, path + "/Thumb");
+    assert.ok(Math.abs(thumb.opacity - reverse.opacities[index]) < 1e-5,
+      `CSS vs reverse opacity at ${time}s: ${reverse.opacities[index]} vs ${thumb.opacity}`);
+    console.log(`PASS reverse ${time}s: CSS opacity ${reverse.opacities[index]}, duration ${reverse.duration}s`);
   }
   assert.deepEqual(savedDesign(graph), before);
   const saved = await openArchive((await source.save()).data);
