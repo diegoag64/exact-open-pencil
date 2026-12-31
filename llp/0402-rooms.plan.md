@@ -47,6 +47,7 @@
 | `0402/native-room-pin-threads` | Clicking a visible native pin selects the topmost pin in its pane, opens Share on its thread and focuses Reply. Toggling or hiding the thread preserves its draft. Both peers save the posted reply under that thread. (Step 38) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-room-pin-clusters` | Native comment pins less than 28 points apart on both axes form a count centered on their bubbles. Each pane uses its own zoom, excludes its selected pin and honors local resolved visibility. Resolving a bridging pin splits the count on both peers. (Step 39) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-clusters` | holds |
 | `0402/native-room-cluster-activation` | Clicking a native count fits the member tips in the clicked pane, including an inactive pane. The other pane and peer keep their cameras. Coincident tips stay grouped at 256×. (Step 40) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-clusters` | holds |
+| `0402/native-room-pin-drag` | Dragging a pin at least 3 points previews it in the pressed pane. Release updates its anchor at that pane's zoom on both peers and in both FIG copies. Escape, window resignation and a peer edit cancel the drag. (Step 41) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-drag` | holds |
 
 ## Implementation
 
@@ -363,5 +364,13 @@ witness now waits for the board to finish refreshing before Save Copy.
 shows the activated pane at 146% with three separate pins beside a 50%
 pane with a count of three. The previous board consumed the click at
 100%. Coincident tips stayed together at 256×. When two count circles
-overlap, each numeral fits its own tips. Next, qualify dragging a
-native pin to a new anchor and cancelling a drag.
+overlap, each numeral fits its own tips.
+
+[Step 41 evidence](../evidence/0402.md#step-41-native-room-pin-dragging-and-cancellation)
+shows a 40 point preview in an inactive 200% pane beside a 100% pane
+with a different visit. The previous board opened Share on press.
+Release now moves the anchor 20 document units on each axis. Escape,
+window resignation and a peer reply discard the preview. Dropping the
+update left the peer at the original tip. A click preserves peer
+following. A peer zoom during a drag waits until release to update
+the camera. Next, qualify centering a native thread from Share.
