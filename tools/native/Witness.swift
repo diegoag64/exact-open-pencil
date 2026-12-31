@@ -84,7 +84,7 @@ func testOnline(_ url: URL) -> URL {
 @MainActor private var requests: [String] = []
 @MainActor private var windowsClosed = 0
 
-// The diagnostics preference must never send even an anonymous ping.
+// Neither local recording nor changing its preference should send a ping.
 private final class DiagnosticsSink: URLProtocol, @unchecked Sendable {
   static let registered = URLProtocol.registerClass(DiagnosticsSink.self)
   override class func canInit(with request: URLRequest) -> Bool {
@@ -238,6 +238,10 @@ extension Board {
   }
 
   func testOpen() {
+    if trial.hasPrefix("welcome-diagnostics-") {
+      open(folder.appendingPathComponent("PRIVATE_NAME.fig"))
+      return
+    }
     if trial.hasPrefix("commands-panel-"), state != nil {
       observePanel(opening: true)
       choose()

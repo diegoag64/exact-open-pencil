@@ -9,17 +9,20 @@ export async function checkReferenceDocuments(page) {
       operation: "import", format: "svg", errorName: "Error", errorCode: null, retryable: null,
       path: "/home/PRIVATE_USER/PRIVATE_FILE.svg", message: "PRIVATE_MESSAGE", stack: "PRIVATE_STACK",
     };
+    fixture.recordDocumentFailure({ ...failure, operation: "open", format: "fig" });
     fixture.recordDocumentFailure(failure);
     fixture.recordDocumentFailure({ ...failure, operation: "export", format: "unknown" });
     fixture.recordDocumentFailure({ ...failure, format: "PRIVATE_FORMAT" });
     fixture.diagnosticsEnabled.value = false;
+    fixture.recordDocumentFailure({ ...failure, operation: "open", format: "fig" });
     fixture.recordDocumentFailure(failure);
     fixture.recordDocumentFailure({ ...failure, operation: "export" });
     return fixture.diagnostics.recent().reverse();
   });
-  assert.equal(log.length, 2);
-  checkFailure(log[0], "import", "Error", null, "svg");
-  checkFailure(log[1], "export", "Error", null, "unknown");
+  assert.equal(log.length, 3);
+  checkFailure(log[0], "open", "Error", null);
+  checkFailure(log[1], "import", "Error", null, "svg");
+  checkFailure(log[2], "export", "Error", null, "unknown");
 }
 
 async function read(page) {

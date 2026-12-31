@@ -5823,7 +5823,16 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         message["draftId"] = draftId
       }
     }
-    let snapshot: Snapshot = try await next.request(message)
+    let snapshot: Snapshot
+    do {
+      snapshot = try await next.request(message)
+    } catch let error as Failure {
+      // A recovered draft also sends "open". Only record local file failures.
+      if !closed, path != nil, diagnosticsEnabled {
+        try? await ScopedFileRecords.shared.recordFIGOpenFailure()
+      }
+      throw error
+    }
     guard !closed else { return }
     park()
     let previous = filename
