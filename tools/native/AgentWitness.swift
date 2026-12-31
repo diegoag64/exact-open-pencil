@@ -65,13 +65,29 @@ extension Board {
       }
       throw Failure("Timed out waiting for " + label)
     }
-    func capture(_ name: String) throws {
+    func capture(_ name: String, preview: Bool = false) throws {
       guard let content = window?.contentView,
             let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
         throw Failure("Missing native view")
       }
       content.layoutSubtreeIfNeeded()
       content.cacheDisplay(in: content.bounds, to: bitmap)
+      // Count the dashed purple top edge in board coordinates. A transcript
+      // with correct coordinates cannot satisfy the canvas check by itself.
+      let target = project(CGRect(x: 340, y: 160, width: 160, height: 100))
+      guard let image = bitmapImageRepForCachingDisplay(in: bounds) else { throw Failure("Missing board") }
+      cacheDisplay(in: bounds, to: image)
+      let dx = CGFloat(image.pixelsWide) / bounds.width
+      let dy = CGFloat(image.pixelsHigh) / bounds.height
+      var purple = 0
+      for x in Int(target.minX * dx)..<Int(target.maxX * dx) {
+        for y in Int(target.minY * dy) - 2...Int(target.minY * dy) + 2 {
+          guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+          if color.blueComponent > 0.8 && color.redComponent > 0.4 &&
+             color.greenComponent < 0.4 && color.redComponent < 0.65 { purple += 1 }
+        }
+      }
+      try expect(preview ? purple > 60 : purple == 0, "Unexpected preview pixels: \(purple)")
       guard let png = bitmap.representation(using: .png, properties: [:]) else { throw Failure("Missing PNG") }
       let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["WITNESS"]!)
       try png.write(to: folder.appendingPathComponent("agent-" + name + ".png"))
@@ -83,32 +99,58 @@ extension Board {
     apply(["kind": "create", "name": "Card", "x": 40, "y": 40, "width": 160, "height": 100])
     try await wait("card") { state?.revision == 1 }
     guard let card = state?.rows.first, let host = agent(in: a) else { throw Failure("Missing card or host") }
+    try expect(chat == nil, "Chat available without companion")
     let companion = ReplayCompanion()
     try await host.attach(companion)
+    try await wait("Chat") { chat?.status.stringValue == "Ready" }
+    guard let panel = chat, let window else { throw Failure("Missing Chat") }
+    layoutSubtreeIfNeeded()
+    try expect(!panel.isHiddenOrHasHiddenAncestor, "Chat hidden")
+    try expect(!panel.send.isEnabled && panel.stop.isHidden && panel.undo.isHidden, "Wrong initial controls")
+    try expect(panel.input.accessibilityLabel() == "Message", "Missing Message label")
+    try expect(panel.send.cell?.accessibilityRole() == .button && panel.send.accessibilityLabel() == "Send",
+               "Missing Send button role or label")
+    try expect(window.makeFirstResponder(panel.input), "Cannot focus composer")
+    func press(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
+      let text = code == 48 ? "\t" : code == 115 ? "\u{F729}" : "\r"
+      let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
+      window.sendEvent(event)
+    }
     func move(_ type: String, _ call: String, _ x: Int) -> [String: Any] {
       let intent: [String: Any] = ["kind": "move", "id": card.id, "x": x, "y": 160]
       return ["type": "event", "event": ["type": type, "callId": call, "intent": intent] as [String: Any]]
     }
-    func last() -> [String: Any]? { (host.state?["conversation"] as? [[String: Any]])?.last }
-    func calls() -> [String] {
-      (last()?["calls"] as? [[String: Any]])?.compactMap { $0["state"] as? String } ?? []
-    }
+    func last() -> AgentState.Turn? { host.state?.conversation.last }
+    func calls() -> [String] { last()?.calls.map(\.state) ?? [] }
     func positioned(_ snapshot: Snapshot?, _ revision: Int, _ x: CGFloat) -> Bool {
       snapshot?.revision == revision && snapshot?.rows.first?.id == card.id && snapshot?.rows.first?.x == x
     }
 
-    try await host.control("send", prompt: "Move card")
+    panel.input.insertText("Move card", replacementRange: .init(location: 0, length: 0))
+    press(48)
+    try expect(window.firstResponder === panel.send, "Tab missed Send")
+    press(48, .shift)
+    try expect(window.firstResponder === panel.input, "Shift-Tab missed Message")
+    press(36, .shift)
+    try expect(panel.input.string == "Move card\n" && panel.send.isEnabled &&
+               companion.requests.isEmpty, "Shift-Return submitted")
+    press(36)
     let first = try await companion.open()
+    try await wait("composer cleared") { panel.input.string.isEmpty && panel.stop.isEnabled }
     try await first(move("preview", "one", 340))
     try await wait("speculative move") { calls() == ["preview"] && !host.acting }
-    let preview = host.state?["preview"] as? [String: Any]
-    try expect((preview?["intent"] as? [String: Any])?["x"] as? Int == 340 &&
+    try expect(panel.status.stringValue == "Streaming" && panel.send.isHidden && !panel.stop.isHidden &&
+               panel.transcript.string.contains("Preview at X 340, Y 160") && host.state?.preview?.intent.x == 340 &&
                positioned(state, 1, 40), "Preview leaked into document")
-    try capture("before")
+    try capture("before", preview: true)
+    panel.input.insertText("Move card", replacementRange: .init(location: 0, length: 0))
 
     newDesign()
     try await wait("second document") { active != a && state?.revision == 0 }
     let b = active
+    try expect(chat == nil && panel.superview == nil, "Chat crossed tabs")
     try await first(move("commit", "one", 340))
     try await first(move("commit", "one", 340))
     try await first(move("preview", "two", 500))
@@ -116,17 +158,20 @@ extension Board {
       positioned(tabs[a]?.state, 2, 340) && calls() == ["committed", "preview"]
     }
     try expect(state?.revision == 0 && state?.rows.isEmpty == true, "Move crossed tabs")
-    try await host.control("stop")
-    _ = try await companion.next("abort")
-    try await wait("Stop") { last()?["state"] as? String == "stopped" && calls() == ["committed", "discarded"] }
     activate(a)
+    try await wait("draft restored") { chat === panel && panel.input.string == "Move card" && panel.stop.isEnabled }
+    panel.stop.performClick(nil)
+    _ = try await companion.next("abort")
+    try await wait("Stop") { last()?.state == "stopped" && calls() == ["committed", "discarded"] &&
+      panel.stop.isHidden && panel.again.isEnabled && !panel.undo.isHidden &&
+      !panel.transcript.string.contains("Preview at") }
     // The Exact tab strip consumes emitSelected on the next render.
     try await Task.sleep(for: .milliseconds(150))
     try expect(positioned(state, 2, 340), "Stopped reply lost committed move")
     try capture("moved")
 
     try await host.control("rotateCredential")
-    try await host.control("regenerate")
+    panel.again.performClick(nil)
     let retry = try await companion.open(revision: 1)
     try await wait("regeneration undo") { positioned(state, 3, 40) }
     try await first(move("commit", "two", 500))
@@ -136,26 +181,41 @@ extension Board {
     try await retry(move("commit", "one", 340))
     try await retry(["type": "done"])
     try await wait("regenerated reply") {
-      positioned(state, 4, 340) && last()?["state"] as? String == "completed"
+      positioned(state, 4, 340) && last()?.state == "completed" && panel.undo.isEnabled
     }
-    try expect(last()?["text"] as? String == "[redacted]" && calls() == ["committed"] &&
-               host.state?["canUndo"] as? Bool == true, "Wrong redaction or history")
-    try await host.control("undo")
-    try await wait("reply undo") { positioned(state, 5, 40) && calls() == ["undone"] }
+    try expect(last()?.text == "[redacted]" && calls() == ["committed"] &&
+               panel.transcript.string.contains("[redacted]") && !panel.transcript.string.contains("offline") &&
+               !panel.undo.isHidden, "Wrong redaction or history")
+    apply(["kind": "create", "name": "Manual", "x": 60, "y": 60, "width": 20, "height": 20])
+    try await wait("reply covered") { state?.revision == 5 && panel.undo.isHidden }
+    history("undo")
+    try await wait("reply newest") { state?.revision == 6 && !panel.undo.isHidden && panel.undo.isEnabled }
+    panel.undo.performClick(nil)
+    try await wait("reply undo") { positioned(state, 7, 40) && calls() == ["undone"] && panel.undo.isHidden }
     try capture("undone")
 
-    try await host.control("send", prompt: "Move card")
+    try expect(window.makeFirstResponder(panel.input) && panel.transcript.visibleRect.minY > 0,
+               "Missing scrollable replies")
+    press(48, .shift)
+    try expect(window.firstResponder === panel.transcript, "Shift-Tab skipped chat history")
+    press(115) // Home
+    try await wait("older replies") { panel.transcript.visibleRect.minY == 0 }
+    press(48)
+    try expect(window.firstResponder === panel.input, "Tab did not leave chat history")
+
+    try await wait("draft ready") { panel.send.isEnabled }
+    panel.send.performClick(nil)
     let failed = try await companion.open(revision: 1)
     try await failed(["type": "event", "event": ["type": "commit", "callId": "delete",
                                                   "intent": ["kind": "delete", "id": card.id]] as [String: Any]])
     try await failed(move("preview", "one", 400))
     try await failed(["type": "error"])
     try await wait("companion failure") {
-      last()?["state"] as? String == "failed" && calls() == ["refused", "discarded"]
+      last()?.state == "failed" && calls() == ["refused", "discarded"] && panel.status.stringValue == "Failed"
     }
     try await host.control("send", prompt: "Move card")
     let final = try await companion.open(revision: 1)
-    try await wait("idle turn") { !host.acting && last()?["state"] as? String == "streaming" }
+    try await wait("idle turn") { !host.acting && last()?.state == "streaming" }
     closeTab { _ in }
     try expect(pendingClose?.id == a, "No close prompt")
     try await final(move("commit", "blocked", 480))
@@ -163,12 +223,15 @@ extension Board {
     resolveClose("cancel")
     try await final(move("preview", "later", 500))
     try await wait("last preview") { calls() == ["refused", "preview"] }
-    try await host.control("revoke")
+    panel.revoke.performClick(nil)
     _ = try await companion.next("abort")
     try await final(move("commit", "later", 500))
     try await host.control("send", prompt: "Move card")
-    try await wait("revocation") { last()?["state"] as? String == "revoked" && !host.acting }
-    try expect(host.state?["granted"] as? Bool == false && companion.requests.isEmpty, "Reused revoked grant")
+    try await wait("revocation") { last()?.state == "revoked" && !host.acting }
+    try expect(host.state?.granted == false && companion.requests.isEmpty && !panel.input.isEditable &&
+               panel.send.isHidden && panel.revoke.isHidden && panel.status.stringValue == "Access revoked",
+               "Reused revoked grant")
+    try expect(panel.stops == [panel.transcript], "Lost keyboard access to revoked history")
 
     guard let other = agent(in: b) else { throw Failure("Missing second agent") }
     let parked = ReplayCompanion()
@@ -181,6 +244,6 @@ extension Board {
     guard let engine else { throw Failure("Missing original engine") }
     let live: Snapshot = try await engine.request(["op": "automationSnapshot"])
     try expect(parked.closed && other.state == nil && agent(in: b) == nil &&
-               positioned(state, 5, 40) && positioned(live, 5, 40), "Late reply survived tab close")
+               positioned(state, 7, 40) && positioned(live, 7, 40), "Late reply survived tab close")
   }
 }
