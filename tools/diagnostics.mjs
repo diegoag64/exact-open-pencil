@@ -362,7 +362,7 @@ for (const engine of [chromium, webkit]) {
         const sink = await installSink(chat, publication);
         await exerciseChat(chat, origin, expect, engine === chromium && process.env.PENCIL_CHAT_PNG);
         assert.deepEqual(sink, { requests: [], errors: [] });
-        console.log("PASS local chat failures, scrubbing, opt-out, Stop, retry and silent sink");
+        console.log("PASS local chat failure, Stop, completion, late events, privacy, opt-out and silent sink");
       } finally {
         await chat.close();
       }
