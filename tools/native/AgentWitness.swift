@@ -503,5 +503,38 @@ extension Board {
     try checkCard(22, 96, 80)
     try expect(state?.redo == nil && active == owner && children.count == 8 &&
                processCalls() == ["refused"] && controls.undo.isHidden, "Unexpected history after stale commit")
+
+    // The next child repeats the refused call ID and destination on the current revision.
+    try FileManager.default.removeItem(at: release)
+    controls.again.performClick(nil)
+    try await wait("fresh preview after stale refusal") {
+      client.state?.preview?.revision == 22 && processCalls() == ["preview"] && !client.acting
+    }
+    try checkCard(22, 96, 80)
+    try expect(children.count == 9 && children[8].isRunning &&
+               children[8].processIdentifier != children[7].processIdentifier &&
+               controls.transcript.string.contains("Preview at X 340, Y 160") &&
+               controls.undo.isHidden, "Expected a fresh child preview over X 96")
+    try capture("fresh-preview", preview: true)
+    try Data().write(to: release)
+    try await wait("fresh child completed") {
+      !children[8].isRunning && controls.status.stringValue == "Completed" && !client.acting
+    }
+    try checkCard(23, 340, 160)
+    try expect(processCalls() == ["committed"] && client.state?.preview == nil &&
+               !controls.undo.isHidden && controls.undo.isEnabled && state?.redo == nil,
+               "Fresh duplicate commits did not produce one undoable move")
+    try capture("fresh-commit")
+    controls.undo.performClick(nil)
+    try await wait("undo fresh reply") {
+      state?.revision == 24 && processCalls() == ["undone"] && controls.undo.isHidden
+    }
+    try checkCard(24, 96, 80)
+    let retried = client.state?.conversation.suffix(2)
+    try expect(retried?.map(\.state) == ["completed", "completed"] &&
+               retried?.first?.calls.map(\.state) == ["refused"] && retried?.first?.calls.first?.reason == "stale" &&
+               client.state?.canUndo == false && state?.redo != nil && active == owner && children.count == 9,
+               "Undo lost the stale refusal or crossed the manual edit")
+    try capture("fresh-undo")
   }
 }
