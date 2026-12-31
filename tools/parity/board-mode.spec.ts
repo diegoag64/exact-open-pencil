@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { readFile } from 'node:fs/promises'
 
 import { expect, test, useEditorSetup } from '#tests/e2e/fixtures'
 import { boardDriver } from '#tests/helpers/canvas/board-driver'
@@ -202,6 +203,17 @@ test('resolve and refresh a spec token and table through history and FIG reopen'
   if (output) await page.screenshot({ path: join(output, '0302-openpencil-tokens.png') })
   await reopenCopy('Theme.fig')
   await record('reopen', purple)
+  // Exercise the browser download path without opening a system picker.
+  await page.evaluate(() => Reflect.deleteProperty(window, 'showSaveFilePicker'))
+  for (const format of ['md', 'spec']) {
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.evaluate(({ id, format }) =>
+        window.openPencil!.getStore!().exportTarget({ scope: 'node', nodeId: id }, format), { id, format })
+    ])
+    const data = await readFile(await download.path(), 'utf8')
+    console.log('0302 E ' + JSON.stringify({ format, data }))
+  }
 })
 
 test('R draws the mode-specific node from a host drag', async () => {
