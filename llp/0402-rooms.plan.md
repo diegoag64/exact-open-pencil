@@ -68,6 +68,7 @@
 | `0402/native-browser-share-thread` | After both guests move a pin, opening its thread from Share on either guest centers the latest anchor at that guest's zoom and focuses its Reply draft. Page drafts, selections, history, the peer's view and the conversation in both FIGs survive. (Step 59) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-share-search` | After a pin changes layers, native and browser Share each find it by the new layer name and refuse the old name. Each guest keeps its search focus, centered pin, drafts and history. Both FIGs retain the moved thread under either query. (Step 60) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-my-threads` | With Only my threads and layer search enabled, Share shows the moved thread to its starter and to the native guest after replying. Each guest keeps its own filter, view and unsent drafts. Both FIGs retain the moved thread before and after the reply. (Step 61) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
+| `0402/native-browser-thread-sort` | Native and browser Share keep opposite orders by thread start time through a live reply to the older thread. Both guests can reverse their order while filtering and recover both threads with drafts and views intact. The FIGs agree across both orders. (Step 62) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 
 ## Implementation
 
@@ -611,5 +612,15 @@ The four FIGs agree before and after the reply. Stale saves fail
 the check. Background AppKit, headless Chromium and the prepared
 Exact checks and test passed. Hostless verify and governs repeated
 the earlier findings. Foreground input and shipping Safari remain
-open. Next, qualify independent Share sort orders through a live
-reply and filtering on both guests as in Steps 19 and 45.
+open.
+
+[Step 62 evidence](../evidence/0402.md#step-62-mixed-native-and-browser-share-sorting)
+shows #4 first in AppKit and #3 first in Chromium before and after
+a live reply to #3. Both guests reversed their orders under search
+and kept their local views and drafts. The six FIGs agreed in pairs.
+The prior check accepted a forced browser order. The new check caught
+it, incorrect native order after the reply and stale FIGs. Prepared
+Exact checks and test passed. Hostless verify and governs repeated
+the earlier findings. Foreground input and shipping Safari remain
+open. Next, qualify document-wide numbers across pages, deletion
+and filtering in the mixed room as in Steps 20 and 46.
