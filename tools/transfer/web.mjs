@@ -170,6 +170,7 @@ try {
   else if (mode === "--pages") await verifyPages();
   else if (mode === "--boolean") await verifyBoolean();
   else if (mode === "--strokes") await verifyStrokes();
+  else if (mode === "--effect-dependencies") await verifyEffect("drop-shadow", true);
   else if (["--drop-shadow", "--inner-shadow", "--foreground-blur", "--background-blur",
     "--progressive-background-blur", "--glass", "--noise", "--texture"].includes(mode))
     await verifyEffect(mode.slice(2));
@@ -626,7 +627,7 @@ try {
     console.log("PASS shipped Chromium gradient and image stroke Copy/Paste, Undo/Redo and sampled stroke pixels");
   }
 
-  async function verifyEffect(kind) {
+  async function verifyEffect(kind, refuseDependencies = false) {
     const inner = kind === "inner-shadow", blur = kind === "foreground-blur";
     const progressive = kind === "progressive-background-blur";
     const glass = kind === "glass";
@@ -640,6 +641,8 @@ try {
     const input = resolve(`.parity/${name}`);
     execFileSync(process.env.BUN || "bun", ["-e", `
       import { figFormat } from "@open-pencil/core/io";
+      import { buildFigmaClipboardHTML } from "@open-pencil/core/clipboard";
+      import { encodeFigmaClipboard, parseFigmaClipboard } from "@open-pencil/fig/clipboard";
       import { SceneGraph } from "@open-pencil/scene-graph";
       const graph = new SceneGraph();
       const [page] = graph.getPages();
@@ -677,7 +680,14 @@ try {
             endOffset: { x: 0.5, y: 0.75 } } } : {}) }],
       });
       await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
-    `, input], { cwd: source, stdio: "inherit" });
+      if (${refuseDependencies}) {
+        const { nodes, blobs } = await parseFigmaClipboard(await buildFigmaClipboardHTML(graph.getChildren(host.id), graph));
+        const plain = nodes.find(node => node.name === "${layerName}");
+        const linked = { ...plain, name: "Linked shadow", guid: { sessionID: 7, localID: 77 },
+          styleIdForEffect: { assetRef: { key: "unavailable-shadow" } } };
+        await Bun.write(process.argv[2], encodeFigmaClipboard([...nodes, linked], blobs, 40));
+      }
+    `, input, input + ".html"], { cwd: source, stdio: "inherit" });
     await drop([{ name, bytes: await readFile(input, "base64") }]);
     await page.locator("#workspace-tabs").getByRole("button", { name: new RegExp(`^${kind}\\.fig`, "i") }).waitFor();
     if (inFrame) await expect(page.locator("button[data-layer]").filter({ hasText: "Backdrop" })).toHaveCount(1);
@@ -811,6 +821,18 @@ try {
       return [r > 190 && g < 60 && b < 100, fr < 20 && fg > 100 && fb > 230,
         Math.max(br, bg, bb) - Math.min(br, bg, bb) < 8];
     }, [Number(x), Number(y), inner, blur])).toEqual([true, true, true]);
+    if (refuseDependencies) {
+      const before = await snapshot(4);
+      const beforePixels = await canvas.screenshot({ animations: "disabled" });
+      assert.equal(await paste(canvas, {
+        "text/html": await readFile(input + ".html", "utf8"), "text/plain": "Must not paste this fallback",
+      }), true);
+      await expect(page.locator("output.error")).toContainText("Unsupported clipboard effect");
+      assert.deepEqual(await snapshot(4), before);
+      assert.deepEqual(await canvas.screenshot({ animations: "disabled" }), beforePixels);
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(layerName);
+      console.log("PASS shipped Chromium refuses mixed effect-style Paste without changing pixels, history or clipboard");
+    }
     await page.screenshot({ path: proof, animations: "disabled" });
     assert.deepEqual(errors, []);
     console.log(`PASS shipped Chromium ${kind.replace("-", " ")} Copy/Cut/Paste, Undo/Redo and sampled effect pixels`);
