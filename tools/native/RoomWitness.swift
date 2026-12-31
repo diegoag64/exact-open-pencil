@@ -1153,6 +1153,21 @@ extension Board {
     restored.deleteBackward(nil)
     print("PASS inactive-pane pin activated its own page and focused Reply with its draft")
 
+    var menu: NSMenu?
+    let present = presentRoomPinMenu
+    presentRoomPinMenu = { captured, _, _ in menu = captured }
+    defer { presentRoomPinMenu = present }
+    func pinItem(_ title: String) throws -> NSMenuItem {
+      menu = nil
+      try roomMouse(.rightMouseDown, at: point(second))
+      guard let menu, menu.items.map(\.title) == [title, "Hide comments"], let item = menu.items.first,
+            item.isEnabled, roomPinPress == nil else {
+        throw Failure("Missing native pin menu \(title) before Hide comments")
+      }
+      return item
+    }
+    _ = try pinItem("Resolve")
+
     for (board, name) in [(self, "native-pin-threads-copy.fig"), (peer, "peer-pin-threads-copy.fig")] {
       Self.roomSaveName = name
       let copy = folder.appendingPathComponent(name)
@@ -1312,10 +1327,6 @@ extension Board {
               isARepeat: false, keyCode: 8) else { throw Failure("Missing Shift+C event") }
       keyDown(with: event)
     }
-    var menu: NSMenu?
-    let present = presentRoomPinMenu
-    presentRoomPinMenu = { captured, _, _ in menu = captured }
-    defer { presentRoomPinMenu = present }
     try roomMouse(.leftMouseDown, at: point(second), modifiers: .control)
     guard menu?.item(withTitle: "Hide comments") != nil, roomPinPress == nil, hide.state == .off else {
       throw Failure("Control-click did not offer Hide comments without dragging")
