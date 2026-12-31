@@ -348,6 +348,19 @@ export async function specArchiveCase(equal, ids, send) {
     equal(await readSpec(colors, spec.id), token);
     const markdown = await exportAssets(colors, target, [{ format: "md" }]);
     equal(markdown.data, token);
+    const design = await exportAssets(colors, target, [{ format: "design-md" }]);
+    equal(design.data, (await writeDesignSpec(colors, spec.id)).markdown);
+    const { graph: fresh, sourceFormat } = await readDocument({
+      name: design.fileName, mimeType: design.mimeType, data: new TextEncoder().encode(design.data),
+    });
+    equal(sourceFormat, "design-md");
+    equal(fresh.getLiveCollections().map(item => item.name), ["Colors"]);
+    const [placed] = fresh.getChildren(fresh.getPages()[0].id);
+    equal(isDesignSystemSpec(placed), true);
+    equal(await readSpec(fresh, placed.id), design.data);
+    const [, label, table] = fresh.getChildren(placed.id);
+    equal([label.text, table.type, table.childIds.length], ["Ink ●\u2009#0080FF.", "FRAME", 2]);
+    equal((await writeDesignSpec(fresh, placed.id)).markdown, design.data);
     const file = await exportAssets(colors, target, [{ format: "spec" }]);
     const read = readSpecBundle(file.data);
     equal(read.ok, true);
@@ -370,6 +383,14 @@ export async function specArchiveCase(equal, ids, send) {
     colors.updateNode(ink.id, { styleRuns: styles });
     equal(await readSpec(colors, spec.id), named);
     equal((await exportAssets(colors, target, [{ format: "md" }])).data, named);
+
+    const authored = "---\nname: Brand\ndescription: Palette\n---\n\n" + token;
+    await sendSpec(view, replacement(spec.id, authored));
+    const custom = await writeDesignSpec(imported, spec.id);
+    equal((await readDesignSpec(custom.markdown)).name, "Brand");
+    equal(custom.markdown.includes("description: Palette"), true);
+    colors.createCollection("Other");
+    equal((await readDesignSpec((await writeDesignSpec(colors, spec.id)).markdown)).name, undefined);
   } finally {
     session.close();
   }

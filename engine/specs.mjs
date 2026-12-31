@@ -1,7 +1,9 @@
 import { getNodeEditCapability } from "@open-pencil/core";
 import { readDesignMarkdown, writeDesignMarkdown } from "@open-pencil/core/io/formats/design-md";
 import { isFigPagePending, populateAllFigPages } from "@open-pencil/core/io/formats/fig";
-import { assertSpecMarkdownLength, exportSpecBundle, readSpecMarkdown, specInstanceElements } from "@open-pencil/core/specs";
+import { assertSpecMarkdownLength, exportSpecBundle, parseSpecBlocks, readSpecMarkdown, specInstanceElements } from "@open-pencil/core/specs";
+import { parseFrontmatter } from "comark";
+import { renderFrontmatter } from "comark/render";
 
 export const asyncSpecEdits = new Set(["specPlaceMarkdown", "specSetMarkdown"]);
 
@@ -92,8 +94,23 @@ export function readDesignSpec(markdown, path) {
   return readDesignMarkdown(markdown, path);
 }
 
+// DESIGN.md imports its tokens into a single collection named by the front
+// matter (default "Design"). Keep an unnamed export's table bound on reopen.
+export async function nameDesignTable(graph, markdown) {
+  const collections = graph.getLiveCollections();
+  if (collections.length !== 1) return markdown;
+  const { name } = collections[0];
+  const { data, content } = parseFrontmatter(markdown);
+  if (data.name || !name || name === "Design") return markdown;
+  const blocks = await parseSpecBlocks(content);
+  if (!blocks.some(block => block.kind === "tokens" && block.node?.[1].collection === name)) return markdown;
+  const { version, ...fields } = data;
+  return renderFrontmatter({ version, name, ...fields }, content) + "\n";
+}
+
 export async function writeDesignSpec(graph, id) {
-  return writeDesignMarkdown(graph, { markdown: await readSpec(graph, id) });
+  const design = await writeDesignMarkdown(graph, { markdown: await readSpec(graph, id) });
+  return { ...design, markdown: await nameDesignTable(graph, design.markdown) };
 }
 
 export function bundleSpec(graph, id, image) {
