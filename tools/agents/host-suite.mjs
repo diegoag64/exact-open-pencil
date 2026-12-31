@@ -703,21 +703,39 @@ async function regenerateStoppedReply(manualMove) {
   assert.deepEqual([f.x(), restored.revision, restored.undo, restored.redo], [baseX, revision + 4, manual.undo, moved.undo]);
   await f.host.control("undo");
   assert.deepEqual(f.canvas.sync(-1), restored);
-  async function documentUndo(x, offset, stoppedCall) {
-    f.canvas.apply(f.canvas.request({ kind: "undo" }));
+  async function documentHistory(kind, x, offset, stoppedCall, freshCall = "undone") {
+    f.canvas.apply(f.canvas.request({ kind }));
     await f.host.control("snapshot");
-    const undone = f.canvas.sync(-1);
-    assert.deepEqual([f.x(), undone.revision, undone.undo, undone.redo, f.state.changes],
-      [x, revision + offset, x === 0 ? "Create rectangle" : manual.undo, manual.undo, changes + 2]);
+    const snapshot = f.canvas.sync(-1);
+    const canUndo = freshCall === "committed";
+    assert.deepEqual([f.x(), snapshot.revision, snapshot.undo, snapshot.redo, f.state.changes],
+      [x, revision + offset, x === 0 ? "Create rectangle" : manual.undo, canUndo ? null : manual.undo, changes + 2]);
     assert.deepEqual(f.turns(), [original, { state: "stopped", calls: [stoppedCall, "discarded"] },
-      { state: "completed", calls: ["undone"] }]);
-    assert.equal(f.state.published.canUndo, false);
+      { state: "completed", calls: [freshCall] }]);
+    assert.equal(f.state.published.canUndo, canUndo);
+    assert.equal(f.state.published.preview, null);
   }
   if (manualMove) {
-    await documentUndo(30, 5, "committed");
-    await documentUndo(20, 6, "undone");
+    await documentHistory("undo", 30, 5, "committed");
+    await documentHistory("undo", 20, 6, "undone");
   }
-  await documentUndo(0, manualMove ? 7 : 5, "undone");
+  await documentHistory("undo", 0, manualMove ? 7 : 5, "undone");
+  if (manualMove) {
+    await documentHistory("redo", 20, 8, "undone");
+    await documentHistory("redo", 30, 9, "committed");
+    // The stopped move is newest, but Undo reply still targets the fresh turn.
+    const stoppedMove = f.canvas.sync(-1);
+    await f.host.control("undo");
+    assert.deepEqual(f.canvas.sync(-1), stoppedMove);
+    await documentHistory("redo", 35, 10, "committed");
+    await documentHistory("redo", 50, 11, "committed", "committed");
+    await f.host.control("undo");
+    const final = f.canvas.sync(-1);
+    assert.deepEqual([f.x(), final.revision, final.undo, final.redo, f.state.changes],
+      [baseX, revision + 12, restored.undo, restored.redo, changes + 3]);
+    assert.deepEqual(f.turns(), [...prior, { state: "completed", calls: ["undone"] }]);
+    assert.equal(f.state.published.canUndo, false);
+  }
   assert.deepEqual(retry.opened(), [replacement.id, lookup.id]);
 }
 
