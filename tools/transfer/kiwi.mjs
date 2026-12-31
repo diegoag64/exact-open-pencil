@@ -2750,6 +2750,132 @@ async function shadowLengthBindings() {
   console.log("PASS signed shadow offsets and spread with radius: scales, modes, rollback, edits, history, Cut/Paste and FIG reopen");
 }
 
+async function shadowColorBindings(from, to) {
+  const seed = new SceneGraph();
+  seed.documentColorSpace = from;
+  const [page] = seed.getPages();
+  const theme = seed.createCollection("Theme");
+  const dark = seed.createMode(theme.id, "Dark");
+  const lightInk = { r: 0.75, g: 0.25, b: 0.5, a: 0.625 };
+  const darkInk = { r: 0.25, g: 0.5, b: 0.75, a: 0.25 };
+  const ink = seed.createVariable("Ink", "COLOR", theme.id, lightInk);
+  const night = seed.createVariable("Night", "COLOR", theme.id, darkInk);
+  ink.valuesByMode[dark] = { aliasId: night.id };
+  const inset = seed.createVariable("Inset", "COLOR", theme.id, { aliasId: ink.id });
+  inset.valuesByMode[dark] = { aliasId: ink.id };
+  const length = seed.createVariable("Length", "FLOAT", theme.id, 6);
+  length.valuesByMode[dark] = 9;
+  const shadow = { type: "DROP_SHADOW", color: lightInk, offset: { x: 3, y: 4 }, radius: 6,
+    spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: true };
+  seed.createNode("RECTANGLE", page.id, { name: "Plain", width: 80, height: 70, effects: [shadow] });
+  seed.createNode("RECTANGLE", page.id, {
+    name: "Card", x: 120, width: 80, height: 70,
+    effects: [shadow, { ...shadow, type: "INNER_SHADOW", spread: -12 }],
+    boundVariables: { "effects/0/color": ink.id, "effects/1/color": inset.id,
+      "effects/0/radius": length.id, "effects/1/spread": length.id },
+    variableBindingScales: { "effects/1/spread": -2 },
+  });
+  const source = await archiveOf(seed);
+  const destination = new SceneGraph();
+  destination.documentColorSpace = to;
+  const target = await archiveOf(destination);
+  const layers = graph => graph.getChildren(graph.getPages()[0].id);
+  const mapped = value => convertColor(value, from, to, "map");
+  const sameColor = (actual, expected) => {
+    for (const key of ["r", "g", "b", "a"])
+      assert.ok(Math.abs(actual[key] - expected[key]) < 1e-6, `${key}: ${actual[key]} vs ${expected[key]}`);
+  };
+  const check = (graph, expected, size, profile = to) => {
+    assert.equal(graph.documentColorSpace, profile);
+    const [plain, card] = layers(graph);
+    assert.deepEqual(plain.boundVariables, {});
+    sameColor(plain.effects[0].color, convertColor(lightInk, from, profile, "map"));
+    assert.equal(graph.variables.size, 4);
+    assert.equal(graph.variableCollections.size, 1);
+    const ids = Object.fromEntries([...graph.variables.values()].map(item => [item.name, item.id]));
+    const [collection] = graph.variableCollections.values();
+    const darkMode = collection.modes.find(mode => mode.name === "Dark").modeId;
+    assert.equal(graph.variables.get(ids.Ink).valuesByMode[darkMode].aliasId, ids.Night);
+    assert.deepEqual(card.boundVariables, { "effects/0/color": ids.Ink, "effects/1/color": ids.Inset,
+      "effects/0/radius": ids.Length, "effects/1/spread": ids.Length });
+    assert.deepEqual(card.variableBindingScales, { "effects/1/spread": -2 });
+    assert.deepEqual(card.effects.map(item => item.type), ["DROP_SHADOW", "INNER_SHADOW"]);
+    assert.deepEqual([card.effects[0].radius, card.effects[1].spread], [size, -2 * size]);
+    for (const effect of card.effects) sameColor(effect.color, expected);
+    sameColor(graph.resolveColorVariableForNode(card.id, ids.Inset), expected);
+    sameColor(graph.variables.get(ids.Night).valuesByMode[darkMode], convertColor(darkInk, from, profile, "map"));
+    return ids;
+  };
+  try {
+    const original = layers(source.graph);
+    const editor = createEditor({ graph: source.graph });
+    editor.select(original.map(node => node.id));
+    const { html } = await editor.prepareCopy();
+    const { nodes, blobs } = await parseFigmaClipboard(html);
+    const wire = nodes.find(node => node.name === "Card");
+    const [drop, inner] = wire.effects;
+    assert.equal(drop.colorVar.dataType, "ALIAS");
+    assert.equal(drop.colorVar.resolvedDataType, "COLOR");
+    check(materializeFigFragment(nodes, blobs).graph, lightInk, 6, from);
+    const doc = target.graph;
+    const edited = { r: 0.5, g: 0.75, b: 0.25, a: 0.375 };
+    await withClipboard(source.graph, doc, async ({ copy, paste, view }) => {
+      const payload = await copy(original);
+      const copied = await parseFigmaClipboard(payload);
+      check(materializeFigFragment(copied.nodes, copied.blobs).graph, lightInk, 6, from);
+      const before = view.snapshot(), clipboard = written;
+      for (const colorVar of [
+        { ...drop.colorVar, resolvedDataType: "FLOAT" },
+        { ...drop.colorVar, value: drop.radiusVar.value },
+        { ...drop.colorVar, value: { alias: { assetRef: { key: "missing" } } } },
+        { ...inner.spreadVar, resolvedDataType: "COLOR" },
+      ]) {
+        const mixed = nodes.map(node => node === wire ? { ...wire, effects: [{ ...drop, colorVar }, inner] } : node);
+        await assert.rejects(paste(encodeFigmaClipboard(mixed, blobs, 46), undefined, false, "No fallback"),
+          { code: "UNSUPPORTED_CONTENT" });
+        assert.equal(written, clipboard);
+        assert.deepEqual(view.snapshot(), before);
+        assert.equal(layers(doc).length + doc.variables.size + doc.variableCollections.size, 0);
+      }
+      const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
+      await paste(html);
+      check(doc, mapped(lightInk), 6);
+      send({ kind: "undo" });
+      assert.equal(layers(doc).length + doc.variables.size + doc.variableCollections.size, 0);
+      await paste(payload);
+      const ids = check(doc, mapped(lightInk), 6);
+      const [collection] = doc.variableCollections.values();
+      send({ kind: "variableMode", id: layers(doc)[1].id, collectionId: collection.id,
+        modeId: collection.modes.find(mode => mode.name === "Dark").modeId });
+      check(doc, mapped(darkInk), 9);
+      send({ kind: "undo" });
+      send({ kind: "variableValue", id: ids.Length, modeId: collection.defaultModeId, value: 11 });
+      check(doc, mapped(lightInk), 11);
+      send({ kind: "variableValue", id: ids.Ink, modeId: collection.defaultModeId, value: edited });
+      check(doc, edited, 11);
+      send({ kind: "undo" });
+      check(doc, mapped(lightInk), 11);
+      send({ kind: "redo" });
+      check(doc, edited, 11);
+      check(source.graph, lightInk, 6, from);
+    });
+    await withClipboard(doc, doc, async ({ cut, paste, view }) => {
+      const ids = check(doc, edited, 11);
+      const payload = await cut([layers(doc)[1]]);
+      const [collection] = doc.variableCollections.values();
+      assert.equal(view.apply(view.request({ kind: "variableValue", id: ids.Ink,
+        modeId: collection.defaultModeId, value: blue })).reason, undefined);
+      await paste(payload);
+      assert.deepEqual(check(doc, blue, 11), ids);
+    });
+    await reopen(target, graph => check(graph, blue, 11));
+  } finally {
+    target.close();
+    source.close();
+  }
+  console.log(`PASS shadow colors ${from} to ${to}: aliases, alpha, modes, lengths, edits, Cut/Paste and FIG reopen`);
+}
+
 async function deletedShadowCollection() {
   const graph = new SceneGraph();
   const [page] = graph.getPages();
@@ -2803,6 +2929,9 @@ async function effectDependencyIsolation() {
   });
   style.source.id = "1:500";
   const token = seed.createVariable("Shadow color", "COLOR", seed.createCollection("Effects").id, BLACK);
+  token.key = "9".repeat(40);
+  token.version = "9:1";
+  const indirect = seed.createVariable("Local alias", "COLOR", seed.createCollection("Local").id, { aliasId: token.id });
   const field = "effects/0/color";
   const libraryStyle = { assetRef: { key: "missing-effect-style" } };
   const libraryAlias = {
@@ -2813,8 +2942,9 @@ async function effectDependencyIsolation() {
     ["Unbound", {}],
     ["Local style", { effectStyleId: style.source.id }],
     ["Missing style", {}, { styleIdForEffect: libraryStyle }],
-    ["Local color binding", { boundVariables: { [field]: token.id } }],
+    ["Library color binding", { boundVariables: { [field]: token.id } }],
     ["Missing binding", {}, { effects: [rawEffect] }],
+    ["Alias to library color", { boundVariables: { [field]: indirect.id } }],
   ];
   for (const [i, [name, props, raw]] of cases.entries()) {
     const layer = seed.createNode("RECTANGLE", page.id, { name, x: i * 120, width: 80, height: 70, effects: [effect], ...props });
@@ -2841,9 +2971,11 @@ async function effectDependencyIsolation() {
       assert.deepEqual(missingBinding.source.fig.rawNodeFields.effects[0].radiusVar, libraryAlias);
     };
     verifyLinks(graph);
-    const [plain, styled, missingStyle, bound, missingBinding] = layers(graph);
+    const [plain, styled, missingStyle, bound, missingBinding, alias] = layers(graph);
     await localEffectStyle(graph, plain, styled);
     const editor = createEditor({ graph });
+    editor.select([plain.id, alias.id]);
+    const indirectCopy = await editor.prepareCopy();
     editor.select([plain.id, styled.id, bound.id]);
     const { html, snapshot } = await editor.prepareCopy();
     assert.deepEqual(snapshot.styleDefinitions.map(node => node.name), [style.name]);
@@ -2878,7 +3010,7 @@ async function effectDependencyIsolation() {
         assert.deepEqual([...graph.nodes], nodes);
         assert.deepEqual([graph.variables, graph.variableCollections, graph.images], resources);
       };
-      for (const node of [missingStyle, bound, missingBinding]) {
+      for (const node of [missingStyle, bound, missingBinding, alias]) {
         for (const action of [copy, cut]) {
           await assert.rejects(action([plain, node]), { code: "UNSUPPORTED_CONTENT" }, `${action.name}: ${node.name}`);
           unchanged();
@@ -2889,6 +3021,8 @@ async function effectDependencyIsolation() {
         unchanged();
       }
       await assert.rejects(paste(html), { code: "UNSUPPORTED_CONTENT" }, "Paste pinned copy with dependencies");
+      unchanged();
+      await assert.rejects(paste(indirectCopy.html), { code: "UNSUPPORTED_CONTENT" }, "Paste local alias to library");
       unchanged();
       for (const [name, fields] of wireCases) {
         const dependent = { ...ordinary, guid: { sessionID: 7, localID: 77 }, name, ...fields };
@@ -3416,6 +3550,8 @@ await pastePageContainers();
 await effectDependencyIsolation();
 await shadowRadiusBindings();
 await shadowLengthBindings();
+await shadowColorBindings("display-p3", "srgb");
+await shadowColorBindings("srgb", "display-p3");
 await deletedShadowCollection();
 await paintedStrokeClipboard();
 await shadowClipboard("INNER_SHADOW");

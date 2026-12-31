@@ -4,6 +4,7 @@ import { getNodeEditCapability } from "@open-pencil/core";
 import { buildFigmaClipboardHTML } from "@open-pencil/core/clipboard";
 import { requestedPasteTarget } from "../node_modules/@open-pencil/core/dist/editor/clipboard/paste/target.js";
 import { clipboardPlacement, createClipboardPlacementActions } from "../node_modules/@open-pencil/core/dist/editor/clipboard/placement.js";
+import { convertColors } from "../node_modules/@open-pencil/core/dist/editor/color-space/convert.js";
 import { createSVGNodes, loadSVGStyles } from "@open-pencil/core/io/formats/svg";
 // The icons barrel also loads symbol fonts, which this worker does not use.
 import { createIconifyProvider } from "../node_modules/@open-pencil/core/dist/icons/provider.js";
@@ -30,8 +31,8 @@ import { OPEN_PENCIL_PLUGIN_DATA, OPEN_PENCIL_PLUGIN_ID, readPluginData } from "
 import { POINT_COUNT_RANGE } from "@open-pencil/scene-graph/polygon";
 import { copyVariableTables, layerDependencies, libraryModeOf, matchLibraryResources,
   variableDependencies, withoutLibraryKey } from "@open-pencil/scene-graph/transfer";
-import { boundNumberAtScale, effectBindingField, effectBindingTarget, mapVariableValueReferences, resolvedEffectBindings,
-  variableValueReferences } from "@open-pencil/scene-graph/variables";
+import { boundNumberAtScale, effectBindingField, effectBindingTarget, effectBindingVariableType,
+  mapVariableValueReferences, resolvedEffectBindings, variableValueReferences } from "@open-pencil/scene-graph/variables";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { inflateSync } from "fflate";
 import { preflight } from "./archive.mjs";
@@ -77,6 +78,7 @@ const offsetKeys = ["x", "y"];
 const blurTypes = new Set(["FOREGROUND_BLUR", "BACKGROUND_BLUR"]);
 const shadowTypes = new Set(["DROP_SHADOW", "INNER_SHADOW"]);
 const shadowBindings = new Map([
+  ["colorVar", "color"],
   ["radiusVar", "radius"], ["spreadVar", "spread"], ["xVar", "offsetX"], ["yVar", "offsetY"],
 ]);
 const shadowProperties = new Set(shadowBindings.values());
@@ -381,15 +383,17 @@ function effectReference(style) {
 // Core can omit unsupported expressions or read just their static value.
 // Spread and offsets accept signed multipliers. Radius scales stay nonnegative.
 function shadowAlias(binding, property) {
+  const type = effectBindingVariableType(property);
   let alias;
   function visit(entry, depth) {
     const value = entry?.value;
-    if (depth > 64 || entry?.resolvedDataType !== "FLOAT" || !value || Object.keys(value).length !== 1)
+    if (depth > 64 || entry?.resolvedDataType !== type || !value || Object.keys(value).length !== 1)
       throw unsupportedEffect();
     if (entry.dataType === "ALIAS" && value.alias && !alias) {
       alias = value.alias;
       return;
     }
+    if (type !== "FLOAT") throw unsupportedEffect();
     if (entry.dataType === "FLOAT" && finiteFloat(value.floatValue) &&
         (property !== "radius" || value.floatValue >= 0)) return;
     const expression = value.expressionValue;
@@ -407,7 +411,8 @@ function* shadowAliases(effects) {
   for (const [index, effect] of (effects ?? []).entries()) {
     for (const [key, property] of shadowBindings) {
       if (effect[key] === undefined) continue;
-      yield { field: effectBindingField(index, property), alias: shadowAlias(effect[key], property) };
+      yield { field: effectBindingField(index, property), type: effectBindingVariableType(property),
+        alias: shadowAlias(effect[key], property) };
     }
   }
 }
@@ -448,7 +453,7 @@ function validateWireEffects(nodeChanges) {
   const definitions = new Set();
   const variables = new Map();
   for (const change of nodeChanges) {
-    if (change.type === "VARIABLE" && change.guid && change.variableResolvedType === "FLOAT") {
+    if (change.type === "VARIABLE" && change.guid) {
       variables.set(guidToString(change.guid), change);
       if (change.key) variables.set(change.key, change);
     }
@@ -463,9 +468,9 @@ function validateWireEffects(nodeChanges) {
     if (reference && (!definitions.has(reference) || change.styleType || !change.guid)) throw unsupportedEffect();
     if (change.effects !== undefined) {
       clipboardEffects(change.effects, true);
-      for (const { alias } of shadowAliases(change.effects)) {
+      for (const { alias, type } of shadowAliases(change.effects)) {
         const variable = variables.get(alias.guid ? guidToString(alias.guid) : alias.assetRef?.key);
-        if (!variable || !change.guid || change.styleType || reference ||
+        if (variable?.variableResolvedType !== type || !change.guid || change.styleType || reference ||
             (alias.assetRef && variable.key !== alias.assetRef.key) ||
             (alias.assetRef?.version && variable.version !== alias.assetRef.version)) throw unsupportedEffect();
       }
@@ -579,6 +584,7 @@ function layer(node) {
     const target = effectBindingTarget(field);
     if (node.effectStyleId != null || !target || !shadowProperties.has(target.property) ||
         field !== effectBindingField(target.index, target.property) ||
+        (target.property === "color" && result.variableBindingScales?.[field] !== undefined) ||
         (target.property === "radius" && result.variableBindingScales?.[field] < 0) ||
         !shadowTypes.has(node.effects?.[target.index]?.type)) throw unsupportedEffect();
   }
@@ -667,12 +673,24 @@ function validateShadowBindings(node, graph, shadowVariables) {
     if (!field.startsWith("effects/")) continue;
     const variable = graph.variables.get(id);
     const collection = graph.variableCollections.get(variable?.collectionId);
-    // Core preserves signed variable edits and draws a negative blur as none.
-    const value = graph.resolveNumberVariableForNode(node.id, id);
-    if (!localShadowVariable(variable, collection) || variable.type !== "FLOAT" || variable.deleted ||
-        collection.deleted || !finiteFloat(value) ||
-        !finiteFloat(boundNumberAtScale(graph, node, field, value, node.variableBindingScales[field])))
+    const type = effectBindingVariableType(effectBindingTarget(field).property);
+    if (!localShadowVariable(variable, collection) || variable.type !== type || variable.deleted || collection.deleted)
       throw unsupportedEffect();
+    if (type === "COLOR") {
+      // A local alias can still lead to library colors, even in an inactive mode.
+      for (const dependency of variableDependencies(graph, [id]).variables) {
+        const driver = graph.variables.get(dependency);
+        if (!localShadowVariable(driver, graph.variableCollections.get(driver.collectionId))) throw unsupportedEffect();
+      }
+      const value = graph.resolveColorVariableForNode(node.id, id);
+      if (!value || !colorKeys.every(key => finiteFloat(value[key]))) throw unsupportedEffect();
+    } else {
+      // Core preserves signed variable edits and draws a negative blur as none.
+      const value = graph.resolveNumberVariableForNode(node.id, id);
+      if (!finiteFloat(value) ||
+          !finiteFloat(boundNumberAtScale(graph, node, field, value, node.variableBindingScales[field])))
+        throw unsupportedEffect();
+    }
     shadowVariables?.add(id);
   }
 }
@@ -1076,14 +1094,24 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     for (let i = childIds.length - 1; i >= 0; i--) pending.push([childIds[i], id]);
   }
   const shadowResources = new Set();
+  let shadowColors;
   for (const id of variableDependencies(graph, shadowVariables).variables) {
     const variable = graph.variables.get(id);
     if (!localShadowVariable(variable, graph.variableCollections.get(variable.collectionId))) continue;
     shadowResources.add(id);
     shadowResources.add(variable.collectionId);
+    if (variable.type === "COLOR" && graph.documentColorSpace !== destination.documentColorSpace) {
+      shadowColors ??= new SceneGraph();
+      shadowColors.addVariable({ ...variable });
+    }
   }
+  // Convert every mode (including literals inside expressions) before resolving the pasted effects.
+  // Only the copied local definitions belong in this conversion, never live or library resources.
+  if (shadowColors) convertColors(shadowColors,
+    color => convertColor(color, graph.documentColorSpace, destination.documentColorSpace, "map"));
   const variableResources = graph.variables.size || graph.variableCollections.size ? {
-    collections: [...graph.variableCollections.values()], variables: [...graph.variables.values()], shadowResources,
+    collections: [...graph.variableCollections.values()], shadowResources,
+    variables: [...graph.variables.values()].map(item => shadowColors?.variables.get(item.id) ?? item),
   } : undefined;
   return { sourcePageId, sourceDocId, nodes, variableResources, effectStyles,
     [placementApplied]: sameDocument, [destinationFrame]: frameId };

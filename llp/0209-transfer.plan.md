@@ -327,8 +327,16 @@ radius and offsets, Cut, Paste and FIG reopen. Invalid aliases and
 overflow still refuse the batch. Packaged Chromium measured the
 shadow edge after a spread edit from −8 to 20.
 
-Step 46 will measure local shadow color bindings, including edits
-alongside bound lengths and transfer across document color profiles.
+[Step 46 local shadow colors](../evidence/0209.md#step-46) replaces
+the refusal for local COLOR aliases on drop and inner shadows. Kiwi
+Paste converts the copied definitions between sRGB and Display P3
+before resolving each binding. Mode changes, length and color edits,
+Cut, Paste and FIG reopen keep the aliases editable. Library colors
+still refuse the batch, including through a local alias. Packaged
+Chromium measured the color change and a subsequent offset edit.
+
+Step 47 will check how pinned Core transfers a local effect style
+whose shadow uses variables and whether edits reach every pasted user.
 
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
