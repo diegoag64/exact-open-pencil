@@ -1565,7 +1565,7 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
         file.close();
       }
     };
-    const editMark = async (file, reference) => {
+    const editMark = async (file, reference, savePending) => {
       const editing = bindDocument("edit Violet", file.graph);
       const view = editing.attach("writer");
       const name = "Show mark";
@@ -1590,6 +1590,12 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
         equal(marks.map(mark => mark.visible), Array(pending ? 4 : 5).fill(visible));
         equal(layers(design), expected);
         equal(read(design), read(core));
+        if (!pending) {
+          const [owner] = design.getChildren(safeSlot.id);
+          const [body] = instanceSlotFrames(design, owner);
+          equal(Object.hasOwn(owner.componentPropertyAssignments, slotPropertyId(body)), true);
+          equal(design.getChildren(body.id).map(child => child.componentId), [violet.id]);
+        }
         if (core.getNode(violet.id).componentPropertyDefinitions.length) {
           const [definition] = design.getNode(violet.id).componentPropertyDefinitions;
           equal([definition.name, definition.type, definition.defaultValue], [name, "BOOLEAN", String(visible)]);
@@ -1607,15 +1613,21 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
         equal(reference.setComponentPropertyDefault(violet.id, key, "false"), true);
         equal(file.pending(choices.id), true);
         compare(file.graph, false, { pending: true });
-        send(view, { kind: "page", id: choices.id });
+        if (!savePending) {
+          send(view, { kind: "page", id: choices.id });
+          equal(file.pending(choices.id), false);
+          compare(file.graph, false);
+          for (const command of [undo, redo]) {
+            send(view, command);
+            reference.undo[command.kind]();
+            compare(file.graph, command === undo);
+          }
+        }
+        // Core's FIG writer loads pages that use an edited component during export.
+        equal(file.pending(choices.id), savePending);
+        const saved = (await file.save()).data;
         equal(file.pending(choices.id), false);
         compare(file.graph, false);
-        for (const command of [undo, redo]) {
-          send(view, command);
-          reference.undo[command.kind]();
-          compare(file.graph, command === undo);
-        }
-        const saved = (await file.save()).data;
         const records = parseFigBuffer(saved.slice().buffer).nodeChanges;
         equal(new Set(records.map(record => JSON.stringify(record.guid))).size, records.length);
         const reopened = await parseFigFile((await figFormat.writeDocument(reference.graph)).data);
@@ -1625,8 +1637,10 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
           await copy.load(pairs.id);
           checkPending(copy, nested);
           await copy.load(parts.id);
+          equal(copy.pending(choices.id), true);
           compare(copy.graph, false, { core: reopened, pending: true });
-          await copy.load(choices.id);
+          equal(await copy.load(choices.id), true);
+          equal(copy.pending(choices.id), false);
           compare(copy.graph, false, { core: reopened });
         } finally {
           copy.close();
@@ -1635,7 +1649,7 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
         editing.close();
       }
     };
-    for (const choice of safe) {
+    const checkChoice = async (choice, savePending = false) => {
       const reference = createEditor({ graph: await parseFigFile(initial) });
       try {
         const edited = await step(reference, initial, choice, "Badge", choice.id, port.plain.id, 0);
@@ -1645,7 +1659,7 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
           await file.load(pairs.id);
           checkPending(file, choice);
           equal(read(file.graph), read(reference.graph));
-          if (choice === nested) await editMark(file, reference);
+          if (choice === nested) await editMark(file, reference, savePending);
         } finally {
           file.close();
         }
@@ -1653,7 +1667,9 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
         reference.dispose();
         reference.releaseGraphResources();
       }
-    }
+    };
+    for (const choice of safe) await checkChoice(choice);
+    await checkChoice(nested, true);
   } finally {
     source.dispose();
     source.releaseGraphResources();
