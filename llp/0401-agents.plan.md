@@ -21,6 +21,8 @@
 
 3. Replay a streamed response with two tool calls, cancel between them, retry and undo. Compare preview, committed changes and conversation state. Revoke authorization, crash the companion, rotate credentials and switch files mid-stream. Require zero leaked secrets or writes to the wrong file.
 
+**Step 10.** Kill an offline child process while AppKit displays its move preview. Require a failed reply, discarded preview and unchanged documents. Regenerate explicitly, verify a new process commits once and undo the reply. Stop a third live child.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -41,4 +43,6 @@
 
 [Step 9 evidence](../evidence/0401.md#step-9-native-chat-and-move-preview) covers the AppKit composer, transcript, move overlay and reply controls with the offline companion double. Drafts belong to the attached document. The active pane draws the proposal until it becomes stale or the turn ends.
 
-Next, exercise the native process boundary with an offline fixture that exits mid-turn, then reconnect and retry. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 10 evidence](../evidence/0401.md#step-10-offline-process-exit-and-reconnect) replaces the simulated exit with SIGKILL in a separate AppKit trial. The native host starts an offline process on demand. Regenerate preserves the failed turn and retries in a fresh child. The witness checks preview pixels, duplicate output, reply undo and Stop.
+
+Next, exercise a process exit after one committed call and a second preview, then retry while another tab is active. Check the first commit and its undo boundary across failure and regeneration. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.

@@ -38,6 +38,116 @@ struct AgentState: Decodable {
   func close()
 }
 
+// One offline child per explicit turn. Only the host chooses the program and
+// working directory. The child gets the prompt, never a credential or turn ID.
+@MainActor final class ProcessCompanion: AgentCompanion {
+  private let makeChild: () -> Process
+  private var active: (id: Int, child: Process)?
+  private var closed = false
+
+  init(makeChild: @escaping () -> Process) {
+    self.makeChild = makeChild
+  }
+
+  typealias Reply = @MainActor ([String: Any]) async throws -> Void
+
+  func receive(_ request: [String: Any], reply: @escaping Reply) {
+    guard !closed, let id = request["id"] as? Int else { return }
+    switch request["type"] as? String {
+    case "credential":
+      Task { try? await reply(["type": "credential"]) }
+    case "abort":
+      if active?.id == id { stop() }
+    case "open":
+      guard let prompt = request["prompt"] as? String, active == nil else {
+        Task { try? await reply(["type": "error"]) }
+        return
+      }
+      let child = makeChild()
+      active = (id, child)
+      Task {
+        guard active?.child === child else { return }
+        let terminal: String
+        do {
+          try await stream(child, prompt: prompt, reply: reply)
+          terminal = "done"
+        } catch {
+          // Keep process diagnostics and launch paths out of the transcript.
+          terminal = "error"
+        }
+        guard active?.child === child else { return }
+        stop()
+        try? await reply(["type": terminal])
+      }
+    default: break
+    }
+  }
+
+  private func stream(_ child: Process, prompt: String, reply: Reply) async throws {
+    let input = Pipe(), output = Pipe()
+    child.environment = [:]
+    child.standardInput = input
+    child.standardOutput = output
+    child.standardError = FileHandle.nullDevice
+    try child.run()
+    let data = try JSONSerialization.data(withJSONObject: ["prompt": prompt]) + Data([10])
+    try await write(data, to: input.fileHandleForWriting)
+
+    // Drain complete events in order before reporting an unexpected exit.
+    // Bound both the wire bytes and the number of queued WebKit messages.
+    var remaining = 1024 * 1024
+    var events = 512
+    var line = Data()
+    let reader = output.fileHandleForReading
+    while active?.child === child {
+      let chunk = await withCheckedContinuation { continuation in
+        DispatchQueue.global().async { continuation.resume(returning: reader.availableData) }
+      }
+      guard active?.child === child else { return }
+      remaining -= chunk.count
+      guard !chunk.isEmpty, remaining >= 0 else { throw Failure("Incomplete companion reply") }
+      line.append(chunk)
+      while let newline = line.firstIndex(of: 10) {
+        guard let message = try JSONSerialization.jsonObject(with: line[..<newline]) as? [String: Any]
+        else { throw Failure("Invalid companion output") }
+        line.removeSubrange(...newline)
+        if message["type"] as? String == "done" { return }
+        guard events > 0, message["type"] as? String == "event",
+              let event = message["event"] as? [String: Any] else { throw Failure("Invalid companion event") }
+        events -= 1
+        try await reply(["type": "event", "event": event])
+        guard active?.child === child else { return }
+      }
+    }
+  }
+
+  private func write(_ data: Data, to handle: FileHandle) async throws {
+    // A child can exit before reading, or block on a full pipe.
+    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+      DispatchQueue.global().async {
+        defer { try? handle.close() }
+        continuation.resume(with: Result {
+          guard fcntl(handle.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {
+            throw Failure("Cannot configure companion input")
+          }
+          try handle.write(contentsOf: data)
+        })
+      }
+    }
+  }
+
+  private func stop() {
+    let child = active?.child
+    active = nil
+    if let child, child.isRunning { child.terminate() }
+  }
+
+  func close() {
+    closed = true
+    stop()
+  }
+}
+
 @MainActor final class NativeAgent {
   weak var web: WKWebView?
   var canEdit: (() -> Bool)?

@@ -11,6 +11,7 @@ import plistlib
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unicodedata
@@ -1179,10 +1180,13 @@ def verify_scoped_file_races(product, capture):
 
 def verify_agents(product, folder, visual_out):
     (folder / "welcome.done").touch()
-    output = launch(product, folder, "agents", "wait:12000", "light")
+    shutil.copy(ROOT / "tools/agents/companion.py", folder)
+    output = launch(product, folder, "agents", "wait:16000", "light",
+                    environment={"WITNESS_PYTHON": sys.executable})
     assert "agent replay passed" in output, next(
         (line for line in output.splitlines() if line.startswith("agent replay failed")), output)
-    for name in ("agent-before.png", "agent-moved.png", "agent-undone.png"):
+    for name in ("agent-before.png", "agent-moved.png", "agent-undone.png",
+                 "agent-process.png", "agent-exit.png", "agent-retry.png"):
         assert (folder / name).stat().st_size > 0
         if visual_out:
             visual_out.mkdir(parents=True, exist_ok=True)
