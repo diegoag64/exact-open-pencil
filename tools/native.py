@@ -115,9 +115,15 @@ def package(work, out, test, scoped_files=False, automation=False, vectors=False
     if test and board_specs:
         with (assets / "engine.js").open("a") as script:
             script.write("\n" + (ROOT / "tools/parity/spec-tokens.mjs").read_text().removeprefix("export "))
+            script.write("\n" + (ROOT / "tools/parity/spec-instance.mjs").read_text().replace("export function ", "function "))
             script.write("""
 const boardSpecExchange = window.exchange;
 window.exchange = async message => {
+  if (message.op === "testSeedBadge") return JSON.stringify(seedBadge());
+  if (message.op === "testSpecInstance") {
+    const { id, phase, markdown } = message;
+    return JSON.stringify(JSON.stringify({ phase, markdown, data: instanceSnapshot(id) }));
+  }
   if (message.op === "testSpecTokens") {
     const { phase, markdown, undo, redo } = message;
     const data = tokenSnapshot(message.id);
@@ -4070,10 +4076,11 @@ def verify_board_specs(product, folder, visual_out):
     (folder / "welcome.done").touch()
     shutil.copy(ROOT / "tools/parity/spec-links.md", folder)
     shutil.copy(ROOT / "tools/parity/spec-tokens.md", folder)
-    output = launch(product, folder, "board-specs", "wait:25000", "light")
+    output = launch(product, folder, "board-specs", "wait:45000", "light", timeout=60)
     assert "Passed background macOS boards and Markdown specs" in output, output
     for name in ("0302-macos-board.png", "0302-macos-spec.png", "0302-macos-links.png",
-                 "0302-macos-tokens.png", "0302-macos-design-md.png", "0302-macos-design-r.png", "0302-macos-board-r.png",
+                 "0302-macos-tokens.png", "0302-macos-design-md.png", "0302-macos-instance.png",
+                 "0302-macos-design-r.png", "0302-macos-board-r.png",
                  "0302-macos-connected.png", "0302-macos-moved.png",
                  "0302-macos-deleted.png", "0302-macos-restored.png",
                  "0302-macos-jam-reopen.png", "0302-macos-jam-moved.png", "0302-macos-jam-resaved.png",

@@ -6,6 +6,7 @@ import { resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 import { tokenSnapshot } from "./spec-tokens.mjs";
+import { instanceSnapshot, seedBadge } from "./spec-instance.mjs";
 
 const html = `<!doctype html><style>html,body,#mount { margin:0; height:100% }</style>
 <div hidden><div id="workspace-tabs"></div></div><div id="mount"></div>
@@ -179,15 +180,19 @@ try {
   assert.deepEqual(await recordTokens("reopen", tokensWorker), changed);
   await page.locator(".add-export").click();
   await idle();
-  let design;
-  for (const format of ["md", "spec", "design-md"]) {
+  async function downloadExport(format) {
     await page.locator(".export-row select").selectOption(format);
     await idle();
     const [download] = await Promise.all([page.waitForEvent("download"), page.locator(".run-export").click()]);
     await idle();
     const data = await readFile(await download.path(), "utf8");
-    console.log("0302 E " + JSON.stringify({ format, data, fileName: download.suggestedFilename() }));
-    if (format === "design-md") design = data;
+    return { format, data, fileName: download.suggestedFilename() };
+  }
+  let design;
+  for (const format of ["md", "spec", "design-md"]) {
+    const file = await downloadExport(format);
+    console.log("0302 E " + JSON.stringify(file));
+    if (format === "design-md") design = file.data;
   }
   if (process.env.TOKENS_SCREENSHOT) await page.screenshot({ path: process.env.TOKENS_SCREENSHOT });
 
@@ -199,6 +204,23 @@ try {
   const data = await designWorker.evaluate(tokenSnapshot, placed);
   console.log("0302 D " + JSON.stringify({ markdown: markdownReadback, data }));
   if (process.env.DESIGN_SCREENSHOT) await page.screenshot({ path: process.env.DESIGN_SCREENSHOT });
+
+  const [badgeWorker] = await Promise.all([page.waitForEvent("worker"), page.evaluate(() => workspace.open())]);
+  await idle();
+  await apply({ kind: "specPlaceMarkdown", markdown: await badgeWorker.evaluate(seedBadge), x: 180, y: 0 });
+  const badgeSpec = (await select()).id;
+  async function recordInstance(phase, worker) {
+    const markdown = await source(badgeSpec);
+    const data = await worker.evaluate(instanceSnapshot, badgeSpec);
+    console.log("0302 I " + JSON.stringify({ phase, markdown, data }));
+  }
+  await recordInstance("placed", badgeWorker);
+  const [reopened] = await Promise.all([page.waitForEvent("worker"), reopen(".fig")]);
+  await recordInstance("reopen", reopened);
+  await page.locator(".add-export").click();
+  await idle();
+  console.log("0302 B " + JSON.stringify(await downloadExport("spec")));
+  if (process.env.INSTANCE_SCREENSHOT) await page.screenshot({ path: process.env.INSTANCE_SCREENSHOT });
 
   await page.evaluate(() => workspace.command("newBoard"));
   await idle();
