@@ -161,6 +161,13 @@ function dialogDocument(generateId, empty) {
     Off: [90, 100, 114], On: [30, 175, 112],
   }, { booleans: { value: { propertyId: "Checked", off: "Off", on: "On" } } });
   toggles.forEach((variant, index) => label(variant, index ? "On" : "Off"));
+  // Lifting the panel out of its themed ancestor must preserve its bound fill.
+  const dark = solid(28, 35, 60);
+  graph.addCollection({ id: "900:1", name: "Theme", defaultModeId: "900:2", variableIds: [],
+    modes: [{ modeId: "900:2", name: "Light" }, { modeId: "900:3", name: "Dark" }] });
+  graph.addVariable({ id: "900:4", name: "Panel", type: "COLOR", collectionId: "900:1",
+    valuesByMode: { "900:2": solid(255, 255, 255)[0].color, "900:3": dark[0].color },
+    description: "", hiddenFromPublishing: false });
   const set = graph.createNode("COMPONENT_SET", page.id, {
     name: "Dialog", y: 500, width: 720, height: 296,
     componentPropertyDefinitions: [{ id: "Open", name: "Open", type: "VARIANT",
@@ -184,8 +191,9 @@ function dialogDocument(generateId, empty) {
     if (!index) return component;
     const panel = graph.createNode("FRAME", component.id, {
       name: "Panel", y: 64, width: 336, height: empty ? 96 : 204, cornerRadius: 16,
-      componentPropertyReferences: slot("panel"), fills: solid(28, 35, 60), visible: false,
+      componentPropertyReferences: slot("panel"), fills: dark, visible: false,
     });
+    graph.bindVariable(panel.id, "fills/0/color", "900:4");
     label(graph.createNode("FRAME", panel.id, { name: "Title", y: 14, width: 336, height: 32,
       componentPropertyReferences: slot("heading") }), "Network", 22);
     label(graph.createNode("FRAME", panel.id, { name: "Description", y: 46, width: 336, height: 26,
@@ -202,7 +210,9 @@ function dialogDocument(generateId, empty) {
   const root = graph.createNode("FRAME", page.id, {
     name: "Dialog stage", width: 540, height: 340, fills: solid(245, 247, 255),
   });
-  graph.createInstance(closed.id, root.id, { x: 102, y: 32 });
+  const theme = graph.createNode("FRAME", root.id, { name: "Theme", width: 336, height: 268,
+    x: 102, y: 32, variableModes: { "900:1": "900:3" } });
+  graph.createInstance(closed.id, theme.id);
   // The later sibling must paint behind the panel and cannot receive a backdrop press.
   if (!empty) graph.createInstance(toggles[0].id, root.id, { name: "Behind", x: 36, y: 178 });
   return graph;
@@ -275,10 +285,10 @@ if (mode === "compare") {
     return graph.getPages().map(page => graph.flattenTree(page.id).map(({ node }) => {
       const { id, parentId, childIds, name, type, x, y, width, height, opacity, fills, componentId,
         componentPropertyDefinitions, componentPropertyValues, pluginData, instanceOverrides,
-        visible, text, componentPropertyReferences } = node;
+        visible, text, componentPropertyReferences, boundVariables, variableModes } = node;
       return { id, parentId, childIds, name, type, x, y, width, height, opacity, fills, componentId,
         componentPropertyDefinitions, componentPropertyValues, pluginData, instanceOverrides,
-        visible, text, componentPropertyReferences };
+        visible, text, componentPropertyReferences, boundVariables, variableModes };
     }));
   }
   const original = await projection("behaviours");

@@ -3001,7 +3001,8 @@ function raiseDialogPanels(preview, rootId, panels) {
       const { x, y, width, height, rotation, skew, flipX, flipY, opacity, cornerRadius } = ancestor;
       container = preview.createNode("FRAME", container.id, {
         x, y, width, height, rotation, skew, flipX, flipY, opacity, cornerRadius,
-        clipsContent: clipsChildren(ancestor), fills: [],
+        // Reparenting resolves bound paints against the new ancestor chain.
+        variableModes: ancestor.variableModes, clipsContent: clipsChildren(ancestor), fills: [],
       });
     }
     preview.insertChildAt(panel.id, container.id, container.childIds.length);
