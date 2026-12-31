@@ -960,6 +960,8 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
         assert "FAIL native rooms: dropped Yjs update left the peer without the pin reply" in lines, "\n".join(lines)
         raise SystemExit("Negative control: dropped Yjs update left the peer without the pin reply")
     assert "PASS pin reply reached the peer under the selected thread" in lines, "\n".join(lines)
+    assert "PASS native Share searched text, authors and anchors with local pins, drafts and live reply focus" in lines, "\n".join(lines)
+    assert "PASS native Share combined search with remote resolution and Show resolved" in lines, "\n".join(lines)
     assert "PASS overlap, toggle, pin switches and remote resolution preserved independent drafts" in lines, "\n".join(lines)
     assert "PASS ruler blocked the pin click; hiding it made the same point clickable" in lines, "\n".join(lines)
     assert "PASS inactive-pane pin activated its own page and focused Reply with its draft" in lines, "\n".join(lines)
@@ -980,14 +982,15 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
         assert.deepEqual(threads.map(({ text, resolved, replies }) =>
           [text, resolved, replies.map(({ author, text, deleted }) => [author, text, !!deleted])]), [
           ["Check spacing", false, []],
-          ["Check the anchor", true, [["Native Amber", "Native reply from canvas", false]]],
+          ["Check the anchor", true, [["Native Amber", "Native reply from canvas", false],
+                                      ["Peer Indigo", "Adjusted the layout", false]]],
         ]);
         return threads;
       }
       assert.deepEqual(await read(process.argv[1]), await read(process.argv[2]));
       console.log("PASS decoded scoped FIGs: both peers kept the pin reply under its resolved thread");
     """, folder / "native-pin-threads-copy.fig", folder / "peer-pin-threads-copy.fig"], cwd=SOURCE, check=True)
-    for step, name in [(38, "pin-threads"), (42, "share-thread")]:
+    for step, name in [(38, "pin-threads"), (42, "share-thread"), (43, "search")]:
         png = (folder / f"native-rooms-{name}.png").read_bytes()
         assert png.startswith(b"\x89PNG\r\n\x1a\n")
         if visual_out:
