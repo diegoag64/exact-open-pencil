@@ -5988,7 +5988,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 256 : 227;
+const expected = typeof WorkerGlobalScope === "undefined" ? 258 : 227;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");
@@ -6061,11 +6061,11 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("variant axes, values and compatible overrides survive FIG reopen");
   await sharedSwapBindingArchiveCase(equal, ids, send, "detach");
   passed.push("Detaching a shared swap matches Core for both assignment orders through history and FIG reopen");
-  for (const destination of ["inherited", "explicit"]) {
+  for (const destination of ["inherited", "Special", "Basic"]) {
     await sharedSwapBindingArchiveCase(equal, ids, send, destination);
-    passed.push("Move, switch, reset and change the default with " + destination + " Other match Core through history and FIG reopen");
+    passed.push("Move, switch, reset and change defaults across FIG reopen against Core with Other = " + destination);
     await sharedSwapBindingArchiveCase(equal, ids, send, destination, true);
-    passed.push("Named Badge and Second match Core through reset, default changes, history and FIG reopen with " + destination + " Other");
+    passed.push("Named Badge and Second match Core through history and default changes across FIG reopen with Other = " + destination);
   }
   await sharedSwapSwitchArchiveCase(equal, ids, send);
   passed.push("page and exposed nested swaps stay local through variant switches, history and FIG reopen against Core");
