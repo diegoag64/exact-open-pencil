@@ -1474,6 +1474,7 @@ extension Board {
       case stopFreshPreview = "pair-cancel-"
       case deliverBetweenRedos = "pair-between-"
       case deliverAfterRedos = "pair-after-"
+      case deliverAfterManualUndo = "pair-post-undo-"
     }
     func twoMoveReply(_ action: PartialReplyAction) async throws {
       mode = "pair"
@@ -1610,8 +1611,15 @@ extension Board {
             try await redoReplacementAfterStop()
             if action == .deliverAfterRedos {
               try await deliver(10, firstOnly, 320, 80, redo: nil)
+            }
+            if action == .deliverAfterRedos || action == .deliverAfterManualUndo {
               history("undo")
               try await checkStopped(11, "manual-undo", firstOnly, 180, 80)
+            }
+            if action == .deliverAfterManualUndo {
+              try await deliver(11, firstOnly, 180, 80)
+              history("redo")
+              try await checkStopped(12, "manual-redo", firstOnly, 320, 80, redo: nil)
             }
           }
           return
@@ -1643,5 +1651,6 @@ extension Board {
     try await twoMoveReply(.stopFreshPreview)
     try await twoMoveReply(.deliverBetweenRedos)
     try await twoMoveReply(.deliverAfterRedos)
+    try await twoMoveReply(.deliverAfterManualUndo)
   }
 }
