@@ -33,6 +33,7 @@ const { values } = parseArgs({ args, options: {
   "write-variable-css-name-visual": { type: "string" },
   "write-variable-unit-visual": { type: "string" },
   "write-variable-expression-visual": { type: "string" },
+  "write-css-picker-visual": { type: "string" },
 } });
 const { chromium, webkit } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const useWebKit = process.env.PORT_VALUES_BROWSER === "webkit";
@@ -1153,6 +1154,7 @@ try {
   const expression = mode => tab.getByRole("textbox", { name: mode + ": CSS expression", exact: true });
   const cssPreview = input => tab.locator(".variable-css-expression").filter({ has: input }).getByRole("status");
   const dayCss = expression("Day"), nightCss = expression("Night");
+  const useVariable = mode => tab.getByRole("button", { name: "Use a variable: " + mode, exact: true });
   const cssReference = JSON.parse(await readFile(join(work, "variable-css.json"), "utf8"));
   await select("Child");
   await browseForRename(coreRename.id);
@@ -1161,6 +1163,48 @@ try {
   await cssAction("Add", "Day").click();
   assert.ok(await dayCss.evaluate(input => input.matches(":focus")));
   assert.equal(await dayCss.getAttribute("dir"), "ltr");
+  assert.equal(await useVariable("Day").count(), 1, "open CSS field offers a reference picker");
+  const referenceSearch = tab.getByRole("combobox", { name: "Search variables", exact: true });
+  const references = tab.getByRole("listbox", { name: "Use a variable", exact: true });
+  const range = input => input.evaluate(field => [field.matches(":focus"), field.selectionStart, field.selectionEnd]);
+  async function holdPickerKey(key) {
+    await tab.keyboard.down(key);
+    await tab.keyboard.down(key);
+    await tab.keyboard.up(key);
+  }
+  await dayCss.fill("calc(2 * )");
+  await dayCss.press("ArrowLeft");
+  await useVariable("Day").click();
+  assert.equal(await useVariable("Day").getAttribute("aria-expanded"), "true");
+  assert.ok(await referenceSearch.evaluate(input => input.matches(":focus")));
+  assert.equal(await beforeUnloadPrevented(), true);
+  assert.equal(await references.getByRole("option").count(), cssReference.candidates.length);
+  for (const candidate of cssReference.candidates) {
+    const group = references.getByRole("group", { name: candidate.collection, exact: true });
+    const option = group.getByRole("option", { name: candidate.name + " " + candidate.text, exact: true });
+    assert.equal(await option.getAttribute("title", { timeout: 2000 }), "--" + candidate.cssName);
+  }
+  await referenceSearch.fill("Library");
+  assert.equal(await references.getByRole("option").count(), 2);
+  await referenceSearch.fill("zzzzzz");
+  assert.equal(await references.getByRole("option").count(), 0);
+  assert.ok(await tab.getByText("No variables of this type", { exact: true }).isVisible());
+  await holdPickerKey("Escape");
+  assert.deepEqual(await range(dayCss), [true, 9, 9]);
+  assert.equal(await dayCss.inputValue(), "calc(2 * )");
+  await useVariable("Day").click();
+  assert.equal(await referenceSearch.inputValue(), "");
+  await holdVariableRefresh();
+  await tab.waitForFunction(() => !!window.releaseVariableRefresh);
+  await releaseVariableRefresh();
+  await settled();
+  assert.equal(await beforeUnloadPrevented(), true);
+  await references.getByRole("option", { name: /^Computed width / }).click();
+  assert.equal(await dayCss.inputValue(), "calc(2 * var(--computed-width))");
+  assert.deepEqual(await range(dayCss), [true, 30, 30]);
+  assert.equal(await references.count(), 0);
+  assert.equal(await cssPreview(dayCss).textContent(), "32px");
+  assert.deepEqual(await snapshot(), cssBefore);
   for (const invalid of ["calc(2px +", "var(--missing)", "var(--missing, 10px)", "var(--card-width)", "-var(--radius)", "red", "2px; color: red"]) {
     await dayCss.fill(invalid);
     await dayCss.press("Enter");
@@ -1213,7 +1257,23 @@ try {
   await nightCss.fill("10vw");
   await nightCss.press("Escape");
   assert.equal(await nightCss.inputValue(), "50vw");
-  await nightCss.fill(cssReference.arithmetic);
+  // Selecting a reference over a valid literal must defer even the blur commit.
+  await nightCss.fill("calc(8px + 3rem)");
+  await nightCss.evaluate(input => input.setSelectionRange(5, 8));
+  await nightCss.press("Alt+ArrowDown");
+  if (values["write-css-picker-visual"]) {
+    await nightCss.evaluate(input => input.scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-css-picker-visual"] });
+  }
+  await referenceSearch.fill("Theme");
+  await referenceSearch.press("ArrowDown");
+  assert.ok(await references.getByRole("option", { name: /^Computed width /, selected: true }).count());
+  await referenceSearch.press("ArrowUp");
+  await holdPickerKey("Enter");
+  assert.deepEqual(await range(nightCss), [true, 18, 18]);
+  assert.equal(await nightCss.inputValue(), cssReference.arithmetic);
+  assert.equal(await cssPreview(nightCss).count(), 0, "unitless zero plus a length has no browser preview");
+  assert.deepEqual(await snapshot(), { ...cssBefore, revision: 2 });
   await nightCss.press("Enter");
   await settled();
   const checkExpression = async revision => {
@@ -1240,6 +1300,19 @@ try {
     await dayCss.evaluate(input => input.scrollIntoView({ block: "center" }));
     await tab.screenshot({ path: values["write-variable-expression-visual"] });
   }
+  // Check the textarea's native undo group independently of preceding typing.
+  await dayCss.focus();
+  await dayCss.evaluate(input => input.setSelectionRange(6, 10));
+  await useVariable("Day").click();
+  await references.getByRole("option", { name: /^Computed width / }).click();
+  const replaced = "clamp(var(--computed-width), 4vw, 64px)";
+  assert.equal(await dayCss.inputValue(), replaced);
+  await tab.evaluate(() => document.execCommand("undo"));
+  assert.equal(await dayCss.inputValue(), cssReference.responsive, "browser Undo restores the selected text");
+  await tab.evaluate(() => document.execCommand("redo"));
+  assert.equal(await dayCss.inputValue(), replaced);
+  await dayCss.press("Escape");
+  await checkExpression(0);
   await cssAction("Remove", "Day").click();
   await settled();
   assert.equal(await dayCss.count(), 0);
@@ -2061,6 +2134,7 @@ try {
     assert.equal(await tab.evaluate(() => workspace.pendingEdits.some(edit => edit.variableDuplicate)), queued);
     assert.ok(await cssAction("Add", "Night").isDisabled(), "cannot start CSS on the outgoing variable");
     assert.ok(await dayCss.isDisabled(), "cannot overwrite CSS while a duplicate is opening");
+    assert.ok(await useVariable("Day").isDisabled());
     assert.ok(await cssAction("Remove", "Day").isDisabled());
     assert.equal(await tab.locator("output").textContent(), "Working…");
     if (!queued) assert.equal(await cssPreview(dayCss).textContent(), "≈ 44px");

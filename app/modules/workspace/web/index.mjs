@@ -3992,8 +3992,8 @@ class Workspace {
     const notesDraft = this.slideNotesTarget && !this.presentation && !this.slideNotesField?.disabled && this.slideNotesField.value !== this.slideNotesTarget.notes;
     const variableDraft = [this.variableDescription, this.variableCssName].some(input =>
       !input.disabled && input.matches(":focus") && input.value !== input.defaultValue);
-    const expressionDraft = this.valueDraft?.matches(".variable-css-source:focus") &&
-      this.valueDraft.value !== this.valueDraft.defaultValue;
+    const css = this.variableValueGroup?.querySelector(".variable-css-editor:focus-within .variable-css-source");
+    const expressionDraft = css && css.value !== css.defaultValue;
     return working || notesDraft || variableDraft || expressionDraft || label?.point?.edits.length ||
       (label?.changed && (label.rich?.steps.length || label.input.value !== label.text));
   }
@@ -9644,7 +9644,7 @@ class Workspace {
     // A switch can queue behind a blur commit. Keep the old controls locked
     // through intermediate projections until run() restores the inspector.
     this.switchingVariable = true;
-    for (const field of this.variableValueGroup.querySelectorAll(".variable-css-expression :is(textarea, button)"))
+    for (const field of this.variableValueGroup.querySelectorAll(".variable-css-expression :is(textarea, button, input)"))
       field.disabled = true;
   }
   editVariableCollection(intent) {
@@ -10308,10 +10308,10 @@ class Workspace {
       const title = [variable.collectionName, variable.name, mode.name].join(" / ");
       const disabled = (this.busy && !this.editing) || variable.readOnly;
       if (mode.css !== undefined) {
-        const keepDraft = this.navigating && group.children[index].querySelector(".variable-css-source:focus");
+        const keepDraft = this.navigating && group.children[index].querySelector(".variable-css-editor:focus-within");
         const blocked = this.switchingVariable || variable.readOnly || this.state.access !== "edit" || !!this.textSelection ||
           (this.busy && !this.editing && !keepDraft);
-        showCssExpression(group.children[index], variable, mode, this.language, blocked,
+        showCssExpression(group.children[index], variable, mode, this.state.variableCatalog, this.language, blocked,
           (input, cssSource) => this.editVariableValue(input, () => ({ cssSource })));
       }
       if (mode.alias) {
