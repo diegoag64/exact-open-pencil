@@ -81,6 +81,8 @@ export async function checkSlots(browser, engine, { origin, capture, expect, loc
     assert.deepEqual(await state(), wrapped);
     await summary("Slot").click();
     await expect(name).toHaveValue("Slot");
+    await name.fill("Body");
+    await expect(apply).toBeDisabled();
     await history("undo", 3);
     assert.deepEqual(await state(), converted);
     await history("redo", 4);
@@ -89,6 +91,8 @@ export async function checkSlots(browser, engine, { origin, capture, expect, loc
     await select("Card");
     await summary("Body").click();
     await name.fill("  ");
+    await expect(apply).toBeDisabled();
+    await name.fill(" Accent ");
     await expect(apply).toBeDisabled();
     await name.fill("Content");
     await description.fill("Card body");

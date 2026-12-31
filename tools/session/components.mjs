@@ -1016,6 +1016,7 @@ function slotCase(equal, ids, send) {
       [{ ...update, patch: { name: "bad\0name" } }, "invalid"],
       [{ ...update, patch: { description: "\ud800" } }, "invalid"],
       [{ ...update, patch: { preferredValues: ["bad\0key"] } }, "invalid"],
+      [{ ...update, patch: { name: " Slot " } }, "invalid"],
       [{ ...update, patch: { slotSettings: { maxChildren: 0 } } }, "invalid"],
       [{ ...update, patch: { slotSettings: { minChildren: 0.5 } } }, "invalid"],
       [{ ...update, id: port.protectedComponent.id, propertyId: "prop:protected" }, "library-definition"],

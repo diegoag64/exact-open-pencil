@@ -61,7 +61,7 @@ function creation(sources, language, create, apply) {
   return form;
 }
 
-function settings(slot, options, language, apply) {
+function settings(slot, names, options, language, apply) {
   const [, title, describe, minimum, maximum, preferred, only, , remove, unlimited] = slotLabels[language];
   const form = document.createElement("form");
   form.setAttribute("aria-label", slot.label);
@@ -119,7 +119,9 @@ function settings(slot, options, language, apply) {
   }
   form.oninput = () => {
     max.min = min.value || "0";
-    save.disabled = !name.value.trim() || !form.checkValidity() || !Object.keys(changes()).length;
+    const title = name.value.trim();
+    const duplicate = title !== slot.name && names.includes(title);
+    save.disabled = !title || duplicate || !form.checkValidity() || !Object.keys(changes()).length;
   };
   form.onsubmit = event => {
     event.preventDefault();
@@ -171,7 +173,8 @@ export class SlotInspector {
       row.append(summary);
       row.ontoggle = () => {
         if (row.open && row.childElementCount === 1)
-          row.append(settings(slot, options, language, intent => apply({ id: slots.owner, propertyId: slot.id, ...intent })));
+          row.append(settings(slot, slots.names, options, language, intent =>
+            apply({ id: slots.owner, propertyId: slot.id, ...intent })));
       };
       row.open = open.has(slot.id);
       this.fields.append(row);

@@ -312,11 +312,20 @@ function slotLayerError(graph, page, node) {
   return graph.closest(node.id, layer => layer.locked || layer.internalOnly) ? "invalid" : null;
 }
 
-function validSlotPatch(current, patch) {
+// Core restores parked instance content by slot name when swapping components.
+function slotNames(owner) {
+  return owner.componentPropertyDefinitions.filter(def => def.type === "SLOT").map(def => def.name);
+}
+
+function validSlotPatch(owner, current, patch) {
   if (!patch || typeof patch !== "object" || Array.isArray(patch)) return false;
   for (const [key, value] of Object.entries(patch)) {
-    if (key === "name" ? !figString(value) || !value.length
-      : key === "description" ? !figString(value)
+    if (key === "name") {
+      const name = trimmed(value);
+      if (!name || (name !== current.name && slotNames(owner).includes(name))) return false;
+      continue;
+    }
+    if (key === "description" ? !figString(value)
         : key === "preferredValues" ? !Array.isArray(value) || !Array.from(value).every(figString)
           : key !== "slotSettings") return false;
   }
@@ -368,7 +377,7 @@ function slotError(graph, page, intent, selection) {
   if (reason) return reason;
   if (owner.type !== "COMPONENT" && owner.type !== "COMPONENT_SET") return "invalid";
   const current = owner.componentPropertyDefinitions.find(def => def.id === propertyId && def.type === "SLOT");
-  if (!current || (kind === "slotUpdate" && !validSlotPatch(current, patch))) return "invalid";
+  if (!current || (kind === "slotUpdate" && !validSlotPatch(owner, current, patch))) return "invalid";
   if (kind === "slotRemove" && owner.type === "COMPONENT_SET" && !buildSavedVariants(graph, owner.id)) return "invalid";
   return null;
 }
@@ -581,7 +590,7 @@ function slotControls(graph, page, node, projected, layers) {
     .map(({ id, name, componentKey, sourceLibraryKey }) => ({
       id, name, value: componentKey || id, keys: [id, componentKey, sourceLibraryKey].filter(Boolean),
     })) : [];
-  return { owner: owner.id, disabled, definitions, sources, options };
+  return { owner: owner.id, disabled, definitions, names: slotNames(owner), sources, options };
 }
 
 export function projectPropertyControls(graph, page, node, projected) {
