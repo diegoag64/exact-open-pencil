@@ -10856,11 +10856,10 @@ class Workspace {
     for (const [childPath, child] of run.buttons) {
       if (childPath.startsWith(trigger + "/")) targets.push(child);
     }
-    if (targets.length > 1) button.tabIndex = -1;
     let timer, hovered = false, focused = false;
     const setOpen = open => {
       clearTimeout(timer);
-      if (open === tooltip.open || (open && button.disabled)) return;
+      if (open === tooltip.open || (open && control.disabled)) return;
       tooltip.open = open;
       this.triggerBehaviour(run, path, open ? "openTooltip" : "closeTooltip");
     };
@@ -10869,7 +10868,7 @@ class Workspace {
       if (!event.composedPath().some(inside)) setOpen(false);
     };
     const tooltip = {
-      content, targets, open: control.open,
+      content, targets: targets.filter(target => target.localName === "button"), open: control.open,
       close: () => setOpen(false),
       dispose() {
         clearTimeout(timer);
@@ -10878,7 +10877,8 @@ class Workspace {
     };
     window.addEventListener("pointerdown", outside, true);
     for (const target of [...targets, content]) {
-      target.addEventListener("pointerenter", () => {
+      target.addEventListener("pointerenter", event => {
+        if (inside(event.relatedTarget)) return;
         hovered = true;
         clearTimeout(timer);
         if (target === content) setOpen(true);
@@ -10908,8 +10908,11 @@ class Workspace {
       const { path, kind, name, disabled, invalid, checked, bounds } = control;
       let button = buttons.get(path);
       if (!button) {
-        button = document.createElement("button");
-        button.type = "button";
+        // Leave the role and tab stop to the control inside the trigger slot.
+        const frame = kind === "tooltip" && controls.some(child => child.path.startsWith(control.trigger + "/"));
+        button = document.createElement(frame ? "div" : "button");
+        if (frame) button.style.position = "absolute";
+        else button.type = "button";
         const trigger = type => this.triggerBehaviour(run, path, type);
         button.onpointerenter = () => trigger("pointerEnter");
         button.onpointerleave = () => trigger("pointerLeave");
@@ -10918,17 +10921,18 @@ class Workspace {
         button.onpointercancel = () => trigger("pointerCancel");
         button.onfocus = () => { if (button.matches(":focus-visible")) trigger("focusVisible"); };
         button.onblur = () => trigger("blur");
-        button.onclick = () => { if (!button.disabled) trigger("click"); };
+        if (kind !== "tooltip") button.onclick = () => { if (!button.disabled) trigger("click"); };
         if (kind === "switch") button.setAttribute("role", "switch");
         overlay.append(button);
         buttons.set(path, button);
       }
+      this.placeBehaviourLayer(viewport, button, bounds);
+      if (button.localName === "div") continue;
       button.setAttribute("aria-label", name || path || kind);
       button.disabled = disabled;
       if (invalid) button.setAttribute("aria-invalid", "true");
       else button.removeAttribute("aria-invalid");
       if (kind === "switch") button.setAttribute("aria-checked", String(checked));
-      this.placeBehaviourLayer(viewport, button, bounds);
     }
     for (const control of controls) {
       if (control.kind !== "tooltip") continue;

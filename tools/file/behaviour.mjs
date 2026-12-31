@@ -315,6 +315,20 @@ async function check(browser, name) {
     await page.keyboard.press("Escape");
     await expect(preview).toBeFocused();
     assert.deepEqual(await state(), initial);
+    await open("nested-tooltip");
+    await expect(page.getByTestId("document")).toContainText("nested-tooltip.fig");
+    await board.waitFor();
+    await page.locator(".layers button").filter({ hasText: "Tooltip stage" }).click();
+    await preview.click();
+    const nested = overlay.getByRole("button");
+    await expect(nested, "trigger frame leaves its role to the nested Button").toHaveCount(1);
+    await page.keyboard.press(tab);
+    await expect(nested).toBeFocused();
+    await expect(nested).toHaveAccessibleDescription("Save a local copy");
+    await nested.hover();
+    await color(await center(nested), [40, 140, 220], "nested Button hover remains active");
+    await page.keyboard.press("Escape");
+    await expect(nested).toHaveAttribute("aria-expanded", "false");
     assert.deepEqual(errors, [], name + " uncaught Tooltip errors");
     console.log("PASS", name, "Tooltip hover delay, focus hold, description, Escape, pixels and Save Copy");
   } finally {

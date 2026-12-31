@@ -26,7 +26,7 @@ function variants(graph, page, kind, y, property, palette, binding) {
   });
 }
 
-function tooltipDocument(generateId) {
+function tooltipDocument(generateId, nested = false) {
   const graph = new SceneGraph(generateId);
   const [page] = graph.getPages();
   const solid = (r, g, b) => [{ type: "SOLID", visible: true, opacity: 1,
@@ -41,6 +41,9 @@ function tooltipDocument(generateId) {
     parts: { trigger: "target", content: "hint" }, texts: {}, numbers: {},
   }) });
   const slot = propertyId => [{ field: "SLOT_CONTENT", propertyId }];
+  const [button] = nested ? variants(graph, page, "button", 470, "Interaction", {
+    Default: [48, 80, 180], Hover: [40, 140, 220],
+  }, { states: { propertyId: "Interaction", rest: "Default", hover: "Hover" } }) : [];
   const [closed] = ["Off", "On"].map((value, index) => {
     const component = graph.createNode("COMPONENT", set.id, {
       name: "Open=" + value, x: 12 + index * 192, y: 12, width: 176, height: 120,
@@ -56,7 +59,8 @@ function tooltipDocument(generateId) {
         textAlignHorizontal: "CENTER", textAlignVertical: "CENTER", fills: solid(255, 255, 255),
       });
     }
-    label(trigger, "Export");
+    if (button) graph.createInstance(button.id, trigger.id, { name: "Share", x: 12 });
+    else label(trigger, "Export");
     if (value === "On") {
       const content = graph.createNode("FRAME", component.id, {
         name: "Content", y: 8, width: 176, height: 42, cornerRadius: 8,
@@ -125,4 +129,6 @@ if (mode === "compare") {
   await Bun.write(file("transition"), (await figFormat.writeDocument(timed.graph)).data);
   const tooltip = tooltipDocument(() => `2:${++localId}`);
   await Bun.write(file("tooltip"), (await figFormat.writeDocument(tooltip)).data);
+  const nestedTooltip = tooltipDocument(() => `2:${++localId}`, true);
+  await Bun.write(file("nested-tooltip"), (await figFormat.writeDocument(nestedTooltip)).data);
 }
