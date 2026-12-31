@@ -69,6 +69,7 @@
 | `0402/native-browser-share-search` | After a pin changes layers, native and browser Share each find it by the new layer name and refuse the old name. Each guest keeps its search focus, centered pin, drafts and history. Both FIGs retain the moved thread under either query. (Step 60) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-my-threads` | With Only my threads and layer search enabled, Share shows the moved thread to its starter and to the native guest after replying. Each guest keeps its own filter, view and unsent drafts. Both FIGs retain the moved thread before and after the reply. (Step 61) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-thread-sort` | Native and browser Share keep opposite orders by thread start time through a live reply to the older thread. Both guests can reverse their order while filtering and recover both threads with drafts and views intact. The FIGs agree across both orders. (Step 62) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
+| `0402/native-browser-thread-numbers` | On different pages, native and browser Share keep the same document numbers through page filters, search and deletion of an earlier thread. Each guest retains its local drafts and view. Both FIGs preserve the deleted slots and surviving conversations. (Step 63) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 
 ## Implementation
 
@@ -622,5 +623,15 @@ The prior check accepted a forced browser order. The new check caught
 it, incorrect native order after the reply and stale FIGs. Prepared
 Exact checks and test passed. Hostless verify and governs repeated
 the earlier findings. Foreground input and shipping Safari remain
-open. Next, qualify document-wide numbers across pages, deletion
-and filtering in the mixed room as in Steps 20 and 46.
+open.
+
+[Step 63 evidence](../evidence/0402.md#step-63-mixed-native-and-browser-thread-numbers)
+shows #3 on Page 1 and #5 on Proofs before and after native
+deletion of #4. Both guests kept local page filters, drafts and
+views. The six FIGs agreed in pairs and kept the deleted slots.
+Step 62 missed a wrong browser number. Step 63 caught it, a wrong
+native Reply number and stale saves. Prepared Exact checks and test
+passed. Hostless verify and governs repeated the earlier findings.
+Foreground input and shipping Safari remain open. Next, open
+off-page Share results on each guest and check navigation, focus
+and draft recovery as in Steps 21 and 47.
