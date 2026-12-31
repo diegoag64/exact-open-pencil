@@ -265,8 +265,8 @@ roster["drawing-view"].view = class extends Workspace {
     window.testAgentControl = (id, action, prompt) => this.agentControl(id, action, prompt);
     window.testAgentState = id => this.tabs.get(id)?.agent;
     window.testAutomationProjection = id => {
-      const { revision, rows } = this.tabs.get(id).state;
-      return { revision, rows: rows.map(({ id, x, y }) => ({ id, x, y })) };
+      const { revision, undo, redo, rows } = this.tabs.get(id).state;
+      return { revision, undo, redo, rows: rows.map(({ id, x, y }) => ({ id, x, y })) };
     };
   }
 };
@@ -300,7 +300,7 @@ roster["drawing-view"].view = class extends Workspace {
         subprocess.run([CLI, *command], cwd=app, check=True)
     engine = dist / "engine"
     bundle(work, engine, fixed, "fig-worker.mjs", "worker.js", settle_frame=settle_frame,
-           edit_content=edit_content, constant_credential=automation_reopen_control)
+           edit_content=edit_content, constant_credential=automation_reopen_control, agents=agents)
     scene = SOURCE / "packages/scene-graph/node_modules"
     shutil.copyfile(scene / "image-size/LICENSE", engine / "image-size-LICENSE.txt")
     shutil.copyfile(scene / "valibot/LICENSE.md", engine / "valibot-LICENSE.md")
@@ -503,9 +503,23 @@ def install_content_edit(engine):
 
 
 def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_content=False, restore_bindings=True,
-           constant_credential=False, native_room_fixture=False):
+           constant_credential=False, native_room_fixture=False, agents=False):
     engine.mkdir(parents=True)
     shutil.copytree(ROOT / "engine", work / "engine")
+    if agents:
+        # The real receiver silently drops late commits. In the two witness builds
+        # observe their arrival on the same port and read the queued document revision.
+        host = work / "engine/agent-host.mjs"
+        source = host.read_text()
+        listener = 'port.addEventListener("message", receive);'
+        assert source.count(listener) == 1
+        host.write_text(source.replace(listener, listener + """
+      next.addEventListener("message", ({ data }) => {
+        if (data.witness && data.event?.type === "commit") {
+          enqueue(() => next.postMessage({ type: "observed", id: data.id, callId: data.event.callId,
+            x: data.event.intent.x, revision: view.sync(-1).revision }));
+        }
+      });"""))
     if native_room_fixture:
         host = work / "engine/mac-host.mjs"
         source = host.read_text()
