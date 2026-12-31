@@ -59,6 +59,7 @@
 | `0402/native-pin-copy-text` | Copy text writes only the live open or resolved pin body. A staging refusal preserves the previous clipboard value. A refused item retries as plain text only while the board owns the clipboard. Copy preserves canvas focus, drafts and document history. (Step 50) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-pin-delete` | Either guest can request Delete from a visible pin. Cancel and Escape keep the thread and drafts. A stale visit or dismissed confirmation cannot delete. Confirmation removes the pin and Share entry on both peers and preserves the thread tombstone and replies in both FIGs. (Step 51) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-pin-reply-delete` | Either guest can immediately delete an individual reply from the open pin. Both peers keep the thread, other replies and drafts. Focus stays in the thread. Both FIGs retain the reply tombstone. A stale visit or missing target cannot delete. (Step 52) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
+| `0402/native-thread-actions` | More actions on the selected native thread offers Resolve/Reopen, Copy text and confirmed Delete. Copy and Cancel preserve drafts and clean revisions. Peer changes invalidate stale actions. Both saved FIGs retain the deleted thread and reply tombstones. (Step 53) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 
 ## Implementation
 
@@ -504,3 +505,15 @@ background witness, Exact checks and test passed. Hostless verify
 and governs repeated their baseline findings. Foreground input,
 shipping Safari and mixed-host deletion remain unverified. Next,
 qualify More actions in the selected native thread as in Step 27.
+
+[Step 53 evidence](../evidence/0402.md#step-53-native-selected-thread-more-actions)
+shows the new More actions button before Reopen and Close. The earlier
+app lacked this menu. Copy wrote the body to a private pasteboard.
+Guest Reopen replaced a held action. Cancel kept drafts and focus.
+Confirmation removed the thread on both peers and preserved its
+tombstone and replies in both FIGs. Bypassing the selected thread
+check left a stale menu open. The signed background witness and Exact
+checks and test passed. Hostless verify and governs repeated the
+earlier findings. Foreground tracking, shipping Safari and mixed-host
+actions remain open. Next, qualify native split-pane focus and Zoom In
+after resolving an inactive pin during a peer update as in Step 28.
