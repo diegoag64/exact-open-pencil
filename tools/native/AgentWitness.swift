@@ -1246,21 +1246,30 @@ extension Board {
         try await checkTabHistory(tab, document, card, 17, 288, 80, undo: "Move", redo: nil)
         try capture(prefix + "-branch-preview", preview: true, previewX: 400)
 
-        try Data().write(to: release)
-        try await wait("branch duplicate commits") {
-          state?.revision == 18 && panel.status.stringValue == "Completed" && panel.undo.isEnabled && !client.acting
+        func checkBranch(_ revision: Int, applied: Bool, suffix: String) async throws {
+          try await wait("branch " + suffix) {
+            state?.revision == revision && panel.status.stringValue == "Completed" &&
+              panel.undo.isHidden == !applied && (!applied || panel.undo.isEnabled) && !client.acting
+          }
+          try checkReply("completed", calls: [applied ? "committed" : "undone"],
+                         canUndo: applied, stoppedCall: "committed", onBranch: true)
+          let moves = panel.transcript.string.components(separatedBy: "\n").filter { $0.hasPrefix("Move · ") }
+          try expect(moves.suffix(2) == ["Move · Undone", applied ? "Move · Committed" : "Move · Undone"],
+                     "Wrong reply labels after " + suffix)
+          try expect(client.state?.preview == nil && children.count == before + 2 &&
+                     bridge.opens == [second.id, fresh.id, branch.id], "Unexpected preview or stream after " + suffix)
+          try await checkTabHistory(tab, document, card, revision, applied ? 400 : 288, applied ? 160 : 80,
+                                    undo: "Move", redo: applied ? nil : "Move")
+          try capture(prefix + "-branch-" + suffix, previewX: 400)
         }
-        try checkReply("completed", calls: ["committed"], canUndo: true, stoppedCall: "committed", onBranch: true)
-        try expect(client.state?.preview == nil, "Branch commit left a preview")
-        try await checkTabHistory(tab, document, card, 18, 400, 160, undo: "Move", redo: nil)
-        try capture(prefix + "-branch-commit", previewX: 400)
+        try Data().write(to: release)
+        try await checkBranch(18, applied: true, suffix: "commit")
         panel.undo.performClick(nil)
-        try await wait("undo branch reply") { state?.revision == 19 && panel.undo.isHidden && !client.acting }
-        try checkReply("completed", calls: ["undone"], stoppedCall: "committed", onBranch: true)
-        try expect(client.state?.preview == nil && children.count == before + 2 &&
-                   bridge.opens == [second.id, fresh.id, branch.id], "Wrong streams after Undo reply")
-        try await checkTabHistory(tab, document, card, 19, 288, 80, undo: "Move", redo: "Move")
-        try capture(prefix + "-branch-reverted", previewX: 400)
+        try await checkBranch(19, applied: false, suffix: "reverted")
+        history("redo")
+        try await checkBranch(20, applied: true, suffix: "redone")
+        panel.undo.performClick(nil)
+        try await checkBranch(21, applied: false, suffix: "redone-undo")
       }
     }
 

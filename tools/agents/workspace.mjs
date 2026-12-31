@@ -1006,6 +1006,18 @@ async function run(engine, origin) {
         await button("Undo reply").click();
         await checkHistory(19, manual, earlier, "-branch-reverted");
         await expect(x).toHaveValue("288");
+
+        await byId("redo").click();
+        await checkHistory(20, committed, earlier, "-branch-redone", { canUndoReply: true, redo: null });
+        await expect(x).toHaveValue("400");
+        const replies = chat.getByRole("article");
+        await expect(replies.nth(2)).toContainText("Move · Undone");
+        await expect(replies.nth(3)).toContainText("Move · Committed");
+        await button("Undo reply").click();
+        await checkHistory(21, manual, earlier, "-branch-redone-undo");
+        await expect(x).toHaveValue("288");
+        await expect(replies.nth(2)).toContainText("Move · Undone");
+        await expect(replies.nth(3)).toContainText("Move · Undone");
         messages.push("credential", "open");
       }
       assert.deepEqual(await page.evaluate(key => window.providers[key].received.map(message => message.type), key), messages);
@@ -1013,7 +1025,7 @@ async function run(engine, origin) {
     await regenerateStoppedReply("L", false);
     console.log("Regenerate rolled back to X 96, ignored the old second commit and preserved both undo boundaries");
     await regenerateStoppedReply("M", true);
-    console.log("Manual X 288 cleared Redo, survived Regenerate and returned after Undo reply from X 400");
+    console.log("Redo restored only the X 400 reply and Undo reply returned to manual X 288");
 
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");
