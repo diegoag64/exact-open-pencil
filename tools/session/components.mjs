@@ -1758,19 +1758,20 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
       const other = moving && editor.exposeComponentProperty(dark.layer.id, "INSTANCE_SWAP", "Other");
       if (moving) {
         equal(editor.setComponentPropertyDefault(set.id, other, premium.id), true);
-        if (destination === "explicit")
-          nodes.special = graph.createNode("COMPONENT", set.parentId, { name: "Special" });
+        if (destination === "Special")
+          nodes.lightOverride = graph.createNode("COMPONENT", set.parentId, { name: "Special" });
+        if (destination === "Basic") nodes.lightOverride = nodes.basic;
       }
       const assign = () => editor.setInstanceComponentProperty(light.explicit.id, id, custom.id);
       if (assignFirst) assign();
       equal(editor.bindComponentProperty(light.member.childIds[1], "INSTANCE_SWAP", id), true);
-      if (nodes.special) editor.setInstanceComponentProperty(light.explicit.id, other, nodes.special.id);
+      if (nodes.lightOverride) editor.setInstanceComponentProperty(light.explicit.id, other, nodes.lightOverride.id);
       if (!assignFirst) assign();
       editor.flushComponentSync();
       editor.dispose();
       return nodes;
     };
-    const { graph, set, rows: [light, dark], basic, custom, premium, special } = fixture();
+    const { graph, set, rows: [light, dark], basic, custom, premium, lightOverride } = fixture();
     const core = fixture();
     const { member, inherited, explicit } = light;
     const [first, second] = member.childIds;
@@ -1794,7 +1795,16 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
         children: owners.map(node => design.getChildren(node.id).map(child => child.componentId)),
       };
     };
-    const exercise = async (reference, port) => {
+    const withReopened = async (reference, port, check) => {
+      const reopened = await parseFigFile((await figFormat.writeDocument(reference)).data);
+      const copy = await openArchive((await figFormat.writeDocument(port)).data);
+      try {
+        await check(reopened, copy.graph);
+      } finally {
+        copy.close();
+      }
+    };
+    const exercise = async (reference, port, matched) => {
       const editor = createEditor({ graph: reference });
       const session = bindDocument("shared swap", port);
       const writer = session.attach("writer");
@@ -1816,13 +1826,24 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
         const darkChild = moving ? otherDefault : custom.id;
         const current = state.member ?? member.id;
         const badges = state.badges ?? [custom.id, assignFirst ? pair[1] : custom.id];
-        const lightAssignments = special ? [["Badge", custom.id], ["Other", special.id]] : [["Badge", custom.id]];
+        const lightAssignments = [["Badge", custom.id]];
+        if (lightOverride) lightAssignments.push(["Other", lightOverride.id]);
+        const children = [pair, pair, badges, [darkChild], [darkChild], [state.darkOverride ?? darkChild]];
+        // Import drops a child swap that matches the source. The next default
+        // drives that child until FIG import applies the saved assignment again.
+        const live = children.slice();
+        if (matched) {
+          if (lightOverride === basic) live[2] = [custom.id, otherDefault];
+          live[5] = [otherDefault];
+          equal(overrides(reference).swaps, [true, destination === "Special"]);
+          equal(overrides(reference, dark.explicit).swaps, [false]);
+        }
         equal(expected, {
           properties: moving ? [["Badge", basic.id], ["Other", otherDefault]] : [["Badge", basic.id]],
           links: [link, linked ? link : otherLink, otherLink],
           members: [member.id, current, dark.member.id, dark.member.id],
           assignments: [[], lightAssignments, [], state.darkOverride ? [["Other", state.darkOverride]] : []],
-          children: [pair, pair, badges, [darkChild], [darkChild], [state.darkOverride ?? darkChild]],
+          children: live,
         });
         equal(read(port), expected);
         for (const instance of instances) equal(overrides(port, instance), overrides(reference, instance));
@@ -1830,18 +1851,44 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
         if (current === dark.member.id) expectedIds[owners.indexOf(explicit)] = [`I${explicit.id};${dark.layer.id}`];
         equal(childIds(reference), expectedIds);
         equal(childIds(port), expectedIds);
-        const reopened = await parseFigFile((await figFormat.writeDocument(reference)).data);
-        const copy = await openArchive((await figFormat.writeDocument(port)).data);
-        try {
-          equal(read(reopened), expected);
-          equal(read(copy.graph), expected);
-          for (const instance of instances) equal(overrides(copy.graph, instance), overrides(reopened, instance));
-          equal(childIds(copy.graph), childIds(reopened));
-        } finally {
-          copy.close();
-        }
+        await withReopened(reference, port, (reopened, copy) => {
+          const saved = { ...expected, children };
+          equal(read(reopened), saved);
+          equal(read(copy), saved);
+          if (matched || otherDefault === basic.id) {
+            equal(overrides(reopened).swaps, [true, !!lightOverride && lightOverride.id !== otherDefault]);
+            equal(overrides(reopened, dark.explicit).swaps, [otherDefault !== basic.id]);
+          }
+          for (const instance of instances) equal(overrides(copy, instance), overrides(reopened, instance));
+          equal(childIds(copy), childIds(reopened));
+        });
+      };
+      let revision = 0;
+      const checkHistory = async (before, after) => {
+        editor.undo.undo();
+        equal(send(writer, undo).revision, ++revision);
+        await compare(false, before);
+        editor.undo.redo();
+        equal(send(writer, redo).revision, ++revision);
+        await compare(false, after);
+      };
+      const changeDefault = async (before, value) => {
+        equal(editor.setComponentPropertyDefault(set.id, properties(reference)[1].id, value), true);
+        const change = { kind: "componentPropertyDefault", id: set.id, propertyId: other.id, value };
+        equal(send(writer, change).revision, ++revision);
+        const after = { ...before, otherDefault: value, badges: [custom.id, lightOverride?.id ?? value] };
+        await compare(false, after);
+        await checkHistory(before, after);
+        return after;
       };
       try {
+        if (matched) {
+          // The same Basic child can now be inherited or assigned. Change the
+          // default in a fresh session to distinguish them after FIG import.
+          await compare(false, matched);
+          await changeDefault(matched, premium.id);
+          return;
+        }
         await compare(true);
         const pending = writer.request(edit);
         const before = writer.snapshot();
@@ -1883,16 +1930,16 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
           equal(writer.apply(writer.request({ ...edit, ...patch })).reason, "invalid");
         equal(writer.snapshot(), before);
         equal(editor.bindComponentProperty(second, "INSTANCE_SWAP", properties(reference)[1]?.id ?? null), true);
-        equal(send(writer, edit).revision, 1);
+        equal(send(writer, edit).revision, ++revision);
         equal(targets("edit"), [first]);
         await compare(false);
         equal(writer.apply(pending).reason, "stale");
         equal(writer.apply(writer.request(edit)).reason, "invalid");
         editor.undo.undo();
-        equal(send(writer, undo).revision, 2);
+        equal(send(writer, undo).revision, ++revision);
         await compare(true);
         editor.undo.redo();
-        equal(send(writer, redo).revision, 3);
+        equal(send(writer, redo).revision, ++revision);
         await compare(false);
         if (!moving) return;
 
@@ -1901,18 +1948,9 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
         const secondBadge = assignFirst ? premium.id : custom.id;
         const darkBadge = workspaceNames ? custom.id : secondBadge;
         const returnedBadge = workspaceNames ? premium.id : secondBadge;
-        const onDark = { member: dark.member.id, badges: [special?.id ?? darkBadge] };
-        const returned = { member: member.id, badges: [custom.id, special?.id ?? returnedBadge] };
+        const onDark = { member: dark.member.id, badges: [lightOverride?.id ?? darkBadge] };
+        const returned = { member: member.id, badges: [custom.id, lightOverride?.id ?? returnedBadge] };
         const axis = design => design.getNode(set.id).componentPropertyDefinitions.find(def => def.type === "VARIANT").id;
-        let revision = 3;
-        const checkHistory = async (before, after) => {
-          editor.undo.undo();
-          equal(send(writer, undo).revision, ++revision);
-          await compare(false, before);
-          editor.undo.redo();
-          equal(send(writer, redo).revision, ++revision);
-          await compare(false, after);
-        };
         const switchTo = async (value, before, after) => {
           editor.setInstanceComponentProperty(explicit.id, axis(reference), value);
           const change = { kind: "instancePropertySet", id: explicit.id, propertyId: axis(port), value };
@@ -1926,16 +1964,16 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
         // FIG import gives the card a name override. Reset clears it even
         // when both badges already show their property values.
         const imported = reference !== core.graph;
-        const reset = { member: member.id, badges: [custom.id, special?.id ?? premium.id] };
+        const reset = { member: member.id, badges: [custom.id, lightOverride?.id ?? premium.id] };
         const staleSwap = returned.badges[1] !== reset.badges[1];
-        equal(overrides(reference), { name: imported, swaps: [true, !!special || staleSwap] });
+        equal(overrides(reference), { name: imported, swaps: [true, !!lightOverride || staleSwap] });
         const api = new FigmaAPI(reference, { flushComponentSync: editor.flushComponentSync });
         editor.recordEdit({ label: "Reset instance", selection: "keep" }, () => {
           api.getNodeById(explicit.id).removeOverrides();
           editor.runLayoutForNode(explicit.id);
         });
         const recorded = imported || staleSwap;
-        equal(overrides(reference), { name: false, swaps: [true, !!special] });
+        equal(overrides(reference), { name: false, swaps: [true, !!lightOverride] });
         equal(editor.undo.undoLabel, recorded ? "Reset instance" : "Switch variant");
         if (recorded) revision++;
         equal(send(writer, { kind: "instanceReset", id: explicit.id }).revision, revision);
@@ -1951,26 +1989,17 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
         const assigned = { ...reset, darkOverride: basic.id };
         await compare(false, assigned);
 
-        equal(editor.setComponentPropertyDefault(set.id, otherId, custom.id), true);
-        const change = { kind: "componentPropertyDefault", id: set.id, propertyId: other.id, value: custom.id };
-        equal(send(writer, change).revision, ++revision);
-        const changed = { ...assigned, otherDefault: custom.id, badges: [custom.id, special?.id ?? custom.id] };
-        await compare(false, changed);
-        await checkHistory(assigned, changed);
+        const changed = await changeDefault(assigned, custom.id);
+        const same = await changeDefault(changed, basic.id);
+        await withReopened(reference, port, (reopened, copy) => exercise(reopened, copy, same));
       } finally {
         session.close();
         editor.dispose();
         editor.releaseGraphResources();
       }
     };
-    const reference = await parseFigFile((await figFormat.writeDocument(core.graph)).data);
-    const archive = await openArchive((await figFormat.writeDocument(graph)).data);
-    try {
-      await exercise(reference, archive.graph);
-      await exercise(core.graph, graph);
-    } finally {
-      archive.close();
-    }
+    await withReopened(core.graph, graph, exercise);
+    await exercise(core.graph, graph);
   }
 }
 

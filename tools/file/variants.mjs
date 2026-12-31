@@ -444,7 +444,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
         links: [["Badge"], [property], ["Other"]],
         states: ["Light", state, "Dark", "Dark"],
         assignments: [[], lightAssignments, [], darkOverride ? [["Other", darkOverride]] : []],
-        children: [pair, [otherDefault], pair, badges, [otherDefault], [darkOverride ?? otherDefault]],
+        children: [pair, [otherDefault], pair, badges, [otherDefault], [card?.darkChild ?? darkOverride ?? otherDefault]],
       });
       if (!card) await expect(binding(property).locator("option:checked")).toHaveText(property);
     };
@@ -540,7 +540,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       await select("Dark explicit");
       await otherPicker.selectOption({ label: "Basic" });
       await ready(1);
-      const checkDefault = async otherDefault => {
+      const checkDefault = async (otherDefault, followsDefault = false) => {
         await select("Cards");
         await expect(otherPicker).toHaveAccessibleName("Other Default");
         await expect(otherPicker.locator("option:checked")).toHaveText(otherDefault);
@@ -553,27 +553,45 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
         await expect(otherPicker).toHaveAccessibleName("Other Override");
         await expect(otherPicker.locator("option:checked")).toHaveText("Basic");
         await checkCard({
-          state: "Light", badges: ["Custom", other ?? otherDefault], otherDefault, darkOverride: "Basic",
+          state: "Light", otherDefault, darkOverride: "Basic",
+          badges: ["Custom", followsDefault ? otherDefault : other ?? otherDefault],
+          darkChild: followsDefault ? otherDefault : "Basic",
         });
       };
+      const capture = async path => {
+        if (engine === "chromium" && path) {
+          await swaps.scrollIntoViewIfNeeded();
+          await tab.screenshot({ path });
+        }
+      };
+      const changeDefault = async (before, after, revision, name, capturePath) => {
+        // After importing the matching default, Basic remains assigned in
+        // the inspector while the children follow the source until reopen.
+        const followsDefault = before === "Basic";
+        await select("Cards");
+        await otherPicker.selectOption({ label: after });
+        await ready(revision);
+        await checkDefault(after, followsDefault);
+        await tab.getByTestId("undo").click();
+        await ready(revision + 1);
+        await checkDefault(before);
+        await tab.getByTestId("redo").click();
+        await ready(revision + 2);
+        await checkDefault(after, followsDefault);
+        if (followsDefault && other) await capture(process.env.PENCIL_AGAIN_LIVE_PNG);
+        await reopen(revision + 2, name + "-" + (other ?? "inherited"));
+        await checkDefault(after);
+        await capture(capturePath);
+      };
       await checkDefault("Premium");
-      await select("Cards");
-      await otherPicker.selectOption({ label: "Custom" });
-      await ready(2);
-      await checkDefault("Custom");
-      await tab.getByTestId("undo").click();
-      await ready(3);
-      await checkDefault("Premium");
-      await tab.getByTestId("redo").click();
-      await ready(4);
-      await checkDefault("Custom");
-      await reopen(4, "default-" + (other ?? "inherited"));
-      await checkDefault("Custom");
-      const defaultPath = other ? process.env.PENCIL_DEFAULT_EXPLICIT_PNG : process.env.PENCIL_DEFAULT_INHERITED_PNG;
-      if (engine === "chromium" && defaultPath) {
-        await swaps.scrollIntoViewIfNeeded();
-        await tab.screenshot({ path: defaultPath });
-      }
+      await changeDefault("Premium", "Custom", 2, "default",
+        other ? process.env.PENCIL_DEFAULT_EXPLICIT_PNG : process.env.PENCIL_DEFAULT_INHERITED_PNG);
+      // After reopen, the explicit Basic choices must still be overrides
+      // even though every layer bound to Other shows the same component.
+      await changeDefault("Custom", "Basic", 1, "matched",
+        other ? process.env.PENCIL_MATCHED_EXPLICIT_PNG : process.env.PENCIL_MATCHED_INHERITED_PNG);
+      await changeDefault("Basic", "Premium", 1, "changed-again",
+        other ? process.env.PENCIL_AGAIN_EXPLICIT_PNG : process.env.PENCIL_AGAIN_INHERITED_PNG);
       await tab.getByTestId("close").click();
     }
     console.log("Passed moved swap switches, reset and Other default changes, history and FIG reopen", engine, browser.version());
