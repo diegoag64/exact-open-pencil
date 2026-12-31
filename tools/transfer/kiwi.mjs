@@ -2606,6 +2606,122 @@ async function shadowRadiusBindings() {
   console.log("PASS direct and scaled shadow radii: pinned Kiwi, modes, rollback, Undo/Redo, edits, Cut/Paste and FIG reopen");
 }
 
+async function shadowOffsetBindings() {
+  const seed = new SceneGraph();
+  const [page] = seed.getPages();
+  const collection = seed.createCollection("Position");
+  const reverse = seed.createMode(collection.id, "Reverse");
+  const horizontal = seed.createVariable("Horizontal", "FLOAT", collection.id, -8);
+  const vertical = seed.createVariable("Vertical", "FLOAT", collection.id, 12);
+  horizontal.valuesByMode[reverse] = 7;
+  vertical.valuesByMode[reverse] = -3;
+  const shadow = { type: "DROP_SHADOW", color: BLACK, offset: { x: -8, y: 12 }, radius: 6,
+    spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: true };
+  const scales = { "effects/1/offsetX": -2, "effects/1/offsetY": 0.5 };
+  seed.createNode("RECTANGLE", page.id, { name: "Plain", width: 80, height: 70, effects: [shadow] });
+  seed.createNode("RECTANGLE", page.id, {
+    name: "Card", x: 120, width: 80, height: 70,
+    effects: [shadow, { ...shadow, type: "INNER_SHADOW", offset: { x: 16, y: 6 } }],
+    boundVariables: {
+      "effects/0/offsetX": horizontal.id, "effects/0/offsetY": vertical.id,
+      "effects/1/offsetX": horizontal.id, "effects/1/offsetY": vertical.id,
+    },
+    variableBindingScales: scales,
+  });
+  const source = await archiveOf(seed);
+  const target = await archiveOf();
+  const layers = graph => graph.getChildren(graph.getPages()[0].id);
+  const check = (graph, x, y) => {
+    const [plain, card] = layers(graph);
+    assert.deepEqual(plain.boundVariables, {});
+    assert.deepEqual(plain.effects[0].offset, shadow.offset);
+    assert.equal(graph.variables.size, 2);
+    assert.equal(graph.variableCollections.size, 1);
+    const ids = Object.fromEntries([...graph.variables.values()].map(variable => [variable.name, variable.id]));
+    assert.deepEqual(card.boundVariables, {
+      "effects/0/offsetX": ids.Horizontal, "effects/0/offsetY": ids.Vertical,
+      "effects/1/offsetX": ids.Horizontal, "effects/1/offsetY": ids.Vertical,
+    });
+    assert.deepEqual(card.variableBindingScales, scales);
+    assert.deepEqual(card.effects.map(effect => effect.offset), [{ x, y }, { x: -2 * x, y: y / 2 }]);
+    return ids;
+  };
+  try {
+    const original = layers(source.graph);
+    const editor = createEditor({ graph: source.graph });
+    editor.select(original.map(node => node.id));
+    const { html } = await editor.prepareCopy();
+    const { nodes, blobs } = await parseFigmaClipboard(html);
+    const wire = nodes.find(node => node.name === "Card");
+    const [drop, inset] = wire.effects;
+    assert.equal(drop.xVar.dataType, "ALIAS");
+    assert.equal(drop.yVar.dataType, "ALIAS");
+    assert.deepEqual(inset.xVar.value.expressionValue.expressionArguments[1], drop.xVar);
+    assert.deepEqual(inset.yVar.value.expressionValue.expressionArguments[1], drop.yVar);
+    check(materializeFigFragment(nodes, blobs).graph, -8, 12);
+    const doc = target.graph;
+    await withClipboard(source.graph, doc, async ({ copy, paste, view }) => {
+      const payload = await copy(original);
+      const copied = await parseFigmaClipboard(payload);
+      check(materializeFigFragment(copied.nodes, copied.blobs).graph, -8, 12);
+      const before = view.snapshot(), clipboard = written;
+      for (const fields of [
+        { xVar: { ...drop.xVar, resolvedDataType: "COLOR" } },
+        { yVar: { ...drop.yVar, value: { alias: { assetRef: { key: "missing" } } } } },
+        { type: "FOREGROUND_BLUR" },
+      ]) {
+        const mixed = nodes.map(node => node === wire ? { ...wire, effects: [{ ...drop, ...fields }, inset] } : node);
+        await assert.rejects(paste(encodeFigmaClipboard(mixed, blobs, 44), undefined, false, "No fallback"),
+          { code: "UNSUPPORTED_CONTENT" });
+        assert.equal(written, clipboard);
+        assert.deepEqual(view.snapshot(), before);
+        assert.equal(layers(doc).length + doc.variables.size + doc.variableCollections.size, 0);
+      }
+      const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
+      await paste(html);
+      check(doc, -8, 12);
+      send({ kind: "undo" });
+      assert.equal(layers(doc).length + doc.variables.size + doc.variableCollections.size, 0);
+      await paste(payload);
+      const ids = check(doc, -8, 12);
+      const [modes] = doc.variableCollections.values();
+      send({ kind: "variableMode", id: layers(doc)[1].id, collectionId: modes.id,
+        modeId: modes.modes.find(mode => mode.name === "Reverse").modeId });
+      check(doc, 7, -3);
+      send({ kind: "undo" });
+      check(doc, -8, 12);
+      send({ kind: "variableValue", id: ids.Horizontal, modeId: modes.defaultModeId, value: 15 });
+      check(doc, 15, 12);
+      send({ kind: "variableValue", id: ids.Vertical, modeId: modes.defaultModeId, value: -10 });
+      check(doc, 15, -10);
+      send({ kind: "undo" });
+      check(doc, 15, 12);
+      send({ kind: "redo" });
+      check(doc, 15, -10);
+      check(source.graph, -8, 12);
+    });
+    await withClipboard(doc, doc, async ({ cut, paste, view }) => {
+      const ids = check(doc, 15, -10);
+      const payload = await cut([layers(doc)[1]]);
+      const [modes] = doc.variableCollections.values();
+      const edit = { kind: "variableValue", id: ids.Horizontal, modeId: modes.defaultModeId };
+      assert.equal(view.apply(view.request({ ...edit, value: -2e38 })).reason, undefined);
+      const before = view.snapshot();
+      await assert.rejects(paste(payload), { code: "UNSUPPORTED_CONTENT" });
+      assert.deepEqual(view.snapshot(), before);
+      assert.equal(layers(doc).length, 1);
+      assert.equal(view.apply(view.request({ ...edit, value: -5 })).reason, undefined);
+      await paste(payload);
+      assert.deepEqual(check(doc, -5, -10), ids);
+    });
+    await reopen(target, graph => check(graph, -5, -10));
+  } finally {
+    target.close();
+    source.close();
+  }
+  console.log("PASS signed shadow offsets: both axes, scales, modes, rollback, edits, history, Cut/Paste and FIG reopen");
+}
+
 async function deletedShadowCollection() {
   const graph = new SceneGraph();
   const [page] = graph.getPages();
@@ -2659,7 +2775,7 @@ async function effectDependencyIsolation() {
   });
   style.source.id = "1:500";
   const token = seed.createVariable("Shadow radius", "FLOAT", seed.createCollection("Effects").id, 3);
-  const field = "effects/0/offsetX";
+  const field = "effects/0/spread";
   const libraryStyle = { assetRef: { key: "missing-effect-style" } };
   const libraryAlias = {
     dataType: "ALIAS", resolvedDataType: "FLOAT", value: { alias: { assetRef: { key: "missing-shadow-radius" } } },
@@ -2669,7 +2785,7 @@ async function effectDependencyIsolation() {
     ["Unbound", {}],
     ["Local style", { effectStyleId: style.source.id }],
     ["Missing style", {}, { styleIdForEffect: libraryStyle }],
-    ["Local offset binding", { boundVariables: { [field]: token.id }, variableBindingScales: { [field]: 2 } }],
+    ["Local spread binding", { boundVariables: { [field]: token.id }, variableBindingScales: { [field]: 2 } }],
     ["Missing binding", {}, { effects: [rawEffect] }],
   ];
   for (const [i, [name, props, raw]] of cases.entries()) {
@@ -2705,7 +2821,7 @@ async function effectDependencyIsolation() {
     assert.deepEqual(snapshot.styleDefinitions.map(node => node.name), [style.name]);
     const reference = await parseFigmaClipboard(html);
     const wireStyle = reference.nodes.find(node => node.name === styled.name).styleIdForEffect;
-    const wireBinding = reference.nodes.find(node => node.name === bound.name).effects[0].xVar;
+    const wireBinding = reference.nodes.find(node => node.name === bound.name).effects[0].spreadVar;
     assert.ok(wireStyle?.guid);
     assert.deepEqual(reference.nodes.find(node => node.styleType === "EFFECT").guid, wireStyle.guid);
     assert.equal(wireBinding?.dataType, "EXPRESSION");
@@ -2717,7 +2833,7 @@ async function effectDependencyIsolation() {
     const wireCases = [
       [styled.name, { styleIdForEffect: wireStyle }],
       [missingStyle.name, { styleIdForEffect: libraryStyle }],
-      [bound.name, { effects: [{ ...ordinary.effects[0], xVar: wireBinding }] }],
+      [bound.name, { effects: [{ ...ordinary.effects[0], spreadVar: wireBinding }] }],
       [missingBinding.name, { effects: [{ ...ordinary.effects[0], radiusVar: libraryAlias }] }],
     ];
     await withClipboard(graph, graph, async ({ copy, cut, paste, view }) => {
@@ -3270,6 +3386,7 @@ await pasteInPlaceAtFrameEdge();
 await pastePageContainers();
 await effectDependencyIsolation();
 await shadowRadiusBindings();
+await shadowOffsetBindings();
 await deletedShadowCollection();
 await paintedStrokeClipboard();
 await shadowClipboard("INNER_SHADOW");
