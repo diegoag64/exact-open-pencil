@@ -279,10 +279,65 @@ async function run(engine, origin) {
     assert.deepEqual([(await card(b.id)).x, (await card(b.id)).y], [96, 40]);
     assert.equal((await card(a.id)).x, 300);
     await shot("fresh-undo");
-    await byId("undo").click();
+
+    await button("Regenerate").click();
+    const stopped = await turn("B");
+    assert.equal(stopped.open.prompt, current.open.prompt);
+    const abandoned = move(b, 240, 160);
+    await stopped.preview("replacement", abandoned);
+    await expect(latest).toContainText("Preview at X 240, Y 160");
+    await expect.poll(previewPixels).toBeGreaterThan(100);
+    await checkRevision(6);
+    await shot("retry-preview");
+    await button("Stop").click();
+    assert.equal((await next("B", "abort")).id, stopped.open.id);
+    const discarded = { state: "stopped", calls: ["discarded"] };
+    assert.deepEqual((await settled(b.id, 4)).at(-1), discarded);
+    await expect(latest).toContainText("Move · Discarded");
+    await expect(button("Undo reply")).toHaveCount(0);
+    await expect.poll(previewPixels).toBe(0);
+    await checkRevision(6);
+    assert.equal((await card(b.id)).x, 96);
+    await shot("retry-stopped");
+
+    await button("Regenerate").click();
+    const live = await turn("B");
+    assert.notEqual(live.open.id, stopped.open.id);
+    assert.equal(live.open.prompt, stopped.open.prompt);
+    await live.preview("replacement", move(b, 300, 160));
+    await expect(latest).toContainText("Preview at X 300, Y 160");
+    await stopped.commit("replacement", abandoned);
+    // Observe a later message on this port before allowing the live commit.
+    await live.preview("replacement", fresh);
+    await expect(latest).toContainText("Preview at X 320, Y 160");
+    await expect.poll(previewPixels).toBeGreaterThan(100);
+    await checkRevision(6);
+    assert.equal((await state(b.id)).preview.revision, 6);
+    await expect(button("Undo reply")).toHaveCount(0);
+    assert.equal((await card(b.id)).x, 96);
+    await shot("retry-late");
+    await live.commit("replacement", fresh);
+    await live.commit("replacement", fresh);
+    await live.done();
+    assert.deepEqual((await settled(b.id, 5)).slice(-2), [
+      discarded, { state: "completed", calls: ["committed"] },
+    ]);
     await checkRevision(7);
+    await expect.poll(previewPixels).toBe(0);
+    await expect(x).toHaveValue("320");
+    assert.deepEqual([(await card(b.id)).x, (await card(b.id)).y], [320, 160]);
+    await shot("retry-committed");
+    await button("Undo reply").click();
+    await checkRevision(8);
+    await expect(latest).toContainText("Move · Undone");
+    await expect(button("Undo reply")).toHaveCount(0);
+    assert.deepEqual([(await card(b.id)).x, (await card(b.id)).y], [96, 40]);
+    assert.equal((await card(a.id)).x, 300);
+    await shot("retry-undone");
+    await byId("undo").click();
+    await checkRevision(9);
     assert.equal((await card(b.id)).x, 40);
-    console.log("Retry after stale refusal moved once to x=320, Undo reply restored x=96, document Undo restored x=40");
+    console.log("Stopped commit ignored during retry, Undo reply restored x=96, document Undo restored x=40");
 
     await control(b.id, "send", "Close me");
     await turn("B");
