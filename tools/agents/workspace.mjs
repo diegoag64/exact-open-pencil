@@ -647,6 +647,60 @@ async function run(engine, origin) {
     assert.deepEqual(await projection(c.id), { ...edited, revision: 4 });
     console.log("Retry opened and committed in its own tab, Undo reply preserved both manual histories");
 
+    const survivor = await projection(d.id);
+    const survivorChat = await state(d.id);
+    assert.equal(survivor.redo, "Move");
+    const owner = await holdRetry("E");
+    await byId("close").click();
+    await byId("close-cancel").click();
+    await expect(button("Stop")).toBeEnabled();
+    assert.deepEqual(await page.evaluate(() => window.providers.E.received.map(message => message.type)),
+      ["credential", "credential"]);
+    await shot("close-pending");
+    await byId("close").click();
+    await byId("close-discard").click();
+    await expect(byId("tab-" + owner.tab.id)).toHaveCount(0);
+    assert.equal((await next("E", "abort")).id, owner.held.id);
+    assert.equal(await state(owner.tab.id), undefined);
+    assert.deepEqual(await projection(d.id), survivor);
+
+    // The new document reuses the local request number on a different port.
+    const newcomer = await holdRetry("F");
+    assert.notEqual(newcomer.tab.id, owner.tab.id);
+    assert.equal(newcomer.held.id, owner.held.id);
+    const newChat = await state(newcomer.tab.id);
+    await reply("E", { type: "credential", id: owner.held.id, credential: secret, witness: true });
+    assert.equal(await page.evaluate(id => window.testAgentControl(id, "regenerate"), owner.tab.id), false);
+    await expect(chat.getByRole("status")).toHaveText("Streaming");
+    await expect.poll(previewPixels).toBe(0);
+    assert.deepEqual(await state(newcomer.tab.id), newChat);
+    assert.deepEqual(await projection(newcomer.tab.id), newcomer.edited);
+    assert.deepEqual(await projection(d.id), survivor);
+    await shot("close-late");
+    await button("Stop").click();
+    assert.equal((await next("F", "abort")).id, newcomer.held.id);
+    assert.deepEqual(await settled(newcomer.tab.id, 2), [failedLookup, stoppedLookup]);
+    await byId("undo").click();
+    await checkRevision(3);
+    const undone = await projection(newcomer.tab.id);
+    assert.deepEqual(undone, { ...other, rows: [{ id: newcomer.tab.layer, x: 40, y: 40 }] });
+    await byId("tab-" + d.id).click();
+    await checkRevision(5);
+    assert.deepEqual(await projection(d.id), survivor);
+    assert.deepEqual(await state(d.id), survivorChat);
+    await byId("redo").click();
+    await checkRevision(6);
+    await expect(x).toHaveValue("96");
+    assert.deepEqual(await projection(d.id), { ...ownerEdit, revision: 6, redo: "Move" });
+    assert.deepEqual(await projection(newcomer.tab.id), undone);
+    assert.deepEqual(await projection(c.id), { ...edited, revision: 4 });
+    for (const key of ["E", "F"]) {
+      assert.deepEqual(await page.evaluate(key => window.providers[key].received.map(message => message.type), key),
+        ["credential", "credential", "abort"]);
+    }
+    await shot("close-redo");
+    console.log("Discard aborted the pending retry, late answer opened no stream, new Undo and surviving Redo passed");
+
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");
   } finally {

@@ -514,5 +514,51 @@ await check(async () => {
   assert.equal(agent.received.length, 3);
 });
 
+await check(async () => {
+  const survivor = fixture();
+  const { canvas } = survivor;
+  canvas.apply(canvas.request(survivor.move(30)));
+  canvas.apply(canvas.request({ kind: "undo" }));
+  const history = canvas.sync(-1);
+  assert.ok(history.undo && history.redo);
+
+  const { f, agent, replacement } = await pendingLookupRetry("failed", "during retry");
+  const closedDocument = f.canvas.sync(-1);
+  const lastChat = f.state.published;
+  f.host.close();
+  assert.equal((await agent.next("abort")).id, replacement.id);
+  f.host.close();
+
+  const next = await pendingLookupRetry("failed", "during retry");
+  assert.equal(next.replacement.id, replacement.id);
+  const waiting = next.f.state.published;
+  const manual = next.f.canvas.sync(-1);
+  // Simulate a message already dispatched when the port closed. Posting
+  // through the disconnected peer alone could never exercise the receiver.
+  const data = { type: "credential", id: replacement.id, credential: "closed fixture" };
+  agent.host.dispatchEvent(new MessageEvent("message", { data }));
+  await f.host.control("regenerate");
+  await next.f.host.control("snapshot");
+  assert.deepEqual(next.f.state.published, waiting);
+  assert.deepEqual(next.f.canvas.sync(-1), manual);
+  assert.deepEqual(canvas.sync(-1), history);
+  await next.f.host.control("stop");
+  assert.equal((await next.agent.next("abort")).id, next.replacement.id);
+  next.f.canvas.apply(next.f.canvas.request({ kind: "undo" }));
+  assert.equal(next.f.x(), 0);
+  const undone = next.f.canvas.sync(-1);
+  assert.equal(undone.revision, manual.revision + 1);
+  assert.equal(undone.redo, manual.undo);
+  canvas.apply(canvas.request({ kind: "redo" }));
+  assert.equal(survivor.x(), 30);
+  assert.equal(canvas.sync(-1).revision, history.revision + 1);
+  assert.deepEqual(next.f.canvas.sync(-1), undone);
+  assert.deepEqual(f.canvas.sync(-1), closedDocument);
+  assert.equal(f.state.published, lastChat);
+  assert.equal(f.state.changes, 0);
+  assert.deepEqual(agent.received.map(message => message.type), ["credential", "credential", "observed", "abort"]);
+  assert.deepEqual(next.opened(), []);
+});
+
 for (const port of open) port.close();
 console.log("Agent host wiring checks passed:", checks);

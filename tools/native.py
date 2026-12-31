@@ -1246,7 +1246,8 @@ def verify_agents(product, folder, visual_out):
                  "agent-retry-committed.png", "agent-retry-undone.png",
                  "agent-revoke-preview.png", "agent-revoke-late.png",
                  "agent-lookup-pending.png", "agent-lookup-revoked.png", "agent-lookup-undo.png",
-                 "agent-switch-other.png", "agent-switch-preview.png", "agent-switch-commit.png", "agent-switch-undo.png"):
+                 "agent-switch-other.png", "agent-switch-preview.png", "agent-switch-commit.png", "agent-switch-undo.png",
+                 "agent-close-pending.png", "agent-close-late.png", "agent-close-redo.png"):
         assert (folder / name).stat().st_size > 0
         if visual_out:
             visual_out.mkdir(parents=True, exist_ok=True)
