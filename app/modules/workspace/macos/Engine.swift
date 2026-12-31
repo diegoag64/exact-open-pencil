@@ -1513,6 +1513,11 @@ struct RoomStatus: Decodable, Equatable {
                        "threadId": threadId, "pane": pane])
   }
 
+  func deleteRoomReply(roomId: String, pageId: String, visit: Int, threadId: String, replyId: String, pane: Int) async throws -> Bool {
+    try await request(["op": "roomDeleteReply", "roomId": roomId, "pageId": pageId, "visit": visit,
+                       "threadId": threadId, "replyId": replyId, "pane": pane])
+  }
+
   func request<T: Decodable>(_ request: [String: Any]) async throws -> T {
     var message = request
     message["fontCacheVersion"] = FontStore.version
