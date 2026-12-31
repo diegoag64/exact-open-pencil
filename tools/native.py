@@ -1240,7 +1240,7 @@ def verify_scoped_file_races(product, capture):
 def verify_agents(product, folder, visual_out):
     (folder / "welcome.done").touch()
     shutil.copy(ROOT / "tools/agents/companion.py", folder)
-    output = launch(product, folder, "agents", "wait:16000", "light",
+    output = launch(product, folder, "agents", "wait:30000", "light",
                     environment={"WITNESS_PYTHON": sys.executable})
     assert "agent replay passed" in output, next(
         (line for line in output.splitlines() if line.startswith("agent replay failed")), output)
@@ -1259,7 +1259,8 @@ def verify_agents(product, folder, visual_out):
                  "agent-switch-other.png", "agent-switch-preview.png", "agent-switch-commit.png", "agent-switch-undo.png",
                  "agent-close-pending.png", "agent-close-late.png", "agent-close-redo.png",
                  "agent-discard-preview.png", "agent-discard-late.png", "agent-discard-commit.png",
-                 "agent-discard-undo.png"):
+                 "agent-discard-undo.png", "agent-discard-second-preview.png", "agent-discard-second-late.png",
+                 "agent-discard-second-commit.png", "agent-discard-second-undo.png"):
         assert (folder / name).stat().st_size > 0
         if visual_out:
             visual_out.mkdir(parents=True, exist_ok=True)

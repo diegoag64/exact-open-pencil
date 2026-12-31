@@ -515,7 +515,10 @@ await check(async () => {
   assert.equal(agent.received.length, 3);
 });
 
-async function checkDiscard(duringPreview) {
+async function checkDiscard(stage) {
+  const duringPreview = stage !== "lookup";
+  const partial = stage === "second preview";
+  const callId = partial ? "two" : "one";
   const survivor = fixture();
   const { canvas } = survivor;
   canvas.apply(canvas.request(survivor.move(30)));
@@ -523,18 +526,23 @@ async function checkDiscard(duringPreview) {
   const history = canvas.sync(-1);
   assert.ok(history.undo && history.redo);
 
-  async function previewRetry({ f, agent, replacement, revision }, x) {
+  async function previewRetry({ f, agent, replacement, revision, original }, x, commitFirst = false) {
     const turn = await agent.resolveLookup(replacement.id, "retry fixture");
-    turn.preview("one", f.move(x));
-    await until(() => f.state.published.preview?.revision === revision, "the retry preview");
+    if (commitFirst) turn.commit("one", f.move(30));
+    turn.preview(callId, f.move(x));
+    const expected = revision + (commitFirst ? 1 : 0);
+    await until(() => f.state.published.preview?.revision === expected, "the retry preview");
+    const calls = commitFirst ? ["committed", "preview"] : ["preview"];
+    assert.deepEqual(f.turns(), [original, { state: "streaming", calls }]);
+    assert.equal(f.state.published.canUndo, false);
     assert.deepEqual(f.state.published.preview.intent, f.move(x));
-    assert.deepEqual([f.x(), f.state.changes], [20, 0]);
+    assert.deepEqual([f.x(), f.state.changes], commitFirst ? [30, 1] : [20, 0]);
     return turn;
   }
 
   const owner = await pendingLookupRetry("failed", "during retry");
   const { f, agent, replacement } = owner;
-  if (duringPreview) await previewRetry(owner, 40);
+  if (duringPreview) await previewRetry(owner, 40, partial);
   const closedDocument = f.canvas.sync(-1);
   const lastChat = f.state.published;
   // Bun drops the port's listeners on close. Retain the actual receiver
@@ -551,7 +559,7 @@ async function checkDiscard(duringPreview) {
   const waiting = next.f.state.published;
   const manual = next.f.canvas.sync(-1);
   const data = duringPreview
-    ? { type: "event", id: replacement.id, event: { type: "commit", callId: "one", intent: f.move(40) } }
+    ? { type: "event", id: replacement.id, event: { type: "commit", callId, intent: f.move(40) } }
     : { type: "credential", id: replacement.id, credential: "closed fixture" };
   receivers[0].call(agent.host, new MessageEvent("message", { data }));
   await new Promise(resolve => setImmediate(resolve));
@@ -561,8 +569,8 @@ async function checkDiscard(duringPreview) {
   assert.deepEqual(next.f.canvas.sync(-1), manual);
   assert.deepEqual(canvas.sync(-1), history);
   if (live) {
-    live.commit("one", next.f.move(50));
-    live.commit("one", next.f.move(50));
+    live.commit(callId, next.f.move(50));
+    live.commit(callId, next.f.move(50));
     live.done();
     await next.f.settled(2, "the surviving preview's commit");
     assert.deepEqual(next.f.turns(), [next.original, { state: "completed", calls: ["committed"] }]);
@@ -588,15 +596,16 @@ async function checkDiscard(duringPreview) {
   assert.deepEqual(next.f.canvas.sync(-1), undone);
   assert.deepEqual(f.canvas.sync(-1), closedDocument);
   assert.equal(f.state.published, lastChat);
-  assert.equal(f.state.changes, 0);
+  assert.equal(f.state.changes, partial ? 1 : 0);
   assert.deepEqual(agent.received.map(message => message.type),
     ["credential", "credential", "observed", ...(duringPreview ? ["open"] : []), "abort"]);
   assert.deepEqual(owner.opened(), duringPreview ? [replacement.id] : []);
   assert.deepEqual(next.opened(), duringPreview ? [replacement.id] : []);
 }
 
-await check(() => checkDiscard(false));
-await check(() => checkDiscard(true));
+await check(() => checkDiscard("lookup"));
+await check(() => checkDiscard("first preview"));
+await check(() => checkDiscard("second preview"));
 
 for (const port of open) port.close();
 console.log("Agent host wiring checks passed:", checks);

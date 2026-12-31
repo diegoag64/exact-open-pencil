@@ -23,9 +23,15 @@ def wait_for(path):
 
 
 call = "one"
-if mode == "partial":
+if mode in ("partial", "delayed-second"):
     print(move("commit", call, 180, 80))
     call = "two"
+if mode == "delayed-second":
+    mode = "delayed"
+if mode == "gated-second":
+    # Reuse the discarded call ID on the new document's first move.
+    call = "two"
+    mode = "gated"
 if mode in ("delayed", "revoke"):
     x = 240 if mode == "delayed" else 340
     print(move("preview", call, x))
