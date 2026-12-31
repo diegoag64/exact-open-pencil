@@ -187,8 +187,10 @@ success and failure, retry, recovery and two cancellations. The capture
 shows the expanded open with its 1–5 s bucket. Wrong phases, raw fields,
 a shifted duration, late completion, ignored opt-out and a ping each
 failed the replay. Exact Contract, web, macOS and test passed. Hostless
-verify retained the Step 14 findings. Supersession used a direct probe
-because UI commands serialize. Native diagnostics remain open.
+verify retained the Step 14 findings. Page navigation superseded a
+retry during a simulated font permission wait. Worker phase updates
+distinguish unsupported first pages from raster overflow after decode.
+Native diagnostics remain open.
 
 Next open step: compare local web import and export failures with the
 pinned document recorder, including private error fields, opt-out and
