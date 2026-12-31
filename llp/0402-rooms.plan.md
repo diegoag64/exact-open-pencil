@@ -66,6 +66,7 @@
 | `0402/native-browser-thread-delete` | Cancelling keeps both guests' drafts and saved conversation. Either guest can confirm deletion of the other's thread while both prompts are open. Both views clear the pin and Share entry in one revision and both FIGs retain the deleted thread and all replies. (Step 57) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-pin-drag` | A pin preview stays on the dragging guest. Native Escape and browser pointer cancellation preserve both saved anchors. Each drop moves the pin once on both guests and both FIGs retain the new canvas or layer anchor. A peer drop cancels a held native drag. (Step 58) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-share-thread` | After both guests move a pin, opening its thread from Share on either guest centers the latest anchor at that guest's zoom and focuses its Reply draft. Page drafts, selections, history, the peer's view and the conversation in both FIGs survive. (Step 59) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
+| `0402/native-browser-share-search` | After a pin changes layers, native and browser Share each find it by the new layer name and refuse the old name. Each guest keeps its search focus, centered pin, drafts and history. Both FIGs retain the moved thread under either query. (Step 60) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 
 ## Implementation
 
@@ -589,3 +590,14 @@ test passed. Hostless verify and governs repeated the earlier findings.
 Foreground input and shipping Safari remain open. Next, qualify
 Share search by the updated layer name on both guests as in
 Steps 17 and 43.
+
+[Step 60 evidence](../evidence/0402.md#step-60-mixed-native-and-browser-share-search)
+extends Step 59 from opening the pin to searching for its layer.
+Both Share lists rejected the old name and found #3 by its new name.
+Each guest kept its own query, drafts and view at revision 19.
+All four FIGs matched. Stale results, a missing layer match and stale
+saves failed the witness. Background AppKit, headless Chromium and
+the prepared Exact checks and test passed. Hostless verify and
+governs repeated the earlier findings. Foreground input and shipping
+Safari remain open. Next, qualify Only my threads with a peer reply
+and layer search on both guests as in Steps 18 and 44.
