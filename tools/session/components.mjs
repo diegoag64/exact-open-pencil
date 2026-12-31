@@ -1207,24 +1207,40 @@ function sharedSwapState({ graph, set, rows }) {
   };
 }
 
+function sharedSwitchFixture(generate) {
+  const fixture = sharedSwapFixture(generate, true);
+  const { graph, rows: [, dark] } = fixture;
+  const [page] = graph.getPages();
+  const pair = graph.createNode("COMPONENT", page.id, { name: "Pair" });
+  for (const name of ["Action", "Secondary"])
+    graph.createInstance(dark.member.id, pair.id, { name, isExposedInstance: true });
+  const peer = graph.createInstance(pair.id, page.id);
+  const editable = graph.createInstance(pair.id, page.id);
+  return { ...fixture, pair, peer, editable };
+}
+
 export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
   const { openArchive } = await import("../../engine/archive.mjs");
-  const port = sharedSwapFixture(ids(), true), core = sharedSwapFixture(ids(), true);
-  const { graph, set, rows: [light, dark], basic, premium, custom } = port;
+  const port = sharedSwitchFixture(ids()), core = sharedSwitchFixture(ids());
+  const { graph, set, rows: [light, dark], basic, premium, custom, pair, peer, editable } = port;
   const session = bindDocument("switch shared swap", graph);
   const source = createEditor({ graph: core.graph });
   // Property IDs are generated independently and may change on import. Match each
   // assignment to the actual set definition, including an explicit default value.
   const read = design => {
     const badge = design.getNode(set.id).componentPropertyDefinitions.find(def => def.type === "INSTANCE_SWAP");
-    return [light.inherited, light.explicit, dark.inherited, dark.explicit].map(({ id }) => {
-      const node = design.getNode(id);
-      return {
-        member: node.componentId,
-        assignments: Object.entries(node.componentPropertyAssignments).map(([key, value]) => [key === badge.id, value]),
-        badges: design.getChildren(id).map(child => child.componentId),
-      };
+    const occurrence = node => ({
+      member: node.componentId,
+      assignments: Object.entries(node.componentPropertyAssignments).map(([key, value]) => [key === badge.id, value]),
+      badges: design.getChildren(node.id).map(child => child.componentId),
     });
+    return {
+      page: [light.inherited, light.explicit, dark.inherited, dark.explicit].map(({ id }) => occurrence(design.getNode(id))),
+      pairs: [pair, peer, editable].map(({ id }) => ({
+        assignments: design.getNode(id).componentPropertyAssignments,
+        children: design.getChildren(id).map(node => [node.name, occurrence(node)]),
+      })),
+    };
   };
   const compare = () => {
     source.flushComponentSync();
@@ -1235,17 +1251,23 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
     const { propertyId } = send(writer, { kind: "componentPropertyExpose", id: light.layer.id,
       field: "INSTANCE_SWAP", name: "Badge" });
     const coreId = source.exposeComponentProperty(core.rows[0].layer.id, "INSTANCE_SWAP", "Badge");
+    compare();
     for (const layerId of [dark.layer.id, light.member.childIds[1]]) {
       send(writer, { kind: "componentSwapBind", id: set.id, layerId, propertyId });
       equal(source.bindComponentProperty(layerId, "INSTANCE_SWAP", coreId), true);
+      compare();
     }
-    for (const [row, value] of [[light, custom.id], [dark, basic.id]]) {
-      send(writer, { kind: "instancePropertySet", id: row.explicit.id, propertyId, value });
-      source.setInstanceComponentProperty(row.explicit.id, coreId, value);
+    const [action] = exposedInstances(graph, editable);
+    for (const [node, value] of [[light.explicit, custom.id], [dark.explicit, basic.id], [action, custom.id]]) {
+      send(writer, { kind: "instancePropertySet", id: node.id, propertyId, value });
+      source.setInstanceComponentProperty(node.id, coreId, value);
+      compare();
     }
-    compare();
-    for (const [row, value] of [[light, "Dark"], [dark, "Light"]]) {
-      for (const { id } of [row.inherited, row.explicit]) {
+    for (const [targets, value] of [
+      [[light.inherited, light.explicit], "Dark"],
+      [[dark.inherited, dark.explicit, action], "Light"],
+    ]) {
+      for (const { id } of targets) {
         const before = read(graph);
         send(writer, { kind: "instancePropertySet", id, propertyId: "prop:state", value });
         source.setInstanceComponentProperty(id, "prop:state", value);
@@ -1264,12 +1286,21 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
     send(writer, { kind: "componentPropertyDefault", id: set.id, propertyId, value: premium.id });
     source.setComponentPropertyDefault(set.id, coreId, premium.id);
     compare();
-    const expected = [
-      { member: dark.member.id, assignments: [], badges: [premium.id] },
-      { member: dark.member.id, assignments: [[true, custom.id]], badges: [custom.id] },
-      { member: light.member.id, assignments: [], badges: [premium.id, premium.id] },
-      { member: light.member.id, assignments: [[true, basic.id]], badges: [basic.id, basic.id] },
-    ];
+    const inherited = { member: dark.member.id, assignments: [], badges: [premium.id] };
+    const switched = { member: light.member.id, assignments: [[true, custom.id]], badges: [custom.id, custom.id] };
+    const pairState = actionState => ({
+      assignments: {},
+      children: [["Action", actionState], ["Secondary", inherited]],
+    });
+    const expected = {
+      page: [
+        inherited,
+        { member: dark.member.id, assignments: [[true, custom.id]], badges: [custom.id] },
+        { member: light.member.id, assignments: [], badges: [premium.id, premium.id] },
+        { member: light.member.id, assignments: [[true, basic.id]], badges: [basic.id, basic.id] },
+      ],
+      pairs: [pairState(inherited), pairState(inherited), pairState(switched)],
+    };
     equal(read(graph), expected);
     const reference = await parseFigFile((await figFormat.writeDocument(core.graph)).data);
     const reopened = await openArchive((await figFormat.writeDocument(graph)).data);

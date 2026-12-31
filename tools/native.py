@@ -1239,7 +1239,7 @@ def verify_agents(product, folder, visual_out):
                  "agent-stale-preview.png", "agent-stale-edit.png", "agent-stale-refused.png",
                  "agent-fresh-preview.png", "agent-fresh-commit.png", "agent-fresh-undo.png",
                  "agent-retry-preview.png", "agent-retry-stopped.png", "agent-lookup-late.png",
-                 "agent-lookup-failed-late.png", "agent-retry-late.png",
+                 "agent-lookup-failed-late.png", "agent-lookup-retry-late.png", "agent-retry-late.png",
                  "agent-retry-committed.png", "agent-retry-undone.png",
                  "agent-revoke-preview.png", "agent-revoke-late.png"):
         assert (folder / name).stat().st_size > 0
