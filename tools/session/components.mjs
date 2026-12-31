@@ -483,6 +483,15 @@ export async function linkTextArchiveCase(equal, ids, send) {
       equal(writer.apply(writer.request(bind)).reason, "invalid");
       port.graph.updateNode(locked.id, { locked: false });
     }
+    const textPathData = {
+      network: { vertices: [{ x: 0, y: 10 }, { x: 96, y: 10 }], segments: [], regions: [] },
+      normalizedSize: { x: 96, y: 20 }, tValue: 0, forward: true,
+    };
+    port.graph.updateNode(caption.id, { textPathData });
+    equal(controls("edit").linkable, []);
+    equal(writer.apply(writer.request(bind)).reason, "invalid");
+    equal([caption.text, caption.textPathData], ["Caption", textPathData]);
+    port.graph.updateNode(caption.id, { textPathData: null });
     for (const layer of [label, port.icon, port.protectedLabel, port.graph.getChildren(inherited.id)[2]])
       equal(writer.apply(writer.request({ ...bind, layerId: layer.id })).reason, "invalid");
     equal(writer.apply(writer.request({ ...bind, propertyId: "missing" })).reason, "invalid");

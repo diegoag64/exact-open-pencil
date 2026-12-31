@@ -576,7 +576,7 @@ function propertyError(graph, page, intent) {
         propertyExposureOwner(graph, layer, binding)?.id !== id) return "invalid";
     if (binding === "TEXT") {
       const def = node.componentPropertyDefinitions.find(item => item.id === propertyId);
-      return def?.type === "TEXT" && typeof def.defaultValue === "string" &&
+      return def?.type === "TEXT" && typeof def.defaultValue === "string" && canLinkText(layer) &&
         !layer.componentPropertyReferences.some(ref => ref.field === "TEXT") ? null : "invalid";
     }
     if (visibility) {
@@ -647,6 +647,11 @@ function propertyTargetError(graph, page, node, swap = false) {
     return !source?.locked || getNodeEditCapability(graph, source.id).editable;
   });
   return blocked ? "invalid" : null;
+}
+
+// A default or override without replacement glyphs can erase an imported text path.
+function canLinkText(layer) {
+  return !layer.textPathData;
 }
 
 function canExposeField(graph, node, field) {
@@ -852,7 +857,7 @@ export function projectPropertyControls(graph, page, node, projected) {
   });
   if (definition && projected.access === "edit") {
     const visibilitySources = sources.filter(source => source.fields.includes("VISIBLE"));
-    const textSources = sources.filter(source => source.fields.includes("TEXT"));
+    const textSources = sources.filter(source => source.fields.includes("TEXT") && canLinkText(graph.getNode(source.id)));
     for (const property of properties) {
       if (property.type === "TEXT" && typeof property.value === "string") property.linkable = textSources;
       if (property.type === "BOOLEAN" && (property.value === "true" || property.value === "false")) {
