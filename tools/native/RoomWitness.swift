@@ -844,6 +844,41 @@ extension Board {
           window.makeFirstResponder(search), let query = search.currentEditor() as? NSTextView else {
       throw Failure("Could not focus native Share search")
     }
+    guard let sort = find(controls, "room-comment-sort") as? NSPopUpButton,
+          sort.accessibilityLabel() == "Filter and sort", sort.itemTitles == ["Newest first", "Oldest first"],
+          sort.indexOfSelectedItem == 0, sort.isEnabled, !sort.isHiddenOrHasHiddenAncestor,
+          searchIndex > 0, controls.stops[searchIndex - 1] === sort, let sortMenu = sort.menu else {
+      throw Failure("Missing native Share thread sorting")
+    }
+    func checkOrder(_ expected: [String]) throws {
+      let rows = list.string.components(separatedBy: "\n\n")
+      let options = picker.itemArray.dropFirst().filter { !$0.isHidden }
+      guard rows.count == expected.count, options.count == expected.count,
+            zip(rows, expected).allSatisfy({ $0.contains($1) }),
+            zip(options, expected).allSatisfy({ $0.title.contains($1) }) else {
+        throw Failure("Wrong Share list or Reply order for " + expected.joined(separator: ", "))
+      }
+    }
+    try checkOrder([second.text, first.text])
+    // Exercise equal start times without depending on two real posts sharing a millisecond.
+    let savedComments = native.room?.comments
+    let tied = ["Zulu", "Alpha"].map { title -> [String: Any] in
+      ["id": title, "pageId": page, "author": "Ada", "text": title, "createdAt": "9999-01-01T00:00:00.000Z",
+       "x": 0, "y": 0, "fill": ["r": 1, "g": 0, "b": 0, "a": 1], "resolved": false, "replies": []]
+    }
+    let extra = try JSONDecoder().decode([RoomComment].self, from: JSONSerialization.data(withJSONObject: tied))
+    native.room?.comments = .init(threads: roomComments + extra)
+    try checkOrder(["Zulu", "Alpha", second.text, first.text])
+    sortMenu.performActionForItem(at: 1)
+    try checkOrder([first.text, second.text, "Zulu", "Alpha"])
+    native.room?.comments = savedComments
+    try checkOrder([first.text, second.text])
+    guard sort.indexOfSelectedItem == 1, picker.indexOfSelectedItem == 1,
+          input.stringValue == "Keep anchor draft", pageInput.stringValue == "Page draft",
+          try edgeColor(first) != idle else { throw Failure("Sorting changed selection, drafts or pin") }
+    guard let sortedPNG = try capture(content, content.bounds).representation(using: .png, properties: [:])
+    else { throw Failure("Missing sorted Share PNG") }
+    try sortedPNG.write(to: folder.appendingPathComponent("native-rooms-thread-sort.png"))
     func searchFor(_ text: String, _ expected: [RoomComment]) throws {
       type(text, in: query)
       content.layoutSubtreeIfNeeded()
@@ -854,6 +889,8 @@ extension Board {
         window.firstResponder === query else { throw Failure("Wrong Share matches for " + text) }
     }
     try searchFor("  SPACİNG  ", [second])
+    sortMenu.performActionForItem(at: 0)
+    try checkOrder([second.text])
     guard picker.selectedItem?.title.contains(first.text) == true, input.stringValue == "Keep anchor draft",
           roomPins(in: singlePane, index: 0, page: page, pan: .zero).pins.count == 2,
           try edgeColor(first) != idle else { throw Failure("Search changed the selected pin or reply target") }
@@ -872,6 +909,9 @@ extension Board {
     }
     try click("room-only-mine")
     try searchFor("", [first, second])
+    try checkOrder([second.text, first.text])
+    sortMenu.performActionForItem(at: 1)
+    try checkOrder([first.text, second.text])
     try await rename("native amber", to: "native amber")
     guard list.string == "No comments match.", picker.itemArray.dropFirst().allSatisfy(\.isHidden),
           picker.selectedItem?.title.contains(first.text) == true,
@@ -887,7 +927,10 @@ extension Board {
     guard list.string == "No comments match." else { throw Failure("Matched before participation") }
     let restored = Board(frame: .zero)
     defer { restored.dispose() }
-    guard let restoredFilter = find(RoomControls(board: restored), "room-only-mine") as? NSButton,
+    let restoredControls = RoomControls(board: restored)
+    guard let restoredSort = find(restoredControls, "room-comment-sort") as? NSPopUpButton,
+          restoredSort.indexOfSelectedItem == 1 else { throw Failure("Oldest first was not restored") }
+    guard let restoredFilter = find(restoredControls, "room-only-mine") as? NSButton,
           restoredFilter.state == .on else { throw Failure("Only my threads preference was not restored") }
     try searchFor("Adjusted", [])
     query.doCommand(by: #selector(NSResponder.insertNewline(_:)))
@@ -929,6 +972,14 @@ extension Board {
           mine.state == .on, let minePNG = try capture(content, content.bounds).representation(using: .png, properties: [:])
     else { throw Failure("Only my threads leaked to the peer or failed to capture") }
     try minePNG.write(to: folder.appendingPathComponent("native-rooms-my-threads.png"))
+    try click("room-only-mine")
+    try checkOrder([first.text, second.text])
+    guard let peerSort = find(peerControls, "room-comment-sort") as? NSPopUpButton,
+          peerSort.indexOfSelectedItem == 0, peerList.string.components(separatedBy: "\n\n").first?.contains(second.text) == true,
+          picker.selectedItem?.title.contains(first.text) == true, input.stringValue == "Keep anchor draft" else {
+      throw Failure("Peer reply reordered Share or lost the selected thread")
+    }
+    try click("room-only-mine")
     try searchFor("indigo", [first])
     try await chooseRoomThread(first.text, picker: picker)
     guard editor(first)?.string == "Keep anchor draft" else { throw Failure("Filtered result lost Reply focus") }
@@ -965,6 +1016,13 @@ extension Board {
     try press(point(second))
     guard editor(second)?.string == "Keep spacing draft" else { throw Failure("Remote resolution lost the other draft") }
     try click("room-show-resolved")
+    try checkOrder([first.text, second.text])
+    sortMenu.performActionForItem(at: 0)
+    try checkOrder([second.text, first.text])
+    guard editor(second)?.string == "Keep spacing draft", pageInput.stringValue == "Page draft" else {
+      throw Failure("Sorting resolved comments changed the active draft")
+    }
+    print("PASS native Share sorted by start time with stable ties, filters, live replies and local drafts")
     try press(point(first))
     guard editor(first)?.string == "Keep anchor draft" else { throw Failure("Resolved pin lost its reply draft") }
     try click("room-show-resolved")
