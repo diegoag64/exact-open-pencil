@@ -79,6 +79,8 @@
 
 **Step 39.** Regenerate again before the stopped lookup answers. Deliver the old value while the fresh lookup waits. Require the stopped ID's receipt, the manual Undo step and both Redo IDs through preview. Only the fresh ID and value may open a stream. Commit X 340 twice with the reused call ID, require one new step and undo the reply to X 96.
 
+**Step 40.** Stop Step 39's fresh stream with the X 340 preview visible. Wait for its abort before delivering the held commit. Require a discarded call, a clear canvas overlay and the same stopped transcript at revision 8. Use document Redo twice to restore X 180 then X 320 with their original step IDs.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -159,4 +161,6 @@
 
 [Step 39 evidence](../evidence/0401.md#step-39-regenerate-before-the-stopped-lookup-answers) covers a fresh lookup waiting for its own answer. The stopped lookup's late answer left both Redo IDs intact through preview. The fresh stream committed X 340 once and Undo reply restored X 96. Six injected faults passed Step 38 and failed Step 39. Headless Chromium, WebKit, background AppKit and Exact host checks passed. Hostless verification and ownership findings matched the base.
 
-Next, stop the fresh request during preview and deliver its held commit after the abort. Check the overlay clears and document Redo restores X 180 then X 320 with the original step IDs. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 40 evidence](../evidence/0401.md#step-40-stop-the-fresh-preview) shows the X 340 overlay clearing on Stop. The late commit left the card at X 96 and revision 8 in headless Chromium, WebKit and background AppKit. Document Redo restored X 180 then X 320. The host verified the original IDs and caught seven injected faults that passed Step 39. Exact host checks passed. Hostless verification and ownership findings matched the base.
+
+Next, deliver the held commit after the first document Redo. Require the revision 9 receipt to preserve X 180, the partial count and the original replacement ID for Redo to X 320. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.

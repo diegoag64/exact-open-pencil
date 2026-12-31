@@ -35,7 +35,9 @@ if mode in ("gated-second", "branch"):
         destination = 400
     call = "two"
     mode = "gated"
-if mode in ("delayed", "revoke"):
+if mode == "hold-retry":
+    call = "two"
+if mode in ("delayed", "revoke", "hold-retry"):
     x = 240 if mode == "delayed" else 340
     print(move("preview", call, x))
     # The witness holds this complete event at the native reply boundary.
