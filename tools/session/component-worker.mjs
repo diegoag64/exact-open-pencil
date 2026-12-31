@@ -72,6 +72,29 @@ try {
     };
     const instance = async id => [layer(id).componentId, await painted(id)];
     try {
+      const swapBounds = [];
+      for (const visited of [true, false]) {
+        start();
+        await send("open", { name: "Bounds.fig", data: await (await fetch("/swap-bounds.fig")).arrayBuffer() });
+        if (visited) {
+          await send("nextPage");
+          await send("previousPage");
+        }
+        const [small, large, medium, card] = state.rows;
+        await select(card.id);
+        const propertyId = state.componentPropertyDefinitions[0].id;
+        const overflow = await ask("apply", { intent: {
+          kind: "componentPropertyDefault", id: card.id, propertyId, value: large.id,
+        } });
+        await send("refreshImages");
+        const unchanged = state.componentPropertyDefinitions[0].defaultValue === small.id;
+        await send("nextPage");
+        const refused = [overflow.error, state.revision, unchanged, await painted(state.rows[0].id)];
+        await send("previousPage");
+        await apply("componentPropertyDefault", { id: card.id, propertyId, value: medium.id });
+        await send("nextPage");
+        swapBounds.push([refused, state.revision, await painted(state.rows[0].id)]);
+      }
       start();
       const empty = (await send("new")).componentCommands;
       const invalid = (await ask("apply", { intent: { kind: "instanceCreate", componentId: "missing" } })).error;
@@ -481,7 +504,7 @@ try {
       const boundText = await probeBoundText();
       const variants = await probeVariants();
       const slots = await probeSlots();
-      return { empty, invalid, tooWide, noWrap, source, noOp, eligible, options, commands, created, combined, missing, unchanged,
+      return { swapBounds, empty, invalid, tooWide, noWrap, source, noOp, eligible, options, commands, created, combined, missing, unchanged,
         swapped, undone, redone, reset, detached, restored, reopened, reopenedDetached, short, wide, panes, libraryFlow, publishing,
         visibility, textProperty, mutation, nestedExposure, boundText, variants, slots };
     } finally {
@@ -820,6 +843,8 @@ try {
   });
   const { short, wide } = trace;
   assert.deepEqual(external, []);
+  for (const result of trace.swapBounds)
+    assert.deepEqual(result, [["Unsupported page contents", 0, true, [8032, 32]], 1, [8064, 32]]);
   assert.deepEqual(trace.empty, []);
   assert.equal(trace.invalid, "unknown-component");
   assert.equal(trace.tooWide, "Unsupported page contents");

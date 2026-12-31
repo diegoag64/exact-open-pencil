@@ -2705,6 +2705,24 @@ async function applyVariableOrStyleEdit(request) {
   });
 }
 
+// A default can extend the ink of an instance inside a much wider frame,
+// even on another page. Include the complete rasters in the same trial.
+function swapDefaultRoots(id) {
+  populateAllFigPages(graph);
+  const owner = graph.getNode(id);
+  const components = owner.type === "COMPONENT_SET" ? graph.getChildren(id) : [owner];
+  const roots = new Set();
+  for (const component of components) {
+    for (const instance of graph.getInstances(component.id)) {
+      const page = graph.getNode(graph.pageOf(instance.id));
+      if (!page || page.internalOnly) continue;
+      const root = graph.closest(instance.id, node => node.parentId === page.id);
+      if (root?.visible && root.type !== "SLIDE_GRID") roots.add(root.id);
+    }
+  }
+  return roots;
+}
+
 async function applyComponent(request, current, intent) {
   const { page, selection } = current;
   const inserting = intent.kind === "libraryInsert";
@@ -2725,8 +2743,10 @@ async function applyComponent(request, current, intent) {
   const variant = inserting ? undefined : switchedVariant(graph, intent);
   const set = intent.kind === "variantValueSet" ? graph.getNode(intent.id).parentId : variant?.parentId;
   // The chosen component can live on a different page with no instance here yet.
-  const componentId = definition?.id ?? set ?? propertySwapId(graph, intent) ?? intent.componentId;
-  const ids = [page, ...targets, ...(owner ? [owner.id] : []), ...(componentId ? [componentId] : [])];
+  const swap = propertySwapId(graph, intent);
+  const componentId = definition?.id ?? set ?? swap ?? intent.componentId;
+  const roots = swap && intent.kind === "componentPropertyDefault" ? swapDefaultRoots(intent.id) : new Set();
+  const ids = [page, ...targets, ...(owner ? [owner.id] : []), ...(componentId ? [componentId] : []), ...roots];
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: ids });
   const trial = bindDocument(crypto.randomUUID(), preview);
   try {
@@ -2738,19 +2758,21 @@ async function applyComponent(request, current, intent) {
     if (!supported(preview.getNode(page), preview)) throw new UnsupportedPage();
     const node = preview.closest(result.created ?? intent.id ?? targets[0],
       layer => layer.parentId === page);
-    if (node) {
-      if (![node.x, node.y, node.width, node.height].every(Number.isFinite) || !supportedBox(node))
-        throw new UnsupportedPage();
-      await withHeadlessExport(async renderer => {
-        try {
-          await prepareGraphFonts(preview, [node.id], { treatUnknownCoverageAsMissing: true });
-          await renderer.prepareForExport(preview, page, [node.id]);
-          withTextInkMeasurer(text => measureInk(renderer, text), () => checkRasterBounds(rasterBounds(preview, node)));
-        } finally {
-          renderer.nodePaths.clear();
+    if (node) roots.add(node.id);
+    if (roots.size) await withHeadlessExport(async renderer => {
+      try {
+        await prepareGraphFonts(preview, [...roots], { treatUnknownCoverageAsMissing: true });
+        for (const id of roots) {
+          const root = preview.getNode(id);
+          if (![root.x, root.y, root.width, root.height].every(Number.isFinite) || !supportedBox(root))
+            throw new UnsupportedPage();
+          await renderer.prepareForExport(preview, root.parentId, [id]);
+          withTextInkMeasurer(text => measureInk(renderer, text), () => checkRasterBounds(rasterBounds(preview, root)));
         }
-      });
-    }
+      } finally {
+        renderer.nodePaths.clear();
+      }
+    });
   } finally {
     trial.close();
   }

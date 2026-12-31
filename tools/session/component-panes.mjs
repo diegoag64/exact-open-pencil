@@ -1,5 +1,6 @@
 import { createDocumentGraph } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
+import { createComponentPropertyId } from "@open-pencil/scene-graph/components";
 
 const graph = createDocumentGraph("design", "light");
 const [definitions] = graph.getPages();
@@ -27,3 +28,26 @@ graph.createNode("COMPONENT", set.id, {
   name: "State=Alt", x: 64, width: 60, height: 40,
 });
 await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
+
+// The swap fits the definition but extends an instance's frame past 8192 px.
+const swaps = createDocumentGraph("design", "light");
+const [page] = swaps.getPages();
+const fills = [{ type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, opacity: 1, visible: true }];
+const small = swaps.createNode("COMPONENT", page.id, { name: "Small", width: 32, height: 32, fills });
+const large = swaps.createNode("COMPONENT", page.id, {
+  name: "Large", x: 60, width: 32, height: 32, clipsContent: false, fills,
+});
+swaps.createNode("RECTANGLE", large.id, { x: 300, width: 32, height: 32, fills });
+swaps.createNode("COMPONENT", page.id, { name: "Medium", x: 500, width: 64, height: 32, fills });
+const propertyId = createComponentPropertyId();
+const card = swaps.createNode("COMPONENT", page.id, {
+  name: "Card", x: 440, width: 32, height: 32, clipsContent: false,
+  componentPropertyDefinitions: [{ id: propertyId, name: "Accessory", type: "INSTANCE_SWAP", defaultValue: small.id }],
+});
+const child = swaps.createInstance(small.id, card.id);
+swaps.updateNode(child.id, { componentPropertyReferences: [{ propertyId, field: "INSTANCE_SWAP" }] });
+const frame = swaps.createNode("FRAME", swaps.addPage("Instances").id, {
+  name: "Strip", width: 32, height: 32, clipsContent: false, fills,
+});
+swaps.createInstance(card.id, frame.id, { x: 8000 });
+await Bun.write(process.argv[2], (await figFormat.writeDocument(swaps)).data);
