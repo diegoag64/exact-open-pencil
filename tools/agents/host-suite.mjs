@@ -515,6 +515,20 @@ await check(async () => {
   assert.equal(agent.received.length, 3);
 });
 
+async function previewRetry({ f, agent, replacement, revision, original }, callId, x, commitFirst = false) {
+  const turn = await agent.resolveLookup(replacement.id, "retry fixture");
+  if (commitFirst) turn.commit("one", f.move(30));
+  turn.preview(callId, f.move(x));
+  const expected = revision + (commitFirst ? 1 : 0);
+  await until(() => f.state.published.preview?.revision === expected, "the retry preview");
+  const calls = commitFirst ? ["committed", "preview"] : ["preview"];
+  assert.deepEqual(f.turns(), [original, { state: "streaming", calls }]);
+  assert.equal(f.state.published.canUndo, false);
+  assert.deepEqual(f.state.published.preview.intent, f.move(x));
+  assert.deepEqual([f.x(), f.state.changes], commitFirst ? [30, 1] : [20, 0]);
+  return turn;
+}
+
 async function checkDiscard(stage) {
   const duringPreview = stage !== "lookup";
   const partial = stage === "second preview";
@@ -526,23 +540,9 @@ async function checkDiscard(stage) {
   const history = canvas.sync(-1);
   assert.ok(history.undo && history.redo);
 
-  async function previewRetry({ f, agent, replacement, revision, original }, x, commitFirst = false) {
-    const turn = await agent.resolveLookup(replacement.id, "retry fixture");
-    if (commitFirst) turn.commit("one", f.move(30));
-    turn.preview(callId, f.move(x));
-    const expected = revision + (commitFirst ? 1 : 0);
-    await until(() => f.state.published.preview?.revision === expected, "the retry preview");
-    const calls = commitFirst ? ["committed", "preview"] : ["preview"];
-    assert.deepEqual(f.turns(), [original, { state: "streaming", calls }]);
-    assert.equal(f.state.published.canUndo, false);
-    assert.deepEqual(f.state.published.preview.intent, f.move(x));
-    assert.deepEqual([f.x(), f.state.changes], commitFirst ? [30, 1] : [20, 0]);
-    return turn;
-  }
-
   const owner = await pendingLookupRetry("failed", "during retry");
   const { f, agent, replacement } = owner;
-  if (duringPreview) await previewRetry(owner, 40, partial);
+  if (duringPreview) await previewRetry(owner, callId, 40, partial);
   const closedDocument = f.canvas.sync(-1);
   const lastChat = f.state.published;
   // Bun drops the port's listeners on close. Retain the actual receiver
@@ -555,7 +555,7 @@ async function checkDiscard(stage) {
 
   const next = await pendingLookupRetry("failed", "during retry");
   assert.equal(next.replacement.id, replacement.id);
-  const live = duringPreview ? await previewRetry(next, 50) : null;
+  const live = duringPreview ? await previewRetry(next, callId, 50) : null;
   const waiting = next.f.state.published;
   const manual = next.f.canvas.sync(-1);
   const data = duringPreview
@@ -606,6 +606,46 @@ async function checkDiscard(stage) {
 await check(() => checkDiscard("lookup"));
 await check(() => checkDiscard("first preview"));
 await check(() => checkDiscard("second preview"));
+
+await check(async () => {
+  const retry = await pendingLookupRetry("failed", "during retry");
+  const { f, agent, replacement, original, revision } = retry;
+  const manual = f.canvas.sync(-1);
+  const turn = await previewRetry(retry, "two", 40, true);
+  const committed = f.canvas.sync(-1);
+  await f.host.control("stop");
+  assert.equal((await agent.next("abort")).id, replacement.id);
+  assert.deepEqual(f.turns(), [original, { state: "stopped", calls: ["committed", "discarded"] }]);
+  const stopped = f.state.published;
+  assert.equal(stopped.preview, null);
+  assert.equal(stopped.canUndo, true);
+  assert.deepEqual(f.canvas.sync(-1), committed);
+
+  // Wait for the real port to dispatch the held event before reading back the host.
+  let received;
+  agent.host.addEventListener("message", ({ data }) => { received = data; }, { once: true });
+  turn.commit("two", f.move(40));
+  await until(() => received, "the stopped retry's second commit");
+  assert.deepEqual(received, {
+    id: replacement.id, type: "event", event: { type: "commit", callId: "two", intent: f.move(40) },
+  });
+  await f.host.control("snapshot");
+  assert.deepEqual(f.state.published, stopped);
+  assert.deepEqual(f.canvas.sync(-1), committed);
+
+  await f.host.control("undo");
+  assert.deepEqual(f.turns(), [original, { state: "stopped", calls: ["undone", "discarded"] }]);
+  assert.equal(f.state.published.canUndo, false);
+  const restored = f.canvas.sync(-1);
+  assert.deepEqual([f.x(), restored.revision, restored.undo, restored.redo],
+    [20, revision + 2, manual.undo, committed.undo]);
+  await f.host.control("undo");
+  assert.deepEqual(f.canvas.sync(-1), restored);
+  f.canvas.apply(f.canvas.request({ kind: "undo" }));
+  const undone = f.canvas.sync(-1);
+  assert.deepEqual([f.x(), undone.revision, undone.redo, f.state.changes], [0, revision + 3, manual.undo, 2]);
+  assert.deepEqual(agent.received.map(message => message.type), ["credential", "credential", "observed", "open", "abort"]);
+});
 
 for (const port of open) port.close();
 console.log("Agent host wiring checks passed:", checks);
