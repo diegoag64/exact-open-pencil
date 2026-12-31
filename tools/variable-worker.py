@@ -48,6 +48,7 @@ def main():
     parser.add_argument("--write-variable-expression-visual", type=Path, metavar="PNG")
     parser.add_argument("--write-css-picker-visual", type=Path, metavar="PNG")
     parser.add_argument("--write-css-completion-visual", type=Path, metavar="PNG")
+    parser.add_argument("--write-css-pill-visual", type=Path, metavar="PNG")
     control = parser.add_mutually_exclusive_group()
     control.add_argument("--negative-control", action="store_true", help="keep the saved boxes instead of measuring")
     control.add_argument("--base-admission", action="store_true", help="admit variable/style intents without installing the measurer")
@@ -122,6 +123,8 @@ def main():
         parser.error("--write-css-picker-visual requires --values")
     if args.write_css_completion_visual and not args.values:
         parser.error("--write-css-completion-visual requires --values")
+    if args.write_css_pill_visual and not args.values:
+        parser.error("--write-css-pill-visual requires --values")
     bun = runtime()
     print("OpenPencil", LEDGER["source"], "· Bun", LEDGER["bun"], flush=True)
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
@@ -228,6 +231,8 @@ def main():
             command.extend(["--write-css-picker-visual", args.write_css_picker_visual.resolve()])
         if args.write_css_completion_visual:
             command.extend(["--write-css-completion-visual", args.write_css_completion_visual.resolve()])
+        if args.write_css_pill_visual:
+            command.extend(["--write-css-pill-visual", args.write_css_pill_visual.resolve()])
         if args.base_admission:
             command.append("--base-admission")
         if args.values or args.styles:

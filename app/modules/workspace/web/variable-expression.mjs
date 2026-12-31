@@ -81,6 +81,124 @@ function completionRange(input, explicit) {
     return { caret, term, from: prefix ? last.to - 1 : caret - term.length, to, variablesOnly: false, prefix };
 }
 
+// Leave the source, clipboard and undo history in the textarea. Paint just
+// the resolved property names behind it, using the same UTF-16 offsets.
+function referencePills(input, references, catalog) {
+  const layer = input.previousElementSibling;
+  const hint = input.title;
+  const variables = new Map(catalog.map(item => [item.id, item]));
+  const titles = new Map(references.map(([property, text, id]) => {
+    const variable = variables.get(id);
+    return [property, [variable?.collectionName, variable?.name, text].join(" · ")];
+  }));
+  let ranges = [];
+  function syncScroll() {
+    layer.scrollTop = input.scrollTop;
+    layer.scrollLeft = input.scrollLeft;
+  }
+  function render() {
+    const source = input.value;
+    input.title = hint;
+    let cursor = 0;
+    ranges = [];
+    layer.replaceChildren();
+    for (const token of cssValueTokens(source)) {
+      if (token.kind !== "reference") continue;
+      const property = cssTokenProperty(token);
+      if (!titles.has(property)) continue;
+      const from = token.from + token.text.indexOf(property);
+      const to = from + property.length;
+      const pill = document.createElement("span");
+      pill.dataset.reference = property;
+      pill.textContent = property;
+      pill.title = titles.get(property);
+      layer.append(source.slice(cursor, from), pill);
+      ranges.push({ from, to, pill });
+      cursor = to;
+    }
+    // Preserve an empty last line when scrolling a multiline draft.
+    if (cursor) layer.append(source.slice(cursor), "\u200b");
+    syncScroll();
+  }
+  input.onscroll = syncScroll;
+  input.onpointerup = snap;
+  input.onkeyup = () => {
+    if (movement) snap();
+  };
+  input.onpointermove = ({ clientX, clientY }) => {
+    const hit = ranges.find(({ pill }) => [...pill.getClientRects()].some(rect =>
+      clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom));
+    const title = hit?.pill.title ?? hint;
+    if (input.title !== title) input.title = title;
+  };
+  // Native line and word moves can land inside a wrapped reference.
+  // Snap in the direction of travel so repeated moves make progress.
+  let movement;
+  function snap() {
+    const direction = movement;
+    movement = undefined;
+    const { selectionStart: start, selectionEnd: end, selectionDirection } = input;
+    const inside = offset => ranges.find(({ from, to }) => from < offset && offset < to);
+    const first = inside(start);
+    if (start === end) {
+      if (!first) return;
+      const nearest = start - first.from < first.to - start ? "from" : "to";
+      const edge = first[direction ?? nearest];
+      input.setSelectionRange(edge, edge);
+    } else {
+      const last = inside(end);
+      if (!first && !last) return;
+      const reverse = selectionDirection === "backward";
+      const left = first?.[reverse && direction ? direction : "from"] ?? start;
+      const right = last?.[!reverse && direction ? direction : "to"] ?? end;
+      input.setSelectionRange(left, right, selectionDirection);
+    }
+  }
+  function selectAdjacent(backward) {
+    const { selectionStart: start, selectionEnd: end } = input;
+    if (start !== end) return;
+    const adjacent = ranges.find(({ from, to }) => (backward ? to : from) === start);
+    if (!adjacent) return false;
+    input.setSelectionRange(adjacent.from, adjacent.to);
+    return true;
+  }
+  input.onbeforeinput = event => {
+    if (event.isComposing) return;
+    snap();
+    // Virtual keyboards may skip keydown. WebKit has already chosen its
+    // deletion range by beforeinput, so replace that edit explicitly.
+    if (event.cancelable && ["deleteContentBackward", "deleteContentForward"].includes(event.inputType) &&
+        selectAdjacent(event.inputType === "deleteContentBackward")) {
+      event.preventDefault();
+      document.execCommand("delete");
+    }
+  };
+  function keydown(event) {
+    snap();
+    if (["ArrowUp", "ArrowLeft", "Home", "PageUp"].includes(event.key)) movement = "from";
+    if (["ArrowDown", "ArrowRight", "End", "PageDown"].includes(event.key)) movement = "to";
+    if (event.key === "Backspace" || event.key === "Delete") {
+      if (event.metaKey) return;
+      selectAdjacent(event.key === "Backspace");
+      return;
+    }
+    const backward = event.key === "ArrowLeft";
+    // Let the browser handle modified arrows (word moves or history navigation).
+    if ((!backward && event.key !== "ArrowRight") || event.metaKey || event.ctrlKey || event.altKey) return;
+    const { selectionStart: start, selectionEnd: end, selectionDirection } = input;
+    if (!event.shiftKey && start !== end) return;
+    const reverse = selectionDirection === "backward";
+    const head = reverse ? start : end;
+    const adjacent = ranges.find(({ from, to }) => (backward ? to : from) === head);
+    if (!adjacent) return;
+    event.preventDefault();
+    const next = backward ? adjacent.from : adjacent.to;
+    const anchor = event.shiftKey ? (reverse ? end : start) : next;
+    input.setSelectionRange(Math.min(next, anchor), Math.max(next, anchor), next < anchor ? "backward" : "forward");
+  }
+  return { render, snap, keydown };
+}
+
 function createControls(row, variable, mode) {
   const controls = document.createElement("div");
   controls.className = "variable-css-expression";
@@ -126,7 +244,14 @@ function createControls(row, variable, mode) {
   const empty = document.createElement("div");
   empty.setAttribute("aria-live", "polite");
   picker.append(search, list, empty);
-  editor.append(trigger, input, error, picker);
+  const field = document.createElement("div");
+  field.className = "variable-css-field";
+  const layer = document.createElement("div");
+  layer.className = "variable-css-pills";
+  layer.dir = "ltr";
+  layer.setAttribute("aria-hidden", "true");
+  field.append(layer, input);
+  editor.append(trigger, field, error, picker);
   controls.append(editor, button, preview);
   row.append(controls);
   // A CSS draft is separate from both the literal and formula controls on this row.
@@ -139,8 +264,8 @@ function createControls(row, variable, mode) {
   return controls;
 }
 
-function showReferences(editor, references, catalog, labels, modeLabel) {
-  const [trigger, input, , picker] = editor.children;
+function showReferences(editor, input, references, catalog, labels, modeLabel, pills) {
+  const [trigger, , , picker] = editor.children;
   const [search, list, empty] = picker.children;
   trigger.textContent = labels.useVariable;
   trigger.setAttribute("aria-label", modeLabel(labels.useVariable));
@@ -240,6 +365,7 @@ function showReferences(editor, references, catalog, labels, modeLabel) {
     filter(selectedId);
   }
   input.onselectionchange = () => {
+    pills.snap();
     if (moved()) close();
   };
   input.onpointerdown = () => {
@@ -283,7 +409,8 @@ function showReferences(editor, references, catalog, labels, modeLabel) {
 export function showCssExpression(row, variable, mode, catalog, language, disabled, edit) {
   const controls = row.querySelector(".variable-css-expression") ?? createControls(row, variable, mode);
   const [editor, button, preview] = controls.children;
-  const [trigger, input, error, picker] = editor.children;
+  const [trigger, field, error, picker] = editor.children;
+  const input = field.lastElementChild;
   const search = picker.firstElementChild;
   const labels = cssLabels[language.toLowerCase()] ?? cssLabels.en;
   const multiple = variable.modes.length > 1;
@@ -291,7 +418,8 @@ export function showCssExpression(row, variable, mode, catalog, language, disabl
   input.title = labels.expressionHint;
   input.disabled = button.disabled = disabled;
   const modeLabel = action => multiple ? action + ": " + mode.name : action;
-  const { close, complete, navigate } = showReferences(editor, variable.cssReferences, catalog, labels, modeLabel);
+  const pills = referencePills(input, variable.cssReferences, catalog);
+  const { close, complete, navigate } = showReferences(editor, input, variable.cssReferences, catalog, labels, modeLabel, pills);
   const show = visible => {
     editor.hidden = !visible;
     const action = visible ? labels.removeExpression : labels.addExpression;
@@ -312,10 +440,12 @@ export function showCssExpression(row, variable, mode, catalog, language, disabl
   const reset = () => {
     input.defaultValue = input.value = mode.css;
     input.setSelectionRange(input.value.length, input.value.length);
+    pills.render();
     report("");
     show(!!mode.css);
   };
   if (!editor.matches(":focus-within") || disabled) reset();
+  else pills.render();
   const validate = () => {
     const css = input.value.trim();
     const problem = css && cssExpressionProblem(css, variable.effectiveUnit,
@@ -324,6 +454,7 @@ export function showCssExpression(row, variable, mode, catalog, language, disabl
     return !problem;
   };
   input.oninput = event => {
+    pills.render();
     report("");
     if (event.isComposing || !input.value || !["insertText", "deleteContentBackward"].includes(event.inputType))
       return close();
@@ -331,6 +462,7 @@ export function showCssExpression(row, variable, mode, catalog, language, disabl
   };
   input.onkeydown = event => {
     if (event.isComposing) return;
+    pills.keydown(event);
     if (event.ctrlKey && event.key === " ") {
       event.preventDefault();
       event.stopPropagation();
