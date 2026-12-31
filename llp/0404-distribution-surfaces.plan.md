@@ -100,7 +100,9 @@ adds the missing confirmation to web General settings. Chromium and WebKit
 kept the two events through Cancel and a rejected deletion, then cleared
 them on retry. Recording stayed off across reload and on after a second
 clear. The saved FIG stayed byte-identical. Removing Clear, resetting the
-preference or deleting copies each failed the replay. The capture shows
+preference or deleting copies each failed the replay. A delayed write
+in another tab restored an event after clearing until the adapter ordered
+accepted writes and deletion with Web Locks. The capture shows
 the confirmation over Home. Exact Contract, web, macOS and test passed.
 Hostless verify retained the Step 6 findings. Native recording remains open.
 

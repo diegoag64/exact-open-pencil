@@ -12,6 +12,38 @@ async function failedOpen(page) {
   await page.locator("output.error").filter({ hasText: "Could not open FIG" }).waitFor();
 }
 
+// Pause a different tab after accepting an event but before its first write.
+async function delayRecorder(page) {
+  await page.evaluate(() => {
+    const open = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function (...args) {
+      const request = open.apply(this, args);
+      if (args[0] !== "open-pencil-diagnostics") return request;
+      IDBFactory.prototype.open = open;
+      const listen = request.addEventListener.bind(request);
+      request.addEventListener = (type, handler, options) => {
+        if (type !== "success") return listen(type, handler, options);
+        listen(type, event => {
+          window.resumeRecorder = () => handler.call(request, event);
+        }, options);
+      };
+      return request;
+    };
+    window.recorded = new Promise(resolve => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args) {
+        if (this.name === "events") {
+          IDBObjectStore.prototype.put = put;
+          this.transaction.addEventListener("complete", () => resolve());
+        }
+        return put.apply(this, args);
+      };
+    });
+  });
+  await failedOpen(page);
+  await page.waitForFunction(() => !!window.resumeRecorder);
+}
+
 // Read the public database shape independently of the recorder. Don't create
 // an empty database before the workspace has had a chance to install its schema.
 async function events(page) {
@@ -187,4 +219,27 @@ export async function exerciseWorkspace(context, origin, expect, capture) {
   assert.deepEqual(await events(page), []);
   assert.equal(await page.evaluate(key => localStorage.getItem(key), preference), "true");
   assert.deepEqual(await savedCopy(page), copy);
+
+  await settings.keyboard.press("Escape");
+  await failedOpen(settings);
+  await expect.poll(() => events(settings)).toHaveLength(1);
+  const writer = await context.newPage();
+  await writer.goto(origin);
+  await delayRecorder(writer);
+  await settings.getByTestId("settings-open").click();
+  await toggle(settings).click();
+  await expect(toggle(settings)).toHaveAttribute("aria-pressed", "false");
+  await clear.click();
+  await confirm.click();
+  // Wait for either a queued clear or the old premature success, without a timer.
+  await settings.waitForFunction(async () =>
+    document.body.innerText.includes("Diagnostics cleared.") ||
+    (await navigator.locks.query()).pending.some(lock => lock.name === "open-pencil-diagnostics"));
+  await writer.evaluate(() => {
+    window.resumeRecorder();
+    return window.recorded;
+  });
+  await settings.getByText("Diagnostics cleared.", { exact: true }).waitFor();
+  assert.deepEqual(await events(settings), []);
+  assert.equal(await writer.evaluate(key => localStorage.getItem(key), preference), "false");
 }

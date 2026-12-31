@@ -39,16 +39,19 @@ def bundle_diagnostics(destination):
         for module in ("idb.ts", "events/document.ts"):
             shutil.copyfile(source / module, stage / module)
         recorder = (source / "recorder.ts").read_text()
+        queued_write = "pendingWrites.then(operation)"
         queued_clear = "enqueue(() => getStore().clear())\n    await pendingWrites"
-        if recorder.count(queued_clear) != 1:
-            raise ValueError("Review updated diagnostics clear queue")
-        (stage / "recorder.ts").write_text(recorder.replace(queued_clear, """const clearing = pendingWrites.then(() => {
+        if recorder.count(queued_write) != 1 or recorder.count(queued_clear) != 1:
+            raise ValueError("Review updated diagnostics write queue")
+        recorder = recorder.replace(queued_write, "queueDiagnostics(pendingWrites, operation)")
+        recorder = recorder.replace(queued_clear, """const clearing = queueDiagnostics(pendingWrites, () => {
       if (getStore() === memoryStore && typeof indexedDB !== 'undefined')
         store = createIDBDiagnosticsStore()
       return getStore().clear()
     })
     pendingWrites = clearing.catch(() => {})
-    await clearing"""))
+    await clearing""")
+        (stage / "recorder.ts").write_text("import { queueDiagnostics } from './settings.js'\n" + recorder)
         shutil.copyfile(ROOT / "engine/diagnostics-settings.mjs", stage / "settings.js")
         subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                         "--alias:@=" + str(SOURCE / "src"), "--outfile=" + str(destination)],
