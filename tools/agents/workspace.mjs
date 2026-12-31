@@ -1299,6 +1299,15 @@ async function run(engine, origin) {
         await byId("redo").click();
         await checkStopped(12, "manual-redo", firstOnly, 320, 80, null, stops);
       }
+      if (deliveryRevision === 12) {
+        await byId("undo").click();
+        await checkStopped(12, "first-undo", neither, 96, 40, "Move", stops);
+        await deliver(neither, 96, 40, "Move");
+        await byId("redo").click();
+        await checkStopped(13, "reply-redo", firstOnly, 180, 80, "Move", stops);
+        await byId("redo").click();
+        await checkStopped(14, "manual-redo", firstOnly, 320, 80, null, stops);
+      }
       assert.deepEqual(await page.evaluate(key => window.providers[key].received.map(message => message.type), key),
         [...resendMessages, "abort", "observed"]);
     }
@@ -1310,6 +1319,8 @@ async function run(engine, origin) {
     console.log("Late commit after both Redos kept X 320 and empty Redo, then Undo restored X 180");
     await stopFreshPreview("V", "pair-post-undo-", 11);
     console.log("Late commit after manual Undo kept X 180 and the partial reply through Redo to X 320");
+    await stopFreshPreview("W", "pair-two-undos-", 12);
+    console.log("Late commit after two Undos kept X 96 and Redo restored X 180 then X 320");
 
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");
