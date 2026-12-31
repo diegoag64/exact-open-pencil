@@ -1128,6 +1128,22 @@ try {
   };
   const renameRequests = () => tab.evaluate(() => window.variableRenameRequests);
   const variableBindings = () => tab.evaluate(() => workspace.state.variableBindings);
+  const holdVariableRefresh = () => tab.evaluate(() => {
+    const ask = workspace.ask.bind(workspace);
+    workspace.ask = async (worker, message) => {
+      if (message.op === "automationSnapshot") {
+        workspace.ask = ask;
+        await new Promise(resolve => { window.releaseVariableRefresh = resolve; });
+      }
+      return ask(worker, message);
+    };
+    workspace.refreshAutomationTab(workspace.active, workspace.tabs.get(workspace.active));
+  });
+  const releaseVariableRefresh = () => tab.evaluate(() => {
+    const release = window.releaseVariableRefresh;
+    delete window.releaseVariableRefresh;
+    release();
+  });
   const cssAction = (action, mode) => tab.getByRole("button", { name: action + " CSS expression: " + mode, exact: true });
   const expression = mode => tab.getByRole("textbox", { name: mode + ": CSS expression", exact: true });
   const dayCss = expression("Day"), nightCss = expression("Night");
@@ -1157,7 +1173,17 @@ try {
   await cssAction("Add", "Night").click();
   await nightCss.fill("50vw");
   assert.equal(await nightCss.evaluate(input => input.parentElement.querySelector("output").textContent), "≈ 550px");
+  await holdVariableRefresh();
+  await tab.waitForFunction(() => !!window.releaseVariableRefresh);
+  await releaseVariableRefresh();
+  await settled();
+  assert.ok(await nightCss.evaluate(input => input.matches(":focus") && input.value === "50vw"),
+    "background refresh keeps the focused CSS draft");
+  await holdVariableRefresh();
+  await tab.waitForFunction(() => !!window.releaseVariableRefresh);
   await nightCss.press("Tab");
+  assert.ok(await tab.evaluate(() => workspace.pendingInput()), "CSS commit waits for the background refresh");
+  await releaseVariableRefresh();
   await settled();
   assert.equal(await nightCss.inputValue(), "50vw");
   assert.deepEqual(await snapshot(), { ...cssBefore, revision: 2 });
@@ -1722,36 +1748,20 @@ try {
   await descriptionField.press("Enter");
   await tab.keyboard.insertText(coreDescription.description.split("\n")[1]);
   assert.equal(await descriptionField.inputValue(), coreDescription.description, "Enter inserts a newline");
-  const holdDescriptionRefresh = () => tab.evaluate(() => {
-    const ask = workspace.ask.bind(workspace);
-    workspace.ask = async (worker, message) => {
-      if (message.op === "automationSnapshot") {
-        workspace.ask = ask;
-        await new Promise(resolve => { window.releaseDescriptionRefresh = resolve; });
-      }
-      return ask(worker, message);
-    };
-    workspace.refreshAutomationTab(workspace.active, workspace.tabs.get(workspace.active));
-  });
-  await holdDescriptionRefresh();
-  const releaseDescriptionRefresh = () => tab.evaluate(() => {
-    const release = window.releaseDescriptionRefresh;
-    delete window.releaseDescriptionRefresh;
-    release();
-  });
-  await tab.waitForFunction(() => !!window.releaseDescriptionRefresh);
+  await holdVariableRefresh();
+  await tab.waitForFunction(() => !!window.releaseVariableRefresh);
   assert.ok(await descriptionField.isEditable(), "room refresh does not disable the focused description");
-  await releaseDescriptionRefresh();
+  await releaseVariableRefresh();
   await tab.waitForFunction(() => !workspace.tabs.get(workspace.active).automationRefresh && !workspace.busy);
   assert.equal(await descriptionField.inputValue(), coreDescription.description, "room refresh keeps the draft");
   assert.ok(await descriptionField.evaluate(input => input.matches(":focus")), "room refresh keeps editing focus");
   assert.deepEqual(await descriptionRequests(), [], "typing does not send an edit");
-  await holdDescriptionRefresh();
-  await tab.waitForFunction(() => !!window.releaseDescriptionRefresh);
+  await holdVariableRefresh();
+  await tab.waitForFunction(() => !!window.releaseVariableRefresh);
   await descriptionField.blur();
   assert.deepEqual(await descriptionRequests(), [], "a commit waits for the room refresh");
   assert.equal(await beforeUnloadPrevented(), true, "a queued description commit warns on reload");
-  await releaseDescriptionRefresh();
+  await releaseVariableRefresh();
   await settled();
   const descriptionEdit = { kind: "variableDescription", variableId: coreDescription.id, description: coreDescription.description };
   const checkDescription = async (description, revision, undo, redo) => {

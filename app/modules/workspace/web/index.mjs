@@ -3959,7 +3959,7 @@ class Workspace {
   }
   pendingInput() {
     // A submitted spacing edit can still be waiting for the camera reply.
-    const working = this.pendingEdits.some(edit => edit.spacing || edit.variableMetadata) ||
+    const working = this.pendingEdits.some(edit => edit.spacing || edit.variableMetadata || edit.variableValue) ||
       (this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit));
     const label = this.textSelection;
     const notesDraft = this.slideNotesTarget && !this.presentation && !this.slideNotesField?.disabled && this.slideNotesField.value !== this.slideNotesTarget.notes;
@@ -5160,9 +5160,16 @@ class Workspace {
       // A non-editing action (such as a zoom) can also own the worker.
       for (let i; !this.closed && (i = this.pendingEdits.findIndex(edit => edit.nudge)) >= 0;)
         await this.applyNudge(this.pendingEdits.splice(i, 1)[0]);
-      for (let i; !this.closed && (i = this.pendingEdits.findIndex(edit => edit.variableMetadata)) >= 0;) {
-        const { tab, variableMetadata } = this.pendingEdits.splice(i, 1)[0];
-        await this.applyBrowsedVariableMetadata(tab, variableMetadata);
+      for (let i; !this.closed && (i = this.pendingEdits.findIndex(edit => edit.variableMetadata || edit.variableValue)) >= 0;) {
+        const { tab, variableMetadata, variableValue } = this.pendingEdits.splice(i, 1)[0];
+        if (variableMetadata) await this.applyBrowsedVariableMetadata(tab, variableMetadata);
+        else {
+          // A room refresh may have removed the browsed variable or mode before blur committed.
+          const variable = this.state?.browsedVariable;
+          if (this.active === tab && variable?.id === variableValue.id && !variable.readOnly &&
+              this.state.access === "edit" && variable.modes.some(mode => mode.id === variableValue.modeId))
+            await this.applyOnce(variableValue);
+        }
       }
       followUp = this.afterEdit;
     } catch (error) {
@@ -9845,6 +9852,10 @@ class Workspace {
     const { variableId, modeId } = target.dataset;
     const intent = !target.disabled && this.variableValueIntent(variableId, modeId, readValue);
     if (!intent) return this.inspectVariableValues();
+    if (this.navigating && target.matches(".variable-css-source")) {
+      this.pendingEdits.push({ variableValue: intent, tab: this.active });
+      return;
+    }
     if (!this.editing) return this.apply(intent);
     this.pendingEdits.push({ variableValue: intent, detachAlias: !readValue,
       easingEdit: target.closest(".variable-easing") ? readValue : undefined });
@@ -10230,7 +10241,10 @@ class Workspace {
       const title = [variable.collectionName, variable.name, mode.name].join(" / ");
       const disabled = (this.busy && !this.editing) || variable.readOnly;
       if (mode.css !== undefined) {
-        showCssExpression(group.children[index], variable, mode, this.language, this.variableUnit.disabled,
+        const keepDraft = this.navigating && group.children[index].querySelector(".variable-css-source:focus");
+        const blocked = variable.readOnly || this.state.access !== "edit" || !!this.textSelection ||
+          (this.busy && !this.editing && !keepDraft);
+        showCssExpression(group.children[index], variable, mode, this.language, blocked,
           (input, cssSource) => this.editVariableValue(input, () => ({ cssSource })));
       }
       if (mode.alias) {
