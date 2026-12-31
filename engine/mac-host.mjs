@@ -3,6 +3,7 @@ import { setFigCanvasCompressor } from "@open-pencil/core/io/formats/fig";
 import { buildFigCanvas } from "../node_modules/@open-pencil/core/dist/io/formats/fig/export/compress.js";
 import { estimateTextSize } from "@open-pencil/core/layout";
 import { traceSmoothRect } from "@open-pencil/scene-graph/paths";
+import { liveReplies } from "@open-pencil/scene-graph/comments";
 import { automationSession, canRunAutomation, dispatch, editRoomComment, nativeDocumentStorage, UnsupportedPage, useInstalledFonts } from "./fig-document.mjs";
 import { createAutomationHost } from "./automation.mjs";
 import { fontFallbackEntry, fontManager } from "@open-pencil/core/text";
@@ -120,7 +121,8 @@ function roomStatus(includeComments = false) {
   if (includeComments && status.hasDocument) {
     const pageId = nativeDocumentStorage().state().page;
     status.comments = { pageId, threads: room.getComments({ pageId })
-      .map(({ id, author, text }) => ({ id, author, text })) };
+      .map(thread => ({ id: thread.id, author: thread.author, text: thread.text,
+        replies: liveReplies(thread).map(({ id, author, text }) => ({ id, author, text })) })) };
   }
   return status;
 }
@@ -331,7 +333,7 @@ async function exchange(message, signal) {
   if (message.op === "addRoomComment") {
     if (!room?.hasDocument() || room.roomId !== message.roomId) throw Error("Room changed");
     editRoomComment(room, { op: "roomAddComment", pageId: message.pageId, visit: message.visit,
-      x: message.x, y: message.y, text: message.text });
+      x: message.x, y: message.y, text: message.text, threadId: message.threadId });
     roomDocumentChanged();
     return "true";
   }

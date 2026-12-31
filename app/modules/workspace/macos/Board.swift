@@ -713,6 +713,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return try await engine.addRoomComment(text: text, roomId: room.id, pageId: state.page, visit: state.visit, at: point)
   }
 
+  func addRoomReply(text: String, tab: String, roomId: String, pageId: String, visit: Int, threadId: String) async throws -> Bool {
+    guard canPostRoomComment, active == tab, room?.id == roomId, state?.page == pageId, state?.visit == visit,
+          roomComments.contains(where: { $0.id == threadId }), let engine,
+          !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+    return try await engine.addRoomReply(text: text, roomId: roomId, pageId: pageId, visit: visit, threadId: threadId)
+  }
+
   func followRoomPeer(_ peerId: String?) {
     guard room != nil else { return }
     if peerId == nil {
