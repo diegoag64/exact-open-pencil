@@ -34,6 +34,10 @@ extension Board {
     let start, end: Endpoint?
   }
   private struct SpecSource: Decodable { let markdown: String }
+  private struct TokenSnapshot: Decodable {
+    let collectionId, modeId, trace: String
+    let variableId: String?
+  }
   private struct MarkdownTrace: Encodable {
     let phase, markdown, undo, redo: String
     let tree: GraphNode
@@ -311,6 +315,47 @@ extension Board {
       print("0302 L " + String(decoding: try JSONEncoder().encode(entry), as: UTF8.self))
     }
     try capture("0302-macos-links.png")
+
+    try await submit(["kind": "variableCollectionAdd", "name": "Theme"])
+    let tokens = try String(contentsOf: folder.appendingPathComponent("spec-tokens.md"), encoding: .utf8)
+    editSpecButton.performClick(nil)
+    try await settle()
+    guard let tokensEditor = testMarkdownSheet else { throw Failure("Missing token editor") }
+    tokensEditor.source.string = tokens
+    tokensEditor.apply.performClick(nil)
+    try await settle()
+    try await waitFor("Token edit did not close the editor") { testMarkdownSheet == nil }
+    @discardableResult
+    func recordTokens(_ phase: String) async throws -> TokenSnapshot {
+      if state?.specTarget == nil { try await draw(center(spec)) }
+      guard let engine, let state, state.specTarget == spec.id else { throw Failure("Missing token spec") }
+      let source = try await markdown()
+      let result: TokenSnapshot = try await engine.request(["op": "testSpecTokens", "id": spec.id,
+        "phase": phase, "markdown": source, "undo": state.undo ?? "", "redo": state.redo ?? ""])
+      print("0302 T " + result.trace)
+      try expect(source == tokens, "Changed token source at " + phase)
+      return result
+    }
+    func tokenHistory(_ edit: String) async throws {
+      key(6, "z", .command)
+      try await settle()
+      try await recordTokens("undo-" + edit)
+      key(6, "z", [.command, .shift])
+      try await settle()
+      try await recordTokens("redo-" + edit)
+    }
+    let theme = try await recordTokens("missing")
+    try await submit(["kind": "variableAdd", "type": "COLOR", "collectionId": theme.collectionId,
+      "name": "colors/accent", "value": ["r": 0, "g": 0.4, "b": 1, "a": 1]])
+    guard let accent = try await recordTokens("resolved").variableId else { throw Failure("Missing accent") }
+    try await tokenHistory("add")
+    try await submit(["kind": "variableValue", "id": accent, "modeId": theme.modeId,
+      "value": ["r": 0.6, "g": 0.2, "b": 1, "a": 1]])
+    try await recordTokens("changed")
+    try await tokenHistory("change")
+    try await reopen("fig")
+    try await recordTokens("reopen")
+    try capture("0302-macos-tokens.png")
 
     newBoard()
     try await settle()
