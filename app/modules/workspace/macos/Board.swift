@@ -722,6 +722,17 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       selectedRoomPin = nil
     }
   }
+
+  func centerRoomPin(_ thread: String, zoom: CGFloat) {
+    // Focusing Reply can start a Properties commit. paneCommand queues
+    // navigation behind that edit and resolves the updated anchor.
+    guard let state, let room, room.hasDocument else { return }
+    let pin = RoomPinSelection(tab: active, room: room.id, page: state.page,
+                               thread: thread, pane: state.activePane ?? 0)
+    selectedRoomPin = pin
+    paneCommand("zoomPane", index: pin.pane, zoom: zoom, pin: pin)
+  }
+
   var room: RoomStatus? { engine?.room }
   var openTabIds: Set<String> { Set(order) }
   var roomCommentTab: String { active }
@@ -3422,7 +3433,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   private var panes = [Pane]()
-  private var scale: CGFloat = 1
+  private(set) var scale: CGFloat = 1
   private var origin = CGPoint.zero
 
   override var isFlipped: Bool { true }
@@ -3905,7 +3916,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   private func paneCommand(_ op: String, index: Int, ids: [String]? = nil, zoom: CGFloat? = nil,
-                           cluster: RoomCount? = nil) {
+                           cluster: RoomCount? = nil, pin: RoomPinSelection? = nil) {
     guard start == nil, resizing == nil else { return }
     let splitting = op == "splitRight" || op == "splitDown"
     afterInspector { [weak self, tab = active, roomID = room?.id] in
@@ -3928,7 +3939,15 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if op == "zoomPane" {
         self.layoutSubtreeIfNeeded()
         let pane = self.panes.isEmpty ? self.singlePane : self.panes[index]
-        if let cluster {
+        if let pin, let zoom {
+          // Resolve the live tip after any inspector commit. Closing Share
+          // or switching panes while the edit settles clears the selection.
+          guard selectedRoomPin == pin, let thread = roomComments.first(where: { $0.id == pin.thread }) else { return }
+          let scale = min(256, max(minZoom, zoom))
+          guard (thread.x * scale).isFinite, (thread.y * scale).isFinite else { return }
+          clearHover()
+          message["camera"] = ["x": thread.x, "y": thread.y, "zoom": scale]
+        } else if let cluster {
           // An inspector commit can move a layer before the click runs.
           // Re-read the clicked members in this pane's current projection.
           guard active == tab, room?.id == roomID, room?.hasDocument == true,
@@ -3958,8 +3977,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         if splitting || op == "closePane" { self.anchors.removeAll() }
         else if !["focusPane", "selectAll", "selectInverse", "selectFontIssues", "fonts"].contains(op) { self.anchors.removeValue(forKey: index) }
         try self.show(result)
-        // Focus stays on Retry fonts. The notice moves it when it closes.
-        if op != "fonts" { self.window?.makeFirstResponder(self) }
+        // Leave focus with Retry fonts or the Reply field in Share.
+        if op != "fonts", pin == nil { self.window?.makeFirstResponder(self) }
       }
     }
   }
