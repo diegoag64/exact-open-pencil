@@ -4,6 +4,7 @@ import { until } from "@vueuse/core";
 import { appPreferences, updateSharingPreferences } from "@/app/settings/preferences/store";
 import { diagnostics, recordDocumentFailure, recordModelStepCompleted, useDiagnosticsSettings } from "@/app/diagnostics";
 import { diagnosticsEnvironment } from "@/app/diagnostics/environment";
+import { recordDiagnostic } from "@/app/diagnostics/recorder";
 import { scrubDiagnosticText } from "@/app/diagnostics/scrub";
 import { openReportDialog, REPORTS_ENABLED } from "@/app/reports/state";
 import { useReportDialog } from "@/app/reports/dialog";
@@ -50,6 +51,16 @@ export async function localLog() {
 export async function clearLog() {
   await diagnostics.clear();
   return { recent: diagnostics.recent(), stored: await diagnostics.list(), enabled: diagnosticsEnabled.value };
+}
+
+export async function pruneLog() {
+  diagnosticsEnabled.value = true;
+  for (let timestamp = 1; timestamp <= 52; timestamp++)
+    recordDiagnostic({ timestamp, name: "document.operation.failed", category: "document", level: "error" });
+  diagnosticsEnabled.value = false;
+  diagnosticsRetention.value = 50;
+  await diagnostics.prune(diagnosticsRetention.value);
+  return [diagnostics.recent(), await diagnostics.list()].map(events => events.map(event => event.timestamp));
 }
 
 export async function share({ consent, dailyPing, revoke, regrant }) {

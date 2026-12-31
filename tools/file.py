@@ -31,7 +31,7 @@ def bundle_palette(destination, native=False):
 
 def bundle_diagnostics(destination):
     # Keep the pinned recorder, schema and IndexedDB queue. Background writes
-    # may fall back to memory, but an explicit deletion must report failure.
+    # may fall back to memory, but explicit deletions must report failure.
     source = SOURCE / "src/app/diagnostics"
     with tempfile.TemporaryDirectory(dir=WORK) as path:
         stage = Path(path)
@@ -40,17 +40,25 @@ def bundle_diagnostics(destination):
             shutil.copyfile(source / module, stage / module)
         recorder = (source / "recorder.ts").read_text()
         queued_write = "pendingWrites.then(operation)"
-        queued_clear = "enqueue(() => getStore().clear())\n    await pendingWrites"
-        if recorder.count(queued_write) != 1 or recorder.count(queued_clear) != 1:
+        if recorder.count(queued_write) != 1:
             raise ValueError("Review updated diagnostics write queue")
         recorder = recorder.replace(queued_write, "queueDiagnostics(pendingWrites, operation)")
-        recorder = recorder.replace(queued_clear, """const clearing = queueDiagnostics(pendingWrites, () => {
-      if (getStore() === memoryStore && typeof indexedDB !== 'undefined')
-        store = createIDBDiagnosticsStore()
-      return getStore().clear()
-    })
-    pendingWrites = clearing.catch(() => {})
-    await clearing""")
+        for operation in ("clear()", "prune(retention)"):
+            queued = f"enqueue(() => getStore().{operation})\n    await pendingWrites"
+            if recorder.count(queued) != 1:
+                raise ValueError(f"Review updated diagnostics {operation}")
+            recorder = recorder.replace(queued, f"await deleteFromStore(() => getStore().{operation})")
+        recorder += """
+function deleteFromStore(operation: () => Promise<void>) {
+  const deletion = queueDiagnostics(pendingWrites, () => {
+    if (getStore() === memoryStore && typeof indexedDB !== 'undefined')
+      store = createIDBDiagnosticsStore()
+    return operation()
+  })
+  pendingWrites = deletion.catch(() => {})
+  return deletion
+}
+"""
         (stage / "recorder.ts").write_text("import { queueDiagnostics } from './settings.js'\n" + recorder)
         shutil.copyfile(ROOT / "engine/diagnostics-settings.mjs", stage / "settings.js")
         subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
@@ -58,7 +66,8 @@ def bundle_diagnostics(destination):
                        cwd=stage, check=True, env=dict(os.environ, NODE_PATH=str(SOURCE / "node_modules")),
                        input=(b'export { recordDocumentFailure } from "./events/document.ts";'
                               b'export { diagnostics } from "./recorder.ts";'
-                              b'export { diagnosticsKey, diagnosticsState, setDiagnostics } from "./settings.js";'))
+                              b'export { diagnosticsKey, diagnosticsState, setDiagnostics, retentionKey,'
+                              b' getDiagnosticsRetention, setDiagnosticsRetention } from "./settings.js";'))
 
 
 def bundle_web_helpers(folder):

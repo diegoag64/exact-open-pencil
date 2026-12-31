@@ -4973,7 +4973,7 @@ async function settingsTraversal(browser, engine) {
     await byId("welcome-skip").click();
     await byId("settings-open").click();
     const order = ["settings-language", "settings-theme", "settings-motion", "settings-diagnostics",
-      "settings-clear-diagnostics",
+      "settings-diagnostics-retention", "settings-clear-diagnostics",
       // Only Chromium can ask for installed fonts.
       ...engine === "chromium" ? ["settings-system-fonts"] : [], "settings-online-fonts", "settings-clear-fonts",
       ...await tab.evaluate(() => !!(navigator.storage?.persist && navigator.storage.persisted)) ? ["settings-keep-fonts"] : [], "settings-zoom-speed", "settings-scale",
