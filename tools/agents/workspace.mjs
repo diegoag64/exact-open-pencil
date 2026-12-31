@@ -343,7 +343,7 @@ async function run(engine, origin) {
     await checkRevision(6);
     await stopRetry(stopped, 6, 4, "retry");
 
-    // Stop again before the provider answers. All three lookups share the same port.
+    // Stop again before the provider answers. All lookups share the same port.
     const opened = () => page.evaluate(() => window.providers.B.received
       .filter(message => message.type === "open").map(message => message.id));
     const beforeLookups = await opened();
@@ -395,6 +395,17 @@ async function run(engine, origin) {
     const replacement = await next("B", "credential");
     assert.notEqual(replacement.id, lookup.id);
     assert.notEqual(replacement.id, pending.id);
+    // Replay the failed ID with a live lookup waiting on this same port.
+    await lateCredential(lookup.id);
+    await expect(chat.getByRole("status")).toHaveText("Streaming");
+    await expect(button("Stop")).toBeEnabled();
+    await expect(button("Undo reply")).toHaveCount(0);
+    const retry = await state(b.id);
+    assert.deepEqual(retry.conversation.slice(0, -1), failure.conversation);
+    const pendingTurn = retry.conversation.at(-1);
+    assert.deepEqual([pendingTurn.state, pendingTurn.calls, retry.canUndo, retry.preview], ["streaming", [], false, null]);
+    await shot("lookup-retry-late");
+
     const live = await resolveLookup("B", replacement.id);
     assert.notEqual(live.open.id, stopped.open.id);
     assert.equal(live.open.prompt, stopped.open.prompt);

@@ -691,6 +691,14 @@ extension Board {
     try await wait("retry after lookup failure") { delayed.lookup?.id != lookup.id && !client.acting }
     guard let fresh = delayed.lookup, fresh.id != stopped.id, fresh.id != pending.id,
           delayed.opens == [stopped.id], children.count == 10 else { throw Failure("Expected a fresh lookup") }
+    try await lateCredential(lookup)
+    let waiting = client.state?.conversation.suffix(2)
+    try expect(waiting?.map(\.state) == ["failed", "streaming"] &&
+               waiting?.allSatisfy({ $0.calls.isEmpty }) == true && client.state?.canUndo == false &&
+               controls.status.stringValue == "Streaming" && !controls.stop.isHidden && controls.stop.isEnabled &&
+               controls.undo.isHidden, "Late success displaced the failure or ended the fresh lookup")
+    try capture("lookup-retry-late")
+
     delayed.holdLookup = false
     try await fresh.reply(["type": "credential", "credential": current])
     try await wait("same call on the next child") {
