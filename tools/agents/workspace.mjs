@@ -70,7 +70,7 @@ async function run(engine, origin) {
     };
     const reply = (key, message) => page.evaluate(({ key, message }) => window.providers[key].port.postMessage(message),
       { key, message });
-    const credentials = { A: secret, B: secret, nested: secret };
+    const credentials = { A: secret, B: secret, D: secret, nested: secret };
     async function turn(key) {
       const { id } = await next(key, "credential");
       return resolveLookup(key, id);
@@ -534,25 +534,29 @@ async function run(engine, origin) {
     assert.equal((await next("nested", "abort")).id, closing.open.id);
     console.log("Close tab mid-stream: provider aborted");
 
-    // Revocation ends the grant, so exercise the pre-open path on a fresh document.
-    await byId("tabbar-new").click();
-    const c = await design();
-    await x.fill("96");
-    await x.press("Enter");
-    await checkRevision(2);
-    const edited = await projection(c.id);
-    assert.equal((await card(c.id)).x, 96);
-    await attach("C", c.id);
-    await prompt.fill("Move the card");
-    await button("Send").click();
-    const first = await next("C", "credential");
-    await reply("C", { type: "error", id: first.id });
-    assert.deepEqual(await settled(c.id, 1), [failedLookup]);
-    await button("Regenerate").click();
-    const held = await next("C", "credential");
-    assert.notEqual(held.id, first.id);
-    await expect(chat.getByRole("status")).toHaveText("Streaming");
-    await expect(button("Stop")).toBeEnabled();
+    async function holdRetry(key) {
+      await byId("tabbar-new").click();
+      const tab = await design();
+      await x.fill("96");
+      await x.press("Enter");
+      await checkRevision(2);
+      const edited = await projection(tab.id);
+      assert.equal(edited.rows[0].x, 96);
+      await attach(key, tab.id);
+      await prompt.fill("Move the card");
+      await button("Send").click();
+      const first = await next(key, "credential");
+      await reply(key, { type: "error", id: first.id });
+      assert.deepEqual(await settled(tab.id, 1), [failedLookup]);
+      await button("Regenerate").click();
+      const held = await next(key, "credential");
+      assert.notEqual(held.id, first.id);
+      await expect(chat.getByRole("status")).toHaveText("Streaming");
+      await expect(button("Stop")).toBeEnabled();
+      return { tab, edited, held };
+    }
+
+    const { tab: c, edited, held } = await holdRetry("C");
     await shot("lookup-pending");
     await button("Revoke access").click();
     assert.equal((await next("C", "abort")).id, held.id);
@@ -574,6 +578,74 @@ async function run(engine, origin) {
       ["credential", "credential", "abort", "observed"]);
     await shot("lookup-undo");
     console.log("Retry lookup revoked before open, late answer ignored, document Undo restored x=40");
+
+    // Leave a real redo step in the tab that will be visible during the retry.
+    const other = await projection(c.id);
+    assert.ok(other.undo && other.redo);
+    const { tab: d, edited: ownerEdit, held: pendingRetry } = await holdRetry("D");
+    async function checkOtherTab() {
+      assert.equal(await activeId(), c.id);
+      await checkRevision(3);
+      await checkRevokedControls();
+      assert.deepEqual(await state(c.id), denied);
+      assert.deepEqual(await projection(c.id), other);
+    }
+    await byId("tab-" + c.id).click();
+    await checkOtherTab();
+    assert.deepEqual(await page.evaluate(() => window.providers.D.received.map(message => message.type)),
+      ["credential", "credential"]);
+    assert.deepEqual(await projection(d.id), ownerEdit);
+    const background = await resolveLookup("D", pendingRetry.id);
+    assert.equal(background.open.prompt, "Move the card");
+    const destination = move(d, 340, 160);
+    await background.preview("one", destination);
+    await page.waitForFunction(id => window.testAgentState(id)?.preview, d.id);
+    const preview = await state(d.id);
+    assert.deepEqual([preview.preview.intent, preview.preview.revision, preview.canUndo], [destination, 2, false]);
+    assert.deepEqual(await projection(d.id), ownerEdit);
+    await checkOtherTab();
+    await shot("switch-other");
+    await byId("tab-" + d.id).click();
+    await checkRevision(2);
+    await expect(chat).toContainText("Preview at X 340, Y 160");
+    await expect.poll(previewPixels).toBeGreaterThan(100);
+    await shot("switch-preview");
+    await byId("tab-" + c.id).click();
+    await checkOtherTab();
+    await background.commit("one", destination);
+    await background.commit("one", destination);
+    await background.done();
+    assert.deepEqual(await settled(d.id, 2), [failedLookup, { state: "completed", calls: ["committed"] }]);
+    await expect.poll(() => projection(d.id)).toEqual({
+      revision: 3, undo: "Move", redo: null, rows: [{ id: d.layer, x: 340, y: 160 }],
+    });
+    await checkOtherTab();
+    await byId("tab-" + d.id).click();
+    await checkRevision(3);
+    await expect(x).toHaveValue("340");
+    await expect.poll(previewPixels).toBe(0);
+    await shot("switch-commit");
+    await button("Undo reply").click();
+    await checkRevision(4);
+    await expect(chat).toContainText("Move · Undone");
+    await expect(button("Undo reply")).toHaveCount(0);
+    await expect(x).toHaveValue("96");
+    assert.deepEqual(await settled(d.id, 2), [failedLookup, { state: "completed", calls: ["undone"] }]);
+    assert.deepEqual(await projection(d.id), { ...ownerEdit, revision: 4, redo: "Move" });
+    assert.deepEqual(await page.evaluate(() => window.providers.D.received.map(message => message.type)),
+      ["credential", "credential", "open"]);
+    await shot("switch-undo");
+    await byId("tab-" + c.id).click();
+    await checkOtherTab();
+    await byId("redo").click();
+    await checkRevision(4);
+    assert.deepEqual(await projection(c.id), { ...edited, revision: 4 });
+    await byId("tab-" + d.id).click();
+    await byId("undo").click();
+    await checkRevision(5);
+    assert.equal((await card(d.id)).x, 40);
+    assert.deepEqual(await projection(c.id), { ...edited, revision: 4 });
+    console.log("Retry opened and committed in its own tab, Undo reply preserved both manual histories");
 
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");

@@ -45,6 +45,8 @@
 
 **Step 21.** Revoke access before the replacement lookup answers. Require an abort for that ID and acknowledge its late success. Keep both Failed and Revoked visible with zero opens or new children. Document Undo must restore the position before the manual move.
 
+**Step 22.** Switch documents while the replacement lookup waits. Answer it with the other tab active, inspect the owner's speculative preview, then switch away for duplicate commit delivery. Check both histories through Undo reply and exercise the other tab's Redo and the owner's document Undo.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -89,4 +91,6 @@
 
 [Step 21 evidence](../evidence/0401.md#step-21-revoke-during-the-replacement-lookup) extends revocation coverage to the wait before open. The host caught four mutations that passed Step 20. Chromium, WebKit and background AppKit showed the revoked retry at X 96 and document Undo at X 40. Exact host checks passed. Hostless verification and ownership diagnostics matched the base.
 
-Next, switch documents while the replacement lookup waits. Answer it with the other document active, then check preview, commit and Undo reply against the owner and compare both documents' histories. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 22 evidence](../evidence/0401.md#step-22-switch-documents-during-the-replacement-lookup) covers the wait before the earlier mid-stream switch. Sharing either host registry or clearing the visible tab's redo escaped Step 21 and failed the new probes. Chromium, WebKit and background AppKit show the owner at X 96, preview and commit at X 340 and Undo reply at X 96. The other card stays at X 40 until Redo. Exact host checks passed with the same hostless and ownership findings as the base.
+
+Next, close the owner during the replacement lookup. Deliver the late answer after opening a new document and check the abort, stream count and surviving histories. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.

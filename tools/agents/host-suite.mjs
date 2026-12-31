@@ -326,6 +326,41 @@ await check(() => checkLookupRetry("failed", "before retry"));
 await check(() => checkLookupRetry("failed", "during retry"));
 
 await check(async () => {
+  // Request IDs are local to each port. Start another document's retry
+  // before answering the first so the same ID is outstanding on both.
+  const owner = await pendingLookupRetry("failed", "during retry");
+  const other = await pendingLookupRetry("failed", "during retry");
+  assert.equal(other.replacement.id, owner.replacement.id);
+  const waiting = other.f.state.published;
+  const untouched = other.f.canvas.sync(-1);
+  const checkOther = () => {
+    assert.deepEqual(other.opened(), []);
+    assert.deepEqual(other.f.state.published, waiting);
+    assert.deepEqual(other.f.canvas.sync(-1), untouched);
+    assert.equal(other.f.state.changes, 0);
+  };
+  const { f, agent, replacement, revision } = owner;
+  const manual = f.canvas.sync(-1);
+  const turn = await agent.resolveLookup(replacement.id, "owner fixture");
+  turn.preview("one", f.move(50));
+  await until(() => f.state.published.preview?.revision === revision, "the owner's preview");
+  assert.deepEqual(f.canvas.sync(-1), manual);
+  checkOther();
+  turn.commit("one", f.move(50));
+  turn.done();
+  await f.settled(2, "the owner's reply");
+  const moved = f.canvas.sync(-1);
+  assert.deepEqual([f.x(), moved.revision, moved.undo, moved.redo], [50, revision + 1, manual.undo, null]);
+  checkOther();
+  await f.host.control("undo");
+  const undone = f.canvas.sync(-1);
+  assert.deepEqual([f.x(), undone.revision, undone.undo, undone.redo], [20, revision + 2, manual.undo, moved.undo]);
+  checkOther();
+  await other.f.host.control("stop");
+  assert.equal((await other.agent.next("abort")).id, other.replacement.id);
+});
+
+await check(async () => {
   const { f, agent, replacement, revision, prior, original, opened } =
     await pendingLookupRetry("failed", "during retry");
   await f.host.control("revoke");
