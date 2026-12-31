@@ -29,7 +29,13 @@ const labels = ["Title", "Caption", "Unbound"].map((name, i) => graph.createNode
 }));
 const editor = createEditor({ graph });
 const propertyId = editor.exposeComponentProperty(labels[0].id, "TEXT", "Caption");
-if (!propertyId || !editor.bindComponentProperty(labels[1].id, "TEXT", propertyId)) throw Error("Missing second text binding");
+if (!propertyId) throw Error("Missing text property");
+if (process.argv[3] === "unlinked") {
+  graph.updateNode(labels[1].id, { text: "Details" });
+  graph.updateNode(labels[2].id, { locked: true });
+} else if (!editor.bindComponentProperty(labels[1].id, "TEXT", propertyId)) {
+  throw Error("Missing second text binding");
+}
 for (const [i, name] of ["Inheriting instance", "Overridden instance"].entries()) {
   const instance = graph.createInstance(component.id, page.id);
   graph.updateNode(instance.id, { name, x: 160 + i * 140, y: 80 });
