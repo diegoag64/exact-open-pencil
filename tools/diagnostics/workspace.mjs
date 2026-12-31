@@ -32,6 +32,23 @@ async function events(page) {
   });
 }
 
+async function savedCopy(page) {
+  return page.evaluate(async () => {
+    const file = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("pencil-local");
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        const read = db.transaction("copies").objectStore("copies").get(1);
+        read.onsuccess = () => resolve(read.result);
+        read.onerror = () => reject(read.error);
+        db.close();
+      };
+    });
+    return { name: file.name, bytes: Array.from(new Uint8Array(await file.arrayBuffer())) };
+  });
+}
+
 function checkFailure(event, operation, errorName, errorCode) {
   const { id, timestamp, ...body } = event;
   assert.match(id, /^[a-f0-9-]{36}$/);
@@ -56,7 +73,8 @@ export async function exerciseWorkspace(context, origin, expect, capture) {
   await settings.getByTestId("settings-open").press("Enter");
   await expect(toggle(settings)).toHaveAttribute("aria-pressed", "true");
   await expect(toggle(settings)).toHaveAccessibleDescription("Keep recent technical events on this device.");
-  if (capture) await settings.screenshot({ path: capture });
+  const clear = settings.getByRole("button", { name: "Clear diagnostics", exact: true });
+  await expect(clear).toBeEnabled();
   await page.getByTestId("settings-open").click();
   await toggle(settings).click();
   await expect(toggle(page)).toHaveAttribute("aria-pressed", "false");
@@ -102,4 +120,71 @@ export async function exerciseWorkspace(context, origin, expect, capture) {
   await settings.getByTestId("app-settings-done").click();
   await failedOpen(settings);
   assert.deepEqual(await events(settings), resumed);
+
+  await page.getByRole("button", { name: /rectangle/i }).first().click();
+  await page.locator('[data-dirty="true"][aria-busy="false"]').waitFor();
+  await page.getByTestId("save").click();
+  await page.locator('[data-dirty="false"][aria-busy="false"]').waitFor();
+  const copy = await savedCopy(page);
+  assert.deepEqual(copy.bytes.slice(0, 4), [80, 75, 3, 4]);
+
+  await settings.reload();
+  await settings.getByTestId("settings-open").click();
+  await toggle(settings).click();
+  await expect(toggle(settings)).toHaveAttribute("aria-pressed", "false");
+  const dialog = settings.getByRole("dialog", { name: "Clear diagnostics" });
+  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  const confirm = dialog.getByRole("button", { name: "Clear", exact: true });
+  await clear.click();
+  await expect(cancel).toBeFocused();
+  await expect(dialog).toHaveAccessibleDescription("This removes locally stored diagnostic events from this device.");
+  if (capture) await settings.screenshot({ path: capture });
+  await settings.keyboard.press("Escape");
+  await expect(clear).toBeFocused();
+  await clear.press("Space");
+  await cancel.click();
+  await expect(clear).toBeFocused();
+  assert.deepEqual(await events(settings), resumed);
+
+  await settings.evaluate(() => {
+    const clear = IDBObjectStore.prototype.clear;
+    IDBObjectStore.prototype.clear = function () {
+      if (this.name !== "events") return clear.call(this);
+      IDBObjectStore.prototype.clear = clear;
+      throw new DOMException("Denied", "SecurityError");
+    };
+  });
+  await clear.click();
+  await confirm.click();
+  await settings.getByTestId("diagnostics-clear-error").waitFor();
+  assert.deepEqual(await events(settings), resumed);
+  await clear.press("Enter");
+  await settings.keyboard.press("Tab");
+  await expect(confirm).toBeFocused();
+  await settings.keyboard.press("Enter");
+  await expect(clear).toBeFocused();
+  await expect(clear).toBeDisabled();
+  await settings.getByText("Diagnostics cleared.", { exact: true }).waitFor();
+  assert.deepEqual(await events(settings), []);
+  await clear.press("Enter");
+  await expect(dialog).toBeHidden();
+
+  await settings.reload();
+  assert.equal(await settings.evaluate(key => localStorage.getItem(key), preference), "false");
+  assert.deepEqual(await savedCopy(settings), copy);
+  await failedOpen(settings);
+  assert.deepEqual(await events(settings), []);
+  await settings.getByTestId("settings-open").click();
+  await expect(clear).toBeDisabled();
+  await toggle(settings).click();
+  await settings.keyboard.press("Escape");
+  await failedOpen(settings);
+  await expect.poll(() => events(settings)).toHaveLength(1);
+  await settings.getByTestId("settings-open").click();
+  await clear.click();
+  await confirm.click();
+  await settings.getByText("Diagnostics cleared.", { exact: true }).waitFor();
+  assert.deepEqual(await events(page), []);
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), preference), "true");
+  assert.deepEqual(await savedCopy(page), copy);
 }

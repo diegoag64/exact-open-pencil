@@ -14,7 +14,7 @@ import { createWheelSteps, PINCH_SCALE_EXPONENT, createPanMomentum, pannedAfterP
 import { tabPreviews } from "./previews.mjs";
 import { createChatPanel, drawAgentPreview } from "./chat.mjs";
 import { watchUpdates } from "./updates.mjs";
-import { diagnosticsKey, diagnosticsState, setDiagnostics, recordDocumentFailure } from "./diagnostics.mjs";
+import { diagnostics, diagnosticsKey, diagnosticsState, setDiagnostics, recordDocumentFailure } from "./diagnostics.mjs";
 import { diagnosticsLabels } from "./locale.mjs";
 import { Statuses } from "./statuses.mjs";
 import { VariantInspector } from "./variants.mjs";
@@ -5942,6 +5942,8 @@ class Workspace {
     if (name === "setDiagnostics") {
       return this.events.emit("diagnosticsState", setDiagnostics(args.enabled));
     }
+    if (name === "watchDiagnostics") return this.watchDiagnostics(args.shown);
+    if (name === "clearDiagnostics") return void this.clearDiagnostics();
     if (name === "setOnlineFonts") {
       if (args.value !== "off" && args.value !== "on") return;
       try { localStorage.setItem(onlineFontsKey, args.value); }
@@ -6344,6 +6346,50 @@ class Workspace {
     this.fontList = (this.fontList ?? 0) + 1;
     this.fontArrivals = (this.fontArrivals ?? 0) + 1;
     if (redraw) this.redrawFonts();
+  }
+  watchDiagnostics(shown) {
+    this.stopDiagnostics?.();
+    this.stopDiagnostics = null;
+    this.diagnosticsRead = null;
+    if (!shown) return;
+    const refresh = () => this.refreshDiagnostics();
+    const unsubscribe = diagnostics.subscribe(refresh);
+    window.addEventListener("focus", refresh);
+    this.stopDiagnostics = () => {
+      unsubscribe();
+      window.removeEventListener("focus", refresh);
+    };
+    refresh();
+  }
+  async refreshDiagnostics(empty = "empty") {
+    if (this.clearingDiagnostics || !this.stopDiagnostics) return;
+    const read = diagnostics.list();
+    this.diagnosticsRead = read;
+    let status;
+    try {
+      status = (await read).length ? "ready" : empty;
+    } catch {
+      // Let the user try clearing even when the log cannot be read.
+      status = "ready";
+    }
+    if (read === this.diagnosticsRead) {
+      this.diagnosticsRead = null;
+      this.events.emit("diagnosticsLog", status);
+    }
+  }
+  async clearDiagnostics() {
+    if (this.clearingDiagnostics || !this.stopDiagnostics) return;
+    this.diagnosticsRead = null;
+    this.clearingDiagnostics = true;
+    try {
+      await diagnostics.clear();
+    } catch {
+      if (this.stopDiagnostics) this.events.emit("diagnosticsLog", "failed");
+      return;
+    } finally {
+      this.clearingDiagnostics = false;
+    }
+    await this.refreshDiagnostics("cleared");
   }
   // Workers keep downloaded fonts in this browser. Count them while Settings shows it.
   async fontStore() {
@@ -15372,6 +15418,7 @@ class Workspace {
     document.removeEventListener("contextmenu", this.retargetRecent, true);
     document.removeEventListener("pointerup", this.recentRelease, true);
     window.removeEventListener("storage", this.refreshShelf);
+    this.watchDiagnostics(false);
     this.transferBinding.dispose();
     window.removeEventListener("dragover", this.dragFiles);
     window.removeEventListener("drop", this.dropFiles);
