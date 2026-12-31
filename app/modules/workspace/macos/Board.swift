@@ -8546,10 +8546,11 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   @objc private func resolvePin(_ item: NSMenuItem) {
-    guard item === roomPinMenu?.items.first, let target = item.representedObject as? PinResolution,
+    guard let menu = roomPinMenu, item === menu.items.first, let target = item.representedObject as? PinResolution,
           let engine else { return }
-    afterInspector { [weak self, weak engine] in
+    let apply = { [weak self, weak engine] in
       guard let self, let engine, self.engine === engine,
+            roomPinMenu === menu, item === menu.items.first,
             menuThread(target)?.resolved == target.resolved else { return }
       let pin = target.pin
       run(keepingLabel: true) {
@@ -8557,6 +8558,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                                                   visit: target.visit, threadId: pin.thread, pane: pin.pane)
       }
     }
+    // The peer's reply can reach Share before the canvas snapshot arrives.
+    if busy && afterEdit == nil { afterEdit = apply }
+    else { afterInspector(apply) }
   }
 
   @objc private func hidePins() {

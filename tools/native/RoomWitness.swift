@@ -1222,18 +1222,29 @@ extension Board {
     } catch {
       guard error.localizedDescription.contains("Page changed") else { throw error }
     }
+    // Hold the peer refresh while AppKit dispatches the still-valid item.
+    var refreshing = false
+    var releaseRefresh = false
+    native.witnessNativeReply = { request in
+      guard request["op"] as? String == "automationSnapshot" else { return }
+      native.witnessNativeReply = nil
+      refreshing = true
+      while !releaseRefresh { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+    defer { releaseRefresh = true; native.witnessNativeReply = nil }
     guard let splitBefore = state, let peerVisit = peer.state?.visit,
           try await remote.addRoomReply(text: "Spacing reviewed", roomId: roomId, pageId: page,
                                        visit: peerVisit, threadId: second.id, replyToResolved: false) else {
       throw Failure("Could not reply while Resolve was open")
     }
     try await untilRoom("Peer reply missed the menu target") {
-      !busy && (state?.revision ?? 0) > splitBefore.revision &&
+      refreshing && busy &&
         room?.comments?.threads.first(where: { $0.id == second.id })?.replies.last?.text == "Spacing reviewed"
     }
-    guard resolve.menu === menu, let updated = state else { throw Failure("Reply replaced a valid Resolve") }
+    guard resolve.menu === menu else { throw Failure("Reply replaced a valid Resolve") }
     try sendPinAction(resolve)
-    try await waitForResolution(true, after: updated.revision)
+    releaseRefresh = true
+    try await waitForResolution(true, after: splitBefore.revision + 1)
     guard state?.activePane == 0, state?.page == page, window.firstResponder === self,
           state?.paneCameras == splitBefore.paneCameras, state?.paneSelections == splitBefore.paneSelections,
           roomComments.isEmpty, peer.roomComments.isEmpty, input.isHiddenOrHasHiddenAncestor else {
