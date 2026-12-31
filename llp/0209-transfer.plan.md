@@ -271,6 +271,13 @@ The editable lens, frost radius, visibility and effect order survive
 Undo, Redo and FIG reopen. Nonstandard bevels, effect bindings and
 shared effect styles still refuse the whole batch.
 
+[Step 38 noise clipboard](../evidence/0209.md#step-38)
+preserves ordinary unbound Kiwi `NOISE` through Copy, Cut and Paste,
+including all three grain types, the optional seed, and both duotone
+colors across document profiles. Undo, Redo and FIG reopen retain
+editable effects and their order. Bindings, shared styles, texture and
+custom effects still refuse the whole batch.
+
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
 keys are available.
