@@ -26,6 +26,8 @@ import { detectTextDirection, resolveNodeLayoutDirection } from "@open-pencil/sc
 import { textParagraphRanges, textVerticalOffset } from "@open-pencil/scene-graph/text";
 import { clipsChildren } from "@open-pencil/scene-graph/node-defaults";
 import { componentPropertyDefinitions, exposableInstances, exposedInstances } from "@open-pencil/scene-graph/components";
+import { findLayerByPath, layerPath } from "@open-pencil/scene-graph/behaviours";
+import { behaviourControls } from "@open-pencil/dom-css/export";
 import { instanceMainComponent } from "@open-pencil/scene-graph/instances";
 import { slotPropertyId } from "@open-pencil/scene-graph/slots";
 import { computeBounds, GeometryCommand, readGeometryBlob } from "@open-pencil/scene-graph/geometry";
@@ -40,7 +42,7 @@ import { animatesUnder, motionTimeline } from "@open-pencil/scene-graph/motion";
 import { timedBuild } from "@open-pencil/scene-graph/slides";
 import demo from "./demo.fig";
 import { indexedPathGlyphs, openArchive, writeExportSettingsFig, resolveFigComponent } from "./archive.mjs";
-import { createDocumentGraph, getNodeEditCapability, sampleSceneColor, sampleScenePixels } from "@open-pencil/core";
+import { createDocumentGraph, getNodeEditCapability, resolvePlayState, sampleSceneColor, sampleScenePixels } from "@open-pencil/core";
 import { getPageColor } from "@open-pencil/core/figma-api";
 import { readIcon } from "@open-pencil/scene-graph/icons";
 import { extractExportGraph, figFormat } from "@open-pencil/core/io";
@@ -60,6 +62,7 @@ import { TextEditor, automaticUnderline, getStyleAt, fontFeaturesSync, documentF
 
 import { readBrowserFonts } from "./browser-fonts.mjs";
 import { boardEdits, boardProfile, supportedShapeWithTextSize } from "./boards.mjs";
+import { behaviourBounds } from "./behaviours.mjs";
 import { statusEdits } from "./statuses.mjs";
 import { asyncSpecEdits, readSpec } from "./specs.mjs";
 import {
@@ -135,6 +138,7 @@ async function fonts() {
 let archive, graph, session, view, agentView, ticket;
 // Views share the document writer and raster cache. Each attachment owns its selection.
 let tree;
+let behaviourRun;
 // Until a zoom is chosen the host fits content to its available canvas.
 // Explicit cameras store the world point at the viewport center and an absolute scale.
 const fixedCameras = new WeakMap();
@@ -368,6 +372,18 @@ function motionTarget(state) {
   const { duration, autoplay, loop } = motionTimeline(node);
   if (Number.isFinite(duration) && duration > 0)
     return { frameId: node.id, duration, autoplay: autoplay !== false, loop: loop !== false };
+}
+
+function behaviourRoot(state) {
+  if (state.selection?.length !== 1) return;
+  const node = graph.getNode(state.selection[0]);
+  if (node?.visible && node.parentId === state.page) return node.id;
+}
+
+function behaviourTarget(state) {
+  const rootId = behaviourRoot(state);
+  if (rootId && [...behaviourControls(graph, rootId).values()].some(({ kind }) => kind === "button" || kind === "switch"))
+    return { rootId };
 }
 
 function supportedBox(n) {
@@ -1185,6 +1201,7 @@ function slideStageRow(node, nested = false) {
 
 async function projection(index = chapter, prepared) {
   const state = view.snapshot();
+  releaseStaleBehaviour(state);
   const pages = graph.getPages();
   const position = pages.findIndex(page => page.id === state.page);
   state.hasPreviousPage = !chapters && position > 0;
@@ -1226,6 +1243,7 @@ async function projection(index = chapter, prepared) {
   if (!chapters) {
     state.toolProfile = boardProfile(state.documentKind);
     state.motionTarget = motionTarget(state);
+    state.behaviourTarget = behaviourTarget(state);
     if (state.access === "edit") {
       const editable = id => getNodeEditCapability(graph, id).editable;
       const emptyDeck = emptyDeckTarget(graph, state.page);
@@ -2852,6 +2870,13 @@ function motionViewport(viewport = {}) {
   return viewport;
 }
 
+function paintPreviewPage(canvas, ck, scene, page, { x, y, scale }) {
+  const { r, g, b } = toExtendedSRGB(getPageColor(scene.getNode(page)), scene.documentColorSpace);
+  canvas.clear(ck.Color4f(r, g, b, 1));
+  canvas.scale(scale, scale);
+  canvas.translate(-x, -y);
+}
+
 function isolatedDeckSlides(pageId, ids) {
   const { graph: scene } = extractExportGraph(graph, { scope: "selection", nodeIds: ids });
   // Slides retain their inherited modes, but not their row's layout and clipping.
@@ -2879,7 +2904,6 @@ async function renderSlidePreview(state, viewport, slideId, takeSample, stage = 
       () => withTextBaselineMeasurer(node => renderer.measureTextBaseline(node),
         takeSample));
     if (sample?.reason) throw Error(sample.reason);
-    const pageColor = toExtendedSRGB(getPageColor(scene.getNode(state.page)), scene.documentColorSpace);
     const bounds = slideId ? getAxisAlignedWorldBounds(scene.getNode(slideId), scene) : null;
     const data = renderToBytes(ck, renderer, {
       graph: scene, pageId: state.page, width, height,
@@ -2903,15 +2927,93 @@ async function renderSlidePreview(state, viewport, slideId, takeSample, stage = 
           canvas.translate(-bounds.x, -bounds.y);
           canvas.clipRect(ck.XYWHRect(bounds.x, bounds.y, bounds.width, bounds.height), ck.ClipOp.Intersect, true);
         } else {
-          canvas.clear(ck.Color4f(pageColor.r, pageColor.g, pageColor.b, 1));
-          canvas.scale(scale, scale);
-          canvas.translate(-x, -y);
+          paintPreviewPage(canvas, ck, scene, state.page, { x, y, scale });
         }
       },
     }, { format: "PNG", quality: 100, trimTransparent: false });
     if (!data) throw Error(takeSample ? "Cannot render motion" : "Cannot render thumbnail");
     return { sample, data };
   });
+}
+
+function closeBehaviourRun() {
+  behaviourRun?.playback.close();
+  behaviourRun = undefined;
+}
+
+function releaseStaleBehaviour(state) {
+  const run = behaviourRun;
+  if (run && (run.view !== view || state.reason || state.page !== run.page ||
+      state.revision !== run.revision || state.visit !== run.visit || behaviourRoot(state) !== run.rootId ||
+      run.activePane !== (tree ? leaves(tree).indexOf(view) : 0))) closeBehaviourRun();
+}
+
+async function renderBehaviour(run, viewport) {
+  const { page, rootId } = run;
+  const { width, height } = viewport;
+  return withHeadlessExport(async (renderer, ck) => {
+    await prepareGraphFonts(graph, [page], { treatUnknownCoverageAsMissing: true });
+    renderer.syncFontGeneration();
+    const sample = withTextMeasurer((node, maxWidth) => renderer.measureTextNode(node, maxWidth),
+      () => withTextBaselineMeasurer(node => renderer.measureTextBaseline(node),
+        () => run.playback.sampleGraph((source, root, overrides) => {
+          const prefix = layerPath(source, page, root);
+          return resolvePlayState(source, page, new Map([...overrides].map(([path, value]) =>
+            [path ? `${prefix}/${path}` : prefix, value])));
+        })));
+    if (sample.reason) throw Error(sample.reason);
+    const { preview } = sample;
+    await prepareGraphFonts(preview, [page], { treatUnknownCoverageAsMissing: true });
+    renderer.syncFontGeneration();
+    releaseStaleBehaviour(view.snapshot());
+    if (behaviourRun !== run) throw Error("Stale behaviour run");
+    const controls = sample.controls.map(control => {
+      const node = findLayerByPath(preview, rootId, control.path);
+      return { ...control, name: node?.name,
+        bounds: behaviourBounds(preview, node, getWorldMatrix, clipsChildren) };
+    });
+    const data = renderToBytes(ck, renderer, {
+      graph: preview, pageId: page, width, height,
+      setup: canvas => paintPreviewPage(canvas, ck, preview, page, viewport),
+    }, { format: "PNG", quality: 100, trimTransparent: false });
+    if (!data) throw Error("Cannot render interaction preview");
+    const { runId, revision, visit } = run;
+    return { runId, rootId, revision, visit, controls, data };
+  });
+}
+
+async function playBehaviour(state, { op, activePane, runId, rootId, triggers, viewport }) {
+  if (activePane !== (tree ? leaves(tree).indexOf(view) : 0) ||
+      !Number.isSafeInteger(runId) || runId < 1) throw Error("Invalid behaviour run");
+  if (op === "closeBehaviour") {
+    if (behaviourRun?.runId === runId && behaviourRun.rootId === rootId) closeBehaviourRun();
+    return true;
+  }
+  viewport = motionViewport(viewport ?? undefined);
+  if (op === "startBehaviour") {
+    if (!rootId || rootId !== behaviourTarget(state)?.rootId) throw Error("Invalid behaviour target");
+    closeBehaviourRun();
+    const playback = view.startBehaviourPlayback(rootId);
+    if (playback.reason) throw Error(playback.reason);
+    const { page, revision, visit } = state;
+    behaviourRun = { view, playback, runId, rootId, page, revision, visit, activePane };
+  } else if (behaviourRun?.runId !== runId || behaviourRun.rootId !== rootId) {
+    throw Error("Stale behaviour run");
+  }
+  const run = behaviourRun;
+  try {
+    if (op === "triggerBehaviour") {
+      if (!Array.isArray(triggers) || !triggers.length || triggers.length > 64) throw Error("Invalid behaviour triggers");
+      for (const { path, type } of triggers) {
+        const result = run.playback.trigger(path, type);
+        if (result.reason) throw Error(result.reason);
+      }
+    }
+    return await renderBehaviour(run, viewport);
+  } catch (error) {
+    if (behaviourRun === run) closeBehaviourRun();
+    throw error;
+  }
 }
 
 async function scrubMotion(state, { frameId, time, viewport, activePane }) {
@@ -3113,6 +3215,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     return { state: widgetState(), ...await widgetImage(graph) };
   }
   if (message.op === "widgetMode") {
+    closeBehaviourRun();
     view.detach();
     view = session.attach("canvas", message.mode === "edit" ? "edit" : "read");
     return widgetState();
@@ -3120,6 +3223,15 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   // The widget can keep editing while its host holds the previous save
   // ticket. beginSave captures the history cursor that ack will commit.
   if (message.op === "widgetEdit") return widgetEdit(message.intent);
+  if (["startBehaviour", "triggerBehaviour", "closeBehaviour"].includes(message.op)) {
+    if (!view || chapters) throw Error("No behaviour view");
+    const current = view.snapshot();
+    releaseStaleBehaviour(current);
+    if (current.reason) throw Error(current.reason);
+    if (message.revision !== current.revision) throw Error("Revision changed");
+    if (message.visit !== current.visit) throw Error("Page changed");
+    return playBehaviour(current, message);
+  }
   if (["scrubMotion", "samplePresentation", "samplePresentationTransition", "slideThumbnail", "slideStage"].includes(message.op)) {
     if (!view || chapters) throw Error(message.op === "scrubMotion" ? "No motion view" : "No presentation view");
     const current = view.snapshot();

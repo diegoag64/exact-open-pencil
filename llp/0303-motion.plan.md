@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `packages/scene-graph/src/behaviours`, `packages/scene-graph/src/motion`, `packages/scene-graph/src/slides`, `packages/fig/src/node-change/slides`, `packages/core/src/editor/slides`, `packages/core/tests/editor/slides.test.ts`, `packages/core/src/present`, `src/components/slides/SlidesPanel.vue`, `src/app/editor/present`, `src/components/slides/present/PresentButton.vue`, `src/views/PresenterView.vue`, `tests/e2e/components/behaviours.spec.ts`, `tests/e2e/motion`, `tests/e2e/slides`
 **Related:** LLP 0301, LLP 0205
-**Governs:** `engine/motion.mjs`, `engine/presentation.mjs`, `engine/behaviours.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `app/modules/workspace/web/speaker-window.mjs`, `tools/session/suite.mjs`, `tools/session/motion.mjs`, `tools/session/behaviours-probe.mjs`, `tools/session/motion-variants-fixture.mjs`, `tools/session/motion-variants-probe.mjs`, `tools/session/slide-build-probe.mjs`, `tools/session/presentation-probe.mjs`, `tools/session/web-presentation-probe.mjs`, `tools/file.py`, `tools/file/motion-fixture.mjs`, `tools/file/motion.mjs`
+**Governs:** `engine/motion.mjs`, `engine/presentation.mjs`, `engine/behaviours.mjs`, `engine/session.mjs`, `engine/fig-document.mjs`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `app/modules/workspace/web/speaker-window.mjs`, `tools/session/suite.mjs`, `tools/session/motion.mjs`, `tools/session/behaviours-probe.mjs`, `tools/session/web-behaviours-probe.mjs`, `tools/session/motion-variants-fixture.mjs`, `tools/session/motion-variants-probe.mjs`, `tools/session/slide-build-probe.mjs`, `tools/session/presentation-probe.mjs`, `tools/session/web-presentation-probe.mjs`, `tools/file.py`, `tools/file/motion-fixture.mjs`, `tools/file/motion.mjs`
 
 ## Properties
 
@@ -96,7 +96,9 @@ Step 38 adds a separate web speaker window to the active presentation. A per-pre
 
 Step 39 adds read-only Button and Switch playback to an attached session view. Pointer, focus and activation triggers select transient interaction states and Switch values. Samples resolve layout and variants on a private Core graph. Playback does not select or edit layers; changing the page visit, editing the document or detaching invalidates the run.
 
-Next (Step 40): connect Button and Switch playback to the web canvas and compare pointer and keyboard interaction against the pinned browser. Interpolated transitions, overlay/dialog/popover handling and Lottie remain open. Native presenter keyboard parity awaits a native presenter route.
+Step 40 wires Button and Switch playback for a selected top-level root to the web canvas. The worker draws the private resolved graph and returns control bounds from that sample. The workspace positions native controls over the preview and returns to editing on Escape or when the run's scope changes. The standalone wiring probe passes; packaged browser comparison is pending.
+
+Next: finish Step 40's packaged browser comparison and capture before starting another feature. Interpolated transitions, overlay/dialog/popover handling and Lottie remain open. Native presenter keyboard parity awaits a native presenter route.
 
 ## Verification
 
@@ -142,3 +144,4 @@ Next (Step 40): connect Button and Switch playback to the web canvas and compare
 - [Step 37: Single-slide stage view](../evidence/0303.md#step-37-single-slide-stage-view)
 - [Step 38: Separate web speaker window](../evidence/0303.md#step-38-separate-web-speaker-window)
 - [Step 39: Read-only Button and Switch playback](../evidence/0303.md#step-39)
+- [Step 40: Web Button and Switch playback](../evidence/0303.md#step-40-web-button-and-switch-playback)

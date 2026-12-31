@@ -71,6 +71,12 @@ export function createBehaviourSession(graph, rootId, { behaviourControls, resol
     if (unavailable === "stale" || unavailable === "detached") clear();
     return unavailable ?? (active ? undefined : "inactive");
   }
+  function sampleGraph(project = resolvePlayState) {
+    const refusal = reason();
+    if (refusal) return { reason: refusal };
+    const overrides = new Map([...states].map(([path, state]) => [path, instanceState(controls.get(path), state)]));
+    return { ...inspect(), preview: project(graph, rootId, overrides) };
+  }
   initialize();
   return {
     state() {
@@ -96,13 +102,12 @@ export function createBehaviourSession(graph, rootId, { behaviourControls, resol
       return { ...describe(control, state), activated };
     },
     sample() {
-      const refusal = reason();
-      if (refusal) return { reason: refusal };
-      const overrides = new Map([...states].map(([path, state]) => [path, instanceState(controls.get(path), state)]));
-      const preview = resolvePlayState(graph, rootId, overrides);
+      const { preview, ...state } = sampleGraph();
+      if (state.reason) return state;
       const layers = [preview.getNode(rootId), ...preview.flattenTree(rootId).map(({ node }) => node)];
-      return { ...inspect(), layers: structuredClone(layers) };
+      return { ...state, layers: structuredClone(layers) };
     },
+    sampleGraph,
     reset() {
       const refusal = reason();
       if (refusal) return { reason: refusal };
@@ -115,4 +120,62 @@ export function createBehaviourSession(graph, rootId, { behaviourControls, resol
       return unavailable ? { reason: unavailable } : inspect();
     },
   };
+}
+
+function worldQuad(graph, node, worldMatrix) {
+  const [a, c, x, b, d, y] = worldMatrix(node, graph);
+  return [[0, 0], [node.width, 0], [node.width, node.height], [0, node.height]]
+    .map(([u, v]) => [a * u + c * v + x, b * u + d * v + y]);
+}
+
+function side([x, y], [u, v], [a, b]) {
+  return (u - x) * (b - y) - (v - y) * (a - x);
+}
+
+function clipQuad(points, quad) {
+  const area = side(quad[0], quad[1], quad[2]);
+  if (!area) return [];
+  const direction = Math.sign(area);
+  for (let i = 0; i < quad.length && points.length; i++) {
+    const from = quad[i], to = quad[(i + 1) % quad.length];
+    let previous = points.at(-1), distance = direction * side(from, to, previous);
+    const clipped = [];
+    for (const current of points) {
+      const next = direction * side(from, to, current);
+      if ((distance < 0) !== (next < 0)) {
+        const t = distance / (distance - next);
+        clipped.push(previous.map((value, axis) => value + t * (current[axis] - value)));
+      }
+      if (next >= 0) clipped.push(current);
+      previous = current;
+      distance = next;
+    }
+    points = clipped;
+  }
+  return points;
+}
+
+export function behaviourBounds(graph, node, worldMatrix, clipsChildren) {
+  if (!node?.visible || !(node.width > 0 && node.height > 0)) return null;
+  let points = worldQuad(graph, node, worldMatrix);
+  for (let parent = graph.getNode(node.parentId); parent; parent = graph.getNode(parent.parentId)) {
+    if (!parent.visible) return null;
+    if (clipsChildren(parent)) points = clipQuad(points, worldQuad(graph, parent, worldMatrix));
+    if (points.length < 3) return null;
+  }
+  const area = points.reduce((sum, point, i) => sum + side(points[0], point, points[(i + 1) % points.length]), 0);
+  if (!area) return null;
+  const xs = points.map(([x]) => x), ys = points.map(([, y]) => y);
+  const x = Math.min(...xs), y = Math.min(...ys);
+  const width = Math.max(...xs) - x, height = Math.max(...ys) - y;
+  if (![x, y, width, height].every(Number.isFinite)) return null;
+  const bounds = { x, y, width, height };
+  if (points.some(([px, py], i) => {
+    const [qx, qy] = points[(i + 1) % points.length];
+    return px !== qx && py !== qy;
+  })) {
+    bounds.clip = `polygon(${points.map(([px, py]) =>
+      `${(px - x) / width * 100}% ${(py - y) / height * 100}%`).join(", ")})`;
+  }
+  return bounds;
 }

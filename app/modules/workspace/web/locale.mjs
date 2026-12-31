@@ -1893,6 +1893,21 @@ export function fontNotice(code, issues) {
   };
 }
 
+export const behaviourPlaybackLabels = {
+  en: ["Preview interactions", "End interaction preview"],
+  ar: ["معاينة التفاعلات", "إنهاء معاينة التفاعلات"],
+  de: ["Interaktionen testen", "Interaktionsvorschau beenden"],
+  es: ["Previsualizar interacciones", "Cerrar vista previa de interacciones"],
+  fr: ["Prévisualiser les interactions", "Fermer l’aperçu des interactions"],
+  it: ["Visualizza anteprima delle interazioni", "Chiudi anteprima delle interazioni"],
+  ja: ["インタラクションをプレビュー", "インタラクションのプレビューを終了"],
+  ko: ["상호작용 미리보기", "상호작용 미리보기 종료"],
+  pl: ["Podgląd interakcji", "Zakończ podgląd interakcji"],
+  "pt-BR": ["Prévia das interações", "Encerrar prévia das interações"],
+  ru: ["Предпросмотр взаимодействий", "Закрыть предпросмотр взаимодействий"],
+  "zh-CN": ["预览交互", "结束交互预览"],
+};
+
 export const motionScrubLabels = {
   en: ["Scrub motion", "End motion preview", "Time (s)", "Play motion", "Pause motion"],
   ar: ["معاينة الحركة", "إنهاء معاينة الحركة", "الوقت (ث)", "تشغيل الحركة", "إيقاف الحركة مؤقتًا"],
