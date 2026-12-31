@@ -136,6 +136,9 @@ export function createAgentHost({ view, visible, enqueue, ready, publish, change
     undo() {
       if (ready()) owner.undo();
     },
+    restore() {
+      if (ready()) owner.restore(visible());
+    },
     stop: () => owner.stop(),
     revoke: () => owner.revoke(),
     rotateCredential: () => owner.rotateCredential(),
