@@ -5167,7 +5167,8 @@ class Workspace {
       for (let i; !this.closed && (i = this.pendingEdits.findIndex(edit => edit.nudge)) >= 0;)
         await this.applyNudge(this.pendingEdits.splice(i, 1)[0]);
       for (let i; !this.closed && (i = this.pendingEdits.findIndex(edit => edit.variableMetadata || edit.variableValue)) >= 0;) {
-        const { tab, variableMetadata, variableValue } = this.pendingEdits.splice(i, 1)[0];
+        // Keep beforeUnload armed on a clean tab until the worker acknowledges the edit.
+        const { tab, variableMetadata, variableValue } = this.pendingEdits[i];
         if (variableMetadata) await this.applyBrowsedVariableMetadata(tab, variableMetadata);
         else {
           // A room refresh may have removed the browsed variable or mode before blur committed.
@@ -5176,6 +5177,7 @@ class Workspace {
               this.state.access === "edit" && variable.modes.some(mode => mode.id === variableValue.modeId))
             await this.applyOnce(variableValue);
         }
+        this.pendingEdits.splice(i, 1);
       }
       followUp = this.afterEdit;
     } catch (error) {

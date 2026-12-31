@@ -1128,6 +1128,11 @@ try {
   };
   const renameRequests = () => tab.evaluate(() => window.variableRenameRequests);
   const variableBindings = () => tab.evaluate(() => workspace.state.variableBindings);
+  const beforeUnloadPrevented = () => tab.evaluate(() => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
   const holdVariableRefresh = () => tab.evaluate(() => {
     const ask = workspace.ask.bind(workspace);
     workspace.ask = async (worker, message) => {
@@ -1167,7 +1172,24 @@ try {
   assert.deepEqual(await snapshot(), cssBefore);
   await cssAction("Add", "Day").click();
   await dayCss.fill("  " + cssReference.responsive + "  ");
+  await holdVariableRefresh();
+  await tab.waitForFunction(() => !!window.releaseVariableRefresh);
   await dayCss.press("Enter");
+  await tab.evaluate(() => {
+    const ask = workspace.ask.bind(workspace);
+    workspace.ask = async (worker, message) => {
+      if (message.intent?.kind === "variableValue") {
+        workspace.ask = ask;
+        await new Promise(resolve => { window.releaseCssEdit = resolve; });
+      }
+      return ask(worker, message);
+    };
+  });
+  await releaseVariableRefresh();
+  await tab.waitForFunction(() => !!window.releaseCssEdit);
+  assert.equal((await tokenState()).revision, 0);
+  assert.equal(await beforeUnloadPrevented(), true, "reload warns while the queued CSS edit is in flight");
+  await tab.evaluate(() => window.releaseCssEdit());
   await settled();
   assert.equal(await dayCss.inputValue(), cssReference.responsive);
   await cssAction("Add", "Night").click();
@@ -1715,11 +1737,6 @@ try {
   await browseForRename(coreDescription.id);
   const initialDescriptionState = await tokenState();
   const initialDescriptionPicture = await snapshot();
-  const beforeUnloadPrevented = () => tab.evaluate(() => {
-    const event = new Event("beforeunload", { cancelable: true });
-    window.dispatchEvent(event);
-    return event.defaultPrevented;
-  });
   assert.equal(await descriptionField.inputValue(), "");
   await descriptionField.focus();
   assert.equal(await beforeUnloadPrevented(), false, "an unchanged description does not warn on reload");
