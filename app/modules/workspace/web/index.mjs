@@ -10920,7 +10920,7 @@ class Workspace {
     const run = this.behaviourPreview = {
       runId, tab: this.active, worker: this.worker, rootId: behaviourTarget.rootId,
       page, visit, revision, activePane, viewport, overlay, canvas, canvasTab: canvas.tabIndex,
-      buttons: new Map(), triggers: [], pending: false, startedAt: null, time: 0, frame: null,
+      buttons: new Map(), tooltips: new Map(), triggers: [], pending: false, startedAt: null, time: 0, frame: null,
     };
     canvas.tabIndex = -1;
     overlay.hidden = false;
@@ -10935,6 +10935,14 @@ class Workspace {
     if (event.target?.isContentEditable || event.target?.matches?.("input,textarea,select")) return;
     event.preventDefault();
     event.stopPropagation();
+    let dismissed = false;
+    for (const tooltip of this.behaviourPreview.tooltips.values()) {
+      if (tooltip.open) {
+        tooltip.close();
+        dismissed = true;
+      }
+    }
+    if (dismissed) return;
     this.endBehaviourPreview(true, true);
   }
   endBehaviourPreview(repaint = true, restoreFocus = false) {
@@ -10942,6 +10950,7 @@ class Workspace {
     if (!run) return;
     this.behaviourPreview = null;
     this.cancelBehaviourFrame(run);
+    for (const tooltip of run.tooltips.values()) tooltip.dispose();
     run.bitmap?.close();
     run.canvas.tabIndex = run.canvasTab;
     run.overlay.hidden = true;
@@ -11004,9 +11013,79 @@ class Workspace {
       }
     }
   }
+  placeBehaviourLayer(viewport, layer, bounds) {
+    if (!bounds) {
+      layer.hidden = true;
+      return;
+    }
+    const { scale } = viewport;
+    const left = (bounds.x - viewport.x) * scale, top = (bounds.y - viewport.y) * scale;
+    const width = bounds.width * scale, height = bounds.height * scale;
+    layer.hidden = left >= viewport.width || top >= viewport.height || left + width <= 0 || top + height <= 0;
+    Object.assign(layer.style, { left: left + "px", top: top + "px", width: width + "px", height: height + "px" });
+    layer.style.clipPath = bounds.clip ?? "";
+  }
+  bindBehaviourTooltip(run, control) {
+    const { path } = control;
+    const content = document.createElement("div");
+    content.id = `preview-tooltip-${run.runId}-${run.tooltips.size}`;
+    content.style.position = "absolute";
+    content.setAttribute("role", "tooltip");
+    run.overlay.append(content);
+    const listeners = new AbortController();
+    let timer, hovered, focused;
+    const setOpen = open => {
+      clearTimeout(timer);
+      if (open === tooltip.open || (open && control.disabled)) return;
+      tooltip.open = open;
+      this.triggerBehaviour(run, path, open ? "openTooltip" : "closeTooltip");
+    };
+    const inside = node => tooltip.targets.includes(node) || node === content;
+    const outside = event => {
+      if (!event.composedPath().some(inside)) setOpen(false);
+    };
+    const tooltip = {
+      content, targets: [], open: control.open,
+      close: () => setOpen(false),
+      dispose() {
+        clearTimeout(timer);
+        listeners.abort();
+      },
+    };
+    // A Button can move into or out of the trigger when the variant changes.
+    // Release the original target even after it moves. Check the other hold
+    // against the live layout since a focused or hovered Button can join it.
+    const capture = { capture: true, signal: listeners.signal };
+    window.addEventListener("pointerdown", outside, capture);
+    run.overlay.addEventListener("pointerenter", event => {
+      if (!inside(event.target)) return;
+      hovered = event.target;
+      if (inside(event.relatedTarget)) return;
+      clearTimeout(timer);
+      if (event.target === content) setOpen(true);
+      else if (!tooltip.open) timer = setTimeout(() => setOpen(true), 300);
+    }, capture);
+    run.overlay.addEventListener("pointerleave", event => {
+      if (event.target !== hovered && !inside(event.target)) return;
+      hovered = null;
+      if (!inside(event.relatedTarget) && !inside(run.overlay.getRootNode().activeElement)) setOpen(false);
+    }, capture);
+    run.overlay.addEventListener("focus", event => {
+      if (!inside(event.target)) return;
+      focused = event.target;
+      setOpen(true);
+    }, capture);
+    run.overlay.addEventListener("blur", event => {
+      if (event.target !== focused && !inside(event.target)) return;
+      focused = null;
+      if (!inside(event.relatedTarget) && !content.matches(":hover") &&
+          !tooltip.targets.some(target => target.matches(":hover"))) setOpen(false);
+    }, capture);
+    run.tooltips.set(path, tooltip);
+    return tooltip;
+  }
   placeBehaviourControls(run, controls) {
     const { overlay, buttons, viewport } = run;
-    const { scale } = viewport;
     for (const control of controls) {
       const { path, kind, name, disabled, invalid, checked, bounds } = control;
       let button = buttons.get(path);
@@ -11021,25 +11100,48 @@ class Workspace {
         button.onpointercancel = () => trigger("pointerCancel");
         button.onfocus = () => { if (button.matches(":focus-visible")) trigger("focusVisible"); };
         button.onblur = () => trigger("blur");
-        button.onclick = () => { if (!button.disabled) trigger("click"); };
+        if (kind !== "tooltip") button.onclick = () => { if (!button.disabled) trigger("click"); };
         if (kind === "switch") button.setAttribute("role", "switch");
         overlay.append(button);
         buttons.set(path, button);
       }
+      this.placeBehaviourLayer(viewport, button, bounds);
       button.setAttribute("aria-label", name || path || kind);
       button.disabled = disabled;
       if (invalid) button.setAttribute("aria-invalid", "true");
       else button.removeAttribute("aria-invalid");
       if (kind === "switch") button.setAttribute("aria-checked", String(checked));
-      if (!bounds) {
-        button.hidden = true;
-        continue;
+    }
+    for (const control of controls) {
+      if (control.kind !== "tooltip") continue;
+      const tooltip = run.tooltips.get(control.path) ?? this.bindBehaviourTooltip(run, control);
+      const { content } = tooltip;
+      const button = buttons.get(control.path);
+      const targets = [button];
+      for (const [path, child] of buttons) {
+        if (path.startsWith(control.trigger + "/")) targets.push(child);
       }
-      const left = (bounds.x - viewport.x) * scale, top = (bounds.y - viewport.y) * scale;
-      const width = bounds.width * scale, height = bounds.height * scale;
-      button.hidden = left >= viewport.width || top >= viewport.height || left + width <= 0 || top + height <= 0;
-      Object.assign(button.style, { left: left + "px", top: top + "px", width: width + "px", height: height + "px" });
-      button.style.clipPath = bounds.clip ?? "";
+      // Wait for viewport placement before delegating the tab stop. Keep
+      // focus on a wrapper that opened the Tooltip by keyboard.
+      const delegate = !button.matches(":focus") &&
+        targets.some(child => child !== button && !child.hidden && !child.disabled);
+      if (delegate) {
+        button.disabled = true;
+        button.setAttribute("aria-hidden", "true");
+      } else button.removeAttribute("aria-hidden");
+      for (const previous of tooltip.targets) {
+        if (targets.includes(previous)) continue;
+        previous.removeAttribute("aria-expanded");
+        previous.removeAttribute("aria-describedby");
+      }
+      tooltip.targets = targets;
+      this.placeBehaviourLayer(viewport, content, control.contentBounds);
+      content.setAttribute("aria-label", control.description || "");
+      for (const target of targets) {
+        target.setAttribute("aria-expanded", String(control.open));
+        if (control.open) target.setAttribute("aria-describedby", content.id);
+        else target.removeAttribute("aria-describedby");
+      }
     }
   }
   motionViewport(pane) {
