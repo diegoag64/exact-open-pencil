@@ -145,4 +145,6 @@ Review found identical detach labels when two text layers shared a name. The ins
 
 The session rejects stale sources, locks and path lettering. The worker checks the destination override against instance bounds on visited and unopened pages. Chromium and WebKit reopened the moved FIG. The captures show the middle line changing while the first and third keep their values. Packaged Exact checks passed with the existing hostless gaps. Native component editing and live Figma remain open. The full `0301/components` claim stays `unmeasured`.
 
+Review checked an inherited destination when the source override comes after linking. In both Core and the session, moving an imported Caption shows Details immediately and Upgrade on reopen. Assigning before linking gives Details throughout the move and reopen. Fresh folders again let background AppKit finish all eight shape checks.
+
 Next, detach one of two layers sharing an Instance swap property on a component set. Compare the remaining link, default, earlier instance assignments and actual child components with Core before and after FIG import. Check the port’s earlier-assignment behaviour, locks, bounds, Undo and FIG reopen.
