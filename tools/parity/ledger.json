@@ -3,6 +3,17 @@
   "bun": "1.5.0",
   "tests": [
     {
+      "id": "workspace.diagnostics-filters",
+      "host": "web",
+      "mode": "browser",
+      "selector": "tests/app/diagnostics/events/ai.test.ts::a tool the model called wrongly is a warning without the message",
+      "owner": "0404",
+      "expected": "Errors and warnings includes AI tool warnings. Changing level or category starts at the newest 20 matches and preserves full local log totals.",
+      "evidence": "evidence/0404.md#step-12-filter-local-events",
+      "target": "node tools/diagnostics.mjs --workspace",
+      "result": "matched"
+    },
+    {
       "id": "workspace.recent-diagnostics",
       "host": "web",
       "mode": "browser",
