@@ -300,8 +300,10 @@ and unresolved style references still refuse the whole batch.
 
 [Step 42 local shadow radii](../evidence/0209.md#step-42) preserves
 direct local FLOAT bindings on drop and inner shadows. Cross-document
-Paste imports an editable variable and its modes. Same-document Paste
-reuses the current value. Edits survive Undo, Redo and FIG reopen.
+Paste imports editable local variables across collections and preserves
+their modes. Same-document Paste reuses live variables and restores an
+editable copy if the radius or its source was deleted after Cut. Edits
+survive Undo, Redo and FIG reopen.
 Unresolved aliases and scaled bindings still refuse the whole batch.
 
 Step 43 will measure scaled local shadow radii, including edits after
