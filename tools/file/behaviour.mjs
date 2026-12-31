@@ -533,8 +533,56 @@ async function check(browser, name) {
     await expect(sibling).toHaveAttribute("aria-checked", "true");
     await page.mouse.click(padding.x, padding.y);
     await expect(settings, "padding belongs to the trigger frame").toHaveAttribute("aria-expanded", "false");
+    await stop.click();
+
+    const account = overlay.getByRole("button", { name: "Account" });
+    async function turnOnWifi() {
+      await expect(wifi).toHaveAttribute("aria-checked", "false");
+      const box = await wifi.boundingBox();
+      const point = { x: box.x + box.width / 8, y: box.y + box.height / 2 };
+      await color(point, [90, 100, 114], "Wi-Fi starts off");
+      await wifi.click();
+      await expect(wifi).toHaveAttribute("aria-checked", "true");
+      await color(point, [30, 175, 112], "Wi-Fi turns on");
+    }
+    const replaced = await popoverPreview("replaced-child-popover");
+    await account.click();
+    await expect(account).toHaveAttribute("aria-expanded", "true");
+    await expect(wifi, "a frame replacing an unplayable Popover exposes its Switch").toBeVisible();
+    await turnOnWifi();
+    await page.keyboard.press("Escape");
+    await expect(account).toHaveAttribute("aria-expanded", "false");
+    await account.click();
+    await expect(wifi).toHaveAttribute("aria-checked", "true");
+    assert.deepEqual(await state(), replaced);
+    await stop.click();
+
+    const stacked = await popoverPreview("stacked-popover");
+    await expect(settings).toHaveCount(0);
+    await account.click();
+    await expect(settings, "opening Account preserves the hidden child's authored state")
+      .toHaveAttribute("aria-expanded", "true");
+    await turnOnWifi();
+    await wifi.focus();
+    if (name === "chromium" && process.env.BEHAVIOUR_STACKED_SCREENSHOT)
+      await page.screenshot({ path: process.env.BEHAVIOUR_STACKED_SCREENSHOT });
+    await page.keyboard.press("Escape");
+    await expect(settings).toBeFocused();
+    await expect(settings).toHaveAttribute("aria-expanded", "false");
+    await expect(account).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+    await expect(account).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(settings, "explicit dismissal survives reopening the parent").toHaveAttribute("aria-expanded", "false");
+    await settings.click();
+    await expect(wifi).toHaveAttribute("aria-checked", "true");
+    assert.deepEqual(await state(), stacked);
+    await saveCopy("stacked-popover", wifi);
+    await expect(account).toHaveAttribute("aria-expanded", "false");
+    await account.click();
+    await expect(settings, "outside press also dismisses the visible child").toHaveAttribute("aria-expanded", "false");
     assert.deepEqual(errors, [], name + " uncaught Popover errors");
-    console.log("PASS", name, "Popover trigger, nested Button, Switch, Escape, outside, reset, pixels and FIG copy");
+    console.log("PASS", name, "Popover trigger, nested Button, replacement frame, stacked dismissal, pixels and FIG copy");
   } finally {
     await context.close();
   }

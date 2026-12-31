@@ -11110,6 +11110,8 @@ class Workspace {
     };
     const inside = node => layer.targets.includes(node) || node === content || layer.children.has(node);
     const outside = event => {
+      // The press that opens a parent must not dismiss its still-hidden child.
+      if (popover && !layer.shown) return;
       if (!event.composedPath().some(inside)) setOpen(false);
     };
     const layer = {
