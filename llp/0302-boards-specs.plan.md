@@ -43,4 +43,6 @@
 
 [Step 10 evidence](../evidence/0302.md#step-10-reopen-a-connected-board-twice) extends the connector trace past undo through two JAM saves and reopens in OpenPencil and AppKit. The Exact web workspace repeats the move and reopen on its own board. Moving the shape back restores the original route. Both hosts retain the bound layer IDs, magnets, endpoint positions and new route through the second reopen. The captures and controls cover document geometry, including a shared magnet change. Hostless Exact verification remains incomplete.
 
-`0302/boards-specs` remains `unmeasured`. Next compare broken references and unsafe links in a Markdown spec side by side.
+[Step 11 evidence](../evidence/0302.md#step-11-broken-references-and-unsafe-links-offline) compares missing references, a valid HTTPS reference and an unsafe link offline after editing and reopening a FIG. OpenPencil, web and AppKit agree on generated text and link ranges. Exact preserves the recorded Markdown where the pinned Code panel rewrites untouched runs. The captures, baseline failure, four new negative controls and Exact verification gaps are recorded there.
+
+`0302/boards-specs` remains `unmeasured`. Next compare resolving a missing token and refreshing its token table through undo and FIG reopen.
