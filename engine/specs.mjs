@@ -63,6 +63,12 @@ function relativeSpecRuns(layer) {
     if (!(marks.hyperlink || marks.boundVariables?.characters) ||
         fontFamily !== layer.fontFamily || fontWeight !== layer.fontWeight ||
         fontStyle !== layer.fontStyle || italic !== layer.italic) return run;
+    // FIG also spells out the default blend mode on the token swatch.
+    if (marks.boundVariables?.characters && marks.fills?.length === 1 &&
+        marks.fills[0].type === "SOLID" && marks.fills[0].blendMode === "NORMAL") {
+      const { blendMode, ...swatch } = marks.fills[0];
+      marks.fills = [swatch];
+    }
     return { ...run, style: marks };
   });
   return { ...layer, styleRuns };
