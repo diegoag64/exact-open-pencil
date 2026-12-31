@@ -10935,7 +10935,7 @@ class Workspace {
     content.setAttribute("role", "tooltip");
     run.overlay.append(content);
     const listeners = new AbortController();
-    let timer, hovered = false, focused = false;
+    let timer, hovered, focused;
     const setOpen = open => {
       clearTimeout(timer);
       if (open === tooltip.open || (open && control.disabled)) return;
@@ -10955,30 +10955,33 @@ class Workspace {
       },
     };
     // A Button can move into or out of the trigger when the variant changes.
-    // Delegate to the active layout so the pointer and focus holds survive a redraw.
+    // Release the original target even after it moves. Check the other hold
+    // against the live layout since a focused or hovered Button can join it.
     const capture = { capture: true, signal: listeners.signal };
     window.addEventListener("pointerdown", outside, capture);
     run.overlay.addEventListener("pointerenter", event => {
-      if (!inside(event.target) || inside(event.relatedTarget)) return;
-      hovered = true;
+      if (!inside(event.target)) return;
+      hovered = event.target;
+      if (inside(event.relatedTarget)) return;
       clearTimeout(timer);
       if (event.target === content) setOpen(true);
       else if (!tooltip.open) timer = setTimeout(() => setOpen(true), 300);
     }, capture);
     run.overlay.addEventListener("pointerleave", event => {
-      if (!inside(event.target) || inside(event.relatedTarget)) return;
-      hovered = false;
-      if (!focused) setOpen(false);
+      if (event.target !== hovered && !inside(event.target)) return;
+      hovered = null;
+      if (!inside(event.relatedTarget) && !inside(run.overlay.getRootNode().activeElement)) setOpen(false);
     }, capture);
     run.overlay.addEventListener("focus", event => {
       if (!inside(event.target)) return;
-      focused = true;
+      focused = event.target;
       setOpen(true);
     }, capture);
     run.overlay.addEventListener("blur", event => {
-      if (!inside(event.target) || inside(event.relatedTarget)) return;
-      focused = false;
-      if (!hovered) setOpen(false);
+      if (event.target !== focused && !inside(event.target)) return;
+      focused = null;
+      if (!inside(event.relatedTarget) && !content.matches(":hover") &&
+          !tooltip.targets.some(target => target.matches(":hover"))) setOpen(false);
     }, capture);
     run.tooltips.set(path, tooltip);
     return tooltip;
@@ -10989,12 +10992,8 @@ class Workspace {
       const { path, kind, name, disabled, invalid, checked, bounds } = control;
       let button = buttons.get(path);
       if (!button) {
-        // Only delegate the tab stop when the trigger contains a focusable control.
-        const frame = kind === "tooltip" && controls.some(child =>
-          !child.disabled && child.bounds && child.path.startsWith(control.trigger + "/"));
-        button = document.createElement(frame ? "div" : "button");
-        if (frame) button.style.position = "absolute";
-        else button.type = "button";
+        button = document.createElement("button");
+        button.type = "button";
         const trigger = type => this.triggerBehaviour(run, path, type);
         button.onpointerenter = () => trigger("pointerEnter");
         button.onpointerleave = () => trigger("pointerLeave");
@@ -11009,9 +11008,14 @@ class Workspace {
         buttons.set(path, button);
       }
       this.placeBehaviourLayer(viewport, button, bounds);
-      if (button.localName === "div") continue;
       button.setAttribute("aria-label", name || path || kind);
-      button.disabled = disabled;
+      // Delegate only while the active trigger has a focusable child.
+      // Keep focus on a wrapper that opened the Tooltip by keyboard.
+      const frame = kind === "tooltip" && !button.matches(":focus") && controls.some(child =>
+        !child.disabled && child.bounds && child.path.startsWith(control.trigger + "/"));
+      button.disabled = disabled || frame;
+      if (frame) button.setAttribute("aria-hidden", "true");
+      else button.removeAttribute("aria-hidden");
       if (invalid) button.setAttribute("aria-invalid", "true");
       else button.removeAttribute("aria-invalid");
       if (kind === "switch") button.setAttribute("aria-checked", String(checked));
@@ -11033,7 +11037,6 @@ class Workspace {
       this.placeBehaviourLayer(viewport, content, control.contentBounds);
       content.setAttribute("aria-label", control.description || "");
       for (const target of targets) {
-        if (target.localName !== "button") continue;
         target.setAttribute("aria-expanded", String(control.open));
         if (control.open) target.setAttribute("aria-describedby", content.id);
         else target.removeAttribute("aria-describedby");

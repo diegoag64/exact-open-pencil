@@ -50,8 +50,10 @@ function tooltipDocument(generateId, nested) {
       name: "Open=" + value, x: 12 + index * 192, y: 12, width: 176, height: 120,
       componentPropertyValues: { Open: value },
     });
+    const changesTrigger = nested === "moved" || nested === "leaving";
+    const holdsShare = nested === "moved" ? value === "On" : nested === "leaving" ? value === "Off" : true;
     const trigger = graph.createNode("FRAME", component.id, {
-      name: nested === "moved" && value === "On" ? "Open trigger" : "Trigger",
+      name: changesTrigger && holdsShare ? "Share frame" : "Trigger",
       x: 28, y: 64, width: 120, height: 44, cornerRadius: 10,
       componentPropertyReferences: slot("target"), fills: solid(72, 66, 210),
     });
@@ -61,12 +63,12 @@ function tooltipDocument(generateId, nested) {
         textAlignHorizontal: "CENTER", textAlignVertical: "CENTER", fills: solid(255, 255, 255),
       });
     }
-    if (button && (nested !== "moved" || value === "On"))
+    if (button && holdsShare)
       graph.createInstance(button.id, trigger.id, { name: "Share", x: 12 });
     else label(trigger, "Export");
-    if (nested === "moved" && value === "Off") {
+    if (!holdsShare) {
       const other = graph.createNode("FRAME", component.id, {
-        name: "Open trigger", y: 4, width: 120, height: 48,
+        name: "Share frame", y: 4, width: 120, height: 48,
       });
       graph.createInstance(button.id, other.id, { name: "Share", x: 12 });
     }
@@ -138,7 +140,7 @@ if (mode === "compare") {
   await Bun.write(file("transition"), (await figFormat.writeDocument(timed.graph)).data);
   const tooltip = tooltipDocument(() => `2:${++localId}`);
   await Bun.write(file("tooltip"), (await figFormat.writeDocument(tooltip)).data);
-  for (const state of ["enabled", "disabled", "moved"]) {
+  for (const state of ["enabled", "disabled", "moved", "leaving"]) {
     const nestedTooltip = tooltipDocument(() => `2:${++localId}`, state);
     await Bun.write(file(state + "-tooltip"), (await figFormat.writeDocument(nestedTooltip)).data);
   }

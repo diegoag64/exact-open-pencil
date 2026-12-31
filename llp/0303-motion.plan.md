@@ -108,7 +108,7 @@ Step 44 starts a reversed Switch fade at the opacity sampled at the input clock,
 
 Step 45 lets a Tooltip alone enable selected-root web playback. A private Open variant supplies missing content slots. Hover for 300 ms or focus the trigger to reveal its description. Escape dismisses the Tooltip first. Chromium and WebKit preserved the authored FIG while open. Removing the page prefix broke the description and doubling the delay missed the opening frame. The [Step 45 proof](../evidence/0303.md#step-45-read-only-tooltip-playback) records the pixels, Exact checks and hostless limits.
 
-The review recheck covers content and trigger slots that move between variants. A trigger delegates focus to an enabled Button and keeps a keyboard target when the child is disabled. A Button receives the description and holds the Tooltip open only while it belongs to the active trigger.
+The review recheck covers content and trigger slots that move between variants. A trigger delegates focus to an enabled Button and keeps a keyboard target when the child is disabled. The active trigger determines the description and focus hold. Blur also releases a focused Button that moved out of the trigger.
 
 Next: add read-only Popover playback with outside dismissal and focus return. Dialog handling and Lottie remain open. Native presenter keyboard parity awaits a native presenter route.
 
