@@ -686,9 +686,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   var openTabIds: Set<String> { Set(order) }
   var roomCommentTab: String { active }
   var roomCommentPage: String? { state?.page }
+  var showResolvedRoomComments = false
   var roomComments: [RoomComment] {
     guard let comments = room?.comments, comments.pageId == state?.page else { return [] }
-    return comments.threads
+    return comments.threads.filter { showResolvedRoomComments || !$0.resolved }
   }
   var canPostRoomComment: Bool { canShareRoom && room?.hasDocument == true && state != nil }
   var canShareRoom: Bool { !busy && state?.tour == false && engine != nil }
@@ -714,11 +715,28 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     return try await engine.addRoomComment(text: text, roomId: room.id, pageId: state.page, visit: state.visit, at: point)
   }
 
-  func addRoomReply(text: String, tab: String, roomId: String, pageId: String, visit: Int, threadId: String) async throws -> Bool {
+  private func roomCommentEngine(tab: String, roomId: String, pageId: String, visit: Int,
+                                 threadId: String, resolved: Bool) -> Engine? {
     guard canPostRoomComment, active == tab, room?.id == roomId, state?.page == pageId, state?.visit == visit,
-          roomComments.contains(where: { $0.id == threadId }), let engine,
+          roomComments.contains(where: { $0.id == threadId && $0.resolved == resolved }) else { return nil }
+    return engine
+  }
+
+  func addRoomReply(text: String, tab: String, roomId: String, pageId: String, visit: Int, threadId: String,
+                    replyToResolved: Bool) async throws -> Bool {
+    guard let engine = roomCommentEngine(tab: tab, roomId: roomId, pageId: pageId, visit: visit,
+                                         threadId: threadId, resolved: replyToResolved),
           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-    return try await engine.addRoomReply(text: text, roomId: roomId, pageId: pageId, visit: visit, threadId: threadId)
+    return try await engine.addRoomReply(text: text, roomId: roomId, pageId: pageId, visit: visit,
+                                         threadId: threadId, replyToResolved: replyToResolved)
+  }
+
+  func setRoomCommentResolved(_ resolved: Bool, tab: String, roomId: String, pageId: String, visit: Int,
+                              threadId: String) async throws -> Bool {
+    guard let engine = roomCommentEngine(tab: tab, roomId: roomId, pageId: pageId, visit: visit,
+                                         threadId: threadId, resolved: !resolved) else { return false }
+    return try await engine.setRoomCommentResolved(resolved, roomId: roomId, pageId: pageId, visit: visit,
+                                                  threadId: threadId)
   }
 
   func followRoomPeer(_ peerId: String?) {

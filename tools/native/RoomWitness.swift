@@ -12,7 +12,8 @@ extension Board {
   func testSave() { saveCopy() }
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
     if !["native-room-copy.fig", "native-interop-copy.fig", "native-presence-copy.fig",
-         "native-comments-copy.fig", "native-replies-copy.fig"].contains(Self.roomSaveName) {
+         "native-comments-copy.fig", "native-replies-copy.fig", "native-resolution-seed.fig",
+         "native-resolution-resolved.fig", "native-resolution-copy.fig"].contains(Self.roomSaveName) {
       Self.roomSavePanel = completion
     } else {
       completion(folder.appendingPathComponent(Self.roomSaveName))
@@ -27,6 +28,7 @@ extension Board {
         else if trial.hasPrefix("native-rooms-presence") { try await testRoomsPresence() }
         else if trial.hasPrefix("native-rooms-comments") { try await testRoomsComments() }
         else if trial.hasPrefix("native-rooms-replies") { try await testRoomsComments(replies: true) }
+        else if trial.hasPrefix("native-rooms-resolution") { try await testRoomsComments(resolution: true) }
         else { try await testRooms() }
       } catch {
         print("FAIL native rooms:", error.localizedDescription)
@@ -250,7 +252,7 @@ extension Board {
     print("PASS native presence cleared and scoped FIG saved without document or history changes")
   }
 
-  private func testRoomsComments(replies: Bool = false) async throws {
+  private func testRoomsComments(replies: Bool = false, resolution: Bool = false) async throws {
     struct Comment: Decodable, Equatable {
       let author, text: String
     }
@@ -289,6 +291,10 @@ extension Board {
       !busy && room?.id == remote.id && room?.hasDocument == true && room?.peers.count == 1
     }
     print("PASS native guest joined the host document")
+    if resolution {
+      try await testRoomsResolution(peer, roomId: remote.id, controls: controls, window: window, content: content, find: find)
+      return
+    }
     if replies {
       try await testRoomsReplies(peer, roomId: remote.id, controls: controls, window: window, content: content, find: find)
       return
@@ -607,6 +613,204 @@ extension Board {
                                                   "revision": peerSnapshot.revision, "visit": peerSnapshot.visit])
     guard !saved.dirty else { throw Failure("Peer reply save was not acknowledged") }
     print("PASS both native reply peers saved scoped FIG copies")
+  }
+
+  private func testRoomsResolution(_ peer: Engine, roomId: String, controls: NSView, window: NSWindow, content: NSView,
+                                    find: (NSView, String) -> NSView?) async throws {
+    struct Thread: Decodable, Equatable {
+      struct Reply: Decodable, Equatable { let author, text: String }
+      let id, text: String
+      let resolved: Bool
+      let replies: [Reply]
+    }
+    struct Status: Decodable {
+      struct Comments: Decodable { let threads: [Thread] }
+      let comments: Comments?
+    }
+    guard let show = find(controls, "room-show-resolved") as? NSButton,
+          let action = find(controls, "room-resolve-thread") as? NSButton,
+          let picker = find(controls, "room-reply-thread") as? NSPopUpButton,
+          let input = find(controls, "room-reply-input") as? NSTextField,
+          let send = find(controls, "room-reply-send") as? NSButton,
+          let list = find(controls, "room-comment-list") as? NSTextView,
+          let native = engine else { throw Failure("Joined room is missing native resolution controls") }
+    guard show.state == .off, !show.isHiddenOrHasHiddenAncestor, action.isHiddenOrHasHiddenAncestor else {
+      throw Failure("Incorrect resolution controls on an empty page")
+    }
+    let _: Bool = try await native.request(["op": "roomSetGuestName", "roomId": roomId, "name": "Native Amber"])
+    try await untilRoom("Guest name was not updated") { room?.guestName == "Native Amber" }
+    func threads(_ engine: Engine) async throws -> [Thread] {
+      let status: Status = try await engine.request(["op": "roomStatus"])
+      guard let threads = status.comments?.threads else { throw Failure("Missing room thread projection") }
+      return threads
+    }
+    func thread(_ engine: Engine, _ id: String) async throws -> Thread {
+      guard let thread = try await threads(engine).first(where: { $0.id == id }) else {
+        throw Failure("Missing thread in unfiltered room projection")
+      }
+      return thread
+    }
+    func select(_ text: String) throws {
+      guard let index = picker.itemArray.firstIndex(where: { $0.title.contains(text) }), let menu = picker.menu else {
+        throw Failure("Missing thread choice: " + text)
+      }
+      menu.performActionForItem(at: index)
+      guard picker.indexOfSelectedItem == index, !input.isHiddenOrHasHiddenAncestor else {
+        throw Failure("Thread selection did not show Reply")
+      }
+    }
+    func draft() -> String { input.currentEditor()?.string ?? input.stringValue }
+    func savePeers(_ suffix: String) async throws {
+      Self.roomSaveName = "native-resolution-\(suffix).fig"
+      let copy = folder.appendingPathComponent(Self.roomSaveName)
+      saveCopy()
+      try await untilRoom("Native resolution save was not acknowledged") {
+        !busy && state?.dirty == false && FileManager.default.fileExists(atPath: copy.path)
+      }
+      let snapshot: Snapshot = try await peer.request(["op": "automationSnapshot"])
+      let grant = ScopedFile(folder.appendingPathComponent("peer-resolution-\(suffix).fig"), access: .create)
+      peer.scopedFiles.grant(grant)
+      defer { peer.scopedFiles.revoke(grant.id) }
+      let saved: Snapshot = try await peer.request(["op": "scopedSave", "id": grant.id, "roomId": roomId,
+                                                    "revision": snapshot.revision, "visit": snapshot.visit])
+      guard !saved.dirty else { throw Failure("Peer resolution save was not acknowledged") }
+    }
+    func requireBothDirty() async throws {
+      try await untilRoom("Resolution did not dirty both room copies") {
+        let snapshot: Snapshot = try await peer.request(["op": "automationSnapshot"])
+        return !busy && state?.dirty == true && snapshot.dirty
+      }
+    }
+
+    let host: Snapshot = try await peer.request(["op": "automationSnapshot"])
+    for text in ["Check contrast", "Check spacing"] {
+      let accepted: Bool = try await peer.request(["op": "addRoomComment", "roomId": roomId,
+        "pageId": host.page, "visit": host.visit, "text": text, "x": 10, "y": 20])
+      guard accepted else { throw Failure("Peer refused thread") }
+    }
+    try await untilRoom("The two open threads did not reach Share") { picker.numberOfItems == 3 && state?.dirty == true }
+    let original = try await threads(peer)
+    guard let contrast = original.first(where: { $0.text == "Check contrast" }),
+          let spacing = original.first(where: { $0.text == "Check spacing" }) else {
+      throw Failure("Missing seeded threads")
+    }
+    try await savePeers("seed")
+    guard let clean = state else { throw Failure("Missing room snapshot") }
+    let invalid: [(String, String, Int, String, String)] = [
+      ("roomResolveComment", roomId, clean.visit + 1, contrast.id, "Page changed"),
+      ("roomResolveComment", roomId, clean.visit, "missing-thread", "Thread changed"),
+      ("roomReopenComment", roomId, clean.visit, contrast.id, "Thread changed"),
+      ("roomResolveComment", roomId + "-other", clean.visit, contrast.id, "Room changed"),
+    ]
+    for (op, id, visit, threadId, reason) in invalid {
+      do {
+        let _: Bool = try await native.request(["op": op, "roomId": id, "pageId": clean.page,
+                                                "visit": visit, "threadId": threadId])
+        throw Failure("A stale resolution action was accepted")
+      } catch {
+        guard error.localizedDescription.contains(reason) else { throw error }
+      }
+    }
+    guard try await threads(native) == original, try await threads(peer) == original,
+          state?.revision == clean.revision, state?.dirty == false else {
+      throw Failure("A refused resolution action changed either room copy")
+    }
+    print("PASS native resolution refused stale page, wrong room, missing thread and wrong resolution")
+
+    try select("Check contrast")
+    guard let editor = input.currentEditor() as? NSTextView, action.isEnabled, action.title == "Resolve" else {
+      throw Failure("Missing Resolve on the selected open thread")
+    }
+    editor.insertText("Keep this draft", replacementRange: editor.selectedRange())
+    let negative = trial.hasSuffix("negative")
+    if negative { let _: Bool = try await native.request(["op": "testDropRoomUpdates"]) }
+    action.performClick(nil)
+    try await untilRoom("Resolve did not hide and deselect the thread locally") {
+      let local = try await thread(native, contrast.id)
+      return local.resolved && picker.numberOfItems == 2 && picker.indexOfSelectedItem == 0 &&
+        input.isHiddenOrHasHiddenAncestor && action.isHiddenOrHasHiddenAncestor && !list.string.contains(contrast.text)
+    }
+    if negative {
+      try await untilRoom("Negative control did not drop a Yjs update") {
+        let drops: Int = try await native.request(["op": "testDroppedRoomUpdates"])
+        return drops > 0
+      }
+      do {
+        try await untilRoom("dropped Yjs update left the host thread open", timeout: .seconds(2)) {
+          try await thread(peer, contrast.id).resolved
+        }
+      } catch {
+        guard try await thread(peer, contrast.id) == contrast else { throw error }
+        print("PASS negative control: native Share hid the resolved thread; the host thread stayed open")
+        throw error
+      }
+      throw Failure("Negative control delivered the dropped resolution")
+    }
+    try await untilRoom("Native resolution did not reach the host") { try await thread(peer, contrast.id).resolved }
+    try await requireBothDirty()
+    try await savePeers("resolved")
+    show.performClick(nil)
+    guard show.state == .on, picker.numberOfItems == 3, picker.indexOfSelectedItem == 0,
+          list.string.contains(contrast.text) else { throw Failure("Show resolved did not reveal the deselected thread") }
+    try select(contrast.text)
+    guard draft() == "Keep this draft", action.title == "Reopen" else {
+      throw Failure("Showing a resolved thread lost its draft or Reopen action")
+    }
+    show.performClick(nil)
+    guard show.state == .off, picker.indexOfSelectedItem == 0, input.isHiddenOrHasHiddenAncestor else {
+      throw Failure("Hiding a selected resolved thread did not deselect it")
+    }
+    show.performClick(nil)
+    try select(contrast.text)
+    guard draft() == "Keep this draft", state?.dirty == false else {
+      throw Failure("Local visibility changed the draft or dirtied the saved document")
+    }
+    action.performClick(nil)
+    try await untilRoom("Reopen did not update the selected thread on both peers") {
+      let remote = try await thread(peer, contrast.id)
+      return !remote.resolved && action.title == "Resolve" && action.isEnabled && draft() == "Keep this draft"
+    }
+    try await requireBothDirty()
+    print("PASS native Resolve and Reopen converged, dirtied both copies, and preserved the draft across visibility changes")
+
+    func resolveFromPeer(_ id: String) async throws {
+      let snapshot: Snapshot = try await peer.request(["op": "automationSnapshot"])
+      let accepted: Bool = try await peer.request(["op": "roomResolveComment", "roomId": roomId,
+        "pageId": snapshot.page, "visit": snapshot.visit, "threadId": id])
+      guard accepted else { throw Failure("Peer refused resolution") }
+    }
+    try await resolveFromPeer(contrast.id)
+    try await untilRoom("Peer resolution did not reach the selected thread") {
+      action.title == "Reopen" && send.isEnabled && draft() == "Keep this draft"
+    }
+    guard let resolved = state else { throw Failure("Missing resolved room snapshot") }
+    do {
+      let _: Bool = try await native.request(["op": "addRoomComment", "roomId": roomId, "pageId": resolved.page,
+        "visit": resolved.visit, "threadId": contrast.id, "text": "Stale reply"])
+      throw Failure("A reply composed against an open thread reopened it")
+    } catch {
+      guard error.localizedDescription.contains("Thread changed") else { throw error }
+    }
+    send.performClick(nil)
+    try await untilRoom("Reply did not reopen the resolved thread on both peers") {
+      let remote = try await thread(peer, contrast.id)
+      return !remote.resolved && remote.replies == [Thread.Reply(author: "Native Amber", text: "Keep this draft")] &&
+        draft().isEmpty && action.title == "Resolve"
+    }
+    try await resolveFromPeer(spacing.id)
+    try select(spacing.text)
+    try await untilRoom("Peer resolution did not update native Reopen") { action.title == "Reopen" && action.isEnabled }
+    print("PASS replying to a visibly resolved thread reopened it on both peers")
+
+    content.layoutSubtreeIfNeeded()
+    guard let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
+      throw Failure("Missing resolution capture")
+    }
+    content.cacheDisplay(in: content.bounds, to: bitmap)
+    guard let png = bitmap.representation(using: .png, properties: [:]) else { throw Failure("Missing resolution PNG") }
+    try png.write(to: folder.appendingPathComponent("native-rooms-resolution.png"))
+    try await savePeers("copy")
+    print("PASS both native resolution peers saved scoped FIG copies")
   }
 
   private func testRooms() async throws {
