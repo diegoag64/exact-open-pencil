@@ -1473,6 +1473,7 @@ extension Board {
       case regenerateAfterStop = "pair-resend-"
       case stopFreshPreview = "pair-cancel-"
       case deliverBetweenRedos = "pair-between-"
+      case deliverAfterRedos = "pair-after-"
     }
     func twoMoveReply(_ action: PartialReplyAction) async throws {
       mode = "pair"
@@ -1564,6 +1565,10 @@ extension Board {
             history("redo")
             try await checkStopped(9, "first-redo", firstOnly, 180, 80)
           }
+          func redoReplacementAfterStop() async throws {
+            history("redo")
+            try await checkStopped(10, "edit-redo", firstOnly, 320, 80, redo: nil)
+          }
           try await checkStopped(8, "stopped", neither, 96, 40)
           if action == .stopRegeneration {
             let transcript = panel.transcript.string
@@ -1572,6 +1577,8 @@ extension Board {
             try expect(pairBridge.observed?["id"] as? Int == fresh.id && pairBridge.observed?["revision"] as? Int == 8 &&
                        panel.transcript.string == transcript, "Wrong late lookup receipt or transcript")
             try await checkStopped(8, "late", neither, 96, 40)
+            try await redoFirstAfterStop()
+            try await redoReplacementAfterStop()
           } else {
             let retry = try await pendingRegeneration(card, pair, pairBridge, panel, lookup, document,
                                                       prefix: prefix, stopped: fresh)
@@ -1586,25 +1593,27 @@ extension Board {
             }
             discardedID = retry.id
             try await checkStopped(8, "cancelled", neither, 96, 40)
-            if action == .deliverBetweenRedos { try await redoFirstAfterStop() }
-            let deliveryRevision = action == .deliverBetweenRedos ? 9 : 8
-            let transcript = panel.transcript.string
-            pairBridge.observed = nil
-            try await held.deliver()
-            try await wait("fresh commit after abort") { pairBridge.observed != nil && !pair.acting }
-            let receipt = pairBridge.observed
-            try expect(receipt?["id"] as? Int == retry.id && receipt?["callId"] as? String == "two" &&
-                       receipt?["x"] as? Int == 340 && receipt?["revision"] as? Int == deliveryRevision &&
-                       panel.transcript.string == transcript, "Wrong held commit receipt or transcript")
-            if action == .deliverBetweenRedos {
-              try await checkStopped(9, "delivered", firstOnly, 180, 80)
-            } else {
-              try await checkStopped(8, "delivered", neither, 96, 40)
+            func deliver(_ revision: Int, _ calls: [String], _ x: CGFloat, _ y: CGFloat, redo: String? = "Move") async throws {
+              let transcript = panel.transcript.string
+              pairBridge.observed = nil
+              try await held.deliver()
+              try await wait("fresh commit after abort") { pairBridge.observed != nil && !pair.acting }
+              let receipt = pairBridge.observed
+              try expect(receipt?["id"] as? Int == retry.id && receipt?["callId"] as? String == "two" &&
+                         receipt?["x"] as? Int == 340 && receipt?["revision"] as? Int == revision &&
+                         panel.transcript.string == transcript, "Wrong held commit receipt or transcript")
+              try await checkStopped(revision, "delivered", calls, x, y, redo: redo)
+            }
+            if action == .stopFreshPreview { try await deliver(8, neither, 96, 40) }
+            try await redoFirstAfterStop()
+            if action == .deliverBetweenRedos { try await deliver(9, firstOnly, 180, 80) }
+            try await redoReplacementAfterStop()
+            if action == .deliverAfterRedos {
+              try await deliver(10, firstOnly, 320, 80, redo: nil)
+              history("undo")
+              try await checkStopped(11, "manual-undo", firstOnly, 180, 80)
             }
           }
-          if action != .deliverBetweenRedos { try await redoFirstAfterStop() }
-          history("redo")
-          try await checkStopped(10, "edit-redo", firstOnly, 320, 80, redo: nil)
           return
         }
         panel.undo.performClick(nil)
@@ -1633,5 +1642,6 @@ extension Board {
     try await twoMoveReply(.regenerateAfterStop)
     try await twoMoveReply(.stopFreshPreview)
     try await twoMoveReply(.deliverBetweenRedos)
+    try await twoMoveReply(.deliverAfterRedos)
   }
 }
