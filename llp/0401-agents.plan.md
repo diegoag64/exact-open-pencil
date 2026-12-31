@@ -73,6 +73,8 @@
 
 **Step 35.** After moving the card manually to X 96, commit two moves in one reply. Undo the second move through document history. Show the partial count and both reply actions. Restore just the second move, undo both through chat, then redo one through the document and undo only the remaining reply edit. Check the manual step independently.
 
+**Step 36.** From Step 35's partial Undo, replace the second move by entering X 320. Keep the partial count, hide both reply actions and refuse both queued requests. Undo the manual edit and require only Undo reply to return. Undo the first move through chat and verify both surviving step IDs through document Redo.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -145,4 +147,6 @@
 
 [Step 35 evidence](../evidence/0401.md#step-35-partially-undo-a-two-move-reply) shows the missing partial count alongside both actions at X 180 in Chromium, WebKit and background AppKit. Restore reached X 240 and Undo reply preserved the manual move to X 96. The host checks the original step IDs. Five injected faults passed Step 34 and failed the new case. Exact host checks passed. Hostless verification and ownership findings matched the base.
 
-Next, replace the second move with a manual edit after partial Undo. Check that the count survives the lost Redo branch, that neither reply action can overwrite the manual edit and that undoing it returns only Undo reply. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 36 evidence](../evidence/0401.md#step-36-replace-the-undone-second-move) confirms the existing behavior on Chromium, WebKit and background AppKit. At X 320 the partial count survived and neither queued action changed history. Document Undo returned only Undo reply. The new host case caught five injected faults that passed Step 35. Hostless verification and ownership findings matched the base.
+
+Next, choose Regenerate after undoing the manual replacement at X 180. Check that it rolls back only the first move before lookup, that the new commit clears the manual Redo and that Undo reply returns to X 96. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.

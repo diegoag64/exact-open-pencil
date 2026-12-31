@@ -6048,7 +6048,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   await visibilityArchiveCase(equal, ids, send);
   passed.push("Boolean visibility definitions, bindings and overrides survive FIG reopen");
   await linkedVisibilityArchiveCase(equal, ids, send);
-  passed.push("Shared visibility and Undo match Core after FIG reopen");
+  passed.push("Linking and detaching shared visibility match Core through Undo, Redo and FIG reopen");
   await textPropertyArchiveCase(equal, ids, send);
   passed.push("Text property definitions, bindings and overrides survive FIG reopen");
   await variantArchiveCase(equal, ids, send);

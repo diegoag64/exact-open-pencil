@@ -2773,8 +2773,9 @@ async function applyComponent(request, current, intent) {
   // The chosen component can live on a different page with no instance here yet.
   const swap = propertySwapId(graph, intent);
   const componentId = definition?.id ?? set ?? swap ?? intent.componentId;
-  // A visibility override can reveal ink that stays hidden on the definition.
-  const checkInstances = intent.kind === "componentVisibilityBind" || (swap && intent.kind !== "instancePropertySet");
+  // Linking or detaching can reveal ink on instances with a visibility override.
+  const checkInstances = intent.kind === "componentVisibilityBind" || intent.kind === "componentVisibilityUnbind" ||
+    (swap && intent.kind !== "instancePropertySet");
   const roots = checkInstances ? componentInstanceRoots(intent.id) : new Set();
   const ids = [page, ...targets, ...(owner ? [owner.id] : []), ...(componentId ? [componentId] : []), ...roots];
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: ids });

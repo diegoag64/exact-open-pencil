@@ -27944,6 +27944,8 @@ async function editVisibilityProperty(browser, engine) {
     const propertyName = panel.getByRole("textbox", { name: "Property name" });
     const toggle = panel.getByRole("checkbox", { name: /^Show badge/ });
     const link = panel.getByRole("combobox", { name: "Link layer: Show badge" });
+    const detachBadge = panel.getByRole("button", { name: "Detach property: Default / Badge" });
+    const detachBorder = panel.getByRole("button", { name: "Detach property: Default / Border" });
     const snapshot = () => tab.workers()[0].evaluate(() => {
       const graph = self.viewportTestGraph();
       const roots = graph.getChildren(graph.getPages()[0].id);
@@ -27965,9 +27967,9 @@ async function editVisibilityProperty(browser, engine) {
       };
     });
     const all = [true, true, true];
-    const check = async (value, override, visible, phase, shared = false) => assert.deepEqual(await snapshot(), {
+    const check = async (value, override, visible, phase, shared = false, border = shared ? visible : all) => assert.deepEqual(await snapshot(), {
       definitions: value === null ? [] : [["Show badge", value]], linked: [value !== null, shared, false],
-      assignments: [null, override], visible, border: shared ? visible : all, accent: all,
+      assignments: [null, override], visible, border, accent: all,
     }, engine + " " + phase);
     await open("component-visibility.fig");
     await select("Unrelated layer");
@@ -28061,6 +28063,26 @@ async function editVisibilityProperty(browser, engine) {
     await check("true", "false", [true, true, false], "undo link");
     await expect(link).toBeEnabled();
     const restoredCopy = await save(3);
+    await tab.getByTestId("redo").click();
+    await ready(4);
+    await expect(detachBadge).toBeEnabled();
+    await expect(detachBorder).toBeEnabled();
+    await detachBadge.press(engine === "webkit" ? "Alt+Tab" : "Tab");
+    await expect(detachBorder).toBeFocused();
+    if (engine === "chromium" && process.env.PENCIL_VISIBILITY_DETACH_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_VISIBILITY_DETACH_PNG });
+    await detachBorder.press("Enter");
+    await ready(5);
+    await check("true", "false", [true, true, false], "detach Border");
+    await expect(detachBadge).toBeEnabled();
+    await expect(detachBorder).toBeHidden();
+    await expect(link.locator("option")).toHaveText(["Choose a layer", "Default / Border"]);
+    const detached = await save(5);
+    await tab.getByTestId("undo").click();
+    await ready(6);
+    await check("true", "false", [true, true, false], "undo detach", true);
+    await expect(detachBorder).toBeEnabled();
+    const reattached = await save(6);
     await tab.getByTestId("close").click();
     await open(restoredCopy);
     await check("true", "false", [true, true, false], "unlinked FIG");
@@ -28082,7 +28104,30 @@ async function editVisibilityProperty(browser, engine) {
     await tab.getByTestId("undo").click();
     await ready(2);
     await check("true", "false", [true, true, false], "undo shared override", true);
-    console.log("Passed workspace Boolean visibility creation, linking, default, override, undo/redo, FIG reopen and reset semantics",
+    await expect(detachBorder).toBeHidden();
+    await tab.getByTestId("close").click();
+    await open(reattached);
+    await check("true", "false", [true, true, false], "undo detach FIG", true);
+    await select("Badge variants");
+    await detachBorder.click();
+    await ready(1);
+    // Core records a per-layer visibility override while reading a linked FIG.
+    await check("true", "false", [true, true, false], "pointer detach after reopen", false, [true, true, false]);
+    await tab.getByTestId("undo").click();
+    await ready(2);
+    await tab.getByTestId("close").click();
+    await open(detached);
+    await check("true", "false", [true, true, false], "detached FIG");
+    await select("Badge variants");
+    await expect(detachBadge).toBeEnabled();
+    await expect(detachBorder).toBeHidden();
+    await link.scrollIntoViewIfNeeded();
+    if (engine === "chromium" && process.env.PENCIL_VISIBILITY_DETACHED_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_VISIBILITY_DETACHED_PNG });
+    await select("Overridden instance");
+    await expect(toggle).not.toBeChecked();
+    await expect(panel.getByText("Override", { exact: true })).toBeVisible();
+    console.log("Passed workspace Boolean visibility creation, linking, detaching, default, override, undo/redo, FIG reopen and reset semantics",
       engine, browser.version());
   } finally {
     await profile.close();
