@@ -6063,9 +6063,9 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("Detaching a shared swap matches Core for both assignment orders through history and FIG reopen");
   for (const destination of ["inherited", "explicit"]) {
     await sharedSwapBindingArchiveCase(equal, ids, send, destination);
-    passed.push("Move, switch and reset with " + destination + " Other match Core through history and FIG reopen");
+    passed.push("Move, switch, reset and change the default with " + destination + " Other match Core through history and FIG reopen");
     await sharedSwapBindingArchiveCase(equal, ids, send, destination, true);
-    passed.push("Named Badge and Second match Core through switches, reset, history and FIG reopen with " + destination + " Other");
+    passed.push("Named Badge and Second match Core through reset, default changes, history and FIG reopen with " + destination + " Other");
   }
   await sharedSwapSwitchArchiveCase(equal, ids, send);
   passed.push("page and exposed nested swaps stay local through variant switches, history and FIG reopen against Core");

@@ -163,4 +163,8 @@ Negative controls caught a missing Other assignment and a wrong child with both 
 
 Controls caught a skipped reset, a lost assignment and a stale child. Chromium and WebKit reopened both copies. The captures show Custom above inherited Premium or explicit Basic. Packaged Exact and background AppKit shape checks passed with fresh document folders per launch. Hostless findings persist. Native component editing and live Figma remain open. The full `0301/components` claim stays `unmeasured`.
 
-Next, change Other’s default after Reset. Compare which children follow the new default on Light and Dark and which retain explicit swaps through Undo, Redo and FIG reopen.
+[Step 51 evidence](../evidence/0301.md#step-51-change-others-default-after-reset) follows Reset with a change to Other’s default from Premium to Custom. Light’s Second and Dark’s Badge follow the new default on the definitions and inheriting cards. Explicit Other swaps stay in place. Light’s first child still follows Badge. All 16 fresh and imported paths match Core through Undo, Redo and FIG reopen.
+
+Controls caught a skipped edit, stale or forced children and missing assignments. Chromium and WebKit reopened both copies. The captures show inherited Custom and explicit Basic on Light and Dark. Packaged Exact checks and eight background AppKit shape checks passed with fresh document folders per launch. Hostless findings persist. Native component editing and live Figma remain open. The full `0301/components` claim stays `unmeasured`.
+
+Next, change Other’s default to Basic to match an explicit swap. Reopen the FIG and change the default again. Compare assignments and children on Light and Dark through Undo, Redo and FIG reopen.
