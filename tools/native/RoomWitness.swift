@@ -1203,8 +1203,8 @@ extension Board {
       menu = nil
       try roomMouse(.rightMouseDown, at: point(second))
       guard let menu, menu.items.map(\.title) == [title, "Copy text", "", "Delete", "", "Hide comments"],
-            let item = menu.items.first, menu.items[2].isSeparator, menu.items[4].isSeparator,
-            menu.items.allSatisfy({ $0.isSeparator || $0.isEnabled }), roomPinPress == nil else {
+            let item = menu.items.first, menu.items[2].isSeparatorItem, menu.items[4].isSeparatorItem,
+            menu.items.allSatisfy({ $0.isSeparatorItem || $0.isEnabled }), roomPinPress == nil else {
         throw Failure("Missing Delete between Copy text and Hide comments")
       }
       return item
