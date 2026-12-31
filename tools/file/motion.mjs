@@ -301,6 +301,43 @@ async function checkSlideResize(browser, save, name, screenshot) {
   console.log("PASS", name, "square slide preset, Undo/Redo and clean reopen");
 }
 
+async function checkSpeakerWindow(browser, name, screenshot) {
+  const { page, open, errors } = await openWorkspace(browser);
+  await open("deck", "deck");
+  const board = page.locator('[data-page][data-revision="0"][aria-busy="false"]');
+  await board.waitFor();
+  const before = await workspaceState(board);
+  const present = page.getByRole("button", { name: "Present", exact: true });
+  await present.click();
+  const bar = page.locator("#presentation-bar");
+  const opened = page.waitForEvent("popup");
+  await bar.getByRole("button", { name: "Speaker window", exact: true }).click();
+  const popup = await opened;
+  const strip = popup.getByRole("navigation", { name: "Slides", exact: true });
+  const notes = popup.locator(".notes");
+  const current = popup.locator("main section .preview img");
+  const upcoming = popup.locator("main aside .preview img");
+  await expect(popup.locator("header")).toContainText("1 / 3");
+  await expect(notes).toHaveText("Blue cue Second line");
+  await expect(strip.getByRole("button")).toHaveCount(3);
+  await expect(strip.getByRole("button", { name: "Slide 1", exact: true })).toHaveAttribute("aria-current", "true");
+  for (const image of [current, upcoming]) await expect.poll(() => image.evaluate(img => img.naturalWidth)).toBe(320);
+  if (screenshot) await popup.screenshot({ path: screenshot });
+  await strip.getByRole("button", { name: "Slide 2", exact: true }).click();
+  await expect(notes).toHaveText("Green cue");
+  await expect(bar.getByRole("status")).toHaveText("Slide 2 / 3");
+  await popup.keyboard.press("Home");
+  await expect(bar.getByRole("status")).toHaveText("Slide 1 / 3");
+  await popup.getByRole("button", { name: "Exit presentation", exact: true }).press("Enter");
+  await expect(popup.getByRole("status")).toHaveText("Presentation ended");
+  await expect(present).toBeVisible();
+  assert.deepEqual(await workspaceState(board), before);
+  assert.deepEqual(errors, []);
+  await popup.close();
+  await page.close();
+  console.log("PASS", name, "separate speaker popup paints both previews, navigates by click and keyboard, and exits without document changes");
+}
+
 async function checkSlideStage(browser, save, artifact, name, screenshot) {
   const { page, open, errors } = await openWorkspace(browser);
   await open("deck", "deck");
@@ -1459,6 +1496,7 @@ try {
   await checkSlideResize(browser, save, "deck-resize", process.env.PRESENTATION_ROWS_SCREENSHOT);
   await checkSlideFilmstrip(browser, save, "deck-filmstrip-fold", `Chromium ${browser.version()}`, process.env.PRESENTATION_ROWS_SCREENSHOT);
   await checkSlideStage(browser, save, "deck-stage-view", `Chromium ${browser.version()}`, process.env.PRESENTATION_ROWS_SCREENSHOT);
+  await checkSpeakerWindow(browser, `Chromium ${browser.version()}`, process.env.PRESENTATION_SPEAKER_SCREENSHOT);
 
   assert.deepEqual(errors, []);
   console.log("PASS scrub is transient and selection changes dismiss it", browser.version());
@@ -1483,6 +1521,7 @@ try {
     await checkSlideResize(profile, save, "deck-resize-webkit");
     await checkSlideFilmstrip(profile, save, "deck-filmstrip-fold-webkit", `WebKit ${browser.version()}`);
     await checkSlideStage(profile, save, "deck-stage-view-webkit", `WebKit ${browser.version()}`);
+    await checkSpeakerWindow(profile, `WebKit ${browser.version()}`);
   } finally {
     await profile.close();
   }

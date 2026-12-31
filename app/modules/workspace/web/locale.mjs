@@ -2093,6 +2093,29 @@ export const presentationLabels = {
   "zh-CN": ["演示", "关闭演示", "上一张幻灯片", "下一张幻灯片", "幻灯片", "时间（秒）", "播放", "暂停", "演讲者备注"],
 };
 
+const presenterLabels = {
+  en: ["Speaker window", "Elapsed time", "Allow pop-ups to open the speaker window.", "Restart timer", "Exit presentation", "Previous", "Next", "Next slide", "End of presentation", "No notes for this slide", "Smaller notes", "Larger notes", "Presentation ended", "Waiting for presentation", "Step {played} of {steps}", "Slide {number}", "Slides"],
+  ar: ["نافذة المتحدث", "الوقت المنقضي", "اسمح بالنوافذ المنبثقة لفتح نافذة المتحدث.", "إعادة تشغيل المؤقت", "إنهاء العرض", "السابق", "التالي", "الشريحة التالية", "نهاية العرض", "لا توجد ملاحظات لهذه الشريحة", "تصغير الملاحظات", "تكبير الملاحظات", "انتهى العرض", "في انتظار العرض", "الخطوة {played} من {steps}", "الشريحة {number}", "الشرائح"],
+  de: ["Sprecherfenster", "Verstrichene Zeit", "Erlaube Pop-ups, um das Sprecherfenster zu öffnen.", "Timer neu starten", "Präsentation beenden", "Zurück", "Weiter", "Nächste Folie", "Ende der Präsentation", "Keine Notizen zu dieser Folie", "Notizen kleiner", "Notizen größer", "Die Präsentation ist beendet", "Warten auf die Präsentation", "Schritt {played} von {steps}", "Folie {number}", "Folien"],
+  es: ["Ventana del presentador", "Tiempo transcurrido", "Permite las ventanas emergentes para abrir la ventana del presentador.", "Reiniciar temporizador", "Salir de la presentación", "Anterior", "Siguiente", "Siguiente diapositiva", "Fin de la presentación", "No hay notas para esta diapositiva", "Notas más pequeñas", "Notas más grandes", "La presentación ha terminado", "Esperando la presentación", "Paso {played} de {steps}", "Diapositiva {number}", "Diapositivas"],
+  fr: ["Fenêtre du présentateur", "Temps écoulé", "Autorisez les fenêtres contextuelles pour ouvrir la fenêtre du présentateur.", "Relancer le minuteur", "Quitter la présentation", "Précédent", "Suivant", "Diapositive suivante", "Fin de la présentation", "Aucune note pour cette diapositive", "Notes plus petites", "Notes plus grandes", "La présentation est terminée", "En attente de la présentation", "Étape {played} sur {steps}", "Diapositive {number}", "Diapositives"],
+  it: ["Finestra del relatore", "Tempo trascorso", "Consenti i popup per aprire la finestra del relatore.", "Riavvia il timer", "Esci dalla presentazione", "Indietro", "Avanti", "Diapositiva successiva", "Fine della presentazione", "Nessuna nota per questa diapositiva", "Note più piccole", "Note più grandi", "La presentazione è terminata", "In attesa della presentazione", "Passaggio {played} di {steps}", "Diapositiva {number}", "Diapositive"],
+  ja: ["スピーカーウィンドウ", "経過時間", "スピーカーウィンドウを開くにはポップアップを許可してください。", "タイマーをリセット", "プレゼンテーションを終了", "前へ", "次へ", "次のスライド", "プレゼンテーションの終わり", "このスライドにはノートがありません", "ノートを小さく", "ノートを大きく", "プレゼンテーションは終了しました", "プレゼンテーションを待っています", "ステップ {played} / {steps}", "スライド {number}", "スライド"],
+  ko: ["발표자 창", "경과 시간", "발표자 창을 열려면 팝업을 허용하세요.", "타이머 다시 시작", "발표 종료", "이전", "다음", "다음 슬라이드", "발표 끝", "이 슬라이드에는 노트가 없습니다", "노트 작게", "노트 크게", "발표가 종료되었습니다", "발표 대기 중", "단계 {played} / {steps}", "슬라이드 {number}", "슬라이드"],
+  pl: ["Okno prelegenta", "Czas trwania", "Zezwól na wyskakujące okna, aby otworzyć okno prelegenta.", "Uruchom stoper od nowa", "Zakończ prezentację", "Wstecz", "Dalej", "Następny slajd", "Koniec prezentacji", "Brak notatek do tego slajdu", "Mniejsze notatki", "Większe notatki", "Prezentacja się zakończyła", "Oczekiwanie na prezentację", "Krok {played} z {steps}", "Slajd {number}", "Slajdy"],
+  "pt-BR": ["Janela do apresentador", "Tempo decorrido", "Permita pop-ups para abrir a janela do apresentador.", "Reiniciar cronômetro", "Sair da apresentação", "Anterior", "Próximo", "Próximo slide", "Fim da apresentação", "Nenhuma nota para este slide", "Notas menores", "Notas maiores", "A apresentação terminou", "Aguardando a apresentação", "Etapa {played} de {steps}", "Slide nº {number}", "Todos os slides"],
+  ru: ["Окно докладчика", "Прошедшее время", "Разрешите всплывающие окна, чтобы открыть окно докладчика.", "Перезапустить таймер", "Завершить показ", "Назад", "Далее", "Следующий слайд", "Конец показа", "К этому слайду нет заметок", "Уменьшить заметки", "Увеличить заметки", "Показ завершён", "Ожидание показа", "Шаг {played} из {steps}", "Слайд {number}", "Слайды"],
+  "zh-CN": ["演讲者窗口", "已用时间", "请允许弹出窗口以打开演讲者窗口。", "重新计时", "退出演示", "上一个", "下一个", "下一张幻灯片", "演示结束", "此幻灯片没有备注", "缩小备注", "放大备注", "演示已结束", "正在等待演示", "第 {played} 步，共 {steps} 步", "幻灯片 {number}", "幻灯片"],
+};
+
+export function speakerWindowLabels(language) {
+  const [open, elapsed, blocked, restart, exit, previous, next, nextSlide, end, noNotes, smaller, larger,
+    ended, waiting, build, slide, slides] = presenterLabels[language] ?? presenterLabels.en;
+  const [, , , , , , , , notes] = presentationLabels[language] ?? presentationLabels.en;
+  return { open, elapsed, blocked, restart, exit, previous, next, nextSlide, end, noNotes, smaller, larger,
+    ended, waiting, build, slide, slides, notes };
+}
+
 export const motionLabels = {
   "en": "Animations|Follow system|Off",
   "ar": "الحركات|اتباع النظام|إيقاف",
