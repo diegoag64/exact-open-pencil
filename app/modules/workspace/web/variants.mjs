@@ -55,7 +55,7 @@ export function instanceVariantPickers(axes, apply, disabled = false) {
     apply({ kind: "instancePropertySet", propertyId: axis.id, value }), disabled));
 }
 
-export function instanceSwapPicker(swap, language, apply) {
+export function instanceSwapPicker(swap, language, kind, apply) {
   const select = document.createElement("select");
   select.disabled = swap.disabled;
   const preferred = document.createElement("optgroup");
@@ -75,11 +75,12 @@ export function instanceSwapPicker(swap, language, apply) {
     const value = select.value;
     select.value = swap.value;
     if (!select.disabled && value !== swap.value && choices.some(choice => choice.id === value && !choice.disabled))
-      apply({ kind: "instancePropertySet", propertyId: swap.id, value });
+      apply({ kind, propertyId: swap.id, value });
   };
   const label = field(swap.name, select);
   const status = document.createElement("small");
-  status.textContent = visibilityPropertyLabels[language][swap.overridden ? 7 : 6];
+  const [, , , , , defaultLabel, inherited, overridden] = visibilityPropertyLabels[language];
+  status.textContent = kind === "componentPropertyDefault" ? defaultLabel : swap.overridden ? overridden : inherited;
   label.firstElementChild.after(status);
   return label;
 }

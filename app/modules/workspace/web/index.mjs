@@ -15469,7 +15469,7 @@ class Workspace {
     heading.textContent = title;
     this.renderPropertyValues(values, view.kind, view.id, properties, changed);
     config.selection = selection;
-    if (pickers) this.renderInstancePickers(pickers, view.id, swaps);
+    if (pickers) this.renderPropertyPickers(pickers, view.id, view.kind, swaps);
     const [layerField, nameField, button] = form.children;
     const [layerText, source] = layerField.children;
     const [nameText, name] = nameField.children;
@@ -15503,7 +15503,9 @@ class Workspace {
         const row = document.createElement(text ? "form" : "label");
         (wrapper || row).dataset.propertyId = id;
         if (wrapper && type === "INSTANCE_SWAP") {
-          wrapper.append(this.makeManagementForm("property-management"));
+          const picker = document.createElement("fieldset");
+          picker.className = "property-create";
+          wrapper.append(picker, this.makeManagementForm("property-management"));
           return wrapper;
         }
         const label = text ? document.createElement("label") : row;
@@ -15530,7 +15532,10 @@ class Workspace {
       const { id, name, type, value, overridden: assigned, disabled, management } = property;
       const entry = values.children[i];
       if (management) this.inspectPropertyManagement(entry.lastElementChild, target, property);
-      if (type === "INSTANCE_SWAP") return;
+      if (type === "INSTANCE_SWAP") {
+        this.renderPropertyPickers(entry.firstElementChild, target, kind, [property]);
+        return;
+      }
       const row = management ? entry.firstElementChild : entry;
       const input = row.querySelector("input,textarea");
       const description = row.querySelector("span");
@@ -15698,14 +15703,14 @@ class Workspace {
     groups.forEach(({ id, name, variants, swaps, properties }, i) => {
       const [label, axes, values] = exposed.children[i].children;
       label.firstElementChild.textContent = name;
-      this.renderInstancePickers(axes, id, swaps, variants);
+      this.renderPropertyPickers(axes, id, view.kind, swaps, variants);
       this.renderPropertyValues(values, view.kind, id, properties, changed);
     });
   }
-  renderInstancePickers(fields, id, swaps, variants) {
+  renderPropertyPickers(fields, id, kind, swaps, variants) {
     fields.hidden = !variants && !swaps.length;
     fields.disabled = this.busy;
-    const signature = JSON.stringify([this.active, id, this.language, variants, swaps]);
+    const signature = JSON.stringify([this.active, id, kind, this.language, variants, swaps]);
     if (fields.dataset.signature === signature) return;
     fields.dataset.signature = signature;
     const apply = intent => {
@@ -15713,7 +15718,7 @@ class Workspace {
         this.apply({ id, ...intent });
     };
     fields.replaceChildren(...instanceVariantPickers(variants?.axes ?? [], apply, variants?.disabled),
-      ...swaps.map(swap => instanceSwapPicker(swap, this.language, apply)));
+      ...swaps.map(swap => instanceSwapPicker(swap, this.language, kind, apply)));
   }
   inspectLibrary() {
     const libraries = this.state?.libraries ?? [];

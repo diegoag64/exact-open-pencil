@@ -77,4 +77,6 @@ Before accepting components in the FIG worker, test propagation across panes. Du
 
 [Step 25 evidence](../evidence/0301.md#step-25-create-a-swap-property-and-edit-a-page-instance) covers creating Accessory on Card’s Secondary layer and overriding it on one page-level instance. The inspector previously omitted both controls. The worker checks the binding, default, assignment and children through undo, redo and FIG reopen. Locked instances and circular choices refuse edits.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next, edit the swap default on a definition and verify inheritance alongside an explicit override through FIG reopen. Native workspace parity remains open.
+[Step 26 evidence](../evidence/0301.md#step-26-edit-a-swap-default-on-the-definition) covers the missing default picker. Changing Accessory from Button to Premium updates Card and its inheriting instance while the explicit Basic override survives undo, redo and FIG reopen. The session rejects cycles and locked sources and remaps generated choices on replay. The Chromium capture shows both results after reopen. Exact checks passed for packaged web and macOS. Hostless verification still reports the same root findings as the base.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next, edit a swap default shared by variants in a component set and check each linked layer and its overrides through FIG reopen. Native workspace parity remains open.
