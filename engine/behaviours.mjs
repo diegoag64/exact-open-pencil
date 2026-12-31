@@ -88,6 +88,7 @@ export function createBehaviourSession(graph, rootId, {
     const samples = new Map();
     for (const node of layers(preview)) {
       const path = layerPath(preview, rootId, node.id);
+      if (transition.paths && !transition.paths.has(path)) continue;
       const previous = transition.start?.get(path) ?? findLayerByPath(from, rootId, path)?.opacity;
       if (previous !== undefined && previous !== node.opacity) {
         const opacity = Math.min(1, Math.max(0, previous + (node.opacity - previous) * progress));
@@ -150,6 +151,10 @@ export function createBehaviourSession(graph, rootId, {
             const target = project(graph, rootId, new Map(current).set(path, next));
             const preview = project(graph, rootId, current);
             if (!changesOpacity(preview, target)) {
+              if (transition?.path === path && time < transition.duration) {
+                transition.paths = new Set(layers(preview).map(node => layerPath(preview, rootId, node.id))
+                  .filter(layer => (!transition.paths || transition.paths.has(layer)) && findLayerByPath(target, rootId, layer)));
+              }
               states.set(path, nextState);
               return { ...describe(control, nextState), activated, restarted: false };
             }

@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const path = new URL("../../engine/behaviours.mjs", import.meta.url);
-const negative = process.argv[2];
+const argument = process.argv[2];
+const projectionCase = argument?.startsWith("--case=") ? argument.slice(7) : undefined;
+const negative = projectionCase ? undefined : argument;
 const mutations = {
   "--negative-control=disabled": ["if (blocked) activated = false;", "if (false) activated = false;"],
   "--negative-control=variant": ["prefer[control.states.name] = value;", "prefer[control.states.name] = control.states.rest;"],
@@ -203,3 +205,47 @@ const held = instant.sample(0.2);
 assert.deepEqual([held.time, held.duration, held.progress], [0, 0, 1]);
 assert.deepEqual(held.layers, instant.sample().layers);
 console.log("PASS held opacity, eased midpoint, clamping, repeat/rewind, refusals, reset and instant fallback");
+
+for (const scenario of ["returning", "new-fade"]) {
+  if (projectionCase && projectionCase !== scenario) continue;
+  const playback = createBehaviourSession(graph, "root", {
+    behaviourControls: () => new Map([[animatedPath, { ...animated,
+      states: { name: "Interaction", rest: "Rest", values: { hover: "Hover" } },
+      behaviour: { transition: true } }]]),
+    findLayerByPath: (scene, _root, path) => scene.byPath.get(path),
+    layerPath: (scene, _root, id) => scene.getNode(id).path,
+    resolveTransition: () => ({ duration: 0.4 }),
+    easingPosition: (_easing, time, duration) => time / duration,
+    resolvePlayState: (_scene, root, overrides) => {
+      const { variants, prefer } = overrides.get(animatedPath);
+      const on = variants.Checked === "On", hover = prefer.Interaction === "Hover";
+      const nodes = [{ id: root, path: "", opacity: 1 },
+        { id: "thumb", path: "Thumb", opacity: on && !hover ? 1 : 0.2 }];
+      if (scenario === "returning" && (!on || hover)) {
+        nodes[1].opacity = on ? 1 : 0.2;
+        nodes.push({ id: "extra", path: "Extra", opacity: on ? 0.9 : 0.3 });
+      } else if (scenario === "new-fade" && on) {
+        nodes.push({ id: "extra", path: "Extra", opacity: hover ? 0.9 : 0.3 });
+      }
+      return {
+        getNode: id => nodes.find(node => node.id === id),
+        byPath: new Map(nodes.map(node => [node.path, node])),
+        flattenTree: () => nodes.slice(1).map(node => ({ node })),
+        updateNodePreview: (id, changes) => Object.assign(nodes.find(node => node.id === id), changes),
+      };
+    },
+  });
+  playback.trigger(animatedPath, "click", 0);
+  const hover = playback.trigger(animatedPath, "pointerEnter", 0.2);
+  if (scenario === "returning") {
+    assert.equal(hover.restarted, false);
+    assert.equal(playback.sample(0.2).layers[2].opacity, 0.9, "returning layer shows its hover opacity immediately");
+    assert.equal(playback.sample(0.2).layers[1].opacity, 0.6000000000000001);
+    console.log("PASS returning layers never join an existing opacity fade");
+  } else {
+    assert.equal(hover.restarted, true);
+    assert.equal(playback.sample(0).duration, 0.4, "a new opacity fade must not inherit reversal timing");
+    assert.equal(playback.sample(0.3).layers[2].opacity < 0.9, true);
+    console.log("PASS a newly animated layer retains the full authored duration");
+  }
+}
