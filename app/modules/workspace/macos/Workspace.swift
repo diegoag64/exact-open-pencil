@@ -22,10 +22,22 @@ final class RoomControls: NSView, NSTextFieldDelegate {
   private let link = NSTextField(labelWithString: "")
   private let disclosure = NSTextField(wrappingLabelWithString: "")
   private let status = NSTextField(labelWithString: "")
+  private let commentTitle = NSTextField(labelWithString: "")
+  private let commentInput = NSTextField()
+  private let commentSend = RoomButton(title: "", target: nil, action: nil)
+  private let commentError = NSTextField(wrappingLabelWithString: "")
+  private let commentScroll = NSTextView.scrollableTextView()
+  private lazy var commentList = commentScroll.documentView as! NSTextView
+  private lazy var commentRow = NSStackView(views: [commentInput, commentSend])
+  private lazy var comments = NSStackView(views: [commentTitle, commentScroll, commentRow, commentError])
+  private var commentRoom: String?
+  private var commentTab: String?
+  private var commentPage: String?
+  private var commentRequest: UUID?
   private lazy var roomRow = NSStackView(views: [share, link, copy, leave, status])
   private lazy var joinRow = NSStackView(views: [input, join])
   private lazy var presence = NSStackView(views: [guestName, peersTitle, peerScroll])
-  private lazy var details = NSStackView(views: [disclosure, roomRow, joinRow, presence])
+  private lazy var details = NSStackView(views: [disclosure, roomRow, joinRow, presence, comments])
   private var open = false
   private var labels = [String: String]()
   var layoutChanged: (() -> Void)?
@@ -44,7 +56,9 @@ final class RoomControls: NSView, NSTextFieldDelegate {
     link.identifier = .init("room-link")
     disclosure.identifier = .init("room-disclosure")
     for (button, action) in [(toggle, #selector(toggleDetails)), (share, #selector(shareRoom)),
-                             (copy, #selector(copyRoom)), (leave, #selector(leaveRoom)), (join, #selector(joinRoom))] {
+                             (copy, #selector(copyRoom)), (leave, #selector(leaveRoom)), (join, #selector(joinRoom)),
+                             (commentSend, #selector(sendRoomComment))] {
+      if button === commentSend { button.identifier = .init("room-comment-send") }
       button.setAccessibilityIdentifier(button.identifier!.rawValue)
       button.target = self
       button.action = action
@@ -64,6 +78,24 @@ final class RoomControls: NSView, NSTextFieldDelegate {
     guestName.target = self
     guestName.action = #selector(commitGuestName)
     guestName.widthAnchor.constraint(equalToConstant: 230).isActive = true
+    commentInput.identifier = .init("room-comment-input")
+    commentInput.setAccessibilityIdentifier("room-comment-input")
+    commentInput.delegate = self
+    commentInput.target = self
+    commentInput.action = #selector(sendRoomComment)
+    commentInput.widthAnchor.constraint(equalToConstant: 230).isActive = true
+    commentList.identifier = .init("room-comment-list")
+    commentList.setAccessibilityIdentifier("room-comment-list")
+    commentList.isEditable = false
+    commentList.isRichText = false
+    commentList.drawsBackground = false
+    commentList.textContainerInset = NSSize(width: 4, height: 3)
+    commentScroll.drawsBackground = false
+    commentScroll.heightAnchor.constraint(equalToConstant: 78).isActive = true
+    commentScroll.widthAnchor.constraint(equalTo: comments.widthAnchor).isActive = true
+    comments.widthAnchor.constraint(equalTo: details.widthAnchor).isActive = true
+    commentError.textColor = .systemRed
+    commentError.isHidden = true
     peerScroll.identifier = .init("room-peer-list")
     peerScroll.setAccessibilityIdentifier("room-peer-list")
     peerScroll.hasVerticalScroller = true
@@ -73,7 +105,7 @@ final class RoomControls: NSView, NSTextFieldDelegate {
     peerHeight.isActive = true
     peerScroll.widthAnchor.constraint(equalTo: presence.widthAnchor).isActive = true
     presence.widthAnchor.constraint(equalTo: details.widthAnchor).isActive = true
-    for stack in [presence, peerList] {
+    for stack in [presence, peerList, comments] {
       stack.orientation = .vertical
       stack.alignment = .leading
       stack.spacing = 3
@@ -85,7 +117,7 @@ final class RoomControls: NSView, NSTextFieldDelegate {
     details.orientation = .vertical
     details.alignment = .leading
     details.spacing = 4
-    [roomRow, joinRow].forEach { $0.spacing = 8 }
+    [roomRow, joinRow, commentRow].forEach { $0.spacing = 8 }
     addSubview(toggle)
     addSubview(details)
     configure([:], arabic: false)
@@ -98,7 +130,8 @@ final class RoomControls: NSView, NSTextFieldDelegate {
     guard !isHidden else { return [] }
     let fields: [NSControl] = [share, copy, leave, input, join, guestName]
     let peers = peerList.arrangedSubviews.compactMap { $0 as? NSControl }
-    return [toggle] + (open ? (fields + peers).filter { !$0.isHiddenOrHasHiddenAncestor && $0.isEnabled } : [])
+    return [toggle] + (open ? (fields + peers + [commentInput, commentSend])
+      .filter { !$0.isHiddenOrHasHiddenAncestor && $0.isEnabled } : [])
   }
 
   func configure(_ labels: [String: String], arabic: Bool) {
@@ -116,7 +149,14 @@ final class RoomControls: NSView, NSTextFieldDelegate {
     guestName.placeholderString = labels["enterYourName"] ?? "Enter your name"
     guestName.setAccessibilityLabel(labels["yourName"] ?? "Your name")
     peersTitle.stringValue = labels["inThisRoom"] ?? "In this room"
-    for view in [details, presence, peerList, roomRow, joinRow, guestName, peersTitle] {
+    commentTitle.stringValue = labels["comments"] ?? "Comments"
+    commentInput.placeholderString = labels["addComment"] ?? "Add a comment"
+    commentInput.setAccessibilityLabel(commentInput.placeholderString)
+    commentSend.title = labels["postComment"] ?? "Post comment"
+    commentList.setAccessibilityLabel(commentTitle.stringValue)
+    commentError.stringValue = labels["commentError"] ?? "Could not post the comment. Try again."
+    for view in [details, presence, peerList, roomRow, joinRow, guestName, peersTitle,
+                 comments, commentRow, commentInput, commentTitle, commentList, commentError] {
       view.userInterfaceLayoutDirection = userInterfaceLayoutDirection
     }
     link.setAccessibilityLabel(labels["roomLink"] ?? "Room link")
@@ -139,8 +179,59 @@ final class RoomControls: NSView, NSTextFieldDelegate {
     status.isHidden = room?.hasDocument != false
     status.stringValue = labels["joiningTitle"] ?? "Joining the room…"
     refreshPresence(room)
+    refreshComments(room)
     needsLayout = true
     layoutChanged?()
+  }
+
+  private func refreshComments(_ room: RoomStatus?) {
+    if commentRoom != room?.id || commentTab != board.roomCommentTab ||
+       commentPage != board.roomCommentPage || room?.hasDocument != true {
+      commentInput.currentEditor()?.string = ""
+      commentInput.abortEditing()
+      commentInput.stringValue = ""
+      commentError.isHidden = true
+      commentRoom = room?.id
+      commentTab = board.roomCommentTab
+      commentPage = board.roomCommentPage
+      commentRequest = nil
+    }
+    comments.isHidden = room?.hasDocument != true
+    let body = board.roomComments.map { "\u{2068}\($0.author)\u{2069}: \($0.text)" }.joined(separator: "\n\n")
+    if commentList.string != body { commentList.string = body }
+    commentScroll.isHidden = body.isEmpty
+    refreshCommentSend()
+  }
+
+  private var commentDraft: String { commentInput.currentEditor()?.string ?? commentInput.stringValue }
+
+  private func refreshCommentSend() {
+    commentSend.isEnabled = board.canPostRoomComment && commentRequest == nil &&
+      !commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  @objc private func sendRoomComment() {
+    refreshCommentSend()
+    guard commentSend.isEnabled else { return }
+    let draft = commentDraft, request = UUID()
+    commentRequest = request
+    commentError.isHidden = true
+    refreshCommentSend()
+    Task { @MainActor [weak self] in
+      guard let self, commentRequest == request else { return }
+      let sent = (try? await board.addRoomComment(text: draft)) == true
+      guard commentRequest == request else { return }
+      commentRequest = nil
+      if sent {
+        if commentDraft == draft {
+          commentInput.currentEditor()?.string = ""
+          commentInput.stringValue = ""
+        }
+      } else {
+        commentError.isHidden = false
+      }
+      refresh()
+    }
   }
 
   private func refreshPresence(_ room: RoomStatus?) {
@@ -197,6 +288,11 @@ final class RoomControls: NSView, NSTextFieldDelegate {
 
   func controlTextDidEndEditing(_ note: Notification) {
     if note.object as? NSTextField === guestName { commitGuestName() }
+    if note.object as? NSTextField === commentInput { refreshCommentSend() }
+  }
+
+  func controlTextDidChange(_ note: Notification) {
+    if note.object as? NSTextField === commentInput { refreshCommentSend() }
   }
 
   @objc private func togglePeer(_ button: RoomButton) {
@@ -205,6 +301,10 @@ final class RoomControls: NSView, NSTextFieldDelegate {
   }
 
   func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+    if control === commentInput, command == #selector(NSResponder.insertNewline(_:)), !textView.hasMarkedText() {
+      sendRoomComment()
+      return true
+    }
     if command == #selector(NSResponder.insertTab(_:)) || command == #selector(NSResponder.insertBacktab(_:)),
        let event = NSApp.currentEvent {
       return traverse?(event, control) ?? false
@@ -215,7 +315,8 @@ final class RoomControls: NSView, NSTextFieldDelegate {
   func height(for width: CGFloat) -> CGFloat {
     guard !isHidden else { return 0 }
     let presenceHeight = presence.isHidden ? 0 : 48 + peerHeight.constant
-    return open ? 102 + presenceHeight + disclosure.cell!.cellSize(forBounds: CGRect(x: 0, y: 0, width: max(1, width - 24), height: 100)).height : 32
+    let commentHeight = comments.isHidden ? 0 : 49 + (commentScroll.isHidden ? 0 : 81) + (commentError.isHidden ? 0 : 36)
+    return open ? 102 + presenceHeight + CGFloat(commentHeight) + disclosure.cell!.cellSize(forBounds: CGRect(x: 0, y: 0, width: max(1, width - 24), height: 100)).height : 32
   }
 
   override func layout() {
@@ -427,7 +528,10 @@ private final class Drawing: LocalWorkspace_DrawingView {
             let text = json.toString() else { return nil }
       return try? JSONDecoder().decode(FontNoticeText.self, from: Data(text.utf8))
     }
-    let rooms = module.forProperty("nativeRoomLabels")?.forProperty(code)?.toDictionary() as? [String: String] ?? [:]
+    var rooms = module.forProperty("nativeRoomLabels")?.forProperty(code)?.toDictionary() as? [String: String] ?? [:]
+    if let comments = module.forProperty("roomCommentLabels")?.forProperty(code)?.toArray() as? [String] {
+      for (key, label) in zip(["comments", "addComment", "postComment", "commentError"], comments) { rooms[key] = label }
+    }
     workspace.rooms.configure(rooms, arabic: code == "ar")
     let names = module.forProperty("paneNames")
     board.paneNames = { path in

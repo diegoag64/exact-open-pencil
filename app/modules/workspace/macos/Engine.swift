@@ -1257,7 +1257,8 @@ struct CanvasTransferReply: Decodable {
       if body["documentChanged"] as? Bool == true { engine.onRoomDocumentChanged?() }
       else if body["left"] as? Bool == true { engine.room = nil }
       else if let data = try? JSONSerialization.data(withJSONObject: body),
-              let status = try? JSONDecoder().decode(RoomStatus.self, from: data) {
+              var status = try? JSONDecoder().decode(RoomStatus.self, from: data) {
+        if status.hasDocument && status.comments == nil { status.comments = engine.room?.comments }
         engine.room = status
       }
     } else {
@@ -1285,13 +1286,22 @@ struct RoomPeer: Decodable, Equatable {
   }
 }
 
+struct RoomComment: Decodable, Equatable {
+  let id, author, text: String
+}
+
 struct RoomStatus: Decodable, Equatable {
+  struct Comments: Decodable, Equatable {
+    let pageId: String
+    let threads: [RoomComment]
+  }
   let id: String
   let link: String
   let hasDocument: Bool
   let guestName: String
   let peers: [RoomPeer]
   let followedPeerId: String?
+  var comments: Comments?
 }
 
 @MainActor final class Engine: NSObject, WKNavigationDelegate {
@@ -1454,6 +1464,11 @@ struct RoomStatus: Decodable, Equatable {
 
   func prepareVectorizeImage(_ id: String, revision: Int, visit: Int) async throws -> VectorizeImageInput? {
     try await request(["op": "prepareVectorizeImage", "id": id, "revision": revision, "visit": visit])
+  }
+
+  func addRoomComment(text: String, roomId: String, pageId: String, visit: Int, at point: CGPoint) async throws -> Bool {
+    try await request(["op": "addRoomComment", "roomId": roomId, "pageId": pageId,
+                       "visit": visit, "x": point.x, "y": point.y, "text": text])
   }
 
   func request<T: Decodable>(_ request: [String: Any]) async throws -> T {
