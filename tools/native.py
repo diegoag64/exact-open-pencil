@@ -969,6 +969,7 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
     assert "PASS pin reply reached the peer under the selected thread" in lines, "\n".join(lines)
     assert "PASS native Share searched text, authors and anchors with local pins, drafts and live reply focus" in lines, "\n".join(lines)
     assert "PASS native Share combined search with remote resolution and Show resolved" in lines, "\n".join(lines)
+    assert "PASS native Only my threads followed names, live replies, search and resolution locally" in lines, "\n".join(lines)
     assert "PASS overlap, toggle, pin switches and remote resolution preserved independent drafts" in lines, "\n".join(lines)
     assert "PASS ruler blocked the pin click; hiding it made the same point clickable" in lines, "\n".join(lines)
     assert "PASS inactive-pane pin activated its own page and focused Reply with its draft" in lines, "\n".join(lines)
@@ -997,7 +998,7 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
       assert.deepEqual(await read(process.argv[1]), await read(process.argv[2]));
       console.log("PASS decoded scoped FIGs: both peers kept the pin reply under its resolved thread");
     """, folder / "native-pin-threads-copy.fig", folder / "peer-pin-threads-copy.fig"], cwd=SOURCE, check=True)
-    for step, name in [(38, "pin-threads"), (42, "share-thread"), (43, "search")]:
+    for step, name in [(38, "pin-threads"), (42, "share-thread"), (43, "search"), (44, "my-threads")]:
         png = (folder / f"native-rooms-{name}.png").read_bytes()
         assert png.startswith(b"\x89PNG\r\n\x1a\n")
         if visual_out:
