@@ -1238,12 +1238,15 @@ try {
     await dayCss.pressSequentially(sign);
     assert.equal(await dayCss.inputValue(), `1e${sign}2px`);
     assert.equal(await completions.count(), 0, "exponent signs stay inside the number");
-    await dayCss.fill("calc(32px )");
-    await dayCss.evaluate(input => input.setSelectionRange(10, 10));
-    await dayCss.pressSequentially(sign);
-    await completions.getByRole("option", { name: /^--computed-width / }).click();
-    assert.equal(await dayCss.inputValue(), `calc(32px ${sign} var(--computed-width))`);
-    assert.equal(await cssPreview(dayCss).textContent(), sign === "+" ? "48px" : "16px");
+    for (const draft of ["calc(32px )", "calc(32px)"]) {
+      await dayCss.fill(draft);
+      await dayCss.evaluate(input => input.setSelectionRange(input.value.length - 1, input.value.length - 1));
+      await dayCss.pressSequentially(sign);
+      assert.equal(await completions.count(), 1, `operand after ${draft.slice(0, -1)}${sign}`);
+      await completions.getByRole("option", { name: /^--computed-width / }).click();
+      assert.equal(await dayCss.inputValue(), `calc(32px ${sign} var(--computed-width))`);
+      assert.equal(await cssPreview(dayCss).textContent(), sign === "+" ? "48px" : "16px");
+    }
   }
   for (const key of ["Shift+ArrowUp", "Shift+ArrowDown"]) {
     await dayCss.fill("calc(\nmi\n)");

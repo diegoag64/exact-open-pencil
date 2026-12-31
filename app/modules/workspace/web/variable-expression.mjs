@@ -50,13 +50,16 @@ function completionRange(input, explicit) {
   if (caret !== selectionEnd) return;
   const tokens = cssValueTokens(value.slice(0, caret));
   const last = tokens.at(-1);
-  // A minus after an operand is subtraction, not the start of a property.
-  // CSS math requires whitespace on both sides of a binary sign.
-  if (last?.kind === "operator" && last.to === caret && (last.text === "+" || last.text === "-")) {
-    const left = tokens.at(-2);
-    if (left?.kind === "number" || left?.kind === "reference" || left?.text === ")") {
-      const prefix = (left.to === last.from ? " " : "") + last.text + " ";
-      return { caret, term: "", from: last.from, to: caret, variablesOnly: false, prefix };
+  // The tokenizer includes a trailing sign in both "32px+" and "1e+".
+  // Only the binary sign needs spaces when we insert the next operand.
+  const sign = last?.text.at(-1);
+  if ((sign === "+" || sign === "-") && !value.slice(last.to, caret).trim()) {
+    const joined = last.kind === "number" && !/\de[+-]$/i.test(last.text);
+    const left = last.kind === "operator" ? tokens.at(-2) : undefined;
+    if (joined || left?.kind === "number" || left?.kind === "reference" || left?.text === ")") {
+      const before = joined || left.to === last.from ? " " : "";
+      const after = value.slice(last.to, caret) || " ";
+      return { caret, term: "", from: last.to - 1, to: caret, variablesOnly: false, prefix: before + sign + after };
     }
   }
   const typed = last?.to === caret &&
