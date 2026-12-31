@@ -3855,11 +3855,14 @@ class Workspace {
   }
   pendingInput() {
     // A submitted spacing edit can still be waiting for the camera reply.
-    const working = this.pendingEdits.some(edit => edit.spacing) ||
+    const working = this.pendingEdits.some(edit => edit.spacing || edit.variableDescription) ||
       (this.editing && (!this.redrawing || this.pendingEdits.length || this.afterEdit));
     const label = this.textSelection;
     const notesDraft = this.slideNotesTarget && !this.presentation && !this.slideNotesField?.disabled && this.slideNotesField.value !== this.slideNotesTarget.notes;
-    return working || notesDraft || label?.point?.edits.length ||
+    const description = this.variableDescription;
+    const descriptionDraft = !description.disabled && description.matches(":focus") &&
+      description.value !== description.defaultValue;
+    return working || notesDraft || descriptionDraft || label?.point?.edits.length ||
       (label?.changed && (label.rich?.steps.length || label.input.value !== label.text));
   }
   prepareReload(confirm) {

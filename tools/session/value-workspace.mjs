@@ -1264,12 +1264,21 @@ try {
   await browseForRename(coreDescription.id);
   const initialDescriptionState = await tokenState();
   const initialDescriptionPicture = await snapshot();
+  const beforeUnloadPrevented = () => tab.evaluate(() => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
   assert.equal(await descriptionField.inputValue(), "");
+  await descriptionField.focus();
+  assert.equal(await beforeUnloadPrevented(), false, "an unchanged description does not warn on reload");
   await descriptionField.fill("Stale draft");
+  assert.equal(await beforeUnloadPrevented(), true, "a description draft warns on reload in a clean document");
   await tab.evaluate(() => workspace.apply(null, { op: "browseVariable", id: "910:7", revision: workspace.state.revision }));
   assert.equal(await descriptionField.inputValue(), "");
   await descriptionField.blur();
   assert.deepEqual(await descriptionRequests(), [], "a draft cannot edit the newly browsed variable");
+  assert.equal(await beforeUnloadPrevented(), false, "a discarded draft does not warn on reload");
   await browseForRename(coreDescription.id);
   await tab.evaluate(async () => {
     window.descriptionTab = workspace.active;
@@ -1316,6 +1325,7 @@ try {
   await tab.waitForFunction(() => !!window.releaseDescriptionRefresh);
   await descriptionField.blur();
   assert.deepEqual(await descriptionRequests(), [], "a commit waits for the room refresh");
+  assert.equal(await beforeUnloadPrevented(), true, "a queued description commit warns on reload");
   await releaseDescriptionRefresh();
   await settled();
   const descriptionEdit = { kind: "variableDescription", variableId: coreDescription.id, description: coreDescription.description };
