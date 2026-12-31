@@ -515,16 +515,19 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
         const badges = graph.getChildren(action.id).filter(node => node.type === "INSTANCE");
         const containers = [orbit, ...badges];
         const slotted = graph.getChildren(choices.id).find(node => node.name === "Slotted");
+        let assigned = false;
         if (slotted) {
           const slot = graph.getChildren(slotted.id).find(node =>
             node.componentPropertyReferences.some(ref => ref.field === "SLOT_CONTENT"));
+          const binding = slot.componentPropertyReferences.find(ref => ref.field === "SLOT_CONTENT");
+          assigned = Object.hasOwn(slotted.componentPropertyAssignments, binding.propertyId);
           containers.push(slot);
         }
         const sources = [star, ...containers.map(container =>
           graph.getChildren(container.id).find(child => child.componentId === star.id))];
         const marks = sources.map(source => graph.getChildren(source.id));
         return {
-          parts: roots(parts), choices: roots(choices),
+          parts: roots(parts), choices: roots(choices), assigned,
           distinct: new Set(marks.flat().map(mark => mark.id)).size,
           marks: marks.map(children => children.map(mark => [mark.name, mark.visible])),
         };
@@ -533,11 +536,17 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       assert.deepEqual(result, {
         parts: ["Star", "Contains Pair", "Unrelated"],
         choices: choicesOpen ? ["Violet", "Orbit", "Slotted", "Indirect", "Unrelated"] : ["Orbit"],
-        distinct: count, marks: Array(count).fill([["Mark", visible]]),
+        assigned: choicesOpen, distinct: count, marks: Array(count).fill([["Mark", visible]]),
       });
     };
     const visibility = tab.getByRole("region", { name: "Visibility properties" });
-    const toggle = visibility.getByRole("checkbox", { name: /^Show mark/ });
+    const toggle = name => visibility.getByRole("checkbox", { name: new RegExp("^" + name) });
+    const renameField = name => visibility.getByRole("textbox", { name: "Rename property: " + name, exact: true });
+    const checkProperty = async (name, visible) => {
+      await expect(renameField(name)).toHaveValue(name);
+      await expect(toggle(name)).toBeVisible();
+      await expect(toggle(name)).toBeChecked({ checked: visible });
+    };
     const hideMark = async () => {
       await visit("next");
       await select("Star");
@@ -547,25 +556,25 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       await propertyName.fill("Show mark");
       await propertyName.press("Enter");
       await ready(1);
-      await toggle.click();
+      await toggle("Show mark").click();
       await ready(2);
       await checkMarks(false, false);
     };
-    const checkMarkCopy = async (visible, capturePath, choicesPath) => {
+    const checkMarkCopy = async ({ name, visible }, { pairs, parts, choices } = {}) => {
       const workspace = tab.locator("[data-page]");
       await expect(workspace).toHaveAttribute("data-dirty", "false");
       await expect(workspace).toHaveAttribute("data-undo", "");
       await expect(workspace).toHaveAttribute("data-redo", "");
-      await checkPairPage("Light", "Orbit", capturePath);
+      await checkPairPage("Light", "Orbit", pairs);
       await visit("next");
       await select("Star");
-      await expect(toggle).toBeVisible();
-      await expect(toggle).toBeChecked({ checked: visible });
+      await checkProperty(name, visible);
       await checkMarks(visible, false);
+      if (engine === "chromium" && parts) await tab.screenshot({ path: parts });
       await visit("next");
       await select("Orbit");
       await checkMarks(visible, true);
-      if (engine === "chromium" && choicesPath) await tab.screenshot({ path: choicesPath });
+      if (engine === "chromium" && choices) await tab.screenshot({ path: choices });
       await tab.getByTestId("close").click();
     };
     await hideMark();
@@ -579,55 +588,82 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await ready(4);
     await checkMarks(false, true);
     await reopen(4, "hidden-mark");
-    await checkMarkCopy(false, process.env.PENCIL_MARK_PNG);
+    const change = "Change component property default";
+    const rename = "Rename component property";
+    const hidden = { name: "Show mark", visible: false, undo: change, redo: "" };
+    const restored = { name: "Show mark", visible: true, undo: "Create component property", redo: change };
+    const renamed = { name: "Show star", visible: true, undo: rename, redo: "" };
+    await checkMarkCopy(hidden, { pairs: process.env.PENCIL_MARK_PNG });
     console.log("Passed Parts edit before opening Choices, history and FIG reopen", engine, browser.version());
 
-    await open(copyName("nested-light"));
-    await visit("next");
-    await select("Editable pair");
-    await checkPairs("Light", "Orbit");
-    await hideMark();
     const copies = tab.locator(".copies");
-    const checkParts = async (visible, dirty) => {
+    const checkParts = async ({ name, visible, undo, redo }, dirty) => {
       const workspace = tab.locator("[data-page]");
-      const change = "Change component property default";
       await expect(tab.locator("#page")).toHaveText("Parts");
       await expect(workspace).toHaveAttribute("data-dirty", String(dirty));
-      await expect(workspace).toHaveAttribute("data-undo", visible ? "Create component property" : change);
-      await expect(workspace).toHaveAttribute("data-redo", visible ? change : "");
+      await expect(workspace).toHaveAttribute("data-undo", undo);
+      await expect(workspace).toHaveAttribute("data-redo", redo);
+      await expect(tab.getByTestId("redo")).toBeEnabled({ enabled: Boolean(redo) });
+      await checkProperty(name, visible);
       await checkMarks(visible, true);
     };
-    const saveParts = async (revision, visible) => {
+    const saveParts = async (revision, state) => {
       await save(revision);
-      await checkParts(visible, false);
+      await checkParts(state, false);
       return copies.inputValue();
     };
-    const historyOnParts = async (command, revision, dirty) => {
+    const historyOnParts = async (command, revision, state, dirty) => {
       await tab.getByTestId(command).click();
       await ready(revision);
-      await checkParts(command === "undo", dirty);
+      await checkParts(state, dirty);
     };
-    const hiddenCopy = await saveParts(2, false);
-    await historyOnParts("undo", 3, true);
-    const restoredCopy = await saveParts(3, true);
-    await historyOnParts("redo", 4, true);
-    await historyOnParts("undo", 5, false);
-    await historyOnParts("redo", 6, true);
-    const redoneCopy = await saveParts(6, false);
-    assert.equal(new Set([hiddenCopy, restoredCopy, redoneCopy]).size, 3);
-    await downloadCopy("redone-mark");
-    await copies.selectOption(restoredCopy);
-    await downloadCopy("restored-mark");
-    await copies.selectOption(hiddenCopy);
-    await downloadCopy("pending-mark");
-    await tab.getByTestId("close").click();
-    await open(copyName("pending-mark"));
-    await checkMarkCopy(false, process.env.PENCIL_PENDING_MARK_PNG, process.env.PENCIL_PENDING_CHOICES_PNG);
-    await open(copyName("restored-mark"));
-    await checkMarkCopy(true, process.env.PENCIL_RESTORED_MARK_PNG, process.env.PENCIL_RESTORED_CHOICES_PNG);
-    await open(copyName("redone-mark"));
-    await checkMarkCopy(false, process.env.PENCIL_REDONE_MARK_PNG, process.env.PENCIL_REDONE_CHOICES_PNG);
+    const secondSave = async () => {
+      await open(copyName("nested-light"));
+      await visit("next");
+      await select("Editable pair");
+      await checkPairs("Light", "Orbit");
+      await hideMark();
+      const first = await saveParts(2, hidden);
+      await historyOnParts("undo", 3, restored, true);
+      const second = await saveParts(3, restored);
+      return [first, second];
+    };
+    const checkThreeCopies = async ([first, second], last, state, file, captures) => {
+      assert.equal(new Set([first, second, last]).size, 3);
+      await downloadCopy(file);
+      await copies.selectOption(second);
+      await downloadCopy("restored-mark");
+      await copies.selectOption(first);
+      await downloadCopy("pending-mark");
+      await tab.getByTestId("close").click();
+      await open(copyName("pending-mark"));
+      await checkMarkCopy(hidden, { pairs: process.env.PENCIL_PENDING_MARK_PNG, choices: process.env.PENCIL_PENDING_CHOICES_PNG });
+      await open(copyName("restored-mark"));
+      await checkMarkCopy(restored, { pairs: process.env.PENCIL_RESTORED_MARK_PNG, choices: process.env.PENCIL_RESTORED_CHOICES_PNG });
+      await open(copyName(file));
+      await checkMarkCopy(state, captures);
+    };
+    const beforeRedo = await secondSave();
+    await historyOnParts("redo", 4, hidden, true);
+    await historyOnParts("undo", 5, restored, false);
+    await historyOnParts("redo", 6, hidden, true);
+    await checkThreeCopies(beforeRedo, await saveParts(6, hidden), hidden, "redone-mark", {
+      pairs: process.env.PENCIL_REDONE_MARK_PNG, choices: process.env.PENCIL_REDONE_CHOICES_PNG,
+    });
     console.log("Passed Undo and Redo on Parts across saves and first Choices visit in all three copies", engine, browser.version());
+
+    const beforeRename = await secondSave();
+    await renameField(restored.name).fill(renamed.name);
+    await renameField(restored.name).press("Enter");
+    await ready(4);
+    await checkParts(renamed, true);
+    await historyOnParts("undo", 5, { ...restored, redo: rename }, false);
+    await historyOnParts("redo", 6, renamed, true);
+    await checkThreeCopies(beforeRename, await saveParts(6, renamed), renamed, "renamed-mark", {
+      pairs: process.env.PENCIL_RENAMED_MARK_PNG, parts: process.env.PENCIL_RENAMED_PARTS_PNG,
+      choices: process.env.PENCIL_RENAMED_CHOICES_PNG,
+    });
+    console.log("Passed rename on Parts after second save, branched history and FIG reopen", engine, browser.version());
 
     const checkCards = async state => {
       const cards = await tab.workers()[0].evaluate(() => {
