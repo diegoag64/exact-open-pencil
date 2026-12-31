@@ -330,7 +330,7 @@ function clipboardTexture(effect, wire) {
   };
 }
 
-function clipboardEffect(effect, wire) {
+function clipboardEffect(effect, wire, boundRadius) {
   if (!effect || typeof effect !== "object" || Array.isArray(effect) || effect.type === undefined) throw bad();
   const type = wire && effect.type === "GRAIN" ? "TEXTURE" :
     !wire && effect.type === "LAYER_BLUR" ? "FOREGROUND_BLUR" : effect.type;
@@ -357,7 +357,8 @@ function clipboardEffect(effect, wire) {
     color,
     offset: effect.offset === undefined ? { x: 0, y: 0 } : paintRecord(effect.offset, offsetKeys, unsupportedEffect),
     radius: 0, spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: true,
-    ...fields(effect, ["radius"], value => finiteFloat(value) && value >= 0 && (!texture || value <= 100)),
+    ...fields(effect, ["radius"], value => finiteFloat(value) &&
+      (value >= 0 || (shadowTypes.has(type) && boundRadius)) && (!texture || value <= 100)),
     ...fields(effect, ["spread"], finiteFloat),
     ...fields(effect, ["visible", "showShadowBehindNode"], value => typeof value === "boolean"),
     ...fields(effect, ["blendMode"], value => blendModes.has(value)),
@@ -370,9 +371,11 @@ function clipboardEffect(effect, wire) {
   };
 }
 
-function clipboardEffects(effects, wire = false) {
+function clipboardEffects(effects, wire = false, bindings) {
   if (!Array.isArray(effects)) throw bad();
-  return Array.from(effects, effect => clipboardEffect(effect, wire));
+  // A valid variable edit can produce a negative blur. Core keeps the value and draws no blur.
+  return Array.from(effects, (effect, index) => clipboardEffect(effect, wire,
+    wire ? effect?.radiusVar != null : bindings?.[effectBindingField(index, "radius")] != null));
 }
 
 function effectReference(style) {
@@ -440,17 +443,36 @@ function validateSourceEffects(node, graph) {
   }
 }
 
-function localEffectStyle(node, id) {
+function localEffectStyle(node, id, graph, shadowVariables) {
   if (node?.sharedStyleType !== "EFFECT" || node.type !== "RECTANGLE" || node.childIds.length ||
       node.effectStyleId != null || effectiveFigmaRawNodeFields(node).key != null ||
-      bindingFields.some(field => Object.keys(node[field]).length)) throw unsupportedEffect();
-  validateSourceEffects(node);
+      Object.keys(node.variableModes).length || [node.boundVariables, node.variableBindingScales].some(
+        bindings => Object.keys(bindings).some(field => !field.startsWith("effects/")))) throw unsupportedEffect();
+  validateSourceEffects(node, graph);
+  // Core can retain an unused multiplier after Update Style removes its binding.
+  const variableBindingScales = Object.fromEntries(Object.entries(node.variableBindingScales)
+    .filter(([field]) => Object.hasOwn(node.boundVariables, field)));
+  validateEffectFields({ effects: node.effects, boundVariables: node.boundVariables, variableBindingScales });
+  validateShadowBindings(node, graph, shadowVariables);
   return { name: node.name, symbolDescription: node.symbolDescription, internalOnly: true, sharedStyleType: "EFFECT",
-    effects: clipboardEffects(node.effects), source: { ...createDefaultSourceMetadata(), id } };
+    boundVariables: { ...node.boundVariables }, variableBindingScales,
+    effects: clipboardEffects(node.effects, false, node.boundVariables), source: { ...createDefaultSourceMetadata(), id } };
+}
+
+function reusableEffectStyle(original, saved, graph) {
+  // A restored driver needs a separate definition to preserve existing users' links.
+  if (!original || Object.values(saved.boundVariables).some(id => !graph.variables.has(id))) return;
+  try {
+    return localEffectStyle(original, original.source.id, graph);
+  } catch (error) {
+    // An unsupported edit since Cut must not invalidate the already checked clipboard copy.
+    if (!(error instanceof TransferError) ||
+        !["UNSUPPORTED_CONTENT", "MALFORMED_PAYLOAD"].includes(error.code)) throw error;
+  }
 }
 
 function validateWireEffects(nodeChanges) {
-  const definitions = new Set();
+  const definitions = new Map();
   const variables = new Map();
   for (const change of nodeChanges) {
     if (change.type === "VARIABLE" && change.guid) {
@@ -459,7 +481,7 @@ function validateWireEffects(nodeChanges) {
     }
     if (change.styleType !== "EFFECT") continue;
     if (change.key != null || change.type !== "RECTANGLE") throw unsupportedEffect();
-    definitions.add(guidToString(change.guid));
+    definitions.set(guidToString(change.guid), change);
   }
   const pending = [...nodeChanges];
   while (pending.length) {
@@ -470,15 +492,23 @@ function validateWireEffects(nodeChanges) {
       clipboardEffects(change.effects, true);
       for (const { alias, type } of shadowAliases(change.effects)) {
         const variable = variables.get(alias.guid ? guidToString(alias.guid) : alias.assetRef?.key);
-        if (variable?.variableResolvedType !== type || !change.guid || change.styleType || reference ||
+        if (variable?.variableResolvedType !== type || !change.guid || (change.styleType && change.styleType !== "EFFECT") ||
             (alias.assetRef && variable.key !== alias.assetRef.key) ||
             (alias.assetRef?.version && variable.version !== alias.assetRef.version)) throw unsupportedEffect();
+      }
+      // Core replaces a user's effects with the definition before materializing aliases.
+      // Reject an override that would silently disappear during that replacement.
+      if (reference) for (const [index, effect] of change.effects.entries()) {
+        for (const key of shadowBindings.keys()) {
+          if (effect[key] !== undefined && !isEqual(effect[key], definitions.get(reference).effects?.[index]?.[key]))
+            throw unsupportedEffect();
+        }
       }
     }
     for (const nested of change.symbolData?.symbolOverrides ?? []) pending.push(nested);
     for (const nested of change.derivedSymbolData ?? []) pending.push(nested);
   }
-  return [...definitions];
+  return [...definitions.keys()];
 }
 
 function vectorNetwork(network) {
@@ -561,6 +591,22 @@ function convertPaintColors(paints, from, to) {
   }
 }
 
+function validateEffectFields({ boundVariables, variableBindingScales, effects }) {
+  for (const [field, scale] of Object.entries(variableBindingScales ?? {})) {
+    if (field.startsWith("effects/") && (!boundVariables?.[field] || !finiteFloat(scale)))
+      throw unsupportedEffect();
+  }
+  for (const field of Object.keys(boundVariables ?? {})) {
+    if (!field.startsWith("effects/")) continue;
+    const target = effectBindingTarget(field);
+    if (!target || !shadowProperties.has(target.property) ||
+        field !== effectBindingField(target.index, target.property) ||
+        (target.property === "color" && variableBindingScales?.[field] !== undefined) ||
+        (target.property === "radius" && variableBindingScales?.[field] < 0) ||
+        !shadowTypes.has(effects?.[target.index]?.type)) throw unsupportedEffect();
+  }
+}
+
 function layer(node) {
   if (!types.has(node.type)) throw unsupported();
   const result = {
@@ -575,21 +621,9 @@ function layer(node) {
     ...fields(node, ["variableBindingScales"], recordOf(Number.isFinite)),
   };
   if (node.effectStyleId != null) result.effectStyleId = node.effectStyleId;
-  for (const [field, scale] of Object.entries(result.variableBindingScales ?? {})) {
-    if (field.startsWith("effects/") && (!result.boundVariables?.[field] || !finiteFloat(scale)))
-      throw unsupportedEffect();
-  }
-  for (const field of Object.keys(result.boundVariables ?? {})) {
-    if (!field.startsWith("effects/")) continue;
-    const target = effectBindingTarget(field);
-    if (node.effectStyleId != null || !target || !shadowProperties.has(target.property) ||
-        field !== effectBindingField(target.index, target.property) ||
-        (target.property === "color" && result.variableBindingScales?.[field] !== undefined) ||
-        (target.property === "radius" && result.variableBindingScales?.[field] < 0) ||
-        !shadowTypes.has(node.effects?.[target.index]?.type)) throw unsupportedEffect();
-  }
+  validateEffectFields(node);
   if (node.effects !== undefined) {
-    const effects = clipboardEffects(node.effects);
+    const effects = clipboardEffects(node.effects, false, node.boundVariables);
     if (effects.length) result.effects = effects;
   }
   const vector = vectorTypes.has(node.type);
@@ -676,13 +710,11 @@ function validateShadowBindings(node, graph, shadowVariables) {
     const type = effectBindingVariableType(effectBindingTarget(field).property);
     if (!localShadowVariable(variable, collection) || variable.type !== type || variable.deleted || collection.deleted)
       throw unsupportedEffect();
+    for (const dependency of variableDependencies(graph, [id]).variables) {
+      const driver = graph.variables.get(dependency);
+      if (!localShadowVariable(driver, graph.variableCollections.get(driver.collectionId))) throw unsupportedEffect();
+    }
     if (type === "COLOR") {
-      // FIG preserves unsupported expressions but Kiwi reads every mode strictly, even after Cut.
-      for (const dependency of variableDependencies(graph, [id]).variables) {
-        const driver = graph.variables.get(dependency);
-        if (!localShadowVariable(driver, graph.variableCollections.get(driver.collectionId)) ||
-            Object.values(driver.valuesByMode).some(isUnsupportedVariableValue)) throw unsupportedEffect();
-      }
       const value = graph.resolveColorVariableForNode(node.id, id);
       if (!value || !colorKeys.every(key => finiteFloat(value[key]))) throw unsupportedEffect();
     } else {
@@ -698,7 +730,14 @@ function validateShadowBindings(node, graph, shadowVariables) {
 
 function capture(node, graph, shadowVariables) {
   validateSourceEffects(node, graph);
-  if (node.effectStyleId != null && !graph.getSharedStyleNode(node.effectStyleId, "EFFECT")) throw unsupportedEffect();
+  if (node.effectStyleId != null) {
+    const style = graph.getSharedStyleNode(node.effectStyleId, "EFFECT");
+    if (!style) throw unsupportedEffect();
+    for (const [field, id] of Object.entries(node.boundVariables)) {
+      if (field.startsWith("effects/") && (style.boundVariables[field] !== id ||
+          style.variableBindingScales[field] !== node.variableBindingScales[field])) throw unsupportedEffect();
+    }
+  }
   const props = layer(node);
   validateShadowBindings(node, graph, shadowVariables);
   if (node.type === "GROUP" && ![node.x, node.y].every(finiteFloat)) throw bad();
@@ -846,10 +885,14 @@ function planVariables(graph, { variables, collections, shadowResources }, sameD
 function copyTransferResources(source, target, nodes) {
   const { variables, collections, styles } = layerDependencies(source, nodes);
   for (const style of styles)
-    target.createNode("RECTANGLE", internalCanvas(target).id, localEffectStyle(style, style.source.id));
+    target.createNode("RECTANGLE", internalCanvas(target).id, localEffectStyle(style, style.source.id, source));
   copyVariableTables(target, variables, collections, () => [source]);
   for (const id of variables) {
     const variable = source.variables.get(id);
+    // FIG preserves unsupported expressions. Kiwi reads every mode of the entire selection
+    // strictly, so even an unrelated sibling's inactive value can make a Cut unpasteable.
+    if (Object.values(variable.valuesByMode).some(isUnsupportedVariableValue))
+      throw new TransferError("UNSUPPORTED_CONTENT", "Unsupported clipboard variable expression");
     if (variable.deleted) target.addVariable(structuredClone(variable));
   }
   // Core emits definitions in graph order. Kiwi renumbers locally created S: IDs.
@@ -1055,18 +1098,18 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     frameId = placeFragment(fragment, viewport, frame, sources, returningTo === targetId, pasteInPlace);
   }
   const effectStyles = new Map();
+  const shadowVariables = new Set();
   for (const [index, id] of wireStyles.entries()) {
     const style = graph.getSharedStyleNode(id, "EFFECT");
     if (!style || !dependencyPageIds.includes(style.parentId)) throw unsupportedEffect();
     const originalId = sameDocument && Array.isArray(source.effectStyles) && source.effectStyles[index];
     const original = typeof originalId === "string" && destination.getSharedStyleNode(originalId, "EFFECT");
-    const props = localEffectStyle(style, newSharedStyleId());
+    const props = localEffectStyle(style, newSharedStyleId(), graph, shadowVariables);
     props.effects = mapEffectColors(props.effects,
       color => convertColor(color, graph.documentColorSpace, destination.documentColorSpace, "map"));
-    effectStyles.set(id, original ? { props: localEffectStyle(original, originalId), reuse: true } : { props });
+    effectStyles.set(id, { props, original });
   }
   const nodes = [], seen = new Set();
-  const shadowVariables = new Set();
   const pending = rootIds.map(id => [id, sourcePageId]).reverse();
   for (const id of [...dependencyPageIds].reverse()) {
     const { name, childIds: children } = graph.getNode(id);
@@ -1430,13 +1473,6 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
         if (node.kind === "layer") {
           type = node.type;
           props = layer({ ...node.props, type });
-          if (props.effectStyleId != null) {
-            const style = payload?.effectStyles?.get(props.effectStyleId);
-            if (!style) throw unsupportedEffect();
-            if (!style.reuse) styles.add(style.props);
-            props.effectStyleId = style.props.source.id;
-            props.effects = structuredClone(style.props.effects);
-          }
           if (!payload?.variableResources && bindingFields.some(field => Object.keys(props[field] ?? {}).length))
             throw bad();
           if (node.claims !== undefined) {
@@ -1468,13 +1504,33 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
         } else throw unsupported();
         created.set(node.id, { parent, type, props: { ...props, x: node.x, y: node.y } });
       }
-      for (const { type, props } of created.values()) {
-        if (type === "INSTANCE" && created.get(props.componentId)?.type !== "COMPONENT") throw bad();
-      }
       const frame = payload?.[destinationFrame];
       const resources = payload?.variableResources && planVariables(
         graph, payload.variableResources, payload.sourceDocId === id, issued, frame ?? page);
-      if (resources) for (const { props, parent } of created.values()) resources.remap(props, parent === page);
+      const definitions = new Map();
+      for (const { type, props, parent } of created.values()) {
+        if (type === "INSTANCE" && created.get(props.componentId)?.type !== "COMPONENT") throw bad();
+        resources?.remap(props, parent === page);
+        if (props.effectStyleId == null) continue;
+        let style = definitions.get(props.effectStyleId);
+        if (!style) {
+          const entry = payload?.effectStyles?.get(props.effectStyleId);
+          if (!entry) throw unsupportedEffect();
+          style = { ...entry.props };
+          resources?.remap(style, false);
+          const live = reusableEffectStyle(entry.original, style, graph);
+          if (live) style = live;
+          else styles.add(style);
+          definitions.set(props.effectStyleId, style);
+        }
+        props.effectStyleId = style.source.id;
+        props.effects = structuredClone(style.effects);
+        for (const key of ["boundVariables", "variableBindingScales"]) {
+          const bindings = { ...props[key] };
+          for (const field of Object.keys(bindings)) if (field.startsWith("effects/")) delete bindings[field];
+          props[key] = { ...bindings, ...style[key] };
+        }
+      }
       await validateRaster?.(created, images, resources, frame);
       ensureActive();
       const addedImages = [];
