@@ -964,6 +964,9 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
     assert "PASS ruler blocked the pin click; hiding it made the same point clickable" in lines, "\n".join(lines)
     assert "PASS inactive-pane pin activated its own page and focused Reply with its draft" in lines, "\n".join(lines)
     assert "PASS both native pin thread peers saved scoped FIG copies" in lines, "\n".join(lines)
+    assert "PASS Share centered offscreen and clustered tips at 200% and 50% with Reply focused" in lines, "\n".join(lines)
+    assert "PASS Share centered the moved tip after committing Properties" in lines, "\n".join(lines)
+    assert "PASS Share preserved Fit zoom when Reply shortened the pane" in lines, "\n".join(lines)
     assert "PASS leaving the room cleared the selected pin thread" in lines, "\n".join(lines)
     assert not any(line.startswith("FAIL native rooms:") for line in lines), "\n".join(lines)
     subprocess.run([bun, "-e", """
@@ -984,13 +987,14 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
       assert.deepEqual(await read(process.argv[1]), await read(process.argv[2]));
       console.log("PASS decoded scoped FIGs: both peers kept the pin reply under its resolved thread");
     """, folder / "native-pin-threads-copy.fig", folder / "peer-pin-threads-copy.fig"], cwd=SOURCE, check=True)
-    png = (folder / "native-rooms-pin-threads.png").read_bytes()
-    assert png.startswith(b"\x89PNG\r\n\x1a\n")
-    if visual_out:
-        visual_out.mkdir(parents=True, exist_ok=True)
-        capture = visual_out / "0402-step38-native-room-pin-threads.png"
-        capture.write_bytes(png)
-        print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
+    for step, name in [(38, "pin-threads"), (42, "share-thread")]:
+        png = (folder / f"native-rooms-{name}.png").read_bytes()
+        assert png.startswith(b"\x89PNG\r\n\x1a\n")
+        if visual_out:
+            visual_out.mkdir(parents=True, exist_ok=True)
+            capture = visual_out / f"0402-step{step}-native-room-{name}.png"
+            capture.write_bytes(png)
+            print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
 
 
 def verify_rooms_presence(product, folder, bun, negative, visual_out):
