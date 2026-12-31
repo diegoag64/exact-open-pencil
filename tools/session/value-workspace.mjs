@@ -30,6 +30,7 @@ const { values } = parseArgs({ args, options: {
   "write-variable-description-visual": { type: "string" },
   "write-variable-publishing-visibility-visual": { type: "string" },
   "write-variable-scopes-visual": { type: "string" },
+  "write-variable-css-name-visual": { type: "string" },
 } });
 const { chromium, webkit } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const useWebKit = process.env.PORT_VALUES_BROWSER === "webkit";
@@ -70,6 +71,7 @@ try {
     window.variableDescriptionRequests = [];
     window.variablePublishingVisibilityRequests = [];
     window.variableScopeRequests = [];
+    window.variableCssNameRequests = [];
     window.variableRemoveRequests = [];
     window.variableDuplicateRequests = [];
     window.variableReorderRequests = [];
@@ -96,6 +98,7 @@ try {
       if (message?.intent?.kind === "variableDescription") window.variableDescriptionRequests.push(message.intent);
       if (message?.intent?.kind === "variablePublishingVisibility") window.variablePublishingVisibilityRequests.push(message.intent);
       if (message?.intent?.kind === "variableScope") window.variableScopeRequests.push(message.intent);
+      if (message?.intent?.kind === "variableCssName") window.variableCssNameRequests.push(message.intent);
       if (message?.intent?.kind === "variableRemove")
         window.variableRemoveRequests.push({ intent: message.intent, effectInput: message.effectInput });
       if (message?.intent?.kind === "variableDuplicate") window.variableDuplicateRequests.push(message.intent);
@@ -1122,6 +1125,89 @@ try {
     await settled();
   };
   const renameRequests = () => tab.evaluate(() => window.variableRenameRequests);
+  const variableBindings = () => tab.evaluate(() => workspace.state.variableBindings);
+  const cssName = tab.getByRole("textbox", { name: "CSS name", exact: true });
+  const cssRequests = () => tab.evaluate(() => window.variableCssNameRequests);
+  assert.equal(await cssName.count(), 0, "no CSS name before opening a variable");
+  await browseForRename(coreRename.id);
+  assert.equal(await cssName.count(), 1, "opened variable CSS name is available");
+  assert.equal(await cssName.getAttribute("dir"), "ltr");
+  await browseForRename("920:3");
+  assert.ok(await cssName.isDisabled(), "library-owned CSS name is read-only");
+  await browseForRename("920:7");
+  assert.ok(await cssName.isEditable(), "file-owned variable in a library collection");
+  await tab.evaluate(async () => {
+    await workspace.ask(workspace.worker, { op: "widgetMode", mode: "read" });
+    await workspace.apply({ kind: "select", ids: [] });
+  });
+  assert.ok(await cssName.isDisabled());
+  await cssName.dispatchEvent("change");
+  assert.deepEqual(await cssRequests(), []);
+
+  await openAddFixture("rename-variables.fig");
+  await select("Child");
+  await browseForRename(coreRename.id);
+  const cssPicture = await snapshot(), cssBindings = await variableBindings(), cssState = await tokenState();
+  const cssStep = "Update variable token";
+  const checkCss = async (name, revision, undo, redo) => {
+    assert.equal(await cssName.inputValue(), name);
+    const cssPlaceholder = name || "card-width";
+    assert.equal(await cssName.getAttribute("placeholder"), cssPlaceholder);
+    assert.deepEqual(await tokenState(), { ...cssState, revision, undo, redo,
+      browsedVariable: { ...cssState.browsedVariable, cssName: name, cssPlaceholder } });
+    assert.deepEqual(await variableBindings(), cssBindings);
+    assert.deepEqual(await snapshot(), { ...cssPicture, revision });
+  };
+  await checkCss("", 0, null, null);
+  await cssName.fill("not valid");
+  await cssName.press("Enter");
+  assert.ok(await cssName.evaluate(input => input.matches(":focus")));
+  assert.equal(await cssName.getAttribute("aria-invalid"), "true");
+  assert.equal(await cssName.getAttribute("aria-describedby"), "variable-css-error");
+  assert.ok(await tab.locator("#variable-css-error[role=alert]").isVisible());
+  await cssName.blur();
+  await settled();
+  await cssName.fill("Cancelled");
+  await cssName.press("Escape");
+  await checkCss("", 0, null, null);
+  assert.deepEqual(await cssRequests(), []);
+  await cssName.fill("  var(--layout-card, 32px)  ");
+  assert.equal(await cssName.getAttribute("aria-invalid"), "false");
+  assert.equal(await cssName.getAttribute("aria-describedby"), "variable-css-hint");
+  await cssName.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  assert.ok(await cssName.evaluate(input => input.matches(":focus") && workspace.pendingInput()));
+  await cssName.press("Enter");
+  await settled();
+  await checkCss("layout-card", 1, cssStep, null);
+  if (values["write-variable-css-name-visual"]) {
+    await cssName.evaluate(input => input.scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-variable-css-name-visual"] });
+  }
+  await cssName.fill("--layout-card");
+  await cssName.blur();
+  await settled();
+  await checkCss("layout-card", 1, cssStep, null);
+  await history("undo");
+  await checkCss("", 2, null, cssStep);
+  await history("redo");
+  await checkCss("layout-card", 3, cssStep, null);
+  await reopenFig("explicit CSS name");
+  await select("Child");
+  await browseForRename(coreRename.id);
+  await checkCss("layout-card", 0, null, null);
+  await cssName.fill("  ");
+  await cssName.press("Tab");
+  await settled();
+  await checkCss("", 1, cssStep, null);
+  assert.deepEqual(await cssRequests(), ["layout-card", ""].map(cssName =>
+    ({ kind: "variableCssName", variableId: coreRename.id, cssName })));
+  await reopenFig("cleared CSS name");
+  await select("Child");
+  await browseForRename(coreRename.id);
+  await checkCss("", 0, null, null);
+  console.log("CSS name validation, paste, history, clear and FIG reopens passed with stable bindings and pixels");
+
+  await openAddFixture("rename-variables.fig");
   const visibility = tab.getByRole("checkbox", { name: "Hidden from publishing", exact: true });
   const visibilityRequests = () => tab.evaluate(() => window.variablePublishingVisibilityRequests);
   const coreVisibility = JSON.parse(await readFile(join(work, "variable-publishing-visibility.json"), "utf8"));
@@ -1146,7 +1232,6 @@ try {
   await select("Child");
   await browseForRename(coreVisibility.id);
   const initialVisibilityState = await tokenState(), initialVisibilityPicture = await snapshot();
-  const variableBindings = () => tab.evaluate(() => workspace.state.variableBindings);
   const initialVisibilityBindings = await variableBindings();
   const checkVisibility = async (hiddenFromPublishing, revision, undo, redo) => {
     assert.equal(await visibility.isChecked(), hiddenFromPublishing);
@@ -1236,8 +1321,10 @@ try {
   const checkScopes = async (scopes, revision, undo, redo) => {
     const checked = await scopeGroup.locator("input:checked").evaluateAll(inputs => inputs.map(input => input.dataset.scope));
     assert.deepEqual(checked, coreScopes.options.FLOAT.map(([code]) => code).filter(code => scopes.includes(code)));
+    const cssPlaceholder = scopes.some(scope => ["WIDTH_HEIGHT", "GAP"].includes(scope)) ? "spacing-card-width" : "card-width";
+    assert.equal(await cssName.getAttribute("placeholder"), cssPlaceholder);
     assert.deepEqual(await tokenState(), { ...initialScopeState, revision, undo, redo,
-      browsedVariable: { ...initialScopeState.browsedVariable, scopes } });
+      browsedVariable: { ...initialScopeState.browsedVariable, scopes, cssPlaceholder } });
     assert.deepEqual(await variableBindings(), initialScopeBindings);
     assert.deepEqual(await snapshot(), { ...initialScopePicture, revision });
   };
@@ -1330,7 +1417,9 @@ try {
   const checkRename = async (name, revision, undo, redo) => {
     const { browsedVariable, ...history } = await tokenState();
     assert.deepEqual(history, { revision, undo, redo, selection: originalToken.selection });
-    assert.deepEqual(browsedVariable, { ...originalToken.browsedVariable, name });
+    const cssPlaceholder = name === coreRename.name ? "layout-card-width" : "card-width";
+    assert.deepEqual(browsedVariable, { ...originalToken.browsedVariable, name, cssPlaceholder });
+    assert.equal(await cssName.getAttribute("placeholder"), cssPlaceholder);
     assert.deepEqual(Object.fromEntries(browsedVariable.modes.map(({ id, value }) => [id, value])),
       coreRename.valuesByMode);
     assert.equal(await documentPicker.inputValue(), coreRename.id);
@@ -1534,9 +1623,14 @@ try {
   await removeCollection("Theme").click();
   await descriptionField.fill("Removed draft");
   await descriptionField.blur();
-  assert.deepEqual(await tab.evaluate(() => workspace.pendingEdits.map(edit => edit.variableDescription)),
-    [{ ...descriptionEdit, description: "Removed draft" }]);
+  const beforeRemoval = await cssRequests();
+  await cssName.fill("removed-draft");
+  await cssName.blur();
+  assert.deepEqual(await tab.evaluate(() => workspace.pendingEdits.map(edit => edit.variableMetadata)),
+    [{ ...descriptionEdit, description: "Removed draft" },
+      { kind: "variableCssName", variableId: coreDescription.id, cssName: "removed-draft" }]);
   await releaseRenameNeighbour();
+  assert.deepEqual(await cssRequests(), beforeRemoval, "collection removal drops its queued CSS name edit");
   assert.deepEqual(await descriptionRequests(), [descriptionEdit, clearDescriptionEdit, clearDescriptionEdit],
     "collection removal drops its queued description edit");
   assert.equal(await descriptionField.count(), 0);
@@ -1845,7 +1939,8 @@ try {
   await groupName.press("Enter");
   await settled();
   const groupStep = "Move variables to group";
-  const groupedWidth = { ...originalOrderState.browsedVariable, name: "Brand/Primary/CardWidth" };
+  const groupedWidth = { ...originalOrderState.browsedVariable,
+    name: "Brand/Primary/CardWidth", cssPlaceholder: "brand-primary-card-width" };
   assert.deepEqual(await requests(), [{ kind: "variableMoveToGroup", variableIds: [widthId, "910:5"], group: "Brand/Primary" }]);
   await checkGroups(groupedOrder, 1, groupStep, null, groupedWidth);
   await tab.keyboard.press("Control+z");

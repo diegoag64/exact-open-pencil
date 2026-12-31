@@ -149,6 +149,23 @@ for (const format of ["css", "tailwind"]) {
   console.log(format + " export matched: base declarations, dark scope, alias redeclared");
 }
 
+const writer = source.attach("writer");
+const primaryId = graph.getLiveVariables().find(variable => variable.name === "brand/primary").id;
+const cssEdit = { kind: "variableCssName", variableId: primaryId, cssName: "color-custom" };
+send(writer, cssEdit);
+const core = createEditor({ graph: reference });
+core.updateVariableToken(primaryId, { codeSyntax: { WEB: "var(--color-custom)" } });
+for (const format of ["css", "tailwind"]) {
+  const stylesheet = await reader.exportTokenStylesheet({ format });
+  equal(stylesheet, await tokenStylesheet(reference, { format }), format + " explicit CSS name");
+  match(stylesheet.css, /--color-custom:[^}]*--color-semantic-accent:\s*var\(--color-custom\)/);
+}
+send(writer, { ...cssEdit, cssName: "" });
+core.undo.undo();
+core.dispose();
+equal(await reader.exportTokenStylesheet(), await tokenStylesheet(reference, { format: "css" }));
+console.log("Explicit and derived CSS declarations and alias references matched Core");
+
 const options = {
   cssText: (await reader.exportTokenStylesheet()).css,
   variables: { collection: "Theme", modes: [

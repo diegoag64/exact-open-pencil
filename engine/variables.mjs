@@ -5,6 +5,7 @@ import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { extractExportGraph } from "@open-pencil/core/io";
 import { defaultTokenImportOptions, planTokenImport, readDesignTokens } from "@open-pencil/core/io/formats/design-tokens";
 import { collectNodeFontFaceRefs, fontManager } from "@open-pencil/core/text";
+import { collectionVariables, cssNameCodeSyntax, explicitCSSName, variableCSSNames } from "@open-pencil/dom-css/export";
 import { rangeBindingChanges } from "../node_modules/@open-pencil/core/dist/figma-api/text/bindings.js";
 import { rangePaintBindingRuns } from "../node_modules/@open-pencil/core/dist/text/character/bindings.js";
 import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
@@ -295,7 +296,12 @@ export function documentVariableCatalog(graph) {
 export function documentVariableValue(graph, id) {
   const live = new Map(graph.getLiveVariables().map(variable => [variable.id, variable]));
   const variable = live.get(id);
-  if (variable && hasEditableValues(graph, variable)) return projectVariableValue(graph, variable, live);
+  if (!variable || !hasEditableValues(graph, variable)) return;
+  return {
+    ...projectVariableValue(graph, variable, live),
+    cssName: explicitCSSName(variable) ?? "",
+    cssPlaceholder: variableCSSNames(collectionVariables(graph)).get(id) ?? id,
+  };
 }
 
 // The variables a layer's fields are bound to and, after them, the ones their values refer to.
@@ -511,6 +517,23 @@ export function variableDescriptionError(graph, { variableId, description }) {
     (typeof description === "string" && text(description) ? null : "invalid");
 }
 
+export function variableCssNameError(graph, { variableId, cssName }) {
+  const error = variableTargetError(graph, variableId);
+  if (error) return error;
+  if (!graph.variableCollections.has(graph.variables.get(variableId).collectionId)) return "unknown-variable";
+  // The worker receives only the bare name. Match the pinned validator's
+  // initial word character and CSS identifier characters without a DOM.
+  return typeof cssName === "string" && text(cssName) &&
+    (cssName === "" || /^\w[\w\u0080-\u{10ffff}-]*$/u.test(cssName)) ? null : "invalid";
+}
+
+export function setVariableCssName(editor, { variableId, cssName }) {
+  const variable = editor.graph.variables.get(variableId);
+  editor.updateVariableToken(variableId, {
+    codeSyntax: { ...variable.codeSyntax, WEB: cssName ? cssNameCodeSyntax(cssName) : undefined },
+  });
+}
+
 export function variablePublishingVisibilityError(graph, { variableId, hiddenFromPublishing }) {
   return variableTargetError(graph, variableId) ??
     (isLibraryVariable(graph.variables.get(variableId)) ? "read-only" :
@@ -660,6 +683,8 @@ export function unchangedVariable(graph, intent) {
     return graph.variables.get(intent.variableId).name === intent.name.trim();
   if (intent.kind === "variableDescription")
     return (graph.variables.get(intent.variableId).description ?? "") === intent.description;
+  if (intent.kind === "variableCssName")
+    return (explicitCSSName(graph.variables.get(intent.variableId)) ?? "") === intent.cssName;
   if (intent.kind === "variablePublishingVisibility")
     return (graph.variables.get(intent.variableId).hiddenFromPublishing ?? false) === intent.hiddenFromPublishing;
   if (intent.kind === "variableScope")
