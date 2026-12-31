@@ -32,6 +32,7 @@ const { values } = parseArgs({ args, options: {
   "write-variable-scopes-visual": { type: "string" },
   "write-variable-css-name-visual": { type: "string" },
   "write-variable-unit-visual": { type: "string" },
+  "write-variable-expression-visual": { type: "string" },
 } });
 const { chromium, webkit } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const useWebKit = process.env.PORT_VALUES_BROWSER === "webkit";
@@ -131,7 +132,7 @@ try {
       return entry && [entry.id, entry.modes.find(entry => entry.name === mode).id];
     }, [variable, mode]);
     assert.ok(key, `no value input for ${variable}`);
-    return tab.locator(`.variable-values :is(${control}):not(.variable-formula)[data-variable-id="${key[0]}"][data-mode-id="${key[1]}"]`);
+    return tab.locator(`.variable-values :is(${control}):not(.variable-formula,.variable-css-source)[data-variable-id="${key[0]}"][data-mode-id="${key[1]}"]`);
   };
   async function type(variable, mode, value) {
     const input = await field(variable, mode);
@@ -1127,6 +1128,76 @@ try {
   };
   const renameRequests = () => tab.evaluate(() => window.variableRenameRequests);
   const variableBindings = () => tab.evaluate(() => workspace.state.variableBindings);
+  const cssAction = (action, mode) => tab.getByRole("button", { name: action + " CSS expression: " + mode, exact: true });
+  const expression = mode => tab.getByRole("textbox", { name: mode + ": CSS expression", exact: true });
+  const dayCss = expression("Day"), nightCss = expression("Night");
+  const cssReference = JSON.parse(await readFile(join(work, "variable-css.json"), "utf8"));
+  await select("Child");
+  await browseForRename(coreRename.id);
+  assert.equal(await cssAction("Add", "Day").count(), 1, "opened FLOAT offers per-mode CSS");
+  const cssBefore = await snapshot(), expressionBindings = await variableBindings();
+  await cssAction("Add", "Day").click();
+  assert.ok(await dayCss.evaluate(input => input.matches(":focus")));
+  assert.equal(await dayCss.getAttribute("dir"), "ltr");
+  for (const invalid of ["calc(2px +", "var(--missing)", "var(--card-width)", "red", "2px; color: red"]) {
+    await dayCss.fill(invalid);
+    await dayCss.press("Enter");
+    assert.ok(await dayCss.evaluate(input => input.matches(":focus") && input.ariaInvalid === "true"));
+  }
+  await dayCss.press("Escape");
+  assert.equal(await dayCss.count(), 0);
+  assert.deepEqual(await snapshot(), cssBefore);
+  await cssAction("Add", "Day").click();
+  await dayCss.fill("  " + cssReference.responsive + "  ");
+  await dayCss.press("Enter");
+  await settled();
+  assert.equal(await dayCss.inputValue(), cssReference.responsive);
+  await cssAction("Add", "Night").click();
+  await nightCss.fill("50vw");
+  await nightCss.press("Tab");
+  await settled();
+  assert.equal(await nightCss.inputValue(), "50vw");
+  assert.deepEqual(await snapshot(), { ...cssBefore, revision: 2 });
+  await nightCss.fill("10vw");
+  await nightCss.press("Escape");
+  assert.equal(await nightCss.inputValue(), "50vw");
+  await nightCss.fill(cssReference.arithmetic);
+  assert.equal(await nightCss.evaluate(input => input.parentElement.querySelector("output").textContent), "48px");
+  await nightCss.press("Enter");
+  await settled();
+  const checkExpression = async revision => {
+    assert.equal(await dayCss.inputValue(), cssReference.responsive);
+    assert.equal(await nightCss.count(), 0);
+    assert.equal(await formula("CardWidth", "Night").inputValue(), cssReference.formulaText);
+    assert.deepEqual(await variableBindings(), expressionBindings);
+    assert.deepEqual(await snapshot(), { ...cssBefore, revision, childWidth: cssReference.width, wide: cssBefore.child });
+  };
+  await checkExpression(3);
+  assert.equal((await tokenState()).undo, "Update variable value");
+  await history("undo");
+  assert.equal(await nightCss.inputValue(), "50vw");
+  assert.deepEqual(await snapshot(), { ...cssBefore, revision: 4 });
+  await history("redo");
+  await checkExpression(5);
+  for (let copy = 1; copy <= 2; copy++) {
+    await reopenFig("CSS expressions " + copy);
+    await select("Child");
+    await browseForRename(coreRename.id);
+    await checkExpression(0);
+  }
+  if (values["write-variable-expression-visual"]) {
+    await dayCss.evaluate(input => input.scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-variable-expression-visual"] });
+  }
+  await cssAction("Remove", "Day").click();
+  await settled();
+  assert.equal(await dayCss.count(), 0);
+  assert.equal((await snapshot()).childWidth, cssReference.width);
+  await history("undo");
+  await checkExpression(2);
+  console.log("Per-mode CSS override, conversion to a live formula, history and two FIG reopens matched Core");
+
+  await openAddFixture("rename-variables.fig");
   const unit = tab.getByRole("combobox", { name: "Unit", exact: true });
   assert.equal(await unit.count(), 0, "no Unit before opening a variable");
   await select("Child");
@@ -1213,15 +1284,20 @@ try {
   }
   await browseForRename("910:15");
   assert.equal(await unit.count(), 0, "TIMING has no Unit selector");
+  const addCss = tab.getByRole("button", { name: /^Add CSS expression/ });
+  assert.equal(await addCss.count(), 0, "TIMING has no CSS expression");
   await browseForRename("920:5");
   assert.ok(await unit.isDisabled(), "library-owned FLOAT");
+  assert.ok(await addCss.first().isDisabled());
   await browseForRename("920:7");
   assert.ok(await unit.isEnabled(), "file-owned FLOAT in a library collection");
+  assert.ok(await addCss.first().isEnabled());
   await tab.evaluate(async () => {
     await workspace.ask(workspace.worker, { op: "widgetMode", mode: "read" });
     await workspace.apply({ kind: "select", ids: [] });
   });
   assert.ok(await unit.isDisabled(), "read-only view");
+  assert.ok(await addCss.first().isDisabled());
   console.log("FLOAT Unit, rem input, rendering, history and two FIG reopens matched pinned token values");
 
   await openAddFixture("rename-variables.fig");

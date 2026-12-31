@@ -32,6 +32,7 @@ import { style } from "./style.mjs";
 import { parseColor, colorToHexRaw, convertColor, colorToProfileCSS, convertToRgb, sliderHex, getSliderGradient, rgba255ToColor, evaluateNumberExpression, normalizeNumberValue, stepNumberValue, linkFromInput, nextGraphemeBoundary, previousGraphemeBoundary, resolveTextDirection, paragraphIndexAt, paragraphStylesAfterEdit } from "./text-input.mjs";
 import { paintChannels, channelModel, channelPaint } from "./paint-channels.mjs";
 import { easingControls, easingEdit, showEasing } from "./variable-easing.mjs";
+import { showCssExpression } from "./variable-expression.mjs";
 import { storeCopy, getCopy, keys } from "./copies.mjs";
 import { documentDrafts } from "./drafts.mjs";
 import { createRoomId, createRoomLink, generateGuestName, listCommentThreads, nameForGuest, parseRoomLink, ROOM_LINK_DISCLOSURE } from "./room-info.mjs";
@@ -3637,7 +3638,7 @@ class Workspace {
     this.variableFormulaMenu = this.find(".variable-formula-menu");
     this.variableFormulaMenu.onchange = ({ target }) => {
       if (!target.value) return;
-      const source = this.variableValueGroup.children[Number(target.value)]?.lastElementChild;
+      const source = this.variableValueGroup.children[Number(target.value)]?.querySelector(".variable-formula");
       target.value = "";
       if (!source?.matches(".variable-formula") || source.disabled) return;
       source.hidden = false;
@@ -3964,7 +3965,9 @@ class Workspace {
     const notesDraft = this.slideNotesTarget && !this.presentation && !this.slideNotesField?.disabled && this.slideNotesField.value !== this.slideNotesTarget.notes;
     const variableDraft = [this.variableDescription, this.variableCssName].some(input =>
       !input.disabled && input.matches(":focus") && input.value !== input.defaultValue);
-    return working || notesDraft || variableDraft || label?.point?.edits.length ||
+    const expressionDraft = this.valueDraft?.matches(".variable-css-source:focus") &&
+      this.valueDraft.value !== this.valueDraft.defaultValue;
+    return working || notesDraft || variableDraft || expressionDraft || label?.point?.edits.length ||
       (label?.changed && (label.rich?.steps.length || label.input.value !== label.text));
   }
   prepareReload(confirm) {
@@ -10122,7 +10125,8 @@ class Workspace {
     const [, , unavailable] = variableBindingLabels[this.language] ?? variableBindingLabels.en;
     const browsed = this.state?.browsedVariable;
     const choices = (browsed ? [browsed] : this.state?.variableValues ?? []).flatMap(variable =>
-      variable.modes.map(mode => ({ variable, mode, key: JSON.stringify([variable.id, mode.id, variable.type, !!mode.alias]) })));
+      variable.modes.map(mode => ({ variable, mode, key: JSON.stringify([variable.id, mode.id, variable.type,
+        !!mode.alias, mode.css !== undefined ? this.active : null]) })));
     reconcileVariableRows(group, [...group.children], choices.map(choice => choice.key), row => row.dataset.key,
       index => {
         const { variable, mode, key } = choices[index];
@@ -10179,6 +10183,10 @@ class Workspace {
       const controls = group.children[index].children;
       const title = [variable.collectionName, variable.name, mode.name].join(" / ");
       const disabled = (this.busy && !this.editing) || variable.readOnly;
+      if (mode.css !== undefined) {
+        showCssExpression(group.children[index], variable, mode, this.language, this.variableUnit.disabled,
+          (input, cssSource) => this.editVariableValue(input, () => ({ cssSource })));
+      }
       if (mode.alias) {
         const [name, input, button] = controls;
         name.textContent = title;
@@ -10205,7 +10213,8 @@ class Workspace {
       }
       const pending = this.pendingEdits.findLast(edit =>
         edit.variableValue?.id === variable.id && edit.variableValue.modeId === mode.id &&
-        !edit.detachAlias && typeof edit.variableValue.value?.aliasId !== "string");
+        !edit.detachAlias && typeof edit.variableValue.value?.aliasId !== "string" &&
+        typeof edit.variableValue.value?.cssSource !== "string");
       const pendingValue = pending?.variableValue.value;
       if (variable.type === "EASING") {
         showEasing(group.children[index], title, pendingValue ?? mode.value, this.language, disabled, this.valueDraft);
