@@ -188,7 +188,8 @@ export async function exerciseRuntime(context, origin, expect, capture) {
   }
   await toggle(settings).click();
   await page.reload();
-  await page.getByTestId("settings-open").waitFor();
+  // The static settings button can precede the workspace listeners.
+  await page.locator("html[data-interface-scale]").waitFor({ state: "attached" });
   assert.equal(await page.evaluate(() => {
     let inspected = false;
     const error = new Error("PRIVATE_DISABLED");
