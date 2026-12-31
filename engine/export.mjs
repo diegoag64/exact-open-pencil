@@ -10,7 +10,7 @@ import { clampExportScale, isValidExportScale } from "@open-pencil/scene-graph/e
 import { OPEN_PENCIL_PLUGIN_DATA, withPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { isEqual } from "es-toolkit/predicate";
 import { zipSync } from "fflate";
-import { specReader } from "./specs.mjs";
+import { nameDesignTable, specReader } from "./specs.mjs";
 
 const SCOPES = {
   document: "exportDocument",
@@ -234,6 +234,7 @@ async function cancellable(signal, work) {
 
 async function writeDrawing(graph, target, setting) {
   const result = await adapters.get(setting.format).exportContent({ graph, target });
+  if (setting.format === "design-md") result.data = await nameDesignTable(graph, result.data);
   return {
     ...result,
     fileName: setting.format === "design-md" ? "DESIGN.md" : exportFileName(exportBaseName(graph, target), setting),

@@ -1,6 +1,8 @@
 import { join } from 'node:path'
 import { readFile } from 'node:fs/promises'
 
+import { BUILTIN_IO_FORMATS, IORegistry } from '@open-pencil/core/io'
+import { readSpecMarkdown } from '@open-pencil/core/specs'
 import { expect, test, useEditorSetup } from '#tests/e2e/fixtures'
 import { boardDriver } from '#tests/helpers/canvas/board-driver'
 import { waitForSettledScene } from '#tests/helpers/canvas/page-scene'
@@ -205,14 +207,27 @@ test('resolve and refresh a spec token and table through history and FIG reopen'
   await record('reopen', purple)
   // Exercise the browser download path without opening a system picker.
   await page.evaluate(() => Reflect.deleteProperty(window, 'showSaveFilePicker'))
-  for (const format of ['md', 'spec']) {
+  for (const format of ['md', 'spec', 'design-md']) {
     const [download] = await Promise.all([
       page.waitForEvent('download'),
       page.evaluate(({ id, format }) =>
         window.openPencil!.getStore!().exportTarget({ scope: 'node', nodeId: id }, format), { id, format })
     ])
     const data = await readFile(await download.path(), 'utf8')
-    console.log('0302 E ' + JSON.stringify({ format, data }))
+    console.log('0302 E ' + JSON.stringify({ format, data, fileName: download.suggestedFilename() }))
+    if (format === 'design-md') {
+      const io = new IORegistry(BUILTIN_IO_FORMATS)
+      const bytes = new TextEncoder().encode(data)
+      for (const name of [download.suggestedFilename(), 'DESIGN.md']) {
+        const { graph, sourceFormat } = await io.readDocument({ name, data: bytes })
+        const [placed] = graph.getChildren(graph.getPages()[0].id)
+        const markdown = await readSpecMarkdown(graph, placed)
+        const collections = graph.getLiveCollections().map(item => item.name)
+        const variables = graph.getLiveVariables().map(item => [item.name, Object.values(item.valuesByMode)])
+        const blocks = graph.getChildren(placed.id).map(node => [node.type, node.text, node.childIds.length])
+        console.log('0302 D ' + JSON.stringify({ name, sourceFormat, markdown, collections, variables, blocks }))
+      }
+    }
   }
 })
 

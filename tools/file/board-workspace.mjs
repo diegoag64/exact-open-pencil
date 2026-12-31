@@ -179,15 +179,26 @@ try {
   assert.deepEqual(await recordTokens("reopen", tokensWorker), changed);
   await page.locator(".add-export").click();
   await idle();
-  for (const format of ["md", "spec"]) {
+  let design;
+  for (const format of ["md", "spec", "design-md"]) {
     await page.locator(".export-row select").selectOption(format);
     await idle();
     const [download] = await Promise.all([page.waitForEvent("download"), page.locator(".run-export").click()]);
     await idle();
     const data = await readFile(await download.path(), "utf8");
-    console.log("0302 E " + JSON.stringify({ format, data }));
+    console.log("0302 E " + JSON.stringify({ format, data, fileName: download.suggestedFilename() }));
+    if (format === "design-md") design = data;
   }
   if (process.env.TOKENS_SCREENSHOT) await page.screenshot({ path: process.env.TOKENS_SCREENSHOT });
+
+  const [designWorker] = await Promise.all([page.waitForEvent("worker"), page.evaluate(() => workspace.open())]);
+  await idle();
+  await apply({ kind: "specPlaceMarkdown", name: "DESIGN", designSystem: true, markdown: design, x: 0, y: 0 });
+  const placed = (await select()).id;
+  const markdownReadback = await source(placed);
+  const data = await designWorker.evaluate(tokenSnapshot, placed);
+  console.log("0302 D " + JSON.stringify({ markdown: markdownReadback, data }));
+  if (process.env.DESIGN_SCREENSHOT) await page.screenshot({ path: process.env.DESIGN_SCREENSHOT });
 
   await page.evaluate(() => workspace.command("newBoard"));
   await idle();
