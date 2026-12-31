@@ -6054,7 +6054,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   await textPropertyArchiveCase(equal, ids, send);
   passed.push("Text property definitions, bindings and overrides survive FIG reopen");
   await linkTextArchiveCase(equal, ids, send);
-  passed.push("Linking a second text layer matches Core through Undo, Redo and FIG reopen");
+  passed.push("Linking and detaching a second text layer match Core through Undo, Redo and FIG reopen");
   await variantArchiveCase(equal, ids, send);
   passed.push("variant axes, values and compatible overrides survive FIG reopen");
   await sharedSwapSwitchArchiveCase(equal, ids, send);

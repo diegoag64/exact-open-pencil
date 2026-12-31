@@ -135,4 +135,8 @@ Locked layers and owners cannot accept links. The FIG worker rejects an auto-wid
 
 Review found that linking imported path lettering could drop the path and its glyphs. The new action excludes path text. A direct request now leaves the original path intact through FIG reopen.
 
-Next, detach just one of two layers from a Text property. Compare the default, the surviving link and the overridden instance with Core before and after FIG import. Check locks, bounds, Undo and FIG reopen.
+[Step 45 evidence](../evidence/0301.md#step-45-detach-one-of-two-text-layers) covers detaching Caption while Label stays linked. With the Step 44 edit order the default remains Button. The overridden instance shows Upgrade on Label and Button on Caption. One Undo restores Upgrade on both. Core and the session agree directly and after FIG import, including the different reopened text when assigning the override last.
+
+Locked layers and imported path lettering stay protected. Negative controls caught a width change and missing instance bounds checks. Chromium and WebKit passed the keyboard and FIG workflow. The captures show the second line returning to Buy while the first keeps Upgrade. Packaged Exact checks passed with the existing hostless gaps. Native component editing and live Figma remain open. The full `0301/components` claim stays `unmeasured`.
+
+Next, move a linked layer between two Text properties in one edit. Compare both defaults and instance assignments with Core before and after FIG import. Check stale moves, locks, path lettering, bounds, Undo and FIG reopen.

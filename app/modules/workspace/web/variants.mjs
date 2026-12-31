@@ -99,7 +99,8 @@ export function propertyPicker(property, language, kind, apply) {
     detach.type = "button";
     detach.textContent = detachLabel;
     detach.setAttribute("aria-label", detachLabel + ": " + layer.name);
-    detach.onclick = () => apply({ kind: "componentVisibilityUnbind", propertyId: property.id, layerId: layer.id });
+    const unbind = property.type === "TEXT" ? "componentTextUnbind" : "componentVisibilityUnbind";
+    detach.onclick = () => apply({ kind: unbind, propertyId: property.id, layerId: layer.id });
     row.append(path, detach);
     fields.append(row);
     if (property.visibilityOptions) {

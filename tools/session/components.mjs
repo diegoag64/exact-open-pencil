@@ -436,20 +436,21 @@ export async function linkTextArchiveCase(equal, ids, send) {
         .filter(child => child.type === "TEXT").map(child => [child.text, child.width, child.height])),
     };
   };
-  const compare = async linked => {
-    source.flushComponentSync();
-    const { undo, redo } = writer.snapshot();
-    equal([undo, redo], [source.undo.undoLabel, source.undo.redoLabel]);
-    const expected = read(core.graph);
+  const live = { editor: source, view: writer, graph: port.graph };
+  const compare = async (linked, { editor, view, graph } = live, unboundText = "Caption") => {
+    editor.flushComponentSync();
+    const { undo, redo } = view.snapshot();
+    equal([undo, redo], [editor.undo.undoLabel, editor.undo.redoLabel]);
+    const expected = read(editor.graph);
     equal(expected, {
       definition: ["Label", "TEXT", "Button"],
       bindings: [[["TEXT", true]], linked ? [["TEXT", true]] : []],
       assignments: [undefined, "Upgrade"],
-      text: ["Button", "Button", "Upgrade"].map(value => [[value, 80, 20], [linked ? value : "Caption", 96, 20]]),
+      text: ["Button", "Button", "Upgrade"].map(value => [[value, 80, 20], [linked ? value : unboundText, 96, 20]]),
     });
-    equal(read(port.graph), expected);
-    const reference = await parseFigFile((await figFormat.writeDocument(core.graph)).data);
-    const copy = await openArchive((await figFormat.writeDocument(port.graph)).data);
+    equal(read(graph), expected);
+    const reference = await parseFigFile((await figFormat.writeDocument(editor.graph)).data);
+    const copy = await openArchive((await figFormat.writeDocument(graph)).data);
     try {
       equal(read(reference), expected);
       equal(read(copy.graph), read(reference));
@@ -508,6 +509,69 @@ export async function linkTextArchiveCase(equal, ids, send) {
     send(writer, redo);
     source.undo.redo();
     await compare(true);
+    const detach = { ...bind, kind: "componentTextUnbind" };
+    const checkDetach = async pair => {
+      const { editor, view, graph } = pair;
+      const [definition] = graph.getNode(component.id).componentPropertyDefinitions;
+      const request = { ...detach, propertyId: definition.id };
+      const pending = view.request(request);
+      const revision = view.snapshot().revision;
+      equal(editor.bindComponentProperty(caption.id, "TEXT", null), true);
+      editor.flushComponentSync();
+      equal(read(editor.graph).text[2], [["Upgrade", 80, 20], ["Button", 96, 20]]);
+      equal(send(view, request).revision, revision + 1);
+      await compare(false, pair, "Button");
+      equal(view.apply(pending).reason, "stale");
+      equal(view.apply(view.request(request)).reason, "invalid");
+      send(view, undo);
+      editor.undo.undo();
+      await compare(true, pair);
+      send(view, redo);
+      editor.undo.redo();
+      await compare(false, pair, "Button");
+    };
+    const reference = await parseFigFile((await figFormat.writeDocument(core.graph)).data);
+    const archive = await openArchive((await figFormat.writeDocument(port.graph)).data);
+    const editor = createEditor({ graph: reference });
+    const reopened = bindDocument("imported text", archive.graph);
+    try {
+      const imported = { editor, view: reopened.attach("writer"), graph: archive.graph };
+      await compare(true, imported);
+      await checkDetach(imported);
+    } finally {
+      reopened.close();
+      archive.close();
+      editor.dispose();
+      editor.releaseGraphResources();
+    }
+    const linked = writer.snapshot();
+    equal(controls("edit").detachable.map(layer => layer.id), [label.id, caption.id]);
+    equal(controls("read").detachable, undefined);
+    equal(reader.apply(reader.request(detach)).reason, "forbidden");
+    for (const locked of [component, caption]) {
+      port.graph.updateNode(locked.id, { locked: true });
+      equal(controls("edit").detachable.some(layer => layer.id === caption.id), false);
+      equal(writer.apply(writer.request(detach)).reason, "invalid");
+      port.graph.updateNode(locked.id, { locked: false });
+    }
+    port.graph.updateNode(caption.id, { textPathData });
+    equal(controls("edit").detachable.map(layer => layer.id), [label.id]);
+    equal(writer.apply(writer.request(detach)).reason, "invalid");
+    equal([caption.text, caption.textPathData], ["Button", textPathData]);
+    port.graph.updateNode(caption.id, { textPathData: null });
+    const references = caption.componentPropertyReferences;
+    port.graph.updateNode(caption.id, { componentPropertyReferences: [...references, ...references] });
+    equal(controls("edit").detachable.map(layer => layer.id), [label.id]);
+    equal(writer.apply(writer.request(detach)).reason, "invalid");
+    port.graph.updateNode(caption.id, { componentPropertyReferences: references });
+    for (const invalid of [{ propertyId: "missing" }, { propertyId: visibility.propertyId },
+      { layerId: port.graph.getChildren(overridden.id)[2].id }, { layerId: port.protectedLabel.id }])
+      equal(writer.apply(writer.request({ ...detach, ...invalid })).reason, "invalid");
+    equal(writer.apply(writer.request({ ...detach, id: port.protectedComponent.id })).reason, "library-definition");
+    equal(writer.snapshot(), linked);
+    await checkDetach(live);
+    equal(controls("edit").detachable.map(layer => layer.id), [label.id]);
+    equal(controls("edit").linkable.map(layer => layer.id), [caption.id]);
     const copy = textPropertyFixture(ids, true);
     const playback = replay("link text replay", session.log(), undefined, copy.graph);
     try {
