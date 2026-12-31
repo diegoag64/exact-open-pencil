@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
+import { publishLibraryInDocument } from "@open-pencil/core/library";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { createShaderEffect, withShaderPaints } from "@open-pencil/scene-graph/shaders";
 import { defaultVariableValue } from "@open-pencil/scene-graph/variables";
@@ -85,6 +86,25 @@ const descriptionEditor = createEditor({ graph: descriptionGraph });
 descriptionEditor.updateVariableToken(renamedId, { description: "  Card width\nUsed in compact layouts.  " });
 assert.equal(descriptionEditor.undo.undoLabel, "Update variable token");
 await Bun.write(join(work, "variable-description.json"), JSON.stringify(descriptionGraph.variables.get(renamedId)));
+
+const { graph: publishingGraph } = await figFormat.readDocument({ name: "Publishing visibility.fig", data });
+const publishingEditor = createEditor({ graph: publishingGraph });
+const publishingStates = [];
+for (const hiddenFromPublishing of [true, false]) {
+  publishingEditor.updateVariableToken(renamedId, { hiddenFromPublishing });
+  const { data } = await figFormat.writeDocument(publishingGraph);
+  const { graph } = await figFormat.readDocument({ name: "Publishing visibility.fig", data });
+  const variable = graph.variables.get(renamedId);
+  assert.equal(variable.hiddenFromPublishing, hiddenFromPublishing);
+  const { graph: publication } = await publishLibraryInDocument(graph, { libraryId: "visibility-test", name: "Theme" });
+  const published = publication.variables.get(renamedId);
+  assert.equal(published?.hiddenFromPublishing, hiddenFromPublishing,
+    "pinned local publication retains the variable and preserves its flag");
+  publishingStates.push({ hiddenFromPublishing: variable.hiddenFromPublishing, published: published.hiddenFromPublishing });
+}
+await Bun.write(join(work, "variable-publishing-visibility.json"), JSON.stringify({
+  id: renamedId, step: publishingEditor.undo.undoLabel, states: publishingStates,
+}));
 
 const { graph: duplicateGraph } = await figFormat.readDocument({ name: "Duplicate.fig", data });
 const duplicateId = createEditor({ graph: duplicateGraph }).duplicateVariable("910:6", "CardWidth copy");

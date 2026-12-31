@@ -28,6 +28,7 @@ const { values } = parseArgs({ args, options: {
   "write-variable-filtered-reorder-visual": { type: "string" },
   "write-variable-type-filter-visual": { type: "string" },
   "write-variable-description-visual": { type: "string" },
+  "write-variable-publishing-visibility-visual": { type: "string" },
 } });
 const { chromium, webkit } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const useWebKit = process.env.PORT_VALUES_BROWSER === "webkit";
@@ -66,6 +67,7 @@ try {
     window.collectionDraftRequests = [];
     window.variableRenameRequests = [];
     window.variableDescriptionRequests = [];
+    window.variablePublishingVisibilityRequests = [];
     window.variableRemoveRequests = [];
     window.variableDuplicateRequests = [];
     window.variableReorderRequests = [];
@@ -90,6 +92,7 @@ try {
       if (message?.op === "browseVariable") window.collectionDraftRequests.push(message.op);
       if (message?.intent?.kind === "variableRename") window.variableRenameRequests.push(message.intent);
       if (message?.intent?.kind === "variableDescription") window.variableDescriptionRequests.push(message.intent);
+      if (message?.intent?.kind === "variablePublishingVisibility") window.variablePublishingVisibilityRequests.push(message.intent);
       if (message?.intent?.kind === "variableRemove")
         window.variableRemoveRequests.push({ intent: message.intent, effectInput: message.effectInput });
       if (message?.intent?.kind === "variableDuplicate") window.variableDuplicateRequests.push(message.intent);
@@ -1116,6 +1119,73 @@ try {
     await settled();
   };
   const renameRequests = () => tab.evaluate(() => window.variableRenameRequests);
+  const visibility = tab.getByRole("checkbox", { name: "Hidden from publishing", exact: true });
+  const visibilityRequests = () => tab.evaluate(() => window.variablePublishingVisibilityRequests);
+  const coreVisibility = JSON.parse(await readFile(join(work, "variable-publishing-visibility.json"), "utf8"));
+  assert.equal(await visibility.count(), 0, "no publishing visibility field before opening a variable");
+  await browseForRename(coreVisibility.id);
+  assert.equal(await visibility.count(), 1, "opened variable publishing visibility checkbox is available");
+  assert.equal(await visibility.getAttribute("aria-describedby"), "variable-publishing-hint");
+  assert.ok(await tab.locator("#variable-publishing-hint").isVisible());
+  await browseForRename("920:3");
+  assert.equal(await visibility.count(), 0, "library-owned variables have no publishing visibility control");
+  await browseForRename("920:7");
+  assert.ok(await visibility.isEnabled(), "file-owned variable in a library collection is editable");
+  await tab.evaluate(async () => {
+    await workspace.ask(workspace.worker, { op: "widgetMode", mode: "read" });
+    await workspace.apply({ kind: "select", ids: [] });
+  });
+  assert.ok(await visibility.isDisabled(), "read-only views cannot change publishing visibility");
+  await visibility.dispatchEvent("change");
+  assert.deepEqual(await visibilityRequests(), [], "read-only views send no publishing visibility edits");
+
+  await openAddFixture("rename-variables.fig");
+  await select("Child");
+  await browseForRename(coreVisibility.id);
+  const initialVisibilityState = await tokenState(), initialVisibilityPicture = await snapshot();
+  const variableBindings = () => tab.evaluate(() => workspace.state.variableBindings);
+  const initialVisibilityBindings = await variableBindings();
+  const checkVisibility = async (hiddenFromPublishing, revision, undo, redo) => {
+    assert.equal(await visibility.isChecked(), hiddenFromPublishing);
+    assert.deepEqual(await tokenState(), { ...initialVisibilityState, revision, undo, redo,
+      browsedVariable: { ...initialVisibilityState.browsedVariable, hiddenFromPublishing } });
+    assert.deepEqual(await variableBindings(), initialVisibilityBindings);
+    assert.deepEqual(await snapshot(), { ...initialVisibilityPicture, revision });
+  };
+  const [tokenHidden, tokenShown] = coreVisibility.states.map(state => state.hiddenFromPublishing);
+  const visibilityStep = coreVisibility.step;
+  await checkVisibility(false, 0, null, null);
+  await visibility.press("Space");
+  await settled();
+  await checkVisibility(tokenHidden, 1, visibilityStep, null);
+  if (values["write-variable-publishing-visibility-visual"]) {
+    await visibility.evaluate(input => input.scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-variable-publishing-visibility-visual"] });
+  }
+  await visibility.dispatchEvent("change");
+  await visibility.click();
+  await settled();
+  await checkVisibility(tokenShown, 2, visibilityStep, null);
+  assert.deepEqual(await visibilityRequests(), [tokenHidden, tokenShown].map(hiddenFromPublishing =>
+    ({ kind: "variablePublishingVisibility", variableId: coreVisibility.id, hiddenFromPublishing })));
+  await history("undo");
+  await checkVisibility(tokenHidden, 3, visibilityStep, visibilityStep);
+  await history("redo");
+  await checkVisibility(tokenShown, 4, visibilityStep, null);
+  await history("undo");
+  for (const hiddenFromPublishing of [tokenHidden, tokenShown]) {
+    if (!hiddenFromPublishing) {
+      await visibility.click();
+      await settled();
+    }
+    await reopenFig("publishing visibility " + hiddenFromPublishing);
+    await select("Child");
+    await browseForRename(coreVisibility.id);
+    await checkVisibility(hiddenFromPublishing, 0, null, null);
+  }
+  console.log("Variable publishing visibility matched pinned Core through history and two FIG reopens; unchanged values, bindings, selection and pixels checked");
+
+  await openAddFixture("rename-variables.fig");
   assert.equal(await renameField.count(), 0, "no name field before opening a document variable");
   await browseForRename(coreRename.id);
   assert.equal(await renameField.count(), 1, "name field for an opened document variable without a layer selection");
