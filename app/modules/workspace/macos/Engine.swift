@@ -846,6 +846,7 @@ struct Snapshot: Decodable {
   let smallCaps, forcedSmallCaps: Bool?
   let textLink: TextLink?
   let fontIssues: [FontIssue]
+  let view: String
   let visit: Int
   let hasPreviousPage, hasNextPage: Bool
   let panePages: [PanePage]?
