@@ -28,8 +28,11 @@ if mode in ("partial", "delayed-second"):
     call = "two"
 if mode == "delayed-second":
     mode = "delayed"
-if mode == "gated-second":
-    # Reuse the discarded call ID on the new document's first move.
+destination = 340
+if mode in ("gated-second", "branch"):
+    # Reuse the call ID across retries, with a distinct move on the manual branch.
+    if mode == "branch":
+        destination = 400
     call = "two"
     mode = "gated"
 if mode in ("delayed", "revoke"):
@@ -42,12 +45,12 @@ if mode in ("delayed", "revoke"):
 if mode == "resume":
     print(move("preview", call, 300), flush=True)
     wait_for("late.sent")
-print(move("preview", call), flush=True)
+print(move("preview", call, destination), flush=True)
 if mode in ("gated", "resume"):
     wait_for("retry.ready")
 if mode in ("retry", "gated", "resume"):
-    print(move("commit", call))
-    print(move("commit", call))
+    print(move("commit", call, destination))
+    print(move("commit", call, destination))
     print('{"type":"done"}', flush=True)
 else:
     # The witness kills or stops us after observing the preview. An unterminated
