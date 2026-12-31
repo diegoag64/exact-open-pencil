@@ -38,7 +38,7 @@ const large = swaps.createNode("COMPONENT", page.id, {
   name: "Large", x: 60, width: 32, height: 32, clipsContent: false, fills,
 });
 swaps.createNode("RECTANGLE", large.id, { x: 300, width: 32, height: 32, fills });
-swaps.createNode("COMPONENT", page.id, { name: "Medium", x: 500, width: 64, height: 32, fills });
+const medium = swaps.createNode("COMPONENT", page.id, { name: "Medium", x: 500, width: 64, height: 32, fills });
 const propertyId = createComponentPropertyId();
 const card = swaps.createNode("COMPONENT", page.id, {
   name: "Card", x: 440, width: 32, height: 32, clipsContent: false,
@@ -49,7 +49,7 @@ swaps.updateNode(child.id, { componentPropertyReferences: [{ propertyId, field: 
 const frame = swaps.createNode("FRAME", swaps.addPage("Instances").id, {
   name: "Strip", width: 32, height: 32, clipsContent: false, fills,
 });
-swaps.createInstance(card.id, frame.id, { x: 8000 });
+const instance = swaps.createInstance(card.id, frame.id, { x: 8000 });
 // A different page already exceeds the budget. Its explicit assignment
 // keeps the same ink when the default changes.
 const fixed = swaps.createNode("FRAME", swaps.addPage("Overrides").id, {
@@ -61,5 +61,12 @@ editor.setInstanceComponentProperty(overridden.id, propertyId, large.id);
 editor.flushComponentSync();
 if (overridden.componentPropertyAssignments[propertyId] !== large.id) throw Error("Missing swap override");
 await Bun.write(process.argv[2], (await figFormat.writeDocument(swaps)).data);
+// The assignment fixes the component but its painted box can inherit a new width.
+swaps.deleteNode(fixed.id);
+swaps.updateNode(large.id, { width: 332 });
+editor.setInstanceComponentProperty(instance.id, propertyId, medium.id);
+editor.flushComponentSync();
+if (instance.componentPropertyAssignments[propertyId] !== medium.id) throw Error("Missing width override");
+await Bun.write(process.argv[3], (await figFormat.writeDocument(swaps)).data);
 editor.dispose();
 editor.releaseGraphResources();

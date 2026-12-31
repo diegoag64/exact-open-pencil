@@ -2707,14 +2707,13 @@ async function applyVariableOrStyleEdit(request) {
 
 // A default can extend the ink of an instance inside a much wider frame,
 // even on another page. Include the complete rasters in the same trial.
-function swapDefaultRoots({ id, propertyId }) {
+function swapDefaultRoots(id) {
   populateAllFigPages(graph);
   const owner = graph.getNode(id);
   const components = owner.type === "COMPONENT_SET" ? graph.getChildren(id) : [owner];
   const roots = new Set();
   for (const component of components) {
     for (const instance of graph.getInstances(component.id)) {
-      if (Object.hasOwn(instance.componentPropertyAssignments, propertyId)) continue;
       const page = graph.getNode(graph.pageOf(instance.id));
       if (!page || page.internalOnly) continue;
       const root = graph.closest(instance.id, node => node.parentId === page.id);
@@ -2722,6 +2721,33 @@ function swapDefaultRoots({ id, propertyId }) {
     }
   }
   return roots;
+}
+
+async function componentInk(renderer, scene, root) {
+  await renderer.prepareForExport(scene, root.parentId, [root.id]);
+  return withTextInkMeasurer(text => measureInk(renderer, text), () => rasterBounds(scene, root));
+}
+
+// A swap assignment preserves the component but can inherit a new size.
+// Compare oversized remote frames against their original ink before refusing.
+async function checkComponentRaster(renderer, preview, id, page) {
+  const root = preview.getNode(id);
+  if (![root.x, root.y, root.width, root.height].every(Number.isFinite)) throw new UnsupportedPage();
+  const original = graph.getNode(id);
+  const remote = original && original.parentId !== page;
+  if (!supportedBox(root) && !(remote && root.width === original.width && root.height === original.height))
+    throw new UnsupportedPage();
+  const ink = await componentInk(renderer, preview, root);
+  if (!ink || fitsRaster(ink.maxX - ink.minX, ink.maxY - ink.minY)) return;
+  if (remote) {
+    renderer.nodePaths.clear();
+    await prepareGraphFonts(graph, [id], { treatUnknownCoverageAsMissing: true });
+    const before = await componentInk(renderer, graph, original);
+    renderer.nodePaths.clear();
+    if (before && ink.maxX - ink.minX <= before.maxX - before.minX &&
+        ink.maxY - ink.minY <= before.maxY - before.minY) return;
+  }
+  throw new UnsupportedPage();
 }
 
 async function applyComponent(request, current, intent) {
@@ -2746,7 +2772,7 @@ async function applyComponent(request, current, intent) {
   // The chosen component can live on a different page with no instance here yet.
   const swap = propertySwapId(graph, intent);
   const componentId = definition?.id ?? set ?? swap ?? intent.componentId;
-  const roots = swap && intent.kind === "componentPropertyDefault" ? swapDefaultRoots(intent) : new Set();
+  const roots = swap && intent.kind === "componentPropertyDefault" ? swapDefaultRoots(intent.id) : new Set();
   const ids = [page, ...targets, ...(owner ? [owner.id] : []), ...(componentId ? [componentId] : []), ...roots];
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: ids });
   const trial = bindDocument(crypto.randomUUID(), preview);
@@ -2763,13 +2789,7 @@ async function applyComponent(request, current, intent) {
     if (roots.size) await withHeadlessExport(async renderer => {
       try {
         await prepareGraphFonts(preview, [...roots], { treatUnknownCoverageAsMissing: true });
-        for (const id of roots) {
-          const root = preview.getNode(id);
-          if (![root.x, root.y, root.width, root.height].every(Number.isFinite) || !supportedBox(root))
-            throw new UnsupportedPage();
-          await renderer.prepareForExport(preview, root.parentId, [id]);
-          withTextInkMeasurer(text => measureInk(renderer, text), () => checkRasterBounds(rasterBounds(preview, root)));
-        }
+        for (const id of roots) await checkComponentRaster(renderer, preview, id, page);
       } finally {
         renderer.nodePaths.clear();
       }

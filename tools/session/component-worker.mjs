@@ -73,9 +73,9 @@ try {
     const instance = async id => [layer(id).componentId, await painted(id)];
     try {
       const swapBounds = [];
-      for (const visited of [true, false]) {
+      for (const file of ["swap-bounds", "swap-width"]) for (const visited of [true, false]) {
         start();
-        await send("open", { name: "Bounds.fig", data: await (await fetch("/swap-bounds.fig")).arrayBuffer() });
+        await send("open", { name: "Bounds.fig", data: await (await fetch("/" + file + ".fig")).arrayBuffer() });
         if (visited) {
           await send("nextPage");
           await send("previousPage");
@@ -86,6 +86,7 @@ try {
         const overflow = await ask("apply", { intent: {
           kind: "componentPropertyDefault", id: card.id, propertyId, value: large.id,
         } });
+        if (overflow.result) throw Error(file + " accepted an oversized swap");
         await send("refreshImages");
         const unchanged = state.componentPropertyDefinitions[0].defaultValue === small.id;
         await send("nextPage");
@@ -93,7 +94,7 @@ try {
         await send("previousPage");
         await apply("componentPropertyDefault", { id: card.id, propertyId, value: medium.id });
         await send("nextPage");
-        swapBounds.push([refused, state.revision, await painted(state.rows[0].id)]);
+        swapBounds.push({ file, refused, revision: state.revision, size: await painted(state.rows[0].id) });
       }
       start();
       const empty = (await send("new")).componentCommands;
@@ -843,8 +844,11 @@ try {
   });
   const { short, wide } = trace;
   assert.deepEqual(external, []);
-  for (const result of trace.swapBounds)
-    assert.deepEqual(result, [["Unsupported page contents", 0, true, [8032, 32]], 1, [8064, 32]]);
+  for (const { file, refused, revision, size } of trace.swapBounds) {
+    const initialWidth = file === "swap-width" ? 8064 : 8032;
+    assert.deepEqual(refused, ["Unsupported page contents", 0, true, [initialWidth, 32]]);
+    assert.deepEqual([revision, size], [1, [8064, 32]]);
+  }
   assert.deepEqual(trace.empty, []);
   assert.equal(trace.invalid, "unknown-component");
   assert.equal(trace.tooWide, "Unsupported page contents");
