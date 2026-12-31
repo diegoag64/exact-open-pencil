@@ -53,6 +53,7 @@
 | `0402/native-my-threads` | Only my threads keeps threads the current guest started or replied to in native Share's list and picker. It follows renames and live replies, combines with search and Show resolved, and restores the local preference. Other peers, canvas pins and drafts stay independent. (Step 44) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-thread-sort` | Native Share lists current-page threads and Reply choices newest first by start time and restores oldest first locally. Ties keep input order. Sorting preserves the selected pin and drafts through filters and live replies. Peers choose independently. (Step 45) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-thread-numbers` | Native Share labels current-page threads with the live page name and document-wide creation number. Reply uses the same numbers. Deleted threads reserve slots across pages, filters, both sort directions and scoped FIG saves. (Step 46) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
+| `0402/native-thread-pages` | Native Share lists all pages by default and restores Only current page locally. Opening another page's thread clears selection, centers the pin at that page's zoom in the active pane and focuses Reply. Page and reply drafts survive the round trip. (Step 47) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 
 ## Implementation
 
@@ -425,5 +426,14 @@ changed #4 to #3. Checking only IDs left stale Reply numbers. Both
 mutations failed the witness. The signed Exact build passed.
 Hostless verification repeated the baseline findings. Background
 AppKit used a seeded deletion and simulated late numbering updates.
-Next, qualify native Share listing and opening threads across pages
-with Only current page and draft retention as in Step 21.
+
+[Step 47 evidence](../evidence/0402.md#step-47-native-share-threads-across-pages)
+shows the all-page list and Reply picker. Previously they omitted
+other pages and switching pages discarded the new comment. In the
+background AppKit capture, opening #2 restored both drafts at 200%
+in the right pane. The left stayed at 100%. Discarding page drafts
+failed the round trip. Dropping an update lost the peer reply.
+The signed Exact build passed. Hostless verify and governs repeated
+the existing findings. Foreground interaction remains open.
+Next, qualify native Hide comments across panes and Share navigation
+with hidden pins as in Step 22.

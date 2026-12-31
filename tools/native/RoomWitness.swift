@@ -1674,6 +1674,8 @@ extension Board {
       throw Failure("Could not focus composer for the Send button")
     }
     second.insertText("Sent with the button", replacementRange: second.selectedRange())
+    // A peer can receive the Enter post before the local snapshot finishes refreshing.
+    try await untilRoom("Native Send did not enable for the next draft") { !busy && send.isEnabled }
     send.performClick(nil)
     let clicked = Comment(author: "Native Amber", text: "Sent with the button")
     try await untilRoom("Native Send post did not reach both peers and clear its composer") {
