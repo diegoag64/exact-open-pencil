@@ -65,6 +65,7 @@
 | `0402/native-browser-reply-delete` | Native and browser guests can each delete the other guest's reply. Each deletion advances both copies once. The open thread and drafts survive, and both FIGs retain the deleted replies by ID. (Step 56) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-thread-delete` | Cancelling keeps both guests' drafts and saved conversation. Either guest can confirm deletion of the other's thread while both prompts are open. Both views clear the pin and Share entry in one revision and both FIGs retain the deleted thread and all replies. (Step 57) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-pin-drag` | A pin preview stays on the dragging guest. Native Escape and browser pointer cancellation preserve both saved anchors. Each drop moves the pin once on both guests and both FIGs retain the new canvas or layer anchor. A peer drop cancels a held native drag. (Step 58) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
+| `0402/native-browser-share-thread` | After both guests move a pin, opening its thread from Share on either guest centers the latest anchor at that guest's zoom and focuses its Reply draft. Page drafts, selections, history, the peer's view and the conversation in both FIGs survive. (Step 59) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 
 ## Implementation
 
@@ -577,3 +578,14 @@ Chromium, the prepared Exact checks, test and signed build passed.
 Hostless verify and governs repeated the earlier findings. Foreground
 input and shipping Safari remain open. Next, qualify opening a moved
 thread from Share on each host as in Steps 16 and 42.
+
+[Step 59 evidence](../evidence/0402.md#step-59-mixed-native-and-browser-share-navigation)
+extends the mixed room beyond the last drop. AppKit at 150% and
+Chromium at 200% each opened the moved thread from offscreen and
+focused the local draft. Both saved FIGs retained the native layer
+anchor at revision 19. Stale camera targets and stale FIGs failed
+the witness. The signed background run, prepared Exact checks and
+test passed. Hostless verify and governs repeated the earlier findings.
+Foreground input and shipping Safari remain open. Next, qualify
+Share search by the updated layer name on both guests as in
+Steps 17 and 43.
