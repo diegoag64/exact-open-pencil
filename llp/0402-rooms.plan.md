@@ -64,6 +64,7 @@
 | `0402/native-browser-resolution` | Native and browser guests can each resolve and reopen the same thread. Each action dirties both copies once. Both saved FIGs preserve the conversation and agree on resolution and timestamps after every action. (Step 55) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-reply-delete` | Native and browser guests can each delete the other guest's reply. Each deletion advances both copies once. The open thread and drafts survive, and both FIGs retain the deleted replies by ID. (Step 56) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-thread-delete` | Cancelling keeps both guests' drafts and saved conversation. Either guest can confirm deletion of the other's thread while both prompts are open. Both views clear the pin and Share entry in one revision and both FIGs retain the deleted thread and all replies. (Step 57) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
+| `0402/native-browser-pin-drag` | A pin preview stays on the dragging guest. Native Escape and browser pointer cancellation preserve both saved anchors. Each drop moves the pin once on both guests and both FIGs retain the new canvas or layer anchor. A peer drop cancels a held native drag. (Step 58) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 
 ## Implementation
 
@@ -565,3 +566,14 @@ and test passed. Hostless verify and governs repeated the earlier
 findings. Foreground input and shipping Safari remain open. Next,
 qualify mixed-host pin dragging, cancellation and anchor persistence
 in both FIGs as in Steps 15 and 41.
+
+[Step 58 evidence](../evidence/0402.md#step-58-mixed-native-and-browser-pin-dragging)
+follows one pin from the browser layer to the canvas and then to
+the native layer. Both previews stayed local. Cancellation kept
+revision 17 and both releases advanced each guest once. Eight FIGs
+agreed through the stale native release. Dropping a move or reusing
+the canvas FIG failed the witness. Background AppKit, headless
+Chromium, the prepared Exact checks, test and signed build passed.
+Hostless verify and governs repeated the earlier findings. Foreground
+input and shipping Safari remain open. Next, qualify opening a moved
+thread from Share on each host as in Steps 16 and 42.

@@ -88,7 +88,7 @@ async function checkConversation(page, panel) {
   const snapshot = () => page.evaluate(() => {
     const { busy, state, tabs, active } = workspace;
     return { busy, dirty: state.dirty, revision: state.revision, comments: tabs.get(active).room.comments,
-      undo: state.undo, redo: state.redo };
+      undo: state.undo, redo: state.redo, selection: state.selection, cameras: state.paneCameras };
   });
   async function save(stage, capture) {
     revision = await page.evaluate(() => workspace.state.revision);
@@ -222,6 +222,75 @@ async function checkConversation(page, panel) {
     await save(actor + "-removed", true);
   }
   console.error("PASS mixed room Cancel, Escape and whole-thread Delete in both directions");
+
+  await page.evaluate(() => workspace.navigate(0, { x: 80, y: 110, zoom: 2 }));
+  await panel.getByRole("textbox", { name: "Add a comment" }).fill("Move this pin");
+  await panel.getByRole("button", { name: "Post comment" }).click();
+  await expect.poll(snapshot, { timeout }).toMatchObject({
+    busy: false, dirty: true, revision: revision + 1,
+    comments: [{ text: "Move this pin", author: "Browser Indigo", x: 80, y: 110, nodeName: "Browser host layer" }],
+  });
+  await share.click();
+  await expect(panel).toBeHidden();
+  const pin = page.locator('[data-slot="comment-pin"]');
+  const center = await page.locator("canvas[tabindex]:visible").evaluate(canvas => {
+    const box = canvas.getBoundingClientRect();
+    return { x: box.x + canvas.clientWidth / 2, y: box.y + canvas.clientHeight / 2 };
+  });
+  async function checkTip(dx, dy) {
+    await expect.poll(() => pin.boundingBox()).toEqual({
+      x: center.x + dx, y: center.y + dy - 32, width: 32, height: 32,
+    });
+    await expect(card).toHaveCount(0);
+  }
+  async function drag(dx, dy) {
+    const box = await pin.boundingBox();
+    const x = box.x + 8, y = box.y + box.height - 8;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 4 });
+    await expect(pin).toHaveAttribute("data-dragging", "");
+  }
+  await checkTip(0, 0);
+  await save("pin-start", true);
+  const clean = await snapshot();
+  const [start] = clean.comments;
+  await writeMarker("pin-target.json", JSON.stringify(start));
+  await waitForMarker("native-preview.txt");
+  await checkTip(0, 0);
+  assert.deepEqual(await snapshot(), clean);
+  await writeMarker("native-preview-seen.txt");
+
+  await drag(120, 100);
+  await checkTip(120, 100);
+  assert.deepEqual(await snapshot(), clean);
+  await writeMarker("browser-preview.txt");
+  await waitForMarker("browser-preview-seen.txt");
+  await pin.dispatchEvent("pointercancel", { pointerId: 1 });
+  await page.mouse.up();
+  await expect(pin).not.toHaveAttribute("data-dragging", "");
+  await checkTip(0, 0);
+  assert.deepEqual(await snapshot(), clean);
+  await save("pin-cancel", false);
+
+  async function moved(stage, x, y, nodeName) {
+    await expect.poll(snapshot, { message: stage, timeout }).toEqual({
+      ...clean, dirty: true, revision: revision + 1, comments: [{ ...start, x, y, nodeName }],
+    });
+    await expect(pin).not.toHaveAttribute("data-dragging", "");
+    await checkTip((x - 80) * 2, (y - 110) * 2);
+    await save(stage, true);
+  }
+  await moved("pin-canvas", 140, 160, null);
+  const canvas = await snapshot();
+  await drag(80, -120);
+  await checkTip(200, -20);
+  assert.deepEqual(await snapshot(), canvas);
+  await waitForMarker("native-holding.txt");
+  await page.mouse.up();
+  await moved("pin-layer", 180, 100, "Native guest edit");
+  await share.click();
+  console.error("PASS mixed room pin previews, pointer cancellation and both drops");
 }
 
 const server = createServer(serveWorkspace);
