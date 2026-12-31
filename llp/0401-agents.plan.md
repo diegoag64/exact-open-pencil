@@ -27,6 +27,8 @@
 
 **Step 12.** After the same partial failure, edit the card's X field in AppKit. Regenerate while the manual edit is newest. Check the replacement preview against that revision, undo the replacement and walk both directions through all three edits.
 
+**Step 13.** Edit X while Regenerate shows a replacement move. Check that the preview vanishes, a late commit is refused as stale and document Undo reaches the manual edit. Preserve out-of-order commits within one reply.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -53,4 +55,6 @@
 
 [Step 12 evidence](../evidence/0401.md#step-12-regeneration-after-a-manual-edit) shows the new child previewing over X 72 and Undo reply restoring X 72. The earlier witness accepted a control that reapplied the failed move over the edit. The new witness rejects it at revision 11.
 
-Next, edit the card while the replacement preview is visible and check that a stale commit cannot overwrite the edit. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 13 evidence](../evidence/0401.md#step-13-edit-during-a-replacement-preview) records the overwrite when commit used the latest revision. The call now keeps its preview's base revision across manual edits. The offline trials check stale refusal, the card at X 96 and the undo boundary.
+
+Next, regenerate after a stale refusal and check that a fresh preview can commit once over the manual edit and Undo reply restores it. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
