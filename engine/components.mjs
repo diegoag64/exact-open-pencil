@@ -513,10 +513,20 @@ function swapParents(graph, page, owner, propertyId) {
   if (targets.some(({ field, node }) => field !== "INSTANCE_SWAP" || node.type !== "INSTANCE" ||
       propertyTargetError(graph, page, node, instance))) return [];
   const parents = new Set(targets.map(({ node }) => node.parentId));
+  // A set assignment can be dormant until a variant switch. Check the enclosing
+  // occurrence now and every loaded member that could later receive the swap.
+  let set = owner;
+  if (instance && !targets.length) {
+    const main = instanceMainComponent(graph, owner);
+    set = main?.parentId && graph.getNode(main.parentId);
+    if (set?.type !== "COMPONENT_SET" || !set.componentPropertyDefinitions.some(def => def.id === propertyId) ||
+        propertyTargetError(graph, page, owner, true)) return [];
+    parents.add(owner.id);
+  }
   // An unbound default must still fit every component that can use it.
   if (owner.type === "COMPONENT") parents.add(owner.id);
-  if (owner.type === "COMPONENT_SET")
-    for (const variant of getComponentSetVariants(graph, owner.id)) parents.add(variant.id);
+  if (set.type === "COMPONENT_SET")
+    for (const variant of getComponentSetVariants(graph, set.id)) parents.add(variant.id);
   return [...parents];
 }
 

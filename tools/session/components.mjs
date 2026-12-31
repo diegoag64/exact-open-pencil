@@ -1270,10 +1270,10 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
       source.setInstanceComponentProperty(node.id, coreId, value);
       compare();
     }
-    const switchWithHistory = ({ id }, value) => {
+    const setWithHistory = ({ id }, value, key = "prop:state", referenceKey = key) => {
       const before = read(graph);
-      send(writer, { kind: "instancePropertySet", id, propertyId: "prop:state", value });
-      source.setInstanceComponentProperty(id, "prop:state", value);
+      source.setInstanceComponentProperty(id, referenceKey, value);
+      send(writer, { kind: "instancePropertySet", id, propertyId: key, value });
       compare();
       const after = read(graph);
       send(writer, undo);
@@ -1285,8 +1285,8 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
       compare();
       equal(read(graph), after);
     };
-    for (const node of [light.inherited, light.explicit]) switchWithHistory(node, "Dark");
-    for (const node of [dark.inherited, dark.explicit, action]) switchWithHistory(node, "Light");
+    for (const node of [light.inherited, light.explicit]) setWithHistory(node, "Dark");
+    for (const node of [dark.inherited, dark.explicit, action]) setWithHistory(node, "Light");
     send(writer, { kind: "componentPropertyDefault", id: set.id, propertyId, value: premium.id });
     source.setComponentPropertyDefault(set.id, coreId, premium.id);
     compare();
@@ -1317,10 +1317,24 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
       }
     };
     await checkArchive(switched);
-    switchWithHistory(action, "Plain");
+    setWithHistory(action, "Plain");
     await checkArchive({ member: port.plain.id, assignments: [[true, custom.id]], badges: [] });
-    switchWithHistory(action, "Light");
+    setWithHistory(action, "Light");
     await checkArchive(switched);
+
+    setWithHistory(action, "Plain");
+    const change = { kind: "instancePropertySet", id: action.id, propertyId, value: basic.id };
+    const before = writer.snapshot();
+    for (const value of [pair.id, port.plain.id, light.member.id, dark.member.id, "missing"])
+      equal(writer.apply(writer.request({ ...change, value })).reason, "invalid");
+    graph.updateNode(editable.id, { locked: true });
+    equal(writer.apply(writer.request(change)).reason, "invalid");
+    graph.updateNode(editable.id, { locked: false });
+    equal(writer.snapshot(), before);
+    setWithHistory(action, basic.id, propertyId, coreId);
+    await checkArchive({ member: port.plain.id, assignments: [[true, basic.id]], badges: [] });
+    setWithHistory(action, "Light");
+    await checkArchive({ member: light.member.id, assignments: [[true, basic.id]], badges: [basic.id, basic.id] });
   } finally {
     source.dispose();
     source.releaseGraphResources();
