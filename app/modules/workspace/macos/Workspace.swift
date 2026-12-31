@@ -39,6 +39,7 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
   private lazy var commentList = commentScroll.documentView as! NSTextView
   private lazy var commentRow = NSStackView(views: [commentInput, commentSend])
   private let replyThread = RoomThreadPicker(frame: .zero, pullsDown: false)
+  private var restorePickerFocus = false
   private let resolveThread = RoomButton(title: "", target: nil, action: nil)
   private let resolutionError = NSTextField(wrappingLabelWithString: "")
   private lazy var threadRow = NSStackView(views: [replyThread, resolveThread])
@@ -376,7 +377,17 @@ final class RoomControls: NSView, NSSearchFieldDelegate {
     resolveThread.isEnabled = replyTarget.map { board.canPostRoomComment && resolutionRequests[$0] == nil } ?? false
     resolveThread.isHidden = selected == nil
     replyThread.isHidden = matches.isEmpty && selected == nil
+    // AppKit moves focus to the window when navigation disables the picker.
+    if replyThread.isEnabled && !board.canPostRoomComment {
+      restorePickerFocus = window?.firstResponder === replyThread && board.hiddenRoomThread != nil
+    }
     replyThread.isEnabled = board.canPostRoomComment
+    if restorePickerFocus && replyThread.isEnabled {
+      restorePickerFocus = false
+      if open, !replyThread.isHidden, let window, window.firstResponder === window {
+        window.makeFirstResponder(replyThread)
+      }
+    }
     replyRow.isHidden = replyTarget == nil
     board.retainRoomPin(for: open ? replyTarget?.thread : nil)
     threadRow.isHidden = replyThread.isHidden

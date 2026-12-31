@@ -1037,7 +1037,7 @@ extension Board {
     try click("room-hide-comments")
     try await chooseRoomThread(first.text, picker: picker)
     guard window.firstResponder === picker, input.isHiddenOrHasHiddenAncestor else {
-      throw Failure("Hidden result opened Reply or lost focus in Share")
+      throw Failure("Hidden result focus \(String(describing: window.firstResponder)), Reply hidden \(input.isHiddenOrHasHiddenAncestor)")
     }
     print("PASS native Share searched text, authors and anchors with local pins, drafts and live reply focus")
     guard let visit = peer.state?.visit, let revision = state?.revision else {
@@ -1199,7 +1199,7 @@ extension Board {
         guard error.localizedDescription.contains(reason) else { throw error }
       }
     }
-    func crossPage(_ thread: RoomComment, zoom: CGFloat, pageDraft: String, reply: String) async throws {
+    func crossPage(_ thread: RoomComment, zoom: CGFloat, pageDraft: String, reply: String?) async throws {
       guard let source = state, source.page != thread.pageId else { throw Failure("Expected an off-page result") }
       try await chooseRoomThread(thread.text, picker: picker)
       content.layoutSubtreeIfNeeded()
@@ -1207,12 +1207,21 @@ extension Board {
       let pane = panes[1]
       guard let result = state, result.page == thread.pageId, result.activePane == 1,
             result.selection.isEmpty, result.visit != source.visit, pane.scale == zoom,
-            abs(tip.x - pane.bounds.midX) < 0.01, abs(tip.y - pane.bounds.midY) < 0.01,
-            selectedRoomPin?.thread == thread.id else {
+            abs(tip.x - pane.bounds.midX) < 0.01, abs(tip.y - pane.bounds.midY) < 0.01 else {
         throw Failure("Share did not switch and center \(thread.text) at \(zoom) in the active pane")
       }
-      guard editor(thread)?.string == reply, pageInput.stringValue == pageDraft else {
-        throw Failure("Cross-page Share lost Reply focus or drafts for \(thread.text)")
+      guard pageInput.stringValue == pageDraft else { throw Failure("Cross-page Share lost the page draft") }
+      if let reply {
+        guard selectedRoomPin?.thread == thread.id, editor(thread)?.string == reply else {
+          throw Failure("Cross-page Share lost Reply focus or drafts for \(thread.text)")
+        }
+      } else {
+        guard hide.state == .on, window.firstResponder === picker, selectedRoomPin == nil,
+              input.isHiddenOrHasHiddenAncestor,
+              roomPins(in: pane, index: 1, page: thread.pageId, pan: .zero).pins.isEmpty,
+              roomPins(in: panes[0], index: 0, page: page, pan: .zero).pins.isEmpty else {
+          throw Failure("Hidden Share lost focus or showed a pin for \(thread.text)")
+        }
       }
       guard (result.panePages?[0].page ?? result.page) == page, result.paneCameras?[0] == source.paneCameras?[0],
             result.paneSelections?[0] == source.paneSelections?[0], result.revision == source.revision,
@@ -1242,29 +1251,12 @@ extension Board {
     else { throw Failure("Missing cross-page Share PNG") }
     try crossPNG.write(to: folder.appendingPathComponent("native-rooms-thread-pages.png"))
     print("PASS native Share switched pages at destination zoom with local filters, selection cleared and drafts restored")
-    func chooseHidden(_ thread: RoomComment, zoom: CGFloat, draft: String) async throws {
-      guard let before = state else { throw Failure("Missing hidden Share snapshot") }
-      try await chooseRoomThread(thread.text, picker: picker)
-      let tip = point(thread, pane: 1, dx: 0, dy: 0)
-      let pane = panes[1]
-      guard let result = state, result.page == thread.pageId, result.activePane == 1, pane.scale == zoom,
-            abs(tip.x - pane.bounds.midX) < 0.01, abs(tip.y - pane.bounds.midY) < 0.01,
-            result.paneCameras?[0] == before.paneCameras?[0], result.paneSelections?[0] == before.paneSelections?[0],
-            result.revision == before.revision, !result.dirty, result.undo == before.undo, result.redo == before.redo,
-            peer.state?.paneCameras == other.paneCameras, peer.state?.revision == other.revision,
-            hide.state == .on, window.firstResponder === picker, selectedRoomPin == nil,
-            input.isHiddenOrHasHiddenAncestor, pageInput.stringValue == draft,
-            roomPins(in: pane, index: 1, page: thread.pageId, pan: .zero).pins.isEmpty,
-            roomPins(in: panes[0], index: 0, page: page, pan: .zero).pins.isEmpty else {
-        throw Failure("Hidden Share lost focus, drafts or destination camera for \(thread.text)")
-      }
-    }
     try click("room-hide-comments")
-    try await chooseHidden(second, zoom: 1, draft: "Page draft")
+    try await crossPage(second, zoom: 1, pageDraft: "Page draft", reply: nil)
     guard let hiddenPNG = try capture(content, content.bounds).representation(using: .png, properties: [:])
     else { throw Failure("Missing hidden Share PNG") }
     try hiddenPNG.write(to: folder.appendingPathComponent("native-rooms-hidden.png"))
-    try await chooseHidden(margins, zoom: 2, draft: "Margins page draft")
+    try await crossPage(margins, zoom: 2, pageDraft: "Margins page draft", reply: nil)
     try click("room-hide-comments")
     guard editor(margins)?.string == "Margins reply draft", selectedRoomPin?.pane == 1 else {
       throw Failure("Showing pins lost the destination Reply draft")
