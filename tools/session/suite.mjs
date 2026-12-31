@@ -5988,7 +5988,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 254 : 227;
+const expected = typeof WorkerGlobalScope === "undefined" ? 256 : 227;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");
@@ -6063,7 +6063,9 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("Detaching a shared swap matches Core for both assignment orders through history and FIG reopen");
   for (const destination of ["inherited", "explicit"]) {
     await sharedSwapBindingArchiveCase(equal, ids, send, destination);
-    passed.push("Moving a shared swap to an " + destination + " property matches Core through history and FIG reopen");
+    passed.push("Moving a shared swap to an " + destination + " property and switching variants match Core through history and FIG reopen");
+    await sharedSwapBindingArchiveCase(equal, ids, send, destination, true);
+    passed.push("Named Badge and Second match Core on Dark and back with " + destination + " Other through history and FIG reopen");
   }
   await sharedSwapSwitchArchiveCase(equal, ids, send);
   passed.push("page and exposed nested swaps stay local through variant switches, history and FIG reopen against Core");

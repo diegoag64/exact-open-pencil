@@ -155,4 +155,8 @@ Locked targets stay protected. An oversized default refused while linked fits af
 
 Locks and cycles restrict the choices. Negative controls caught a forced destination swap and a missed raster overflow on another page. Chromium and WebKit reopened the moved FIG. The captures show the lower badge changing on the definition and inheriting card. Packaged Exact checks passed with the existing hostless gaps. Native component editing and live Figma remain open. The full `0301/components` claim stays `unmeasured`.
 
-Next, switch Light to Dark and back after moving Second. Compare both assignments and child components with Core directly and after FIG import. Include inherited and explicit Other values, Undo and FIG reopen.
+[Step 49 evidence](../evidence/0301.md#step-49-switch-variants-after-moving-second) extends the Step 48 checks past the move. Switching to Dark applies an explicit Other. Returning to Light shows Custom / Special. With Other inherited, Core matches the layer named Premium to Second in the Step 48 fixture and Badge to the first layer in the workspace. Both assignment orders match the session directly and after FIG import through Undo, Redo and reopen. The existing editor already handles both paths.
+
+Negative controls caught a missing Other assignment and a wrong child with both assignments intact. Chromium and WebKit reopened Dark and switched back to Light. The captures show Basic on Dark and Custom / Basic on Light. Packaged Exact checks passed with the existing hostless gaps. Native component editing and live Figma remain open. The full `0301/components` claim stays `unmeasured`.
+
+Next, use Reset instance after switching back to Light. Compare which per-layer swaps clear and which assignments survive against Core for inherited and explicit Other, including Undo, Redo and FIG reopen.
