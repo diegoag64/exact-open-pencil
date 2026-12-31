@@ -413,9 +413,10 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     const binding = property => swaps.getByRole("combobox", {
       name: "Link layer: State=Light / Second (" + property + ")", exact: true,
     });
+    const cardNames = ["Light inherited", "Light explicit", "Dark inherited", "Dark explicit"];
     const checkMove = async (moved, card) => {
       const { state = "Light", other, badges = ["Custom", "Custom"], otherDefault = "Premium", darkOverride } = card ?? {};
-      const result = await tab.workers()[0].evaluate(() => {
+      const { nameOverrides, ...result } = await tab.workers()[0].evaluate(names => {
         const graph = self.viewportTestGraph();
         const roots = graph.getChildren(graph.getPages()[0].id);
         const cards = roots.find(node => node.name === "Cards");
@@ -423,9 +424,9 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
         const property = id => defs.find(def => def.id === id)?.name;
         const name = id => graph.getNode(id).name;
         const [light, dark] = graph.getChildren(cards.id);
-        const instances = ["Light inherited", "Light explicit", "Dark inherited", "Dark explicit"]
-          .map(name => roots.find(node => node.name === name));
+        const instances = names.map(name => roots.find(node => node.name === name));
         return {
+          nameOverrides: instances.map(node => node.instanceOverrides.self.has("name")),
           defaults: defs.map(def => [def.name, name(def.defaultValue)]),
           links: [light, dark].flatMap(node => graph.getChildren(node.id).slice(1)
             .map(layer => layer.componentPropertyReferences.map(ref => property(ref.propertyId)))),
@@ -435,7 +436,9 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
           children: [light, dark, ...instances].map(node => graph.getChildren(node.id).slice(1)
             .map(child => name(child.componentId))),
         };
-      });
+      }, cardNames);
+      if (card?.resetCount !== undefined)
+        assert.deepEqual(nameOverrides, cardNames.map((_, index) => index >= card.resetCount));
       const pair = ["Basic", moved ? otherDefault : "Basic"];
       const property = moved ? "Other" : "Badge";
       const lightAssignments = other ? [["Badge", "Custom"], ["Other", other]] : [["Badge", "Custom"]];
@@ -540,7 +543,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       await select("Dark explicit");
       await otherPicker.selectOption({ label: "Basic" });
       await ready(1);
-      const checkDefault = async (otherDefault, followsDefault = false) => {
+      const checkDefault = async (otherDefault, followsDefault = false, resetCount) => {
         await select("Cards");
         await expect(otherPicker).toHaveAccessibleName("Other Default");
         await expect(otherPicker.locator("option:checked")).toHaveText(otherDefault);
@@ -553,7 +556,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
         await expect(otherPicker).toHaveAccessibleName("Other Override");
         await expect(otherPicker.locator("option:checked")).toHaveText("Basic");
         await checkCard({
-          state: "Light", otherDefault, darkOverride: "Basic",
+          state: "Light", otherDefault, darkOverride: "Basic", resetCount,
           badges: ["Custom", followsDefault ? otherDefault : other ?? otherDefault],
           darkChild: followsDefault ? otherDefault : "Basic",
         });
@@ -592,6 +595,37 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
         other ? process.env.PENCIL_MATCHED_EXPLICIT_PNG : process.env.PENCIL_MATCHED_INHERITED_PNG);
       await changeDefault("Basic", "Premium", 1, "changed-again",
         other ? process.env.PENCIL_AGAIN_EXPLICIT_PNG : process.env.PENCIL_AGAIN_INHERITED_PNG);
+      await tab.getByTestId("close").click();
+
+      // Return to the matching FIG to reset each card before another import
+      // can restore the assigned Basic children.
+      await open(copyName("matched-" + (other ?? "inherited")));
+      await select("Cards");
+      await otherPicker.selectOption({ label: "Premium" });
+      let revision = 1;
+      await ready(revision);
+      await checkDefault("Premium", true, 0);
+      for (const [index, target] of cardNames.entries()) {
+        await select(target);
+        await tab.getByTestId("edit-menu").click();
+        await tab.getByTestId("edit-instanceReset").click();
+        await ready(++revision);
+        await checkDefault("Premium", true, index + 1);
+        await tab.getByTestId("undo").click();
+        await ready(++revision);
+        await checkDefault("Premium", true, index);
+        await tab.getByTestId("redo").click();
+        await ready(++revision);
+        await checkDefault("Premium", true, index + 1);
+      }
+      await capture(other ? process.env.PENCIL_RESET_LIVE_PNG : process.env.PENCIL_RESET_INHERITED_LIVE_PNG);
+      if (other) {
+        await select("Dark explicit");
+        await capture(process.env.PENCIL_RESET_DARK_PNG);
+      }
+      await reopen(revision, "reset-premium-" + (other ?? "inherited"));
+      await checkDefault("Premium", false, 0);
+      if (other) await capture(process.env.PENCIL_RESET_REOPEN_PNG);
       await tab.getByTestId("close").click();
     }
     console.log("Passed moved swap switches, reset and Other default changes, history and FIG reopen", engine, browser.version());
