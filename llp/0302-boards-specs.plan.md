@@ -39,4 +39,6 @@
 
 [Step 8 evidence](../evidence/0302.md#step-8-type-after-drawing-on-a-board) compares typing into a new shape or sticky note, click and drag sizes, selection after Escape, and the active tool and selection after drawing a connector and pressing V.
 
-`0302/boards-specs` remains `unmeasured`. Next, edit the same Markdown block in OpenPencil and AppKit and compare source, generated tree and bounds before and after undo and FIG reopen. JAM reopen, broken references and unsafe links still need a side-by-side comparison.
+[Step 9 evidence](../evidence/0302.md#step-9-edit-a-markdown-paragraph) compares a paragraph edit in OpenPencil's Code tab and the AppKit Markdown sheet. Both preserve canonical source, generated block identities and bounds across undo, redo and FIG reopen. Wrapping moves the checklist down 24 units.
+
+`0302/boards-specs` remains `unmeasured`. Next compare JAM reopen in both hosts, including connector bindings and routes. Broken references and unsafe links still need a side-by-side comparison.

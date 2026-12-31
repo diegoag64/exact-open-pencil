@@ -29,7 +29,25 @@ def bundle_palette(destination, native=False):
                    input=(ROOT / "engine/palette.mjs").read_bytes())
 
 
+def bundle_diagnostics(destination):
+    # Keep the pinned recorder, schema and IndexedDB queue. Only its settings
+    # dependency needs a browser adapter in place of the Vue preference store.
+    source = SOURCE / "src/app/diagnostics"
+    with tempfile.TemporaryDirectory(dir=WORK) as path:
+        stage = Path(path)
+        (stage / "events").mkdir()
+        for module in ("recorder.ts", "idb.ts", "events/document.ts"):
+            shutil.copyfile(source / module, stage / module)
+        shutil.copyfile(ROOT / "engine/diagnostics-settings.mjs", stage / "settings.js")
+        subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
+                        "--alias:@=" + str(SOURCE / "src"), "--outfile=" + str(destination)],
+                       cwd=stage, check=True, env=dict(os.environ, NODE_PATH=str(SOURCE / "node_modules")),
+                       input=(b'export { recordDocumentFailure } from "./events/document.ts";'
+                              b'export { diagnosticsKey, diagnosticsState, setDiagnostics } from "./settings.js";'))
+
+
 def bundle_web_helpers(folder):
+    bundle_diagnostics(folder / "diagnostics.mjs")
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", ROOT / "engine/room-browser-transport.mjs",
                     "--bundle", "--format=esm", "--outfile=" + str(folder / "rooms.mjs")],
                    env=dict(os.environ, NODE_PATH=str(SOURCE / "node_modules")), check=True)
