@@ -3060,6 +3060,9 @@ async function renderBehaviour(run, viewport, time, triggers) {
         return { ...control, name: behaviourText(preview, trigger) || trigger?.name,
           shown: shown(control.path),
           bounds: hitBounds(trigger),
+          ...(control.kind === "select" && { options: control.options.map(item => ({
+            ...item, bounds: hitBounds(findLayerByPath(preview, rootId, item.path)),
+          })) }),
           ...(dialog && { title: partText(control.title) || content?.name }),
           description: dialog ? partText(control.description) : behaviourText(preview, content) || content?.name,
           contentBounds: hitBounds(content) };
