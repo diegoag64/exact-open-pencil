@@ -46,6 +46,7 @@
 | `0402/native-room-pins` | Native room pins follow their layer on both peers, stay 32 points at the displayed pan and zoom, and respect each pane's page and the local resolved filter. Leaving removes the pins from the detached canvas. (Step 37) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pins` | holds |
 | `0402/native-room-pin-threads` | Clicking a visible native pin selects the topmost pin in its pane, opens Share on its thread and focuses Reply. Toggling or hiding the thread preserves its draft. Both peers save the posted reply under that thread. (Step 38) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-room-pin-clusters` | Native comment pins less than 28 points apart on both axes form a count centered on their bubbles. Each pane uses its own zoom, excludes its selected pin and honors local resolved visibility. Resolving a bridging pin splits the count on both peers. (Step 39) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-clusters` | holds |
+| `0402/native-room-cluster-activation` | Clicking a native count fits the member tips in the clicked pane, including an inactive pane. The other pane and peer keep their cameras. Coincident tips stay grouped at 256×. (Step 40) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-clusters` | holds |
 
 ## Implementation
 
@@ -357,5 +358,9 @@ shows three native comments as a single count at 100% and separate pins at
 the selected midpoint. The Step 38 overlay lacked the count. Dropping
 the bridge resolution left only the peer clustered. The resolution
 witness now waits for the board to finish refreshing before Save Copy.
-Next, qualify native count activation and camera fitting, including
-coincident pins.
+
+[Step 40 evidence](../evidence/0402.md#step-40-native-room-cluster-activation)
+shows the activated pane at 146% with three separate pins beside a 50%
+pane with a count of three. The previous board consumed the click at
+100%. Coincident tips stayed together at 256×. Next, qualify dragging
+a native pin to a new anchor and cancelling a drag.

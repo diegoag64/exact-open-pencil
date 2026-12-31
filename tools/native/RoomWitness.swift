@@ -268,6 +268,8 @@ extension Board {
     else { throw Failure("Show resolved did not restore only the local count") }
     print("PASS native counts split per pane and respected local resolution visibility")
     try click("room-show-resolved")
+    // Keep the far pin clear of the count's right edge pixel samples.
+    try await zoom(self, 2)
     guard let before = state, try await engine.addRoomComment(text: "Same spot", roomId: roomId,
         pageId: page, visit: before.visit, at: initial) else { throw Failure("Could not post coincident pin") }
     try await untilRoom("Coincident count did not draw") {
