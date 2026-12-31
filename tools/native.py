@@ -1189,7 +1189,9 @@ def verify_agents(product, folder, visual_out):
     assert "agent replay passed" in output, next(
         (line for line in output.splitlines() if line.startswith("agent replay failed")), output)
     for name in ("agent-before.png", "agent-moved.png", "agent-undone.png",
-                 "agent-process.png", "agent-exit.png", "agent-retry.png"):
+                 "agent-process.png", "agent-exit.png", "agent-retry.png",
+                 "agent-partial.png", "agent-partial-exit.png", "agent-parked-retry.png",
+                 "agent-parked-undo.png"):
         assert (folder / name).stat().st_size > 0
         if visual_out:
             visual_out.mkdir(parents=True, exist_ok=True)
@@ -4060,7 +4062,7 @@ def verify_board_specs(product, folder, visual_out):
     (folder / "welcome.done").touch()
     shutil.copy(ROOT / "tools/parity/spec-links.md", folder)
     shutil.copy(ROOT / "tools/parity/spec-tokens.md", folder)
-    output = launch(product, folder, "board-specs", "wait:18000", "light")
+    output = launch(product, folder, "board-specs", "wait:25000", "light")
     assert "Passed background macOS boards and Markdown specs" in output, output
     for name in ("0302-macos-board.png", "0302-macos-spec.png", "0302-macos-links.png",
                  "0302-macos-tokens.png", "0302-macos-design-r.png", "0302-macos-board-r.png",

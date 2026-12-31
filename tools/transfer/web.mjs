@@ -171,7 +171,8 @@ try {
   else if (mode === "--boolean") await verifyBoolean();
   else if (mode === "--strokes") await verifyStrokes();
   else if (mode === "--effect-dependencies") await verifyEffect("drop-shadow", true);
-  else if (["--effect-style", "--shadow-radius", "--scaled-shadow-radius"].includes(mode)) await verifyEffect("drop-shadow");
+  else if (["--effect-style", "--shadow-radius", "--scaled-shadow-radius", "--shadow-offsets"].includes(mode))
+    await verifyEffect("drop-shadow");
   else if (["--drop-shadow", "--inner-shadow", "--foreground-blur", "--background-blur",
     "--progressive-background-blur", "--glass", "--noise", "--texture"].includes(mode))
     await verifyEffect(mode.slice(2));
@@ -632,6 +633,7 @@ try {
     const styled = mode === "--effect-style";
     const scale = mode === "--scaled-shadow-radius" ? 4 : 1;
     const bound = mode === "--shadow-radius" || scale !== 1;
+    const offsets = mode === "--shadow-offsets";
     const inner = kind === "inner-shadow", blur = kind === "foreground-blur";
     const progressive = kind === "progressive-background-blur";
     const glass = kind === "glass";
@@ -690,6 +692,13 @@ try {
           variableBindingScales: { "effects/0/radius": ${scale} },
           effects: [{ ...subject.effects[0], radius: 4 }],
         });
+      }
+      if (${offsets}) {
+        const position = graph.createCollection("Position");
+        const x = graph.createVariable("Shadow X", "FLOAT", position.id, 24);
+        const y = graph.createVariable("Shadow Y", "FLOAT", position.id, 20);
+        graph.bindVariable(subject.id, "effects/0/offsetX", x.id);
+        graph.bindVariable(subject.id, "effects/0/offsetY", y.id);
       }
       if (${styled}) {
         const style = graph.createNode("RECTANGLE", page.id, {
@@ -858,6 +867,35 @@ try {
       await expect.poll(halo).toBeGreaterThan(24);
       await value.scrollIntoViewIfNeeded();
       console.log(`PASS pasted Shadow radius edits from ${4 / scale} to ${32 / scale} with a ${scale}× halo`);
+    }
+    if (offsets) {
+      const sides = () => canvas.evaluate((element, [x, y]) => {
+        const ctx = element.getContext("2d");
+        // Sample off-center to avoid the selection's size label below the layer.
+        return [[-12, 50], [152, 50], [32, -10], [32, 110]].map(([dx, dy]) => {
+          const point = new DOMPoint(x + dx, y + dy).matrixTransform(ctx.getTransform());
+          const [r, g, , a] = ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data;
+          return (r - g) * a / 255 > 120;
+        });
+      }, [Number(x), Number(y)]);
+      await expect.poll(sides).toEqual([false, true, false, true]);
+      await layer(replacement).click();
+      const horizontal = page.getByRole("spinbutton", { name: /Shadow X/ });
+      const vertical = page.getByRole("spinbutton", { name: /Shadow Y/ });
+      await expect(horizontal).toHaveValue("24");
+      await horizontal.fill("-28");
+      await horizontal.blur();
+      await snapshot(5);
+      await expect(vertical).toHaveValue("20");
+      await expect.poll(sides).toEqual([true, false, false, true]);
+      await vertical.fill("-24");
+      await vertical.blur();
+      await snapshot(6);
+      await expect(horizontal).toHaveValue("-28");
+      await expect(vertical).toHaveValue("-24");
+      await expect.poll(sides).toEqual([true, false, true, false]);
+      await vertical.scrollIntoViewIfNeeded();
+      console.log("PASS pasted shadow moves from lower right to lower left to upper left on separate X and Y edits");
     }
     if (styled) {
       await layer(replacement).click();

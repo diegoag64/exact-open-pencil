@@ -34,6 +34,7 @@ extension Board {
     let start, end: Endpoint?
   }
   private struct SpecSource: Decodable { let markdown: String }
+  private struct SpecExport: Decodable { let data: Data }
   private struct TokenSnapshot: Decodable {
     let collectionId, modeId, trace: String
     let variableId: String?
@@ -356,6 +357,17 @@ extension Board {
     try await reopen("fig")
     try await recordTokens("reopen")
     try capture("0302-macos-tokens.png")
+
+    let target: [String: Any] = ["scope": "selection", "nodeIds": [spec.id]]
+    try await submit(["kind": "exportSetting", "target": target, "op": "add"])
+    for format in ["md", "spec"] {
+      try await submit(["kind": "exportSetting", "target": target, "op": "format", "index": 0, "format": format])
+      guard let engine, let state else { throw Failure("Missing export document") }
+      let file: SpecExport = try await engine.request(["op": "export", "target": target,
+        "revision": state.revision, "visit": state.visit])
+      let entry = ["format": format, "data": String(decoding: file.data, as: UTF8.self)]
+      print("0302 E " + String(decoding: try JSONEncoder().encode(entry), as: UTF8.self))
+    }
 
     newBoard()
     try await settle()

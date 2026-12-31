@@ -10,6 +10,7 @@ import { clampExportScale, isValidExportScale } from "@open-pencil/scene-graph/e
 import { OPEN_PENCIL_PLUGIN_DATA, withPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { isEqual } from "es-toolkit/predicate";
 import { zipSync } from "fflate";
+import { specReader } from "./specs.mjs";
 
 const SCOPES = {
   document: "exportDocument",
@@ -415,9 +416,10 @@ export async function exportAssets(graph, target, settings, { signal } = {}) {
       if (setting.format === "svg") files.push(await exportSVG(graph, each, setting));
       else if (setting.format === "drawio") files.push(await writeDrawing(graph, each, setting));
       else if (fixedDrawingFormats.has(setting.format)) files.push(await writeDrawing(drawingGraph, each, setting));
-      else if (specFormats.has(setting.format))
-        files.push(await writeDrawing(setting.format === "spec" ? bundleGraph : graph, each, setting));
-      else files.push(await exportRaster(rasterGraph, each, setting));
+      else if (specFormats.has(setting.format)) {
+        const source = setting.format === "spec" ? bundleGraph : graph;
+        files.push(await writeDrawing(specReader(source, each.nodeId), each, setting));
+      } else files.push(await exportRaster(rasterGraph, each, setting));
     }
   }
   await checkpoint(signal);
