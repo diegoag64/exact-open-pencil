@@ -1374,18 +1374,33 @@ extension Board {
     try await stopSecondPreview(.regenerate)
     try await stopSecondPreview(.editThenRegenerate)
 
-    func regenerateAfterReplacement(_ card: Layer, _ pair: NativeAgent, _ pairBridge: DelayedCompanion,
-                                    _ panel: AgentChat, _ lookup: DelayedCompanion.Lookup,
-                                    _ document: Engine) async throws {
+    func pendingRegeneration(_ card: Layer, _ pair: NativeAgent, _ pairBridge: DelayedCompanion,
+                             _ panel: AgentChat, _ lookup: DelayedCompanion.Lookup,
+                             _ document: Engine, prefix: String) async throws -> DelayedCompanion.Lookup {
       let tab = active
       let before = children.count
-      try FileManager.default.removeItem(at: release)
-      mode = "gated-second"
       panel.again.performClick(nil)
       try await wait("lookup after replacing the second move") {
         pairBridge.lookup?.id != lookup.id && state?.revision == 8 && panel.stop.isEnabled && !pair.acting
       }
       guard let fresh = pairBridge.lookup, fresh.id > lookup.id else { throw Failure("Missing fresh lookup") }
+      try expect(pairBridge.opens == [lookup.id] && children.count == before && pair.state?.preview == nil &&
+                 xField.doubleValue == 96 && pair.state?.conversation.map(\.state) == ["failed", "completed", "streaming"] &&
+                 pair.state?.conversation[1].calls.map(\.state) == ["undone", "undone"] &&
+                 pair.state?.conversation.last?.calls.isEmpty == true &&
+                 !panel.transcript.string.contains("1 of 2 changes undone"), "Expected rollback before the fresh stream")
+      try await checkTabHistory(tab, document, card, 8, 96, 40, undo: "Move", redo: "Move")
+      try capture(prefix + "lookup")
+      return fresh
+    }
+
+    func regenerateAfterReplacement(_ card: Layer, _ pair: NativeAgent, _ pairBridge: DelayedCompanion,
+                                    _ panel: AgentChat, _ lookup: DelayedCompanion.Lookup,
+                                    _ document: Engine, _ fresh: DelayedCompanion.Lookup) async throws {
+      let tab = active
+      let before = children.count
+      try FileManager.default.removeItem(at: release)
+      mode = "gated-second"
       func checkRetry(_ status: String, _ calls: [String]) throws {
         guard let snapshot = pair.state else { throw Failure("Missing regenerated pair") }
         try expect(snapshot.conversation.map(\.state) == ["failed", "completed", status] &&
@@ -1393,12 +1408,6 @@ extension Board {
                    snapshot.conversation.last?.calls.map(\.state) == calls &&
                    !panel.transcript.string.contains("1 of 2 changes undone"), "Wrong regenerated pair")
       }
-      try checkRetry("streaming", [])
-      try expect(pairBridge.opens == [lookup.id] && children.count == before && pair.state?.preview == nil &&
-                 xField.doubleValue == 96, "Expected rollback before the fresh stream")
-      try await checkTabHistory(tab, document, card, 8, 96, 40, undo: "Move", redo: "Move")
-      try capture("pair-retry-lookup")
-
       try await fresh.reply(["type": "credential", "credential": current])
       try await wait("preview after replacing the second move") {
         pair.state?.preview?.intent.x == 340 && !pair.acting
@@ -1433,6 +1442,7 @@ extension Board {
       case restore = "pair-"
       case replace = "pair-branch-"
       case regenerateAfterReplacement = "pair-retry-"
+      case stopRegeneration = "pair-stop-"
     }
     func twoMoveReply(_ action: PartialReplyAction) async throws {
       mode = "pair"
@@ -1446,16 +1456,18 @@ extension Board {
       let firstOnly = ["committed", "undone"]
       let neither = ["undone", "undone"]
       func checkPair(_ revision: Int, _ suffix: String, _ calls: [String], _ x: CGFloat, _ y: CGFloat,
-                     canUndo: Bool, canRestore: Bool, redo: String? = "Move") async throws {
+                     canUndo: Bool, canRestore: Bool, redo: String? = "Move", stopped: Bool = false) async throws {
+        let states = stopped ? ["failed", "completed", "stopped"] : ["failed", "completed"]
         try await wait("two moves " + suffix) {
-          state?.revision == revision && panel.status.stringValue == "Completed" && !pair.acting &&
-            pair.state?.conversation.last?.calls.map(\.state) == calls && panel.again.isEnabled &&
+          state?.revision == revision && panel.status.stringValue == (stopped ? "Stopped" : "Completed") && !pair.acting &&
+            pair.state?.conversation.map(\.state) == states && pair.state?.conversation[1].calls.map(\.state) == calls &&
+            panel.again.isEnabled &&
             pair.state?.canUndo == canUndo && pair.state?.canRestore == canRestore
         }
         try await checkTabHistory(tab, document, card, revision, x, y,
                                   undo: x == 40 ? undone.undo : "Move", redo: redo)
         try expect(chat === panel && xField.doubleValue == Double(x) && pairBridge.opens == [lookup.id] &&
-                   pair.state?.conversation.map(\.state) == ["failed", "completed"] && pair.state?.preview == nil,
+                   panel.stop.isHidden && pair.state?.preview == nil,
                    "Wrong reply state after " + suffix)
         for (button, shown) in [(panel.undo, canUndo), (panel.restore, canRestore), (panel.again, true)] {
           try expect(button.isHidden == !shown && panel.stops.contains(button) == shown,
@@ -1484,8 +1496,33 @@ extension Board {
         try await checkPair(6, "edited", firstOnly, 320, 80, canUndo: false, canRestore: false, redo: nil)
         history("undo")
         try await checkPair(7, "edit-undo", firstOnly, 180, 80, canUndo: true, canRestore: false)
-        if action == .regenerateAfterReplacement {
-          try await regenerateAfterReplacement(card, pair, pairBridge, panel, lookup, document)
+        if action == .regenerateAfterReplacement || action == .stopRegeneration {
+          let before = children.count
+          let fresh = try await pendingRegeneration(card, pair, pairBridge, panel, lookup, document, prefix: prefix)
+          if action == .regenerateAfterReplacement {
+            try await regenerateAfterReplacement(card, pair, pairBridge, panel, lookup, document, fresh)
+            return
+          }
+          panel.stop.performClick(nil)
+          try await wait("abort regenerated lookup") { pairBridge.aborts == [fresh.id] && !pair.acting }
+          func checkStopped(_ revision: Int, _ suffix: String, _ calls: [String], _ x: CGFloat, _ y: CGFloat,
+                            redo: String? = "Move") async throws {
+            try await checkPair(revision, suffix, calls, x, y, canUndo: false, canRestore: false,
+                                redo: redo, stopped: true)
+            try expect(pair.state?.conversation.last?.calls.isEmpty == true && pairBridge.aborts == [fresh.id] &&
+                       children.count == before, "Stopped lookup opened a child or changed the reply")
+          }
+          try await checkStopped(8, "stopped", neither, 96, 40)
+          let transcript = panel.transcript.string
+          try await fresh.reply(["type": "credential", "credential": current, "witness": true])
+          try await wait("late regenerated lookup receipt") { pairBridge.observed != nil && !pair.acting }
+          try expect(pairBridge.observed?["id"] as? Int == fresh.id && pairBridge.observed?["revision"] as? Int == 8 &&
+                     panel.transcript.string == transcript, "Wrong late lookup receipt or transcript")
+          try await checkStopped(8, "late", neither, 96, 40)
+          history("redo")
+          try await checkStopped(9, "first-redo", firstOnly, 180, 80)
+          history("redo")
+          try await checkStopped(10, "edit-redo", firstOnly, 320, 80, redo: nil)
           return
         }
         panel.undo.performClick(nil)
@@ -1510,5 +1547,6 @@ extension Board {
     try await twoMoveReply(.restore)
     try await twoMoveReply(.replace)
     try await twoMoveReply(.regenerateAfterReplacement)
+    try await twoMoveReply(.stopRegeneration)
   }
 }
