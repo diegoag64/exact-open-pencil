@@ -55,6 +55,7 @@
 | `0402/native-thread-numbers` | Native Share labels current-page threads with the live page name and document-wide creation number. Reply uses the same numbers. Deleted threads reserve slots across pages, filters, both sort directions and scoped FIG saves. (Step 46) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-thread-pages` | Native Share lists all pages by default and restores Only current page locally. Opening another page's thread clears selection, centers the pin at that page's zoom in the active pane and focuses Reply. Page and reply drafts survive the round trip. (Step 47) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 | `0402/native-hide-comments` | Hide comments persists locally and hides pins and counts across panes. Share centers hidden results on either page and keeps picker focus. Showing pins restores the draft for the live thread in the same view and visit, even after a sibling closes. (Step 48) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
+| `0402/native-pin-resolution-menu` | A peer resolution replaces a visible pin's Resolve or Reopen action and dismisses the menu for a hidden pin. A peer reply survives Resolve from an inactive pane and Reopen, with both drafts and split cameras preserved. (Step 49) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-pin-threads` | holds |
 
 ## Implementation
 
@@ -450,3 +451,18 @@ Background AppKit exercised menu actions and a fresh board.
 Foreground tracking and relaunch remain open. Next, qualify
 native Resolve and Reopen from the pin menu with a concurrent
 peer edit as in Step 23.
+
+[Step 49 evidence](../evidence/0402.md#step-49-native-pin-resolution-menu)
+shows resolved #4 with the peer reply and both drafts. The previous
+pin menu offered only Hide comments. Resolve and Reopen now follow
+the live thread. An inactive pane receives focus with the validated
+edit. Both saved copies decode alike.
+Removing the item identity check let a held Resolve fire after a
+peer round trip. Skipping activation left focus on the wrong page.
+Review caught a dropped Resolve while a peer refresh was busy.
+Holding the snapshot callback now exercises the deferred action
+and its target checks.
+The signed background AppKit witness passed. Hostless verify and
+governs repeated the baseline findings. Foreground menu tracking
+remains open. Next, qualify Copy text from native pins, including
+resolved threads and clipboard failure, as in Step 24.
