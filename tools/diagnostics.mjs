@@ -330,6 +330,18 @@ for (const engine of [chromium, webkit]) {
   try {
     console.log(engine.name(), browser.version());
     const reference = await localPage(browser, dev);
+    assert.equal(await reference.page.evaluate(() => fixture.diagnosticsEnabled.value), true);
+    for (const enabled of [false, true]) {
+      await reference.page.evaluate(value => { fixture.diagnosticsEnabled.value = value; }, enabled);
+      await reference.page.reload();
+      await reference.page.addScriptTag({ content: dev });
+      const observed = await reference.page.evaluate(() => {
+        fixture.recordChatStopped();
+        return { enabled: fixture.diagnosticsEnabled.value, count: fixture.diagnostics.recent().length };
+      });
+      assert.deepEqual(observed, { enabled, count: enabled ? 1 : 0 });
+    }
+    await reference.page.evaluate(() => fixture.diagnostics.clear());
     await reference.page.evaluate(runtimeBurst, true);
     const recorded = await reference.page.evaluate(() => fixture.diagnostics.list());
     checkRuntime(recorded, "fixture", "0.19.0-beta.2");

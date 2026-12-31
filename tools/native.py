@@ -1244,7 +1244,8 @@ def verify_agents(product, folder, visual_out):
                  "agent-retry-preview.png", "agent-retry-stopped.png", "agent-lookup-late.png",
                  "agent-lookup-failed-late.png", "agent-lookup-retry-late.png", "agent-retry-late.png",
                  "agent-retry-committed.png", "agent-retry-undone.png",
-                 "agent-revoke-preview.png", "agent-revoke-late.png"):
+                 "agent-revoke-preview.png", "agent-revoke-late.png",
+                 "agent-lookup-pending.png", "agent-lookup-revoked.png", "agent-lookup-undo.png"):
         assert (folder / name).stat().st_size > 0
         if visual_out:
             visual_out.mkdir(parents=True, exist_ok=True)
@@ -3796,13 +3797,15 @@ def verify_limit_tabs(product, folder):
     (work / "welcome.done").touch()
     (work / "language.txt").write_text("en")
     # Native popup buttons may be skipped when Full Keyboard Access is off.
-    order = ["settings-online-fonts", "settings-clear-fonts", "settings-fallbacks", "limit-10", "limit-25", "limit-50", "limit-100", "custom-limit"]
-    for steps in range(1, 12):
+    buttons = ["settings-diagnostics", "settings-online-fonts", "settings-clear-fonts", "settings-fallbacks"]
+    limits = ["limit-10", "limit-25", "limit-50", "limit-100", "custom-limit"]
+    order = ["settings-theme", "settings-motion", *buttons, "settings-zoom-speed", *limits]
+    for steps in range(1, len(order) + 1):
         name = "welcome-limit-tabs-" + str(steps)
         launch(product, work, name, "press:settings-open;wait:550;" + "tab;wait:100;" * steps + "wait:200")
         focus = json.loads((work / (name + ".json")).read_text())["focused_test_id"]
-        if steps == 1 and focus == "settings-theme":
-            order = ["settings-theme", "settings-motion", *order[:3], "settings-zoom-speed", *order[3:]]
+        if steps == 1 and focus == buttons[0]:
+            order = buttons + limits
         assert focus == order[steps - 1], (steps, focus)
         if steps == len(order):
             break
@@ -3993,6 +3996,41 @@ def verify_resize_commands(product, folder):
         assert report["dialogs_open"] == 0 and report["focused_test_id"] == "commands", trial
 
 
+def verify_diagnostics(product, folder, visual_out=None):
+    work = folder / "diagnostics"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("en")
+    preference = work / "open-pencil:diagnostics-enabled"
+    for name, change, enabled, saved in [
+        ("default", False, True, None),
+        ("disable", True, False, "false"),
+        ("relaunch", False, False, "false"),
+        ("refused", True, False, "false"),
+        ("enable", True, True, "true"),
+        ("restored", False, True, "true"),
+    ]:
+        trial = "welcome-diagnostics-" + name
+        script = "press:settings-open;wait:500"
+        if change:
+            script += ";press:settings-diagnostics;wait:400"
+        output = launch(product, work, trial, script, "light")
+        assert "unexpected diagnostics request" not in output, trial
+        report = json.loads((work / (trial + ".json")).read_text())
+        texts = report["texts"]
+        assert report["dialogs_open"] == 1 and "Keep recent technical events on this device." in texts, trial
+        assert [text for text in texts if "Local diagnostics" in text] == [
+            "✓  Local diagnostics" if enabled else "Local diagnostics"
+        ], trial
+        assert ("Could not save this setting on this device." in texts) == (name == "refused"), trial
+        assert not {"Diagnostics retention", "Clear diagnostics", "✓  Online fonts"} & set(texts), trial
+        assert (preference.read_text() if preference.exists() else None) == saved, trial
+    if visual_out:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        shutil.copy(work / "welcome-diagnostics-relaunch-host.png", visual_out / "0404-native-diagnostics.png")
+    print("Passed native diagnostics default, opt-out, relaunch, refused write and re-enable")
+
+
 def verify_settings(product, folder):
     launch(product, folder, "welcome-limit", "press:settings-open;wait:400;press:limit-25;wait:400;press:app-settings-done;wait:300")
     assert (folder / "limit.txt").read_text() == "25"
@@ -4002,7 +4040,7 @@ def verify_settings(product, folder):
         preset = json.loads((folder / (trial + ".json")).read_text())
         assert preset["is_dark"] == (appearance == "dark") and preset["dialogs_open"] == 1
         assert "Home and New tabs · Limit 25" in preset["texts"]
-        assert [t.split() for t in preset["texts"] if "✓" in t] == [["✓", "25"]]
+        assert [t.split() for t in preset["texts"] if "✓" in t] == [["✓", "Local", "diagnostics"], ["✓", "25"]]
         launch(product, folder, trial + "-invalid",
                "press:settings-open;wait:400;type:custom-limit:1001;press:app-settings-done;wait:400", appearance)
         invalid = json.loads((folder / (trial + "-invalid.json")).read_text())
@@ -4013,7 +4051,7 @@ def verify_settings(product, folder):
            "press:settings-open;wait:400;type:custom-limit:37;press:app-settings-done;wait:400")
     custom = json.loads((folder / "welcome-limit-custom.json").read_text())
     assert custom["dialogs_open"] == 0 and (folder / "limit.txt").read_text() == "37"
-    assert not any("✓" in t for t in custom["texts"])
+    assert [t for t in custom["texts"] if "✓" in t] == ["✓  Local diagnostics"]
     launch(product, folder, "welcome-limit-reset", "press:settings-open;wait:400;press:reset-limit;wait:300")
     assert (folder / "limit.txt").read_text() == "10"
 
@@ -4227,6 +4265,7 @@ def verify(product, folder, bun):
     verify_resize_commands(product, folder)
     verify_save_focus(product, folder)
     verify_settings(product, folder)
+    verify_diagnostics(product, folder)
     verify_short_settings(product, folder)
     verify_mirror_commands(product, folder)
     verify_mirror_dialogs(product, folder)
@@ -4436,6 +4475,7 @@ if __name__ == "__main__":
     mode.add_argument("--workspace-scenario", action="store_true", help="run the background two-document workspace scenario")
     mode.add_argument("--board-specs", action="store_true", help="run the background board and Markdown spec workflows")
     mode.add_argument("--scoped-files", action="store_true", help="run the background macOS storage workflow")
+    mode.add_argument("--diagnostics", action="store_true", help="verify local diagnostics settings across background launches")
     mode.add_argument("--rooms", action="store_true", help="verify account-free rooms in background AppKit")
     mode.add_argument("--rooms-interop", action="store_true",
                       help="verify native-to-browser room interoperability and reconnect convergence")
@@ -4510,7 +4550,7 @@ if __name__ == "__main__":
                 or args.alt_duplicate or args.vectors
                 or args.workspace_keys or args.workspace_scenario
                 or args.board_specs or args.scoped_files or args.transfer or automation or image_crop or image_replace
-                or icon_picker or photo_picker or rooms or args.agents):
+                or icon_picker or photo_picker or rooms or args.agents or args.diagnostics):
             target = Path(tmp) / "scoped-test"
         product = package(Path(tmp), target, not out, scoped_files=args.scoped_files, automation=automation,
                           vectors=args.vectors, board_specs=args.board_specs, negative_control=args.negative_control,
@@ -4541,6 +4581,12 @@ if __name__ == "__main__":
                                       replies=args.rooms_replies, resolution=args.rooms_resolution)
             elif args.scoped_files:
                 verify_scoped_files(product, folder)
+            elif args.diagnostics:
+                verify_diagnostics(product, folder, args.visual_out)
+                (folder / "welcome.done").touch()
+                verify_settings(product, folder)
+                verify_short_settings(product, folder)
+                verify_limit_tabs(product, folder)
             elif args.agents:
                 verify_agents(product, folder, args.visual_out)
             elif automation:

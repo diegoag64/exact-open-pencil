@@ -469,10 +469,14 @@ async function run(engine, origin) {
     const ended = await state(b.id);
     assert.deepEqual([ended.granted, ended.canUndo, ended.preview], [false, false, null]);
     assert.equal(ended.conversation.at(-1).calls[0].reason, "revoked");
-    await expect(prompt).toBeDisabled();
-    for (const name of ["Send", "Stop", "Regenerate", "Undo reply", "Revoke access"])
-      await expect(button(name)).toHaveCount(0);
-    await expect.poll(previewPixels).toBe(0);
+    async function checkRevokedControls() {
+      await expect(chat.getByRole("status")).toHaveText("Access revoked");
+      await expect(prompt).toBeDisabled();
+      for (const name of ["Send", "Stop", "Regenerate", "Undo reply", "Revoke access"])
+        await expect(button(name)).toHaveCount(0);
+      await expect.poll(previewPixels).toBe(0);
+    }
+    await checkRevokedControls();
     await shot("revoke-late");
     await byId("undo").click();
     await checkRevision(9);
@@ -529,6 +533,47 @@ async function run(engine, origin) {
     await expect(byId("tab-" + nested.id)).toHaveCount(0);
     assert.equal((await next("nested", "abort")).id, closing.open.id);
     console.log("Close tab mid-stream: provider aborted");
+
+    // Revocation ends the grant, so exercise the pre-open path on a fresh document.
+    await byId("tabbar-new").click();
+    const c = await design();
+    await x.fill("96");
+    await x.press("Enter");
+    await checkRevision(2);
+    const edited = await projection(c.id);
+    assert.equal((await card(c.id)).x, 96);
+    await attach("C", c.id);
+    await prompt.fill("Move the card");
+    await button("Send").click();
+    const first = await next("C", "credential");
+    await reply("C", { type: "error", id: first.id });
+    assert.deepEqual(await settled(c.id, 1), [failedLookup]);
+    await button("Regenerate").click();
+    const held = await next("C", "credential");
+    assert.notEqual(held.id, first.id);
+    await expect(chat.getByRole("status")).toHaveText("Streaming");
+    await expect(button("Stop")).toBeEnabled();
+    await shot("lookup-pending");
+    await button("Revoke access").click();
+    assert.equal((await next("C", "abort")).id, held.id);
+    assert.deepEqual(await settled(c.id, 2), [failedLookup, { state: "revoked", calls: [] }]);
+    const denied = await state(c.id);
+    assert.deepEqual([denied.granted, denied.canUndo, denied.preview], [false, false, null]);
+    await reply("C", { type: "credential", id: held.id, credential: secret, witness: true });
+    assert.deepEqual(await next("C", "observed"), { type: "observed", id: held.id, revision: 2 });
+    await checkRevokedControls();
+    assert.deepEqual(await state(c.id), denied);
+    assert.deepEqual(await projection(c.id), edited);
+    await shot("lookup-revoked");
+    await byId("undo").click();
+    await checkRevision(3);
+    await expect(x).toHaveValue("40");
+    assert.equal((await card(c.id)).x, 40);
+    assert.equal((await card(a.id)).x, 300);
+    assert.deepEqual(await page.evaluate(() => window.providers.C.received.map(message => message.type)),
+      ["credential", "credential", "abort", "observed"]);
+    await shot("lookup-undo");
+    console.log("Retry lookup revoked before open, late answer ignored, document Undo restored x=40");
 
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");

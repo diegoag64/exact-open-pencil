@@ -43,6 +43,8 @@
 
 **Step 20.** Regenerate after a failed lookup. While the new request waits on the same port, deliver the failed ID's late success. Check its receipt before answering the new request. Only the fresh ID and value may open a stream. Undo reply must preserve the failure and the manual move.
 
+**Step 21.** Revoke access before the replacement lookup answers. Require an abort for that ID and acknowledge its late success. Keep both Failed and Revoked visible with zero opens or new children. Document Undo must restore the position before the manual move.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -85,4 +87,6 @@
 
 [Step 20 evidence](../evidence/0401.md#step-20-late-success-during-the-replacement-lookup) covers the interval between Regenerate and the fresh answer. Four controls passed Step 19 and failed the new host case.
 
-Next, revoke access during a pending retry lookup. Deliver its late success and check the abort, absence of a new stream or child, and document Undo of the manual move. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 21 evidence](../evidence/0401.md#step-21-revoke-during-the-replacement-lookup) extends revocation coverage to the wait before open. The host caught four mutations that passed Step 20. Chromium, WebKit and background AppKit showed the revoked retry at X 96 and document Undo at X 40. Exact host checks passed. Hostless verification and ownership diagnostics matched the base.
+
+Next, switch documents while the replacement lookup waits. Answer it with the other document active, then check preview, commit and Undo reply against the owner and compare both documents' histories. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.

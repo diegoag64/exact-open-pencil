@@ -845,6 +845,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
           let restore = module.forProperty("showUiLabels")?.forProperty(code), restore.isString,
           let theme = module.forProperty("themeLabels")?.forProperty(code), theme.isString,
           let motion = module.forProperty("motionLabels")?.forProperty(code), motion.isString,
+          let diagnostics = module.forProperty("diagnosticsLabels")?.forProperty(code), diagnostics.isString,
           let preferences = module.forProperty("settingsLabels")?.forProperty(code), preferences.isString,
           let palette = module.forProperty("paletteLabels")?.forProperty(code), palette.isString,
           let files = module.forProperty("fileLabels")?.forProperty(code), files.isString,
@@ -1058,6 +1059,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitCloseLabels(closing.toString())
     try? emitThemeLabels(theme.toString())
     try? emitMotionLabels(motion.toString())
+    // Supply just the preference and hint until the native log is available.
+    try? emitDiagnosticsLabels(diagnostics.toString().components(separatedBy: "|").prefix(2).joined(separator: "|"))
     try? emitFallbackLabels(module.forProperty("fallbackLabels")?.forProperty(code)?.toString() ?? "")
     cacheLanguage = code
     try? emitFontCacheLabels(module.forProperty("fontCacheLabels")?.forProperty(code)?.toString() ?? "")
@@ -1168,6 +1171,15 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if case .setRecentView(let value) = command { board.setRecentView(value); return }
     if case .setZoomSpeed(let value) = command { board.setZoomSpeed(value); return }
     if case .setMotion(let value) = command { board.setMotion(value); return }
+    if case .watchDiagnostics(let shown) = command {
+      if shown { try emitDiagnosticsState(board.diagnosticsEnabled ? "on" : "off") }
+      return
+    }
+    if case .setDiagnostics(let enabled) = command {
+      board.diagnosticsEnabled = enabled
+      try emitDiagnosticsState(board.diagnosticsEnabled == enabled ? (enabled ? "on" : "off") : "unavailable")
+      return
+    }
     if case .downloadFallbacks = command { downloadFallbacks(); return }
     if case .setOnlineFonts(let value) = command {
       if value == "off" { stopFallbacks() }

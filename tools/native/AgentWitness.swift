@@ -48,7 +48,7 @@
   var credential: String?
   var holdLookup = false
   private(set) var lookup: Lookup?
-  private(set) var aborted: Int?
+  private(set) var aborts: [Int] = []
   private(set) var opens: [Int] = []
   private var credentialRequest: Int?
   private(set) var opened: (id: Int, revision: Int, reply: ProcessCompanion.Reply)?
@@ -68,7 +68,7 @@
         Task { try? await reply(["type": "credential", "credential": credential]) }
         return
       }
-      if request["type"] as? String == "abort" { aborted = id }
+      if request["type"] as? String == "abort" { aborts.append(id) }
       if request["type"] as? String == "open" { opens.append(id) }
       if request["type"] as? String == "open", id == credentialRequest,
          request["credential"] as? String == credential, let revision = request["credentialRevision"] as? Int {
@@ -319,13 +319,14 @@ extension Board {
     let owner = active
     var children: [Process] = []
     var mode = "hold"
-    let process = ProcessCompanion {
+    func makeChild(_ id: String) -> Process {
       let child = Process()
       child.executableURL = URL(fileURLWithPath: python)
-      child.arguments = ["-I", "-S", "companion.py", target.id, mode]
+      child.arguments = ["-I", "-S", "companion.py", id, mode]
       children.append(child)
       return child
     }
+    let process = ProcessCompanion { makeChild(target.id) }
     defer { process.close() }
     let delayed = DelayedCompanion(process)
     try await client.attach(delayed)
@@ -462,8 +463,8 @@ extension Board {
     // Cover the failed move with a user edit on the same card before retrying.
     try FileManager.default.removeItem(at: release)
     let failedChild = try await interruptReply(at: 10, captureName: "manual-partial")
-    func editCardX(_ value: String) throws {
-      guard state?.selection == [target.id], xField.isEnabled,
+    func editCardX(_ value: String, id: String) throws {
+      guard state?.selection == [id], xField.isEnabled,
             window.makeFirstResponder(xField), let editor = xField.currentEditor() else {
         throw Failure("Cannot edit the selected card")
       }
@@ -471,7 +472,7 @@ extension Board {
       editor.insertText(value)
       window.makeFirstResponder(self)
     }
-    try editCardX("72")
+    try editCardX("72", id: target.id)
     try await wait("manual edit above failed reply") {
       state?.revision == 11 && controls.undo.isHidden && client.state?.canUndo == false
     }
@@ -536,7 +537,7 @@ extension Board {
                controls.transcript.string.contains("Preview at X 340, Y 160"),
                "Missing live replacement proposal")
     try capture("stale-preview", preview: true)
-    try editCardX("96")
+    try editCardX("96", id: target.id)
     try await wait("manual edit hides the replacement") {
       state?.revision == 20 && client.state?.preview == nil && !client.acting
     }
@@ -654,7 +655,7 @@ extension Board {
     guard let pending = delayed.lookup, pending.id != stopped.id else { throw Failure("Missing lookup") }
     controls.stop.performClick(nil)
     try await wait("stop during lookup") {
-      delayed.aborted == pending.id && controls.status.stringValue == "Stopped" && controls.again.isEnabled
+      delayed.aborts.last == pending.id && controls.status.stringValue == "Stopped" && controls.again.isEnabled
     }
     try expect(processCalls() == [] && children.count == 10, "Lookup started a child before Stop")
     controls.again.performClick(nil)
@@ -776,5 +777,61 @@ extension Board {
     history("undo")
     try await wait("undo manual move after revocation") { state?.revision == 27 }
     try checkCard(27, 72, 80)
+
+    // The previous grant is terminal. Start a fresh document with a manual move.
+    newDesign()
+    try await wait("lookup document") { active != owner && state?.revision == 0 }
+    apply(["kind": "create", "name": "Card", "x": 40, "y": 40, "width": 160, "height": 100])
+    try await wait("lookup card") { state?.revision == 1 }
+    guard let layer = state?.rows.first, let agent = agent(in: active) else { throw Failure("Missing lookup card") }
+    try editCardX("96", id: layer.id)
+    try await wait("manual move before lookup") { state?.revision == 2 && state?.rows.first?.x == 96 }
+    let childCount = children.count
+    let bridge = DelayedCompanion(ProcessCompanion { makeChild(layer.id) })
+    defer { bridge.close() }
+    bridge.credential = current
+    bridge.holdLookup = true
+    try await agent.attach(bridge)
+    try await wait("lookup Chat") { chat?.status.stringValue == "Ready" }
+    guard let lookupChat = chat else { throw Failure("Missing lookup Chat") }
+    lookupChat.input.insertText("Move card", replacementRange: .init(location: 0, length: 0))
+    lookupChat.send.performClick(nil)
+    try await wait("initial lookup") { bridge.lookup != nil && !agent.acting }
+    guard let initial = bridge.lookup else { throw Failure("Missing initial request") }
+    try await initial.reply(["type": "error"])
+    try await wait("retry available") { lookupChat.status.stringValue == "Failed" && lookupChat.again.isEnabled }
+    lookupChat.again.performClick(nil)
+    try await wait("retry awaiting credential") {
+      bridge.lookup?.id != initial.id && lookupChat.status.stringValue == "Streaming" &&
+        lookupChat.revoke.isEnabled && !agent.acting
+    }
+    guard let held = bridge.lookup else { throw Failure("Missing retry request") }
+    try capture("lookup-pending")
+    lookupChat.revoke.performClick(nil)
+    try await wait("retry lookup aborted") {
+      bridge.aborts == [held.id] && lookupChat.status.stringValue == "Access revoked" && !agent.acting
+    }
+    let transcript = lookupChat.transcript.string
+    try await held.reply(["type": "credential", "credential": current, "witness": true])
+    try await wait("revoked lookup receipt") { bridge.observed != nil && !agent.acting }
+    try expect(bridge.observed?["id"] as? Int == held.id && bridge.observed?["revision"] as? Int == 2 &&
+               bridge.opens.isEmpty && children.count == childCount, "Revoked lookup opened a stream or child")
+    try expect(agent.state?.conversation.map(\.state) == ["failed", "revoked"] &&
+               agent.state?.conversation.allSatisfy({ $0.calls.isEmpty }) == true &&
+               agent.state?.granted == false && agent.state?.canUndo == false && agent.state?.preview == nil &&
+               lookupChat.status.stringValue == "Access revoked" && lookupChat.transcript.string == transcript &&
+               !lookupChat.input.isEditable && lookupChat.send.isHidden && lookupChat.revoke.isHidden &&
+               lookupChat.stop.isHidden && lookupChat.again.isHidden && lookupChat.undo.isHidden,
+               "Late credential changed the revoked conversation or controls")
+    try expect(state?.revision == 2 && state?.rows.first?.id == layer.id && state?.rows.first?.x == 96 &&
+               state?.rows.first?.y == 40, "Revoked lookup changed the manual edit")
+    try capture("lookup-revoked")
+    history("undo")
+    try await wait("undo manual move after late credential") { state?.revision == 3 }
+    try expect(state?.rows.first?.id == layer.id && state?.rows.first?.x == 40 && state?.rows.first?.y == 40 &&
+               bridge.aborts == [held.id] && bridge.opens.isEmpty && children.count == childCount,
+               "Expected one abort and only the manual move to undo")
+    try checkCard(27, 72, 80)
+    try capture("lookup-undo")
   }
 }
