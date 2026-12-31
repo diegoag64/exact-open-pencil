@@ -171,7 +171,7 @@ try {
   else if (mode === "--boolean") await verifyBoolean();
   else if (mode === "--strokes") await verifyStrokes();
   else if (mode === "--effect-dependencies") await verifyEffect("drop-shadow", true);
-  else if (mode === "--effect-style") await verifyEffect("drop-shadow");
+  else if (mode === "--effect-style" || mode === "--shadow-radius") await verifyEffect("drop-shadow");
   else if (["--drop-shadow", "--inner-shadow", "--foreground-blur", "--background-blur",
     "--progressive-background-blur", "--glass", "--noise", "--texture"].includes(mode))
     await verifyEffect(mode.slice(2));
@@ -630,6 +630,7 @@ try {
 
   async function verifyEffect(kind, refuseDependencies = false) {
     const styled = mode === "--effect-style";
+    const bound = mode === "--shadow-radius";
     const inner = kind === "inner-shadow", blur = kind === "foreground-blur";
     const progressive = kind === "progressive-background-blur";
     const glass = kind === "glass";
@@ -681,6 +682,10 @@ try {
           ...(${progressive} ? { progressive: { startRadius: 0, startOffset: { x: 0.5, y: 0.25 },
             endOffset: { x: 0.5, y: 0.75 } } } : {}) }],
       });
+      if (${bound}) {
+        const radius = graph.createVariable("Shadow radius", "FLOAT", graph.createCollection("Elevation").id, 4);
+        graph.bindVariable(subject.id, "effects/0/radius", radius.id);
+      }
       if (${styled}) {
         const style = graph.createNode("RECTANGLE", page.id, {
           name: "Shared shadow", sharedStyleType: "EFFECT", internalOnly: true, effects: subject.effects,
@@ -830,6 +835,25 @@ try {
       return [r > 190 && g < 60 && b < 100, fr < 20 && fg > 100 && fb > 230,
         Math.max(br, bg, bb) - Math.min(br, bg, bb) < 8];
     }, [Number(x), Number(y), inner, blur])).toEqual([true, true, true]);
+    if (bound) {
+      const halo = () => canvas.evaluate((element, [x, y]) => {
+        const ctx = element.getContext("2d");
+        const point = new DOMPoint(x + 174, y + 70).matrixTransform(ctx.getTransform());
+        const [r, g, , a] = ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data;
+        return (r - g) * a / 255;
+      }, [Number(x), Number(y)]);
+      await expect.poll(halo).toBeLessThan(8);
+      await layer(replacement).click();
+      const value = page.locator(".variable-values input[data-variable-id][data-mode-id]:not(.variable-formula)");
+      await expect(value).toHaveValue("4");
+      await value.fill("32");
+      await value.blur();
+      await snapshot(5);
+      await expect(value).toHaveValue("32");
+      await expect.poll(halo).toBeGreaterThan(24);
+      await value.scrollIntoViewIfNeeded();
+      console.log("PASS pasted Shadow radius edits from 4 to 32 and expands the rendered halo");
+    }
     if (styled) {
       await layer(replacement).click();
       const picker = page.locator('select[data-style-kind="effect"]');
