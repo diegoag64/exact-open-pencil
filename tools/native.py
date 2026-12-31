@@ -1011,7 +1011,7 @@ def verify_rooms_pin_threads(folder, bun, negative, visual_out, lines):
     assert "PASS guest Delete invalidated both prompts, preserved other drafts and saved both copies" in lines, "\n".join(lines)
     assert "PASS both peers deleted individual replies and preserved drafts, focus and the resolved pin" in lines, "\n".join(lines)
     assert "PASS selected More actions, peer resolution, Copy text, Cancel and confirmed Delete" in lines, "\n".join(lines)
-    assert "PASS inactive Resolve kept canvas focus through a peer move and Zoom In changed only the right pane" in lines, "\n".join(lines)
+    assert "PASS inactive Resolve kept canvas focus through a peer move and Zoom In changed only the lower pane" in lines, "\n".join(lines)
     assert "PASS leaving the room cleared the selected pin thread" in lines, "\n".join(lines)
     assert not any(line.startswith("FAIL native rooms:") for line in lines), "\n".join(lines)
     subprocess.run([bun, "-e", """

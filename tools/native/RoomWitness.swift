@@ -1781,8 +1781,8 @@ extension Board {
     try await testSplitPinZoom(peer: peer, thread: margins, content: content)
     try click("room-show-resolved")
     content.layoutSubtreeIfNeeded()
-    let right = roomPins(in: panes[1], index: 1, page: margins.pageId, pan: .zero)
-    guard let pin = right.pins.first, pin.thread.id == margins.id, pin.thread.resolved,
+    let lower = roomPins(in: panes[1], index: 1, page: margins.pageId, pan: .zero)
+    guard let pin = lower.pins.first, pin.thread.id == margins.id, pin.thread.resolved,
           panes[1].bounds.contains(pin.frame),
           let png = try capture(content, content.bounds).representation(using: .png, properties: [:])
     else { throw Failure("Missing resolved pin after Zoom In") }
@@ -1803,11 +1803,11 @@ extension Board {
       throw Failure("Missing split room pages for Zoom In")
     }
     paneCommand("closePane", index: 1)
-    try await untilRoom("Missing right pin pane") { !busy && state?.activePane == 1 }
+    try await untilRoom("Missing lower pin pane") { !busy && state?.activePane == 1 }
     zoomActive(to: 1)
-    try await untilRoom("Missing right camera") { !busy && state?.paneCameras?[1]?.zoom == 1 }
+    try await untilRoom("Missing lower camera") { !busy && state?.paneCameras?[1]?.zoom == 1 }
     paneCommand("zoomPane", index: 0, zoom: 1)
-    try await untilRoom("Missing active left pane") { !busy && state?.activePane == 0 }
+    try await untilRoom("Missing active upper pane") { !busy && state?.activePane == 0 }
     content.layoutSubtreeIfNeeded()
     guard let before = state, before.page == guest.page, before.page != thread.pageId,
           before.panePages?[1].page == thread.pageId, panes.map(\.scale) == [1, 1],
@@ -1833,7 +1833,7 @@ extension Board {
       while !release { try? await Task.sleep(for: .milliseconds(10)) }
     }
     defer { release = true; native.witnessNativeReply = nil }
-    guard NSApp.sendAction(action, to: item.target, from: item) else { throw Failure("Could not resolve right pin") }
+    guard NSApp.sendAction(action, to: item.target, from: item) else { throw Failure("Could not resolve lower pin") }
     try await untilRoom("Peer did not receive Resolve") {
       resolving && busy && !peer.busy && peer.state?.revision == guest.revision + 1 &&
         peer.room?.comments?.threads.first(where: { $0.id == thread.id })?.resolved == true
@@ -1850,10 +1850,11 @@ extension Board {
     // Dispatch at the first idle turn, before the queued refresh starts.
     var pendingZoomHandled = false
     afterEdit = { [self] in
-      pendingZoomHandled = state?.activePane == 0 && performKeyEquivalent(with: key) && !busy
+      pendingZoomHandled = state?.activePane == 0 && window.firstResponder === self &&
+        !busy && performKeyEquivalent(with: key) && !busy
     }
     release = true
-    try await untilRoom("Right pane did not receive the refreshed focus") {
+    try await untilRoom("Lower pane did not receive the refreshed focus") {
       !busy && state?.activePane == 1 && state?.revision == before.revision + 2
     }
     guard pendingZoomHandled else { throw Failure("Zoom In escaped while pin focus was pending") }
@@ -1871,7 +1872,7 @@ extension Board {
           zoomed.dirty == focused.dirty, zoomed.undo == focused.undo, zoomed.redo == focused.redo,
           peer.state?.revision == guest.revision + 2, peer.state?.paneCameras == guest.paneCameras
     else { throw Failure("Zoom In did not isolate the resolved pin pane") }
-    print("PASS inactive Resolve kept canvas focus through a peer move and Zoom In changed only the right pane")
+    print("PASS inactive Resolve kept canvas focus through a peer move and Zoom In changed only the lower pane")
   }
 
   private func testReplyDeletion(peer: Board, threadId: String, controls: RoomControls, other: RoomControls,
