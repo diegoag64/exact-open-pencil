@@ -1123,11 +1123,11 @@ async function redoFirstAfterStop(pair, later = []) {
   assert.ok(f.canvas.ownsRedoPrefix([replacement]));
 }
 
-async function redoReplacement(pair, later = []) {
+async function redoReplacement(pair, later = [], revision = 10) {
   const { f, replacement, edit, partial, edited, checkStopped } = pair;
   edit({ kind: "redo" });
   await f.host.control("snapshot");
-  checkStopped(10, 30, replacement, partial, later);
+  checkStopped(revision, 30, replacement, partial, later);
   assert.deepEqual(f.canvas.sync(-1).rows, edited.rows);
   assert.equal(f.canvas.sync(-1).redo, null);
 }
@@ -1189,6 +1189,13 @@ async function stopFreshPreview(deliveryRevision) {
     assert.deepEqual(f.canvas.sync(-1), before);
   }
 
+  function checkManualUndo() {
+    checkStopped(11, 10, first, pair.partial, discarded);
+    assert.deepEqual(f.canvas.sync(-1).rows, pair.beforeRestore.rows);
+    assert.equal(f.canvas.sync(-1).redo, "Move");
+    assert.ok(f.canvas.ownsRedoPrefix([replacement]));
+  }
+
   if (deliveryRevision === 8) await deliver();
   await redoFirstAfterStop(pair, discarded);
   if (deliveryRevision === 9) {
@@ -1200,12 +1207,16 @@ async function stopFreshPreview(deliveryRevision) {
   if (deliveryRevision === 10) {
     await deliver();
     checkStopped(10, 30, replacement, pair.partial, discarded);
+  }
+  if (deliveryRevision >= 10) {
     pair.edit({ kind: "undo" });
     await f.host.control("snapshot");
-    checkStopped(11, 10, first, pair.partial, discarded);
-    assert.deepEqual(f.canvas.sync(-1).rows, pair.beforeRestore.rows);
-    assert.equal(f.canvas.sync(-1).redo, "Move");
-    assert.ok(f.canvas.ownsRedoPrefix([replacement]));
+    checkManualUndo();
+  }
+  if (deliveryRevision === 11) {
+    await deliver();
+    checkManualUndo();
+    await redoReplacement(pair, discarded, 12);
   }
   assert.deepEqual(agent.received.map(message => message.type), [...resendMessages, "abort"]);
 }
@@ -1213,6 +1224,7 @@ async function stopFreshPreview(deliveryRevision) {
 await check(() => stopFreshPreview(8));
 await check(() => stopFreshPreview(9));
 await check(() => stopFreshPreview(10));
+await check(() => stopFreshPreview(11));
 
 for (const port of open) port.close();
 console.log("Agent host wiring checks passed:", checks);
