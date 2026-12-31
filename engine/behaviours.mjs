@@ -44,8 +44,9 @@ function playbackOrder(controls, designed, other) {
   for (const path of designed.keys()) {
     const control = controls.get(path);
     groups.set(path, [[path, control]]);
-    // Controls found only in the alternate layout need a playable owner.
-    if (isOverlay(control.kind) && !playableControl(control))
+    // A parent variant can replace an unreachable overlay with a plain
+    // frame at the same path. Its descendants then belong to that frame.
+    if (isOverlay(control.kind) && other.get(path)?.kind === control.kind && !playableControl(control))
       unreachable.push(path ? path + "/" : "");
   }
   const leading = [];
