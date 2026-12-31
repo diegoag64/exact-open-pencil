@@ -102,6 +102,7 @@ def bundle_web_helpers(folder):
         css_labels[path.parent.parent.name] = {key: messages[key] for key in (
             "cssName", "cssNameHint", "cssNameInvalid", "unit", "unitAuto",
             "expression", "expressionHint", "addExpression", "removeExpression",
+            "useVariable", "searchVariables", "noMatchingVariables",
             "cssExpressionUnclosed", "cssExpressionSyntax", "cssExpressionNegated",
             "cssExpressionUnknownToken", "cssExpressionInvalid")}
     subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
@@ -110,6 +111,7 @@ def bundle_web_helpers(folder):
                           'export { cssExpressionProblem, cssTokenProperty, cssValueTokens } from "./packages/dom-css/src/tokens/expression.ts";'
                           'export { tokenNumberToCSS } from "./packages/dom-css/src/tokens/values.ts";'
                           'export { cssExpressionPreview } from "./src/app/editor/tokens/css-expression.ts";'
+                          'export { fuzzySearch } from "./packages/vue/src/shared/search/fuzzy.ts";'
                           'export { TOKEN_UNITS } from "@open-pencil/scene-graph";'
                           'export { tokenNumberFromUnit, tokenNumberInUnit } from "@open-pencil/scene-graph/variables";'
                           'import { createTokenValidator, parseWithBrowser } from "./packages/dom-css/src/tokens/validate.ts";'

@@ -486,6 +486,15 @@ input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums
 .variable-css-expression .variable-css-source {font:12px/1.5 monospace;box-sizing:border-box}
 .variable-css-source[aria-invalid=true] {outline:2px solid var(--error)}
 .variable-css-expression small {display:block;margin-top:4px;color:var(--error)}
+.variable-css-editor button {color:var(--primary)}
+.variable-css-picker {margin-block:6px;padding:6px;border:1px solid var(--border);border-radius:8px}
+.variable-css-picker input {width:100%;box-sizing:border-box;color:var(--surface)}
+.variable-css-picker [role=listbox] {max-height:200px;overflow:auto}
+.variable-css-picker [role=group] {padding:6px 2px 0}
+.variable-css-picker [role=option] {display:flex;justify-content:space-between;gap:6px;padding:5px 6px;border-radius:4px;cursor:pointer;color:var(--surface)}
+.variable-css-picker [role=option] bdi:last-child {color:var(--muted);font-variant-numeric:tabular-nums}
+.variable-css-picker [aria-selected=true] {background:var(--selected)}
+.variable-css-picker [role=option]:hover {background:var(--hover)}
 .statuses {margin-block:12px}
 .statuses small {display:block;margin-top:4px;color:var(--muted)}
 .status-heading {display:flex;align-items:center;gap:4px;margin:12px 0 9px}
