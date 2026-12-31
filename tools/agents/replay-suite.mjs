@@ -125,8 +125,18 @@ await check(async () => {
   f.editor.apply(f.editor.request({ kind: "undo" }));
   f.editor.apply(f.editor.request({ kind: "undo" }));
   f.expect(10, [reply("completed", [call("committed"), call("undone")])], { redo: "Move" });
+  assert.equal(f.owner.snapshot().canUndo, true);
+  assert.equal(f.owner.snapshot().canRestore, true);
+  assert.equal(f.owner.restore(), true);
+  f.expect(20, [reply("completed", [call("committed"), call("committed")])], { redo: "Move" });
+  f.editor.apply(f.editor.request({ kind: "undo" }));
   assert.equal(f.owner.undo(), true);
   f.expect(0, [reply("completed", [call("undone"), call("undone")])], { redo: "Move" });
+  assert.equal(f.owner.restore(), true);
+  f.expect(20, [reply("completed", [call("committed"), call("committed")])], { redo: "Move" });
+  assert.equal(f.owner.restore(), false);
+  f.editor.apply(f.editor.request({ kind: "redo" }));
+  f.expect(30, [reply("completed", [call("committed"), call("committed")])]);
 });
 
 await check(async () => {
@@ -140,6 +150,8 @@ await check(async () => {
   assert.equal(f.editor.apply(f.editor.request({ kind: "undo" })).reason, undefined);
   assert.equal(f.editor.sync(-1).rows[0].x, 10);
   assert.equal(f.owner.undo(), true, "an abandoned Redo step must not block undo of the remaining reply move");
+  assert.equal(f.owner.snapshot().canRestore, false);
+  assert.equal(f.owner.restore(), false, "one matching Redo must not partially restore the reply");
   f.expect(0, [reply("completed", [call("undone"), call("undone")])], { redo: "Move" });
 });
 
@@ -335,6 +347,31 @@ await check(async () => {
   f.expect(10, [reply("completed", [call("committed"), call("committed")])]);
   assert.equal(f.owner.undo(), true);
   f.expect(0, [reply("completed", [call("undone"), call("undone")])], { redo: "Move" });
+  assert.equal(f.owner.restore(), true);
+  f.expect(10, [reply("completed", [call("committed"), call("committed")])]);
+});
+
+await check(async () => {
+  const turn = x => async function* (id) { yield commit("two", move(id, x)); };
+  const f = fixture(turn(10), turn(20));
+  await f.owner.send("First move");
+  const first = f.editor.undoStep();
+  await f.owner.send("Second move");
+  const second = f.editor.undoStep();
+  f.editor.apply(f.editor.request({ kind: "undo" }));
+  f.editor.apply(f.editor.request({ kind: "undo" }));
+  assert.equal(f.owner.snapshot().canRestore, false);
+  assert.equal(f.owner.restore(), false, "the earlier reply owns the next Move");
+  const other = f.session.attach("another agent", "move");
+  assert.equal(other.ownsRedoPrefix([first, second]), false);
+  assert.equal(other.redoSteps([first, second]), false);
+  f.editor.apply(f.editor.request({ kind: "redo" }));
+  assert.equal(f.editor.undoStep(), first);
+  assert.equal(f.owner.snapshot().canRestore, true);
+  f.owner.revoke();
+  assert.equal(f.owner.restore(), false);
+  f.editor.apply(f.editor.request({ kind: "redo" }));
+  assert.equal(f.editor.undoStep(), second);
 });
 
 await check(async () => {
