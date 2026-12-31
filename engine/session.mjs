@@ -2,7 +2,7 @@
 // acknowledges a save. Views receive closures scoped to a single attachment.
 import { figmaSchema } from "@open-pencil/kiwi/fig";
 import { isPathTextEditable } from "../node_modules/@open-pencil/core/dist/editor/text/path-edit.js";
-import { createEditor, findOnPage, getNodeEditCapability, textSearchPattern } from "@open-pencil/core";
+import { createEditor, findOnPage, getNodeEditCapability, resolvePlayState, textSearchPattern } from "@open-pencil/core";
 import { componentAuthoringContext } from "../node_modules/@open-pencil/core/dist/editor/components/authoring/context.js";
 import { PEN_CLOSE_MIN_POINTS } from "@open-pencil/core/constants";
 import { panelNumber, panelPosition, panelPositionChange } from "@open-pencil/core/geometry";
@@ -11,7 +11,7 @@ import { populateAllFigPages, populateFigPage } from "@open-pencil/core/io/forma
 import { drawnFontAxes, faceForStyle, nearestFamilyFace, standardFace, textStyleName, fontManager, getStyleAt, insertRunsWithStyle, layerTextStyleChanges, linkFromInput, toggleBoldInRange, toggleDecorationInRange, toggleItalicInRange } from "@open-pencil/core/text";
 import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
 import { getTextMeasurer, withTextMeasurer } from "../node_modules/@open-pencil/core/dist/layout/text/measurement.js";
-import { tokenStylesheet } from "@open-pencil/dom-css/export";
+import { behaviourControls, tokenStylesheet } from "@open-pencil/dom-css/export";
 import { rangeBindingChanges } from "../node_modules/@open-pencil/core/dist/figma-api/text/bindings.js";
 import { resolveEffectiveBindingValue } from "../node_modules/@open-pencil/vue/src/controls/binding-provider/resolution.ts";
 import { replacedText } from "../node_modules/@open-pencil/core/dist/editor/find/replacement.js";
@@ -51,6 +51,7 @@ import { faceLoadKey, faceStyleKey, styleSpelling, FONT_WEIGHT_NAMES } from "@op
 import { drawableEffects } from "./layer-effects.mjs";
 import { createVectorController, vectorArtworkChildren } from "./vector.mjs";
 import { sampleFrameMotion, sampleMotion, sampleSlideBuild, sampleSlideTransition } from "./motion.mjs";
+import { createBehaviourSession } from "./behaviours.mjs";
 import { deckRowTargets, deckSlideEditorRows, deckSlideTarget, emptyDeckTarget, presentationSlides, slideNotesTarget, speakerNotes } from "./presentation.mjs";
 import { drawableFill } from "./shader-fills.mjs";
 import { asyncSpecEdits, editSpec, remapSpec, specError } from "./specs.mjs";
@@ -2588,6 +2589,21 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (specWork) return refuse("spec-busy");
         const result = sampleMotion(graph, view.page, frameId, time, resizesText);
         return result.reason ? refuse(result.reason) : { ...header(), ...result };
+      },
+      startBehaviourPlayback(rootId) {
+        if (!active()) return refuse("detached");
+        if (specWork) return refuse("spec-busy");
+        if (!key(rootId)) return refuse("invalid");
+        if (rootId === view.page || !onPage(graph, view.page, rootId)) return refuse("unknown-layer");
+        const visit = view.visit, startedAt = revision;
+        const playback = createBehaviourSession(graph, rootId, {
+          behaviourControls, resolvePlayState,
+          status: () => !active() ? "detached" : specWork ? "spec-busy"
+            : view.visit !== visit || revision !== startedAt ? "stale" : undefined,
+        });
+        if (playback.reason) return refuse(playback.reason);
+        return { ...header(), ...Object.fromEntries(Object.entries(playback).map(([method, run]) =>
+          [method, (...args) => ({ ...header(), ...run(...args) })])) };
       },
       presentationSlides() {
         if (!active()) return refuse("detached");

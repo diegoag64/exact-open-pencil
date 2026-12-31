@@ -1,8 +1,9 @@
-import { createEditor } from "@open-pencil/core";
+import { createEditor, resolvePlayState } from "@open-pencil/core";
 import { extractExportGraph, figFormat } from "@open-pencil/core/io";
 import { computeAllLayouts } from "@open-pencil/core/layout";
 import { createSlidePlayer } from "@open-pencil/core/present";
 import { SceneGraph } from "@open-pencil/scene-graph";
+import { layerPath, withBehaviour } from "@open-pencil/scene-graph/behaviours";
 import { createSlide, createSlideGrid, createSlideRow, defaultLayerAnimation, defaultSlideSettings,
   defaultSlideTransition, presentedSlides } from "@open-pencil/scene-graph/slides";
 import { bindDocument, replay } from "../../engine/session.mjs";
@@ -38,6 +39,39 @@ function drawn(layers, grows, pushed) {
   const of = id => layers.find(layer => layer.id === id);
   const moving = of(grows);
   return [moving.fields.width, moving.fields.opacity, moving.transform.y, of(pushed)?.fields.x ?? null];
+}
+
+function behaviourDocument(ids) {
+  const graph = new SceneGraph(ids());
+  const [page] = graph.getPages();
+  const root = graph.createNode("FRAME", page.id, { name: "Playback", width: 200, height: 120 });
+  const nested = graph.createNode("FRAME", root.id, { name: "Nested", width: 120, height: 90 });
+  const variants = (kind, property, values, bindings) => {
+    const set = graph.createNode("COMPONENT_SET", page.id, {
+      name: kind, width: 200, height: 80,
+      componentPropertyDefinitions: [{ id: property, name: property, type: "VARIANT",
+        defaultValue: values[0], variantOptions: values }],
+    });
+    graph.updateNode(set.id, { pluginData: withBehaviour(set, {
+      kind, booleans: {}, texts: {}, numbers: {}, parts: {}, ...bindings,
+    }) });
+    return values.map((value, index) => graph.createNode("COMPONENT", set.id, {
+      name: `${property}=${value}`, x: index * 60, width: 50, height: 24,
+      componentPropertyValues: { [property]: value },
+      fills: [{ type: "SOLID", color: { r: index / 4, g: 0.25, b: 0.5, a: 1 }, opacity: 1, visible: true }],
+    }));
+  };
+  const [rest, hover] = variants("button", "Interaction", ["Default", "Hover"], {
+    states: { propertyId: "Interaction", rest: "Default", hover: "Hover" },
+  });
+  const [off, on] = variants("switch", "Checked", ["Off", "On"], {
+    booleans: { value: { propertyId: "Checked", off: "Off", on: "On" } },
+  });
+  const button = graph.createInstance(rest.id, root.id, { x: 12, y: 12 });
+  const first = graph.createInstance(off.id, nested.id, { x: 12, y: 48 });
+  const second = graph.createInstance(off.id, nested.id, { x: 66, y: 48 });
+  const otherPage = graph.addPage("Other");
+  return { graph, page, otherPage, root, nested, button, first, second, rest, hover, on, off };
 }
 
 function presentationDocument(ids) {
@@ -107,6 +141,59 @@ function rowDocument(ids) {
 }
 
 export function motionCases(test, equal, ids, send) {
+  test("interactive behaviour playback projects pinned Core variants without editing either view", () => {
+    const { graph, page, otherPage, root, nested, button, first, second, hover, on, off } = behaviourDocument(ids);
+    const session = bindDocument("behaviours", graph);
+    try {
+      const writer = session.attach("writer");
+      const reader = session.attach("reader", "read");
+      send(writer, { kind: "select", ids: [root.id] });
+      send(writer, { kind: "opacity", id: root.id, value: 0.75, gesture: "picker" });
+      const before = [writer.snapshot(), reader.snapshot(), writer.undoStep(), [...graph.getAllNodes()]];
+      const stored = JSON.stringify(before);
+      const paths = [button, first, second].map(node => layerPath(graph, root.id, node.id));
+      const [buttonPath, firstPath, secondPath] = paths;
+      const play = writer.startBehaviourPlayback(root.id);
+      const other = reader.startBehaviourPlayback(root.id);
+      equal(play.state().controls.map(control => control.path).sort(), [...paths].sort());
+      equal(play.trigger(buttonPath, "pointerEnter").value, "Hover");
+      equal(play.trigger(firstPath, "Space").checked, true);
+      equal(play.state().controls.find(control => control.path === secondPath).checked, false);
+      const core = resolvePlayState(graph, root.id, new Map([
+        [buttonPath, { prefer: { Interaction: "Hover" } }],
+        [firstPath, { variants: { Checked: "On" } }],
+      ]));
+      const sample = play.sample();
+      const painted = [button, first, second].map(({ id }) => sample.layers.find(node => node.id === id));
+      equal(painted.map(node => node.componentId), [hover.id, on.id, off.id]);
+      equal(painted.map(node => node.fills), painted.map(({ id }) => core.getNode(id).fills));
+      equal(other.sample().layers.find(node => node.id === first.id).componentId, off.id);
+      painted[0].fills.length = 0;
+      equal(JSON.stringify([writer.snapshot(), reader.snapshot(), writer.undoStep(), [...graph.getAllNodes()]]), stored);
+      equal(writer.startBehaviourPlayback(button.id).trigger("", "pointerEnter").value, "Hover");
+      equal(writer.startBehaviourPlayback(nested.id).state().controls.length, 2);
+      equal(writer.startBehaviourPlayback(otherPage.id).reason, "unknown-layer");
+      equal(writer.startBehaviourPlayback(hover.id).reason, "no-controls");
+      equal(writer.startBehaviourPlayback(null).reason, "invalid");
+      send(writer, { kind: "page", id: otherPage.id });
+      equal(writer.startBehaviourPlayback(root.id).reason, "unknown-layer");
+      equal(play.sample().reason, "stale");
+      send(writer, { kind: "page", id: page.id });
+      equal(play.state().reason, "stale");
+      const fresh = writer.startBehaviourPlayback(root.id);
+      equal(fresh.state().controls.find(control => control.path === firstPath).checked, false);
+      send(writer, { kind: "undo" });
+      equal(fresh.sample().reason, "stale");
+      reader.detach();
+      equal(other.trigger(buttonPath, "click").reason, "detached");
+      equal(reader.startBehaviourPlayback(root.id).reason, "detached");
+      equal(session.attach("reader", "read").startBehaviourPlayback(root.id)
+        .state().controls.find(control => control.path === firstPath).checked, false);
+    } finally {
+      session.close();
+    }
+  });
+
   test("DECK resizes only the picked slide, matching Core fit, layout and history", () => {
     function deck(automatic, generateId = ids()) {
       const graph = new SceneGraph(generateId);
@@ -1400,6 +1487,34 @@ export function motionCases(test, equal, ids, send) {
     equal(waiting.layers.map(layer => layer.opacity), [0, 0, 0, 1]);
     equal(view.samplePresentation(0, 0, { clicks: 1, time: 0.5 }).build.layers[0].opacity, 0.5);
   });
+}
+
+export async function behaviourArchiveCase(equal, ids) {
+  const { openArchive } = await import("../../engine/archive.mjs");
+  const { graph, root } = behaviourDocument(ids);
+  const source = await openArchive((await figFormat.writeDocument(graph)).data);
+  const sourceSession = bindDocument("behaviour FIG", source.graph);
+  try {
+    const rootId = [...source.graph.getAllNodes()].find(node => node.name === root.name).id;
+    const view = sourceSession.attach("reader", "read");
+    const play = view.startBehaviourPlayback(rootId);
+    const [first, second] = play.state().controls.filter(control => control.kind === "switch");
+    equal([first.checked, second.checked], [false, false]);
+    equal(play.trigger(first.path, "Enter").checked, true);
+    equal(view.snapshot().dirty, false);
+    const saved = await openArchive((await source.save()).data);
+    const reopened = bindDocument("reopened behaviour", saved.graph);
+    try {
+      const result = reopened.attach("reader", "read").startBehaviourPlayback(rootId).state();
+      equal(result.controls.filter(control => control.kind === "switch").map(control => control.checked), [false, false]);
+    } finally {
+      reopened.close();
+      saved.close();
+    }
+  } finally {
+    sourceSession.close();
+    source.close();
+  }
 }
 
 export async function motionArchiveCase(equal, ids) {
