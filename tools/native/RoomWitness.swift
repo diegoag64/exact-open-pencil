@@ -553,14 +553,13 @@ extension Board {
     }
     print("PASS native leave retained the swapped component while the peer reverted; scoped save acknowledged")
 
-    let suspendOnRejoin = trial == "native-rooms-rejoin-control"
-    if suspendOnRejoin { try await Task.sleep(for: .seconds(5)) }
+    try await Task.sleep(for: .seconds(5))
     input.stringValue = remote.id
     try button("room-join").performClick(nil)
-    if suspendOnRejoin {
-      try await untilRoom("Second join did not create the room tab") {
-        !busy && active != joinedTab && room?.id == remote.id
-      }
+    try await untilRoom("Second join did not create the room tab") {
+      !busy && active != joinedTab && room?.id == remote.id
+    }
+    if trial == "native-rooms-rejoin-control" {
       print("PASS negative control: second join opened a room tab")
     }
     try await untilRoom("Second join did not reopen the room", timeout: .seconds(24)) {
