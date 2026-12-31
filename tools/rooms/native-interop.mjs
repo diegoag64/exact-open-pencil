@@ -242,10 +242,11 @@ async function checkConversation(page, panel) {
   await share.click();
   await expect(panel).toBeHidden();
   const pin = page.locator('[data-slot="comment-pin"]');
-  const center = await page.locator("canvas[tabindex]:visible").evaluate(canvas => {
+  const canvasCenter = () => page.locator("canvas[tabindex]:visible").evaluate(canvas => {
     const box = canvas.getBoundingClientRect();
     return { x: box.x + canvas.clientWidth / 2, y: box.y + canvas.clientHeight / 2 };
   });
+  const center = await canvasCenter();
   async function checkTip(dx, dy) {
     await expect.poll(() => pin.boundingBox()).toEqual({
       x: center.x + dx, y: center.y + dy - 32, width: 32, height: 32,
@@ -541,6 +542,57 @@ async function checkConversation(page, panel) {
     visit: second.visit + 1, cameras: after.cameras });
   await expect(pin).toHaveAccessibleName("Browser Indigo: Move this pin");
   console.error("PASS browser Share kept document numbers across pages, native deletion and filters");
+
+  // Remember different, off-center cameras and drafts before opening either result.
+  await page.evaluate(view => workspace.navigate(0, view), away);
+  await thread.last().getByRole("button", { name: "Reply", exact: true }).click();
+  await inlineReply.fill("Browser layer reply");
+  await page.evaluate(() => workspace.command("nextPage"));
+  await expect(pageDraft).toHaveValue("Keep folio draft");
+  const offPage = { x: -900, y: 500, zoom: 1.25 };
+  await page.evaluate(view => workspace.navigate(0, view), offPage);
+  await thread.first().getByRole("button", { name: "Reply", exact: true }).click();
+  await inlineReply.fill("Browser folio reply");
+  await writeMarker("browser-on-folio.txt");
+  await waitForMarker("native-on-folio.txt");
+  const origin = { ...savedPair, visit: second.visit + 2, cameras: [offPage] };
+  await checkOrder("newest", [folio, updated], origin);
+  await expect(inlineReply).toBeFocused();
+  await expect(inlineReply).toHaveValue("Browser folio reply");
+
+  const midpoint = await canvasCenter();
+  async function openAcrossPages(target, zoom, visit, replyText, pageText, stage) {
+    const title = target.author + ": " + target.text;
+    const result = action(title);
+    await expect(result).toHaveAccessibleDescription("#" + target.number + " · " + target.displayPageName);
+    assert.notEqual((await snapshot()).page, target.pageId);
+    await result.press("Enter");
+    await expect(card).toHaveAccessibleName(title);
+    await expect(draft).toBeFocused();
+    await expect(draft).toHaveValue(replyText);
+    await expect(pin).toHaveAccessibleName(title);
+    await expect(pin).toHaveAttribute("aria-expanded", "true");
+    await expect.poll(() => pin.boundingBox()).toEqual({
+      x: midpoint.x, y: midpoint.y - 32, width: 32, height: 32,
+    });
+    const destination = { ...origin, page: target.pageId, visit, selection: [],
+      cameras: [{ x: target.x, y: target.y, zoom }] };
+    await expect.poll(snapshot, { message: stage }).toEqual(destination);
+    assert.equal(await page.evaluate(() => workspace.openPin.thread.id), target.id);
+    assert.equal(await page.evaluate(() => workspace.panes[0].scale), zoom);
+    await save(stage, stage !== "pages-open");
+    await page.keyboard.press("Escape");
+    await expect(pin).toBeFocused();
+    await share.click();
+    await expect(pageDraft).toHaveValue(pageText);
+    await checkOrder("newest", [folio, updated], destination);
+  }
+  await openAcrossPages(updated, 2, origin.visit + 1, "Browser layer reply", "Keep browser draft", "pages-open");
+  await page.evaluate(() => workspace.command("selectAll"));
+  await expect.poll(snapshot).toMatchObject({ busy: false, selection: [expect.any(String), expect.any(String)] });
+  await openAcrossPages(folio, 1.25, origin.visit + 2, "Browser folio reply", "Keep folio draft", "pages-return");
+  await openAcrossPages(updated, 2, origin.visit + 3, "Browser layer reply", "Keep browser draft", "pages-revisit");
+  console.error("PASS browser Share visited off-page pins and restored focus and both pages' drafts");
 }
 
 const server = createServer(serveWorkspace);
