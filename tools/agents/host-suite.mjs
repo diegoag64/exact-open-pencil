@@ -728,13 +728,45 @@ async function regenerateStoppedReply(manualMove) {
     await f.host.control("undo");
     assert.deepEqual(f.canvas.sync(-1), stoppedMove);
     await documentHistory("redo", 35, 10, "committed");
+    const priorStep = f.canvas.undoStep();
     await documentHistory("redo", 50, 11, "committed", "committed");
+    const replyStep = f.canvas.undoStep();
     await f.host.control("undo");
     const final = f.canvas.sync(-1);
     assert.deepEqual([f.x(), final.revision, final.undo, final.redo, f.state.changes],
       [baseX, revision + 12, restored.undo, restored.redo, changes + 3]);
     assert.deepEqual(f.turns(), [...prior, { state: "completed", calls: ["undone"] }]);
     assert.equal(f.state.published.canUndo, false);
+
+    // Both moves have the same label. Check the step that survives each transition.
+    async function checkManualMove(x, offset, step, redo) {
+      await f.host.control("snapshot");
+      const snapshot = f.canvas.sync(-1);
+      assert.deepEqual([f.x(), snapshot.revision, snapshot.undo, snapshot.redo, f.canvas.undoStep()],
+        [x, revision + offset, manual.undo, redo, step]);
+      assert.deepEqual(f.turns(), [...prior, { state: "completed", calls: ["undone"] }]);
+      assert.equal(f.state.published.canUndo, false);
+      assert.equal(f.state.published.preview, null);
+      if (redo === null) {
+        f.canvas.apply(f.canvas.request({ kind: "redo" }));
+        assert.deepEqual(f.canvas.sync(-1), snapshot);
+      }
+      const chat = f.state.published;
+      await f.host.control("undo");
+      assert.deepEqual(f.canvas.sync(-1), snapshot);
+      assert.deepEqual(f.state.published, chat);
+      assert.equal(f.state.changes, changes + 3);
+    }
+    f.canvas.apply(f.canvas.request(f.move(45)));
+    const manualStep = f.canvas.undoStep();
+    assert.ok(manualStep);
+    assert.notEqual(manualStep, replyStep);
+    assert.notEqual(manualStep, priorStep);
+    await checkManualMove(45, 13, manualStep, null);
+    f.canvas.apply(f.canvas.request({ kind: "undo" }));
+    await checkManualMove(baseX, 14, priorStep, manual.undo);
+    f.canvas.apply(f.canvas.request({ kind: "redo" }));
+    await checkManualMove(45, 15, manualStep, null);
   }
   assert.deepEqual(retry.opened(), [replacement.id, lookup.id]);
 }
