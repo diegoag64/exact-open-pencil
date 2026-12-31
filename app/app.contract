@@ -1439,20 +1439,20 @@ component App:
                       option (part(diagnosticsLabels, 9)) value="custom"
                   if customRetention:
                     row(flex-direction=(mirrored ? "row-reverse" : "row"), align-items="center", gap=8):
-                      input(id="retention-input", aria-label=`${part(diagnosticsLabels, 7)}: ${part(diagnosticsLabels, 9)}`, aria-invalid=(retentionError == "invalid"), aria-describedby=(retentionError == "invalid" ? "retention-range" : "retention-hint"), value=retentionDraft, input=editRetention, inputmode="numeric", submit=commitRetention, direction="ltr", flex=1, min-width=0, height=38, padding-left=8, background-color="input", color="surface", border-radius=8, border-width=1, border-color="border", border-style="solid", font-size=15)
-                      button(tabindex=0, style=[Tool], press=commitRetention, keydown=guardActivationRepeat, aria-label=`${part(settingsLabels, 4)} · ${part(diagnosticsLabels, 7)}`, background-color="panel.field", color="surface", height=38):
+                      input(id="retention-input", testId="retention-input", aria-label=`${part(diagnosticsLabels, 7)}: ${part(diagnosticsLabels, 9)}`, aria-invalid=(retentionError == "invalid"), aria-describedby=(retentionError == "invalid" ? "retention-range" : "retention-hint"), value=retentionDraft, input=editRetention, inputmode="numeric", submit=commitRetention, direction="ltr", flex=1, min-width=0, height=38, padding-left=8, background-color="input", color="surface", border-radius=8, border-width=1, border-color="border", border-style="solid", font-size=15)
+                      button(tabindex=0, style=[Tool], press=commitRetention, testId="retention-apply", keydown=guardActivationRepeat, aria-label=`${part(settingsLabels, 4)} · ${part(diagnosticsLabels, 7)}`, background-color="panel.field", color="surface", height=38):
                         text(part(settingsLabels, 4))
                   text(part(diagnosticsLabels, 8), id="retention-hint", color="muted", font-size=14, white-space="normal", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
                   if retentionError == "invalid":
                     text(part(diagnosticsLabels, 10), id="retention-range", role="alert", color="error", font-size=14, white-space="normal", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
                   if retentionError == "unavailable":
                     text(part(settingsLabels, 10), testId="retention-error", role="alert", color="error", font-size=14, white-space="normal", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
-                  if diagnosticsLog == "overflow":
+                  if diagnosticsLog == "overflow" || diagnosticsLog == "unreadable":
                     text(part(diagnosticsLabels, 11), testId="retention-prune-error", role="alert", color="error", font-size=14, white-space="normal", text-align=(mirrored ? "right" : "left"), direction=(language == "ar" ? "rtl" : "ltr"))
                     button(tabindex=0, style=[Tool], justify-content="center", press=chooseRetention(retention), keydown=guardActivationRepeat, testId="retention-retry", background-color="panel.field", color="surface", height=36):
                       text(part(diagnosticsLabels, 12))
                   if retention != "500":
-                    button(tabindex=0, style=[Tool], justify-content="center", press=resetRetention, keydown=guardActivationRepeat, aria-label=`${part(themeLabels, 4)} · ${part(diagnosticsLabels, 7)}`, background-color="panel.field", color="surface", height=36):
+                    button(tabindex=0, style=[Tool], justify-content="center", press=resetRetention, testId="retention-reset", keydown=guardActivationRepeat, aria-label=`${part(themeLabels, 4)} · ${part(diagnosticsLabels, 7)}`, background-color="panel.field", color="surface", height=36):
                       text(part(themeLabels, 4))
                   if diagnosticOptions.length > 0:
                     row(flex-direction=(mirrored ? "row-reverse" : "row"), flex-wrap="wrap", align-items="center", gap=8):
