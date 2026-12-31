@@ -35,6 +35,7 @@ def main():
     parser.add_argument("--write-variable-rename-visual", type=Path, metavar="PNG")
     parser.add_argument("--write-variable-remove-visual", type=Path, metavar="PNG")
     parser.add_argument("--write-variable-duplicate-visual", type=Path, metavar="PNG")
+    parser.add_argument("--write-variable-reorder-visual", type=Path, metavar="PNG")
     control = parser.add_mutually_exclusive_group()
     control.add_argument("--negative-control", action="store_true", help="keep the saved boxes instead of measuring")
     control.add_argument("--base-admission", action="store_true", help="admit variable/style intents without installing the measurer")
@@ -83,6 +84,8 @@ def main():
         parser.error("--write-variable-remove-visual requires --values")
     if args.write_variable_duplicate_visual and not args.values:
         parser.error("--write-variable-duplicate-visual requires --values")
+    if args.write_variable_reorder_visual and not args.values:
+        parser.error("--write-variable-reorder-visual requires --values")
     bun = runtime()
     print("OpenPencil", LEDGER["source"], "· Bun", LEDGER["bun"], flush=True)
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
@@ -163,11 +166,13 @@ def main():
             command.extend(["--write-variable-remove-visual", args.write_variable_remove_visual.resolve()])
         if args.write_variable_duplicate_visual:
             command.extend(["--write-variable-duplicate-visual", args.write_variable_duplicate_visual.resolve()])
+        if args.write_variable_reorder_visual:
+            command.extend(["--write-variable-reorder-visual", args.write_variable_reorder_visual.resolve()])
         if args.base_admission:
             command.append("--base-admission")
         if args.values or args.styles:
             fixtures = ("values.fig", "defaults.fig", "effects.fig", "remove-modes.fig", "remove-collections.fig",
-                        "library-collections.fig", "add-variables.fig", "rename-variables.fig") \
+                        "library-collections.fig", "add-variables.fig", "rename-variables.fig", "reorder-variables.fig") \
                 if args.values else ("styles.fig", "headings.fig")
             for name in fixtures:
                 shutil.copyfile(work / name, work / "site" / name)

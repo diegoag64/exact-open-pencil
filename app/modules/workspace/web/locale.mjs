@@ -660,6 +660,21 @@ export const variableDuplicateLabels = {
   "zh-CN": ["复制", "{name} 副本"],
 };
 
+export const variableOrderLabels = {
+  "en": ["Collection order", "Move up", "Move down"],
+  "ar": ["ترتيب المجموعة", "نقل لأعلى", "نقل لأسفل"],
+  "de": ["Sammlungsreihenfolge", "Nach oben", "Nach unten"],
+  "es": ["Orden de la colección", "Subir", "Bajar"],
+  "fr": ["Ordre de la collection", "Monter", "Descendre"],
+  "it": ["Ordine della raccolta", "Sposta in alto", "Sposta in basso"],
+  "ja": ["コレクションの順序", "上へ移動", "下へ移動"],
+  "ko": ["컬렉션 순서", "위로 이동", "아래로 이동"],
+  "pl": ["Kolejność kolekcji", "Przenieś w górę", "Przenieś w dół"],
+  "pt-BR": ["Ordem da coleção", "Mover para cima", "Mover para baixo"],
+  "ru": ["Порядок коллекции", "Переместить вверх", "Переместить вниз"],
+  "zh-CN": ["集合顺序", "上移", "下移"],
+};
+
 export const variableFormulaLabels = {
   "en": ["Formula", "Edit formula", "The formula could not be applied."],
   "ar": ["الصيغة", "تحرير الصيغة", "تعذر تطبيق الصيغة."],
