@@ -10883,10 +10883,11 @@ class Workspace {
     content.style.position = "absolute";
     content.setAttribute("role", "tooltip");
     run.overlay.append(content);
-    // A trigger slot can hold a Button. Keep its native tab stop and interaction states.
+    // Bind once for both layouts. The Open trigger can move and introduce a Button.
     const targets = [button];
     for (const [childPath, child] of run.buttons) {
-      if (childPath.startsWith(trigger + "/")) targets.push(child);
+      if (childPath.startsWith(trigger + "/") ||
+          (control.openTrigger && childPath.startsWith(control.openTrigger + "/"))) targets.push(child);
     }
     let timer, hovered = false, focused = false;
     const setOpen = open => {

@@ -51,7 +51,8 @@ function tooltipDocument(generateId, nested) {
       componentPropertyValues: { Open: value },
     });
     const trigger = graph.createNode("FRAME", component.id, {
-      name: "Trigger", x: 28, y: 64, width: 120, height: 44, cornerRadius: 10,
+      name: nested === "moved" && value === "On" ? "Open trigger" : "Trigger",
+      x: 28, y: 64, width: 120, height: 44, cornerRadius: 10,
       componentPropertyReferences: slot("target"), fills: solid(72, 66, 210),
     });
     function label(frame, text) {
@@ -60,7 +61,8 @@ function tooltipDocument(generateId, nested) {
         textAlignHorizontal: "CENTER", textAlignVertical: "CENTER", fills: solid(255, 255, 255),
       });
     }
-    if (button) graph.createInstance(button.id, trigger.id, { name: "Share", x: 12 });
+    if (button && (nested !== "moved" || value === "On"))
+      graph.createInstance(button.id, trigger.id, { name: "Share", x: 12 });
     else label(trigger, "Export");
     if (value === "On" || nested) {
       const content = graph.createNode("FRAME", component.id, {
@@ -130,7 +132,7 @@ if (mode === "compare") {
   await Bun.write(file("transition"), (await figFormat.writeDocument(timed.graph)).data);
   const tooltip = tooltipDocument(() => `2:${++localId}`);
   await Bun.write(file("tooltip"), (await figFormat.writeDocument(tooltip)).data);
-  for (const state of ["enabled", "disabled"]) {
+  for (const state of ["enabled", "disabled", "moved"]) {
     const nestedTooltip = tooltipDocument(() => `2:${++localId}`, state);
     await Bun.write(file(state + "-tooltip"), (await figFormat.writeDocument(nestedTooltip)).data);
   }

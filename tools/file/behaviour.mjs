@@ -341,6 +341,19 @@ async function check(browser, name) {
     await expect(fallback, "enabled Tooltip around a disabled Button remains reachable").toBeFocused();
     await expect(fallback).toHaveAccessibleDescription("Save a local copy");
     await expect(overlay.locator("button:disabled")).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await nestedPreview("moved");
+    await trigger.hover({ position: { x: 3, y: 10 } });
+    await page.clock.fastForward(300);
+    const share = overlay.getByRole("button", { name: "Share" });
+    await expect(share).toBeVisible();
+    await expect(share).toHaveAccessibleDescription("Save a local copy");
+    await share.hover();
+    await color(await center(share), [40, 140, 220], "Open trigger Button retains hover");
+    await expect(tip).toBeVisible();
+    await page.mouse.move(0, 0);
+    await expect(tip).toHaveCount(0);
     assert.deepEqual(errors, [], name + " uncaught Tooltip errors");
     console.log("PASS", name, "Tooltip hover delay, focus hold, description, Escape, pixels and Save Copy");
   } finally {
