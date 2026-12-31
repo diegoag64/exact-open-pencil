@@ -607,6 +607,14 @@ a {display:inline-block;margin:10px 0;color:var(--primary)}
 }
 .compact.drawer-full[data-drawer="layer-panel"] output {margin:0}
 .component-properties,.library-panel {margin-top:12px}
+#variant-properties fieldset {border:0;padding:0;margin:0;min-width:0}
+#variant-properties fieldset,#variant-properties details[open] > div {display:grid;gap:8px}
+#variant-properties summary {cursor:pointer;font-weight:600;overflow-wrap:anywhere}
+#variant-properties label {display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
+#variant-properties select {width:100%;text-overflow:ellipsis}
+#variant-properties details {border-block-start:1px solid var(--border);padding-top:8px;min-width:0}
+#variant-properties details[open] > div {margin-top:8px}
+#variant-properties .property-management + .property-management {padding-top:8px;border-block-start:1px solid var(--border)}
 .property-values:not(:empty),.property-create:not([hidden]) {display:grid;gap:6px;margin-bottom:8px}
 .property-values > label,.property-values > form,.property-definition {padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--field);overflow-wrap:anywhere}
 .property-values > label,.property-definition > label {display:flex;align-items:center;gap:8px}

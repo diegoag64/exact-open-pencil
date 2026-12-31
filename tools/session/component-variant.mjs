@@ -49,5 +49,9 @@ for (const change of message.nodeChanges) {
 }
 files["canvas.fig"] = buildFigKiwi(schema, codec.encodeMessage(message));
 await Bun.write(process.argv[2], zipSync(files, { level: 0 }));
+if (process.argv[3]) {
+  graph.updateNode(set.id, { locked: true });
+  await Bun.write(process.argv[3], (await figFormat.writeDocument(graph)).data);
+}
 editor.dispose();
 editor.releaseGraphResources();

@@ -7,7 +7,7 @@ import {
   findExactVariant, getComponentSetVariants, getVariantDefinitions, variantValues,
 } from "../node_modules/@open-pencil/core/dist/editor/components/variants/model.js";
 import {
-  buildSavedVariants, findOrBuildVariant, unbuiltVariantWith, variantPropertyValues,
+  buildSavedVariants, findOrBuildVariant, savedVariantValues, unbuiltVariantWith, variantPropertyValues,
 } from "../node_modules/@open-pencil/core/dist/editor/components/variants/saved.js";
 import { populateFigInternalPages } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/document-state.js";
 import {
@@ -516,6 +516,32 @@ function propertyValues(graph, page, kind, id, projected, definition = false) {
     });
 }
 
+function variantControls(graph, page, node, projected) {
+  const set = node.type === "COMPONENT_SET";
+  if (!set && node.type !== "INSTANCE") return;
+  const axes = projected.componentPropertyDefinitions.filter(def => def.type === "VARIANT");
+  const disabled = projected.access !== "edit" || !!propertyTargetError(graph, page, node);
+  if (set) {
+    const locked = projected.componentVariants.some(({ id }) => !getNodeEditCapability(graph, id).editable);
+    return { axes, disabled: disabled || locked };
+  }
+  if (!axes.length) return;
+  const main = instanceMainComponent(graph, node);
+  if (!main?.parentId) return;
+  // Match sparse sets without building variants just to populate the picker.
+  const current = variantValues(graph, main.parentId, main);
+  const candidates = [
+    ...getComponentSetVariants(graph, main.parentId).map(child => child.componentPropertyValues),
+    ...savedVariantValues(graph, main.parentId).filter(item => !item.built).map(item => item.values),
+  ];
+  return { disabled, axes: axes.map(axis => {
+    const others = axes.filter(other => other.id !== axis.id);
+    const available = new Set(candidates.filter(values =>
+      others.every(({ name }) => values[name] === current[name])).map(values => values[axis.name]));
+    return { ...axis, value: current[axis.name], available: [...available] };
+  }) };
+}
+
 export function projectPropertyControls(graph, page, node, projected) {
   if (!node) return;
   const { id, type } = node;
@@ -523,6 +549,7 @@ export function projectPropertyControls(graph, page, node, projected) {
   const definition = type === "COMPONENT" || type === "COMPONENT_SET";
   const kind = instance ? "instancePropertySet" : "componentPropertyDefault";
   const properties = propertyValues(graph, page, kind, id, projected, definition);
+  const variants = variantControls(graph, page, node, projected);
   const nestedInstances = (definition ? exposableInstances(graph, id) : []).map(nested => {
     const exposed = nested.isExposedInstance;
     const disabled = !!propertyError(graph, page, { kind: "instanceExposureSet", id: nested.id, exposed: !exposed });
@@ -543,8 +570,8 @@ export function projectPropertyControls(graph, page, node, projected) {
     if (!fields.length) return [];
     return [{ id: source.id, name: layerPath(graph, source, owner.id), fields }];
   });
-  if (properties.length || sources.length || nestedInstances.length || exposedGroups.length)
-    return { id, kind, properties, sources, nestedInstances, exposedGroups };
+  if (variants || properties.length || sources.length || nestedInstances.length || exposedGroups.length)
+    return { id, kind, properties, sources, nestedInstances, exposedGroups, variants };
 }
 
 export function componentError(graph, page, intent, selection) {

@@ -32438,6 +32438,7 @@ if (paintOnly || auroraPhotoOnly || preparePageOnly || cancellationOnly || effec
           if (!nudgeOnly && process.env.PENCIL_ALT_DUPLICATE !== "1") {
             await convertRaster(client, engine);
             await manageComponentProperties(client, engine);
+            await (await import("./variants.mjs")).checkVariants(client, engine, { origin, capture, expect, localOnly, errors });
             await editTextProperty(client, engine);
             await editVisibilityProperty(client, engine);
             await exposeNestedInstances(client, engine);
