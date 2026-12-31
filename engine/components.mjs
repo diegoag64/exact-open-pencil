@@ -48,7 +48,6 @@ export const componentEdits = new Set([
 
 const propertyEdits = new Set([...variantEdits, "componentPropertyExpose", "componentPropertyDefault", "componentPropertyRename",
   "componentPropertyDelete", "instancePropertySet", "instanceExposureSet"]);
-const propertyFields = new Set(["VISIBLE", "TEXT"]);
 const propertyTypes = new Set(["BOOLEAN", "TEXT"]);
 
 export const libraryEdits = new Set(["libraryUpdate", "libraryDisconnect", "libraryInsert"]);
@@ -565,7 +564,7 @@ function propertyError(graph, page, intent) {
   if (variantProperty(graph, node, propertyId))
     return switchedVariant(graph, intent) ? null : "invalid";
   const def = componentPropertyDefinitions(graph, node).find(item => item.id === propertyId);
-  if (def?.type === "INSTANCE_SWAP" && node.parentId !== page)
+  if (def?.type === "INSTANCE_SWAP")
     return allowedSwap(graph, swapParents(graph, page, node, propertyId), graph.getNode(value)) ? null : "invalid";
   return def && propertyTypes.has(def.type) && (def.type !== "BOOLEAN" || value === "true" || value === "false") ? null : "invalid";
 }
@@ -584,9 +583,15 @@ function propertyTargetError(graph, page, node, swap = false) {
   return blocked ? "invalid" : null;
 }
 
+function canExposeField(graph, node, field) {
+  if (field !== "INSTANCE_SWAP") return field === "VISIBLE" || field === "TEXT";
+  return !node.componentPropertyReferences.some(ref => ref.field === field) &&
+    allowedSwap(graph, [node.parentId], graph.getNode(node.componentId));
+}
+
 function propertyExposureOwner(graph, node, field) {
   const context = componentAuthoringContext(graph, node.id);
-  if (propertyFields.has(field) && context?.fields.includes(field)) return context.owner;
+  if (context?.fields.includes(field) && canExposeField(graph, node, field)) return context.owner;
 }
 
 function layerPath(graph, layer, ownerId) {
@@ -734,6 +739,7 @@ export function projectPropertyControls(graph, page, node, projected) {
   });
   let components;
   const loadedComponents = () => components ??= [...graph.getAllNodes()].filter(node => node.type === "COMPONENT");
+  const swaps = instance && node.parentId === page ? swapControls(graph, page, node, projected.access, loadedComponents) : [];
   const exposedGroups = (instance ? projected.exposedInstances ?? [] : []).map(nested => {
     const occurrence = graph.getNode(nested.id);
     return {
@@ -751,13 +757,13 @@ export function projectPropertyControls(graph, page, node, projected) {
     const owner = context?.owner;
     if (!owner || (definition && owner.id !== id) || propertyTargetError(graph, page, source) ||
         !getNodeEditCapability(graph, owner.id).editable) return [];
-    const fields = context.fields.filter(field => propertyFields.has(field) &&
+    const fields = context.fields.filter(field => canExposeField(graph, source, field) &&
       !source.componentPropertyReferences.some(ref => ref.field === field));
     if (!fields.length) return [];
     return [{ id: source.id, name: layerPath(graph, source, owner.id), fields }];
   });
-  if (slots || variants || properties.length || sources.length || nestedInstances.length || exposedGroups.length)
-    return { id, kind, properties, sources, nestedInstances, exposedGroups, variants, slots };
+  if (slots || variants || swaps.length || properties.length || sources.length || nestedInstances.length || exposedGroups.length)
+    return { id, kind, properties, sources, nestedInstances, exposedGroups, variants, slots, swaps };
 }
 
 export function componentError(graph, page, intent, selection) {

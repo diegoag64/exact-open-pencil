@@ -121,6 +121,94 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await tab.getByTestId("close").click();
     console.log("Passed exposed badge swap, compatible overrides, history and FIG reopen", engine, browser.version());
 
+    const swaps = tab.getByRole("region", { name: "Instance swap properties" });
+    const source = swaps.getByRole("combobox", { name: "Layer", exact: true });
+    const choice = swaps.getByRole("combobox", { name: /^Accessory / });
+    const checkAccessory = async (bound, override) => {
+      const state = await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const roots = graph.getChildren(graph.getPages()[0].id);
+        const card = roots.find(node => node.name === "Card");
+        const property = card.componentPropertyDefinitions[0];
+        const [, secondary] = graph.getChildren(card.id);
+        return {
+          definitions: card.componentPropertyDefinitions.map(def =>
+            [def.name, def.type, graph.getNode(def.defaultValue)?.name]),
+          bindings: secondary.componentPropertyReferences.map(ref => [ref.field, ref.propertyId === property?.id]),
+          instances: ["Card", "Locked card", "Editable card"].map(name => {
+            const root = roots.find(node => node.name === name);
+            const children = graph.getChildren(root.id).map(child => graph.getNode(child.componentId).name);
+            const assignments = Object.entries(root.componentPropertyAssignments)
+              .map(([id, value]) => [id === property?.id, graph.getNode(value)?.name]);
+            return [children, assignments];
+          }),
+        };
+      });
+      const inherited = [["Button", "Button"], []];
+      assert.deepEqual(state, {
+        definitions: bound ? [["Accessory", "INSTANCE_SWAP", "Button"]] : [],
+        bindings: bound ? [["INSTANCE_SWAP", true]] : [],
+        instances: [inherited, inherited, override ? [["Button", override], [[true, override]]] : inherited],
+      });
+    };
+    await open("component-swap.fig");
+    await visit("next");
+    await select("Premium");
+    await visit("previous");
+    await select("Card");
+    await checkAccessory(false);
+    await expect(source.locator("option")).toHaveText(["Choose a layer", "Action", "Secondary"]);
+    await source.selectOption({ label: "Secondary" });
+    const create = swaps.getByRole("button", { name: "Create swap property" });
+    const name = swaps.getByRole("textbox", { name: "Property name", exact: true });
+    await name.fill("  ");
+    await expect(create).toBeDisabled();
+    await name.fill(" Accessory ");
+    await name.press("Enter");
+    await ready(1);
+    await checkAccessory(true);
+    await expect(source.locator("option")).toHaveText(["Choose a layer", "Action"]);
+    await tab.getByTestId("undo").click();
+    await ready(2);
+    await checkAccessory(false);
+    await tab.getByTestId("redo").click();
+    await ready(3);
+    await checkAccessory(true);
+    await select("Locked card");
+    await expect(choice).toBeDisabled();
+    await select("Editable card");
+    await expect(choice).toHaveAccessibleName("Accessory Inherited");
+    await expect(choice.locator("option")).toHaveText(["Basic", "Button", "Premium"]);
+    await expect(choice.locator("option:checked")).toHaveText("Button");
+    await choice.selectOption({ label: "Premium" });
+    await ready(4);
+    await expect(choice).toHaveAccessibleName("Accessory Override");
+    await checkAccessory(true, "Premium");
+    await tab.getByTestId("undo").click();
+    await ready(5);
+    await checkAccessory(true);
+    await tab.getByTestId("redo").click();
+    await ready(6);
+    await checkAccessory(true, "Premium");
+    await reopen(6, "page-swap");
+    await select("Editable card");
+    await expect(choice.locator("option:checked")).toHaveText("Premium");
+    await checkAccessory(true, "Premium");
+    await swaps.scrollIntoViewIfNeeded();
+    if (engine === "chromium" && process.env.PENCIL_PAGE_SWAP_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_PAGE_SWAP_PNG });
+    await choice.selectOption({ label: "Basic" });
+    await ready(1);
+    await checkAccessory(true, "Basic");
+    await tab.getByTestId("undo").click();
+    await ready(2);
+    await checkAccessory(true, "Premium");
+    await expect(choice.locator("option:checked")).toHaveText("Premium");
+    await tab.getByTestId("save").click();
+    await tab.locator('[data-saved="2"][aria-busy="false"]').waitFor();
+    await tab.getByTestId("close").click();
+    console.log("Passed swap creation, page instance override, history and FIG reopen", engine, browser.version());
+
     const checkCards = async state => {
       const cards = await tab.workers()[0].evaluate(() => {
         const graph = self.viewportTestGraph();

@@ -273,6 +273,7 @@ await check(async () => {
 });
 
 await check(async () => {
+  let freshPreview;
   const f = fixture(async function* (id) {
     yield commit("first", move(id, 10));
   }, async function* (id) {
@@ -282,14 +283,31 @@ await check(async () => {
     assert.equal(f.owner.snapshot().preview, null);
     yield commit("replacement", move(id, 20));
     yield commit("replacement", move(id, 20));
+  }, async function* (id) {
+    // Reuse the refused call ID on a new turn with a different destination.
+    yield proposal("replacement", move(id, 40));
+    freshPreview = f.owner.snapshot().preview;
+    yield commit("replacement", move(id, 40));
+    yield commit("replacement", move(id, 40));
   });
   await f.owner.send("Move the card");
   await f.owner.regenerate();
   const turns = [reply("completed", [call("undone")]), reply("completed", [call("refused", "stale")])];
   f.expect(30, turns);
   assert.equal(f.owner.undo(), false);
+  const revision = f.editor.sync(-1).revision;
+  assert.equal(await f.owner.regenerate(), true);
+  assert.equal(f.requests[2].prompt, "Move the card");
+  assert.deepEqual(freshPreview, { intent: move(f.id, 40), revision });
+  f.expect(40, [...turns, reply("completed", [call("committed")])]);
+  assert.equal(f.editor.sync(-1).revision, revision + 1);
+  assert.equal(f.owner.undo(), true);
+  const undone = [...turns, reply("completed", [call("undone")])];
+  f.expect(30, undone, { redo: "Move" });
+  assert.equal(f.owner.undo(), false);
+  assert.equal(f.editor.sync(-1).revision, revision + 2);
   f.editor.apply(f.editor.request({ kind: "undo" }));
-  f.expect(0, turns, { redo: "Move" });
+  f.expect(0, undone, { redo: "Move" });
 });
 
 await check(async () => {
