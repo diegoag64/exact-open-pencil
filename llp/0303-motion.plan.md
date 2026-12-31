@@ -114,6 +114,8 @@ Step 46 adds read-only Popover playback in the selected web root. A frame or its
 
 The Step 46 recheck covers renamed triggers, reused slot paths and a trigger bound only in the open variant. A nested Button drives the trigger's interaction colours. Tab reaches open-only content before its sibling, while pointer input follows first-on-top paint order. Hit targets retain Step 40's rectangular bounds at rounded corners.
 
+Step 47 fixes two stacked Popover cases from #573. Opening Account now exposes Wi-Fi under a frame that replaced a triggerless child at the same path. The opening press also preserves a hidden child's authored open state. Restoring each old file separately reproduced the missing Switch and premature dismissal. Chromium and WebKit turned Wi-Fi from grey to green and preserved the authored FIG. The [Step 47 proof](../evidence/0303.md#step-47-stacked-popovers) records the Exact checks and matching hostless failures. Rounded-corner hit testing remains a follow-up.
+
 Next: add read-only Dialog playback with backdrop and focus containment. Lottie and native preview remain open. Native presenter keyboard parity awaits a native presenter route.
 
 ## Verification
@@ -167,3 +169,4 @@ Next: add read-only Dialog playback with backdrop and focus containment. Lottie 
 - [Step 44: Mid-flight Switch opacity reversal](../evidence/0303.md#step-44-mid-flight-switch-opacity-reversal)
 - [Step 45: Read-only Tooltip playback](../evidence/0303.md#step-45-read-only-tooltip-playback)
 - [Step 46: Read-only Popover playback](../evidence/0303.md#step-46-read-only-popover-playback)
+- [Step 47: Stacked Popovers](../evidence/0303.md#step-47-stacked-popovers)
