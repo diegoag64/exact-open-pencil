@@ -3760,17 +3760,25 @@ extension Board {
       let choices = picker.itemArray.dropFirst().filter { !$0.isHidden }
       guard sort.indexOfSelectedItem == (oldest ? 1 : 0),
             rows.count == expected.count, choices.count == expected.count,
-            zip(rows, expected).allSatisfy({ $0.hasPrefix("#\($1.number) · ") && $0.contains($1.text) }),
+            zip(rows, expected).allSatisfy({ row, thread in
+              let page = thread.pageId == baseline.page ? "Page 1" : "Proofs"
+              return row.hasPrefix("#\(thread.number) · \u{2068}\(page)\u{2069}") && row.contains(thread.text)
+            }),
             zip(choices, expected).allSatisfy({ $0.title.hasPrefix("#\($1.number) ") && $0.title.contains($1.text) })
       else { throw Failure("Wrong native Share or Reply order: " + list.string) }
       let marks = roomPins(in: singlePane, index: 0, page: baseline.page, pan: .zero)
-      guard marks.pins.count == 2, marks.pins.contains(where: { $0.selected && $0.thread.id == older.id }),
-            picker.selectedItem?.title.contains(older.text) == true, !reply.isHiddenOrHasHiddenAncestor,
-            reply.stringValue == "Keep native reply", composer.stringValue == "Native page draft",
-            let state, !busy, state.revision == baseline.revision + edits, state.dirty == dirty,
-            state.page == baseline.page, state.visit == baseline.visit, state.selection == baseline.selection,
+      guard marks.pins.count == roomComments.count, marks.counts.isEmpty,
+            Set(marks.pins.map(\.thread.id)) == Set(roomComments.map(\.id)),
+            marks.pins.contains(where: { $0.selected && $0.thread.id == older.id })
+      else { throw Failure("Native Share lost the selected pin or changed page pins") }
+      guard picker.selectedItem?.title.contains(older.text) == true, !reply.isHiddenOrHasHiddenAncestor,
+            reply.stringValue == "Keep native reply", composer.stringValue == "Native page draft"
+      else { throw Failure("Native Share lost the Reply target or drafts") }
+      guard let state, !busy, state.revision == baseline.revision + edits, state.dirty == dirty
+      else { throw Failure("Wrong native Share revision or save state after \(edits) edits") }
+      guard state.page == baseline.page, state.visit == baseline.visit, state.selection == baseline.selection,
             state.paneCameras == baseline.paneCameras, state.undo == baseline.undo, state.redo == baseline.redo
-      else { throw Failure("Native sort lost a draft, pin, view or history") }
+      else { throw Failure("Native Share changed view or history after \(edits) edits") }
     }
     try checkOrder([older], oldest: false, edits: 1, dirty: true)
     mine.performClick(nil)
@@ -3802,6 +3810,39 @@ extension Board {
     defer { reopened.dispose() }
     guard reopened.oldestCommentsFirst else { throw Failure("Native sort preference was not restored") }
     print("PASS native Share and Reply kept independent start order through a live reply and filters")
+
+    let onlyPage = try button("room-only-page")
+    try await untilRoom("Missing browser thread on Proofs") {
+      !busy && listedRoomComments.count == 3 && state?.revision == baseline.revision + 3
+    }
+    guard onlyPage.state == .off, mine.state == .off,
+          let folio = listedRoomComments.last, folio.pageId != baseline.page, folio.number == 5,
+          folio.text == "Review folio", folio.author == "Browser Indigo", folio.createdAt > newer.createdAt,
+          roomComments == [updated, newer], listedRoomComments == [updated, newer, folio]
+    else { throw Failure("Wrong document numbers before deletion") }
+    try checkOrder([updated, newer, folio], oldest: true, edits: 3, dirty: true)
+    try await save("numbers-all", capturePNG: true)
+
+    onlyPage.performClick(nil)
+    try checkOrder([updated, newer], oldest: true, edits: 3, dirty: false)
+    _ = try await waitForMarker("browser-folio-filtered.txt")
+    let deleteMargins = try askPinDelete(newer)
+    deleteMargins(.alertSecondButtonReturn)
+    // The room can publish its new list before the board receives the dirty revision.
+    try await untilRoom("Native Delete did not remove #4") {
+      !busy && pinDeletion == nil && roomComments == [updated] && state?.revision == baseline.revision + 4
+    }
+    guard onlyPage.state == .on, search.stringValue == "Browser Indigo", mine.state == .off,
+          room?.comments?.threads == [updated, folio]
+    else { throw Failure("Delete changed a surviving thread or the native filters") }
+    try checkOrder([updated], oldest: true, edits: 4, dirty: true)
+    try await save("numbers-filtered", capturePNG: true)
+
+    onlyPage.performClick(nil)
+    try checkOrder([updated, folio], oldest: true, edits: 4, dirty: false)
+    try await save("numbers-restored", capturePNG: true)
+    try checkOrder([updated, folio], oldest: true, edits: 4, dirty: false)
+    print("PASS native Share and Reply kept document numbers across pages, deletion and filters")
     _ = try await waitForMarker("interop-done.txt")
     print("PASS native-to-browser room interop, reconnect convergence, and reverse join")
   }

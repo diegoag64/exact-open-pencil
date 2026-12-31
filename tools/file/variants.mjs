@@ -251,7 +251,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
 
     const shared = swaps.getByRole("combobox", { name: /^Badge / });
     const link = swaps.getByRole("combobox", { name: "Link layer: Badge", exact: true });
-    const checkShared = async (linked, value, overrides = [], extraLinked = false, switched = {}) => {
+    const checkShared = async (linked, value, overrides = [], extraLinked = false, switched = {}, detached = false) => {
       const result = await tab.workers()[0].evaluate(() => {
         const graph = self.viewportTestGraph();
         const roots = graph.getChildren(graph.getPages()[0].id);
@@ -288,7 +288,9 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
           const members = ["inherited", "explicit"].map(role => switched[state + " " + role] ?? state);
           const badges = (member, override) => {
             const choice = override ?? (member === "Dark" && !linked ? "Custom" : value);
-            return member === "Dark" ? [choice] : [choice, extraLinked ? choice : "Basic"];
+            if (member === "Dark") return [choice];
+            if (detached) return [choice, override ?? "Premium"];
+            return [choice, extraLinked ? choice : "Basic"];
           };
           const binding = [["INSTANCE_SWAP", true]];
           return {
@@ -360,6 +362,38 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     if (engine === "chromium" && process.env.PENCIL_SHARED_SWAP_PNG)
       await tab.screenshot({ path: process.env.PENCIL_SHARED_SWAP_PNG });
     console.log("Passed shared swap binding, defaults, overrides, history and FIG reopen", engine, browser.version());
+
+    const detach = layer => swaps.getByRole("button", { name: "Detach property: State=Light / " + layer, exact: true });
+    const detached = async value => {
+      await checkShared(true, value, overrides, false, {}, true);
+      await expect(detach("Badge")).toBeEnabled();
+      await expect(detach("Second")).toHaveCount(0);
+      await expect(link.locator("option")).toHaveText(["Choose a layer", "State=Light / Second"]);
+    };
+    await detach("Badge").press(engine === "webkit" ? "Alt+Tab" : "Tab");
+    await expect(detach("Second")).toBeFocused();
+    await detach("Second").press("Enter");
+    await ready(1);
+    await detached("Premium");
+    await tab.getByTestId("undo").click();
+    await ready(2);
+    await checkShared(true, "Premium", overrides, true);
+    await expect(detach("Second")).toBeEnabled();
+    await tab.getByTestId("redo").click();
+    await ready(3);
+    await detached("Premium");
+    await shared.selectOption({ label: "Basic" });
+    await ready(4);
+    await detached("Basic");
+    await reopen(4, "detached-swap");
+    await select("Cards");
+    await detached("Basic");
+    await swaps.scrollIntoViewIfNeeded();
+    if (engine === "chromium" && process.env.PENCIL_DETACHED_SWAP_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_DETACHED_SWAP_PNG });
+    await tab.getByTestId("close").click();
+    await open(copyName("shared-swap"));
+    console.log("Passed shared swap detach, earlier assignments, default change, history and FIG reopen", engine, browser.version());
 
     const switched = {};
     const checkSwitches = () => checkShared(true, "Premium", overrides, true, switched);

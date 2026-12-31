@@ -40,7 +40,8 @@ const slotContentEdits = new Set(["slotAddInstance", "slotClear", "slotReset"]);
 const slotEdits = new Set(["slotCreate", "slotUpdate", "slotRemove", ...slotContentEdits]);
 
 const propertyEdits = new Set([
-  ...variantEdits, "componentPropertyExpose", "componentSwapBind", "componentTextBind", "componentTextUnbind",
+  ...variantEdits, "componentPropertyExpose", "componentSwapBind", "componentSwapUnbind",
+  "componentTextBind", "componentTextUnbind",
   "componentVisibilityBind", "componentVisibilityUnbind",
   "componentPropertyDefault", "componentPropertyRename", "componentPropertyDelete", "instancePropertySet", "instanceExposureSet",
 ]);
@@ -570,11 +571,12 @@ function propertyError(graph, page, intent) {
   if (typeof propertyId !== "string") return "invalid";
   const visibility = kind === "componentVisibilityBind" || kind === "componentVisibilityUnbind";
   const text = kind === "componentTextBind" || kind === "componentTextUnbind";
-  if (visibility || text || kind === "componentSwapBind") {
+  if (visibility || text || kind === "componentSwapBind" || kind === "componentSwapUnbind") {
     const binding = visibility ? "VISIBLE" : text ? "TEXT" : "INSTANCE_SWAP";
     const layer = typeof intent.layerId === "string" && graph.getNode(intent.layerId);
-    if (!layer || propertyTargetError(graph, page, layer) ||
-        propertyExposureOwner(graph, layer, binding)?.id !== id) return "invalid";
+    if (!layer || propertyTargetError(graph, page, layer)) return "invalid";
+    const context = componentAuthoringContext(graph, layer.id);
+    if (context?.owner.id !== id || !context.fields.includes(binding)) return "invalid";
     const references = layer.componentPropertyReferences.filter(ref => ref.field === binding);
     const current = references.length === 1 && references[0].propertyId;
     if (text || visibility) {
@@ -593,6 +595,11 @@ function propertyError(graph, page, intent) {
         fromPropertyId !== propertyId && validProperty(fromPropertyId) ? null : "invalid";
     }
     if (node.type !== "COMPONENT_SET") return "invalid";
+    if (kind === "componentSwapUnbind") {
+      const def = node.componentPropertyDefinitions.find(item => item.id === propertyId);
+      return current === propertyId && def?.type === "INSTANCE_SWAP" ? null : "invalid";
+    }
+    if (!canExposeField(graph, layer, binding)) return "invalid";
     const target = propertySwapId(graph, intent);
     return target && allowedSwap(graph, [layer.parentId], graph.getNode(target)) ? null : "invalid";
   }
@@ -808,6 +815,13 @@ function slotControls(graph, page, node, projected, layers) {
   return { owner: owner.id, disabled, definitions, names: slotNames(graph, owner), sources, options };
 }
 
+// Multiple layers can take the same name when linked to a property.
+function distinctLayerNames(linked = []) {
+  const distinct = new Set(linked.map(layer => layer.name));
+  return distinct.size === linked.length ? linked :
+    linked.map(({ id, name }, index) => ({ id, name: `${index + 1}. ${name}` }));
+}
+
 export function projectPropertyControls(graph, page, node, projected) {
   if (!node) return;
   const { id, type } = node;
@@ -837,7 +851,7 @@ export function projectPropertyControls(graph, page, node, projected) {
   const layers = definition ? componentBindingNodes(graph, id) : [node];
   const slots = instance ? instanceSlotControls(graph, page, node, projected) :
     (definition || type === "FRAME") && slotControls(graph, page, node, projected, layers);
-  const detachable = { VISIBLE: new Map(), TEXT: new Map() };
+  const detachable = { VISIBLE: new Map(), TEXT: new Map(), INSTANCE_SWAP: new Map() };
   const sources = layers.flatMap(source => {
     const context = componentAuthoringContext(graph, source.id);
     const owner = context?.owner;
@@ -865,17 +879,14 @@ export function projectPropertyControls(graph, page, node, projected) {
     for (const property of properties) {
       if (property.type === "TEXT" && typeof property.value === "string") {
         property.linkable = textSources;
-        // Auto-named text layers can all take the same name when linked.
-        const linked = detachable.TEXT.get(property.id) ?? [];
-        const distinct = new Set(linked.map(layer => layer.name));
-        property.detachable = distinct.size === linked.length ? linked :
-          linked.map(({ id, name }, index) => ({ id, name: `${index + 1}. ${name}` }));
+        property.detachable = distinctLayerNames(detachable.TEXT.get(property.id));
       }
       if (property.type === "BOOLEAN" && (property.value === "true" || property.value === "false")) {
         property.linkable = visibilitySources;
         property.detachable = detachable.VISIBLE.get(property.id) ?? [];
       }
       if (type !== "COMPONENT_SET" || property.type !== "INSTANCE_SWAP") continue;
+      property.detachable = distinctLayerNames(detachable.INSTANCE_SWAP.get(property.id));
       property.linkable = sources.filter(source => source.fields.includes("INSTANCE_SWAP") &&
         !propertyError(graph, page, { kind: "componentSwapBind", id, propertyId: property.id, layerId: source.id }));
     }
@@ -990,6 +1001,9 @@ export function editComponent(editor, page, intent) {
       return editor.exposeComponentProperty(id, intent.field ?? "VISIBLE", intent.name);
     case "componentSwapBind":
       bindSwapLayer(editor, intent);
+      break;
+    case "componentSwapUnbind":
+      editor.bindComponentProperty(intent.layerId, "INSTANCE_SWAP", null);
       break;
     case "componentTextBind":
       editor.bindComponentProperty(intent.layerId, "TEXT", intent.propertyId);

@@ -145,6 +145,24 @@ try {
         if (linking) await send("apply", { intent: bind });
         await send("nextPage");
         swapBounds.push({ file, refused, revision: state.revision, size: await painted(state.rows[0].id) });
+        if (linking) {
+          await send("previousPage");
+          const oversized = await ask("apply", { intent: { kind: "componentPropertyDefault", id, propertyId, value: large.id } });
+          if (oversized.error !== "Unsupported page contents") throw Error("Linked swap exceeded raster limit");
+          const linked = await send("save");
+          start();
+          await send("open", { name: "Linked.fig", data: linked.data });
+          if (visited) {
+            await send("nextPage");
+            await send("previousPage");
+          }
+          await select(id);
+          const badge = swap().id;
+          await apply("componentSwapUnbind", { id, propertyId: badge, layerId: bind.layerId });
+          await apply("componentPropertyDefault", { id, propertyId: badge, value: large.id });
+          await send("nextPage");
+          swapBounds.push({ file: "detached", revision: state.revision, size: await painted(state.rows[0].id) });
+        }
       }
       start();
       const empty = (await send("new")).componentCommands;
@@ -905,6 +923,10 @@ try {
     assert.deepEqual([revision, size], [before + 1, [8064, 32]]);
   }
   for (const { file, refused, revision, size } of trace.swapBounds) {
+    if (file === "detached") {
+      assert.deepEqual([revision, size], [2, [8064, 32]]);
+      continue;
+    }
     const initialWidth = file === "swap-width" ? 8064 : 8032;
     assert.deepEqual(refused, ["Unsupported page contents", 0, true, [initialWidth, 32]]);
     assert.deepEqual([revision, size], [file === "swap-bind" ? 2 : 1, [8064, 32]]);
