@@ -40,7 +40,8 @@ import { findLayerByPath, layerPath, resolveTransition } from "@open-pencil/scen
 import { easingPosition, resolvedRunBindings } from "@open-pencil/scene-graph/variables";
 import { bindingError, collectionEdits, collectionError, editCollection, importedTokenIds, losesPathLettering, modeError, moveVariablesToGroup, needsTextMeasurer,
   onPage, planDesignTokens, remapVariableValue, reorderVariable, resolveOnPage, setBinding, setMode, setValue, unchangedVariable, validDesignTokenFiles,
-  variableDefinition, variableTargetError, variableRenameError, variableDescriptionError, variableMoveToGroupError, variableDuplicateError, variableReorderError } from "./variables.mjs";
+  variableDefinition, variableTargetError, variableRenameError, variableDescriptionError, variablePublishingVisibilityError,
+  variableMoveToGroupError, variableDuplicateError, variableReorderError } from "./variables.mjs";
 import { editStyle, styleEdits, styleError, unchangedStyle } from "./styles.mjs";
 import { editStatus, projectStatuses, statusEdits, statusError, statusReview, unchangedStatus } from "./statuses.mjs";
 import {
@@ -302,7 +303,8 @@ function decorationFills(node, offset, input) {
   return [{ type: "SOLID", visible: true, ...base, color: { r, g, b, a: 1 }, opacity: a }];
 }
 const textEdits = new Set(["editText", "replaceText", "formatText"]);
-export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "variableRename", "variableDescription", "variableMoveToGroup", "variableDuplicate", "variableReorder", "variableRemove", "designTokensImport", ...collectionEdits, ...styleEdits]);
+const variableTokenEdits = new Set(["variableDescription", "variablePublishingVisibility"]);
+export const variableEdits = new Set(["variableMode", "variableValue", "variableBinding", "variableRename", ...variableTokenEdits, "variableMoveToGroup", "variableDuplicate", "variableReorder", "variableRemove", "designTokensImport", ...collectionEdits, ...styleEdits]);
 const edits = new Set([...textEdits, ...variableEdits, ...componentEdits, ...libraryEdits, ...boardEdits, ...statusEdits, "replaceFindMatches", "specCreate", "moveGuide", "removeGuide", "addFrameGuide", "addPageGuide", "create", "duplicate", "move", "resize", "reparent", "batch", "delete", "opacity", "slideNotes", "slideSkip", "slideAddFirst", "slideAdd", "slideDuplicate", "slideDelete", "slideResize", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "exportSetting", "vector", "undo", "redo"]);
 const booleanLabels = new Map([["UNION", "Union"], ["SUBTRACT", "Subtract"], ["INTERSECT", "Intersect"], ["EXCLUDE", "Exclude"]]);
 const endpointCaps = new Set(["NONE", "ROUND", "SQUARE", "ARROW_LINES", "ARROW_EQUILATERAL",
@@ -1416,6 +1418,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         return variableRenameError(graph, intent);
       case "variableDescription":
         return variableDescriptionError(graph, intent);
+      case "variablePublishingVisibility":
+        return variablePublishingVisibilityError(graph, intent);
       case "variableMoveToGroup":
         return variableMoveToGroupError(graph, intent);
       case "variableDuplicate":
@@ -2244,6 +2248,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       case "variableDescription":
         editor.updateVariableToken(intent.variableId, { description: intent.description });
         break;
+      case "variablePublishingVisibility":
+        editor.updateVariableToken(intent.variableId, { hiddenFromPublishing: intent.hiddenFromPublishing });
+        break;
       case "variableMoveToGroup":
         moveVariablesToGroup(editor, intent);
         break;
@@ -2313,7 +2320,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         moveOwners.set(step, view.token);
       }
       if (variableEdits.has(kind) && kind !== "variableDuplicate" && kind !== "variableReorder" &&
-          kind !== "variableDescription") variableEntries.add(history.peekUndo());
+          !variableTokenEdits.has(kind)) variableEntries.add(history.peekUndo());
       if (findReplaceMeasured) measuredEntries.add(history.peekUndo());
       emptied = removed;
       updateRevision(view, previous, kind === "undo" || kind === "redo" ? null : oldest);
@@ -2415,7 +2422,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   }
 
   function laysVariables(kind) {
-    return (kind !== "variableRename" && kind !== "variableDescription" && kind !== "variableMoveToGroup" &&
+    return (kind !== "variableRename" && !variableTokenEdits.has(kind) && kind !== "variableMoveToGroup" &&
       kind !== "variableDuplicate" && kind !== "variableReorder" && variableEdits.has(kind)) || kind === "replaceFindMatches" ||
       (kind === "undo" && (variableEntries.has(history.peekUndo()) || measuredEntries.has(history.peekUndo()))) ||
       (kind === "redo" && (variableEntries.has(history.peekRedo()) || measuredEntries.has(history.peekRedo())));

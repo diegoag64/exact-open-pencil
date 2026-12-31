@@ -8,7 +8,7 @@ import { collectNodeFontFaceRefs, fontManager } from "@open-pencil/core/text";
 import { rangeBindingChanges } from "../node_modules/@open-pencil/core/dist/figma-api/text/bindings.js";
 import { rangePaintBindingRuns } from "../node_modules/@open-pencil/core/dist/text/character/bindings.js";
 import { characterStyles, styleRunsWithPatch } from "../node_modules/@open-pencil/core/dist/text/character/style.js";
-import { isLibraryCollection, TEXT_BINDABLE_FIELDS, VARIABLE_TYPES } from "@open-pencil/scene-graph";
+import { isLibraryCollection, isLibraryVariable, TEXT_BINDABLE_FIELDS, VARIABLE_TYPES } from "@open-pencil/scene-graph";
 import { TEXT_SHAPING_FIELDS } from "@open-pencil/scene-graph/fields";
 import { TEXT_PARAGRAPH_SPACING_FIELDS } from "@open-pencil/scene-graph/text";
 import {
@@ -319,6 +319,7 @@ function projectVariableValue(graph, variable, live) {
   return {
     id, name: variable.name, type: variable.type, collectionName: collection.name,
     description: variable.description ?? "",
+    hiddenFromPublishing: isLibraryVariable(variable) ? null : (variable.hiddenFromPublishing ?? false),
     readOnly, libraryCollection,
     modes: collection.modes.map(({ modeId, name }) => {
       const value = variable.valuesByMode[modeId];
@@ -502,6 +503,12 @@ export function variableDescriptionError(graph, { variableId, description }) {
     (typeof description === "string" && text(description) ? null : "invalid");
 }
 
+export function variablePublishingVisibilityError(graph, { variableId, hiddenFromPublishing }) {
+  return variableTargetError(graph, variableId) ??
+    (isLibraryVariable(graph.variables.get(variableId)) ? "read-only" :
+      typeof hiddenFromPublishing === "boolean" ? null : "invalid");
+}
+
 export function variableMoveToGroupError(graph, { variableIds, group }) {
   if (!Array.isArray(variableIds) || !variableIds.length || typeof group !== "string" || !text(group))
     return "invalid";
@@ -631,6 +638,8 @@ export function unchangedVariable(graph, intent) {
     return graph.variables.get(intent.variableId).name === intent.name.trim();
   if (intent.kind === "variableDescription")
     return (graph.variables.get(intent.variableId).description ?? "") === intent.description;
+  if (intent.kind === "variablePublishingVisibility")
+    return (graph.variables.get(intent.variableId).hiddenFromPublishing ?? false) === intent.hiddenFromPublishing;
   if (intent.kind === "variableMoveToGroup") return variableGroupNames(graph, intent).length === 0;
   if (intent.kind === "variableReorder") {
     const order = graph.variableCollections.get(intent.collectionId).variableIds;

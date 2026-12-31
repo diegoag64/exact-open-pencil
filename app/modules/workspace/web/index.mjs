@@ -1847,6 +1847,10 @@ class Workspace {
             <label><span></span><select dir="auto"></select></label>
             <label class="variable-name" hidden><span></span><input dir="auto" autocomplete="off" disabled></label>
             <label class="variable-description" hidden><span></span><textarea dir="auto" rows="2" disabled></textarea></label>
+            <div class="variable-publishing-visibility" hidden>
+              <label><input type="checkbox" aria-describedby="variable-publishing-hint" disabled> <span></span></label>
+              <small id="variable-publishing-hint"></small>
+            </div>
             <button type="button" class="variable-duplicate" hidden disabled></button>
             <button type="button" class="variable-remove" hidden disabled></button>
             <form class="variable-group" hidden>
@@ -3479,6 +3483,19 @@ class Workspace {
       if (this.editing || this.navigating) this.pendingEdits.push({ variableDescription: intent, tab });
       else if (!this.busy) this.apply(intent);
     };
+    this.variablePublishingVisibility = this.find(".variable-publishing-visibility input");
+    this.variablePublishingVisibility.onchange = ({ target }) => {
+      const variable = this.state?.browsedVariable;
+      const hiddenFromPublishing = target.checked;
+      target.checked = variable?.hiddenFromPublishing ?? false;
+      const browse = this.pendingEdits.findLast(edit => edit.browseVariable)?.browseVariable;
+      if (target.disabled || variable?.hiddenFromPublishing == null || this.state.access !== "edit" ||
+          (browse && browse.id !== variable.id) ||
+          hiddenFromPublishing === target.checked) return;
+      const intent = { kind: "variablePublishingVisibility", variableId: variable.id, hiddenFromPublishing };
+      if (this.editing) this.pendingEdits.push({ variablePublishingVisibility: intent, tab: this.active });
+      else if (!this.busy) this.apply(intent);
+    };
     this.variableDuplicate = this.find(".variable-duplicate");
     this.variableDuplicate.onclick = () => {
       const variable = this.state?.browsedVariable;
@@ -5030,6 +5047,7 @@ class Workspace {
       this.addVariableCollection.disabled = true;
       this.variableDuplicate.disabled = true;
       this.variableRemove.disabled = true;
+      this.variablePublishingVisibility.disabled = true;
       if (!navigating || !this.variableDescription.matches(":focus")) this.variableDescription.disabled = true;
       for (const button of this.variableOrder.querySelectorAll("button")) button.disabled = true;
       for (const field of this.variableCollectionGroup.querySelectorAll("input, button, select")) field.disabled = true;
@@ -5050,8 +5068,11 @@ class Workspace {
       // A non-editing action (such as a zoom) can also own the worker.
       for (let i; !this.closed && (i = this.pendingEdits.findIndex(edit => edit.nudge)) >= 0;)
         await this.applyNudge(this.pendingEdits.splice(i, 1)[0]);
-      for (let i; !this.closed && (i = this.pendingEdits.findIndex(edit => edit.variableDescription)) >= 0;)
-        await this.applyVariableDescription(this.pendingEdits.splice(i, 1)[0]);
+      for (let i; !this.closed &&
+        (i = this.pendingEdits.findIndex(edit => edit.variableDescription || edit.variablePublishingVisibility)) >= 0;) {
+        const { tab, variableDescription, variablePublishingVisibility } = this.pendingEdits.splice(i, 1)[0];
+        await this.applyBrowsedVariableMetadata(tab, variableDescription ?? variablePublishingVisibility);
+      }
       followUp = this.afterEdit;
     } catch (error) {
       failure = error;
@@ -8037,10 +8058,11 @@ class Workspace {
     if (ids.length === move.ids.length && ids.every((id, i) => id === move.ids[i]))
       await this.applyOnce(move);
   }
-  async applyVariableDescription({ tab, variableDescription }) {
+  async applyBrowsedVariableMetadata(tab, intent) {
     const variable = this.state?.browsedVariable;
-    if (tab === this.active && variable?.id === variableDescription.variableId && !variable.readOnly &&
-        this.state.access === "edit") await this.applyOnce(variableDescription);
+    if (tab === this.active && variable?.id === intent.variableId && !variable.readOnly &&
+        (intent.kind !== "variablePublishingVisibility" || variable.hiddenFromPublishing != null) &&
+        this.state.access === "edit") await this.applyOnce(intent);
   }
   apply(intent, request, clearingGuide, draft) {
     if (intent?.kind !== "translateSelection" || !intent.gesture) this.clearNudge();
@@ -8070,8 +8092,8 @@ class Workspace {
           await this.applyOnce(edit.collectionEdit);
           continue;
         }
-        if (edit.variableDescription) {
-          await this.applyVariableDescription(edit);
+        if (edit.variableDescription || edit.variablePublishingVisibility) {
+          await this.applyBrowsedVariableMetadata(edit.tab, edit.variableDescription ?? edit.variablePublishingVisibility);
           continue;
         }
         if (edit.variableRename || edit.variableRemove) {
@@ -8272,11 +8294,12 @@ class Workspace {
       tab.collapsedLayers?.delete(intent.parentId);
     if (intent?.kind === "variableCollectionRemove" || intent?.kind === "variableRemove") {
       const live = new Set(state.variableCatalog.map(variable => variable.id));
-      this.pendingEdits = this.pendingEdits.filter(({ collectionEdit, variableValue, variableRename, variableDescription, variableDuplicate, variableRemove, variableReorder, browseVariable }) =>
+      this.pendingEdits = this.pendingEdits.filter(({ collectionEdit, variableValue, variableRename, variableDescription, variablePublishingVisibility, variableDuplicate, variableRemove, variableReorder, browseVariable }) =>
         (intent.kind !== "variableCollectionRemove" || collectionEdit?.collectionId !== intent.collectionId) &&
         (!variableValue || live.has(variableValue.id)) &&
         (!variableRename || live.has(variableRename.variableId)) &&
         (!variableDescription || live.has(variableDescription.variableId)) &&
+        (!variablePublishingVisibility || live.has(variablePublishingVisibility.variableId)) &&
         (!variableDuplicate || live.has(variableDuplicate.variableId)) &&
         (!variableRemove || live.has(variableRemove.variableId)) &&
         (!variableReorder || this.variableReorderIntent(variableReorder, state)) &&
@@ -9851,7 +9874,8 @@ class Workspace {
     });
   }
   inspectVariableBrowser() {
-    const [search, picker, layer, empty, name, remove, description] = variableBrowserLabels[this.language] ?? variableBrowserLabels.en;
+    const [search, picker, layer, empty, name, remove, description, publishingVisibility, publishingHint] =
+      variableBrowserLabels[this.language] ?? variableBrowserLabels.en;
     const catalog = this.state?.variableCatalog ?? [];
     this.variableBrowser.hidden = !catalog.length;
     const browsed = this.state?.browsedVariable;
@@ -9870,6 +9894,13 @@ class Workspace {
       input.parentElement.hidden = !browsed;
       input.previousElementSibling.textContent = label;
     }
+    const publishing = this.variablePublishingVisibility;
+    publishing.checked = browsed?.hiddenFromPublishing ?? false;
+    publishing.disabled = disabled || browsed?.hiddenFromPublishing == null;
+    publishing.nextElementSibling.textContent = publishingVisibility;
+    const publishingField = publishing.parentElement.parentElement;
+    publishingField.hidden = browsed?.hiddenFromPublishing == null;
+    publishingField.lastElementChild.textContent = publishingHint;
     this.variableRemove.hidden = !browsed;
     const current = this.pendingEdits.findLast(edit => edit.browseVariable)?.browseVariable;
     this.variableRemove.disabled = disabled || (!!current && current.id !== variableId);

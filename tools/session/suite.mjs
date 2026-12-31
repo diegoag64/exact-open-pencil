@@ -3901,6 +3901,67 @@ test("variable description refuses invalid edits and unavailable targets", () =>
   doc.close();
 });
 
+test("variable publishing visibility matches Core history without text measurement", () => {
+  const port = variables(), reference = variables();
+  for (const { graph, leaf, page } of [port, reference]) {
+    graph.updateNode(leaf, { boundVariables: { width: "space" } });
+    graph.createNode("TEXT", page, { text: "Autosized", textAutoResize: "WIDTH_AND_HEIGHT" });
+  }
+  const core = createEditor({ graph: reference.graph });
+  const doc = bindDocument("variable publishing visibility", port.graph);
+  const view = doc.attach("writer");
+  send(view, select(port.leaf));
+  const edit = { kind: "variablePublishingVisibility", variableId: "space", hiddenFromPublishing: true };
+  const check = () => {
+    equal([...port.graph.variables], [...reference.graph.variables]);
+    const { undo, redo, selection } = view.snapshot();
+    equal([undo, redo, selection], [core.undo.undoLabel, core.undo.redoLabel, [port.leaf]]);
+    equal(port.graph.getNode(port.leaf).boundVariables, reference.graph.getNode(reference.leaf).boundVariables);
+    equal(view.resolveVariable(port.leaf, "space").value, 8);
+    equal(layerVariableValues(port.graph, port.graph.getNode(port.leaf))[0].hiddenFromPublishing,
+      reference.graph.variables.get("space").hiddenFromPublishing);
+  };
+  const stale = view.request({ ...edit, hiddenFromPublishing: false });
+  for (const hiddenFromPublishing of [true, false]) {
+    send(view, { ...edit, hiddenFromPublishing });
+    core.updateVariableToken("space", { hiddenFromPublishing });
+    check();
+    const before = view.snapshot(), journal = doc.log();
+    send(view, { ...edit, hiddenFromPublishing });
+    equal(view.snapshot(), before);
+    equal(doc.log(), journal);
+  }
+  equal(view.apply(stale).reason, "stale");
+  for (const action of [undo, undo, redo, redo]) {
+    send(view, action);
+    core.undo[action.kind]();
+    check();
+  }
+  doc.close();
+});
+
+test("variable publishing visibility refuses invalid edits and unavailable targets", () => {
+  const { graph, variable } = variables();
+  graph.variableCollections.get("theme").key = "library";
+  graph.variables.get("size").key = "library-size";
+  variable("deleted", "FLOAT", "primitives", { base: 0 }, { deleted: true });
+  variable("keyed", "FLOAT", "primitives", { base: 0 }, { key: "library-copy" });
+  const doc = bindDocument("variable publishing visibility refusals", graph);
+  const view = doc.attach("writer");
+  const edit = { kind: "variablePublishingVisibility", variableId: "space", hiddenFromPublishing: true };
+  for (const access of ["read", "move"]) reject(doc.attach(access, access), edit, "forbidden");
+  const before = view.snapshot(), journal = doc.log();
+  for (const variableId of ["missing", "deleted"]) reject(view, { ...edit, variableId }, "unknown-variable");
+  for (const variableId of ["size", "keyed"]) reject(view, { ...edit, variableId }, "read-only");
+  for (const hiddenFromPublishing of [undefined, null, 1, "true", [], {}])
+    reject(view, { ...edit, hiddenFromPublishing }, "invalid");
+  equal(view.snapshot(), before);
+  equal(doc.log(), journal);
+  send(view, { ...edit, variableId: "accent" });
+  equal(graph.variables.get("accent").hiddenFromPublishing, true);
+  doc.close();
+});
+
 test("variable rename journal remaps a newly added variable ID", () => {
   const { graph } = variables(ids(4800));
   const doc = bindDocument("rename created variable", graph);
@@ -5679,7 +5740,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   passed.push("session exports fixed-size PDF and PPTX without editing and refuses stale or empty targets");
 }
 
-const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 151 : 150;
+const sessionExpected = typeof WorkerGlobalScope === "undefined" ? 153 : 152;
 if (passed.length !== sessionExpected) throw Error(`incomplete session suite: ${passed.length} of ${sessionExpected}`);
 componentCases(test, equal, ids, send);
 boardCases(test, equal, ids, send, reject);
@@ -5690,7 +5751,7 @@ await specRefusalCase(equal, ids, send);
 passed.push("spec transactions refuse invalid requests and isolate competing document access");
 await specExchangeCase(equal, ids, send);
 passed.push("specs preserve Markdown, token tables, and safe links through DESIGN.md and Comark");
-const expected = typeof WorkerGlobalScope === "undefined" ? 230 : 211;
+const expected = typeof WorkerGlobalScope === "undefined" ? 232 : 213;
 if (typeof WorkerGlobalScope === "undefined") {
   const graph = new SceneGraph(ids());
   const second = graph.addPage("Unopened");
