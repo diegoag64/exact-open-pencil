@@ -342,10 +342,11 @@ async function checkConversation(page, panel) {
   }
   await search.fill("Browser host layer");
   await checkOldLayer();
+  await writeMarker("browser-filtered.txt");
   await save("search-old", true);
 
   // Native Share now lists the pin while this guest still filters by the old layer.
-  await waitForMarker("native-search-changed.txt");
+  await waitForMarker("native-search-new.txt");
   await checkOldLayer();
   await search.fill("Native guest edit");
   await expect(empty).toHaveCount(0);

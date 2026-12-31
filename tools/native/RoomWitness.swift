@@ -3671,8 +3671,11 @@ extension Board {
     try await save("share-moved", capturePNG: true)
     print("PASS native Share centered the moved pin at 150% and retained the local draft")
 
+    _ = try await waitForMarker("browser-filtered.txt")
+    try checkReplyFocus()
     guard let search = find(controls, "room-comment-search") as? NSSearchField,
           search.accessibilityLabel() == "Search comments", !search.isHiddenOrHasHiddenAncestor,
+          search.stringValue.isEmpty, list.string.contains(pin.text),
           window.makeFirstResponder(search), let query = search.currentEditor() as? NSTextView
     else { throw Failure("Missing native Share search after the move") }
     func searchLayer(_ name: String, matches: Bool) throws {
@@ -3696,7 +3699,6 @@ extension Board {
     try searchLayer("Browser host layer", matches: false)
     try await save("search-old", capturePNG: true)
     try searchLayer("Native guest edit", matches: true)
-    try writeMarker("native-search-changed.txt")
     try await save("search-new", capturePNG: true)
     print("PASS native Share found the moved pin only by its new layer")
     _ = try await waitForMarker("interop-done.txt")
