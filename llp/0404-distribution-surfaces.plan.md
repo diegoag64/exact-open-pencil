@@ -20,6 +20,7 @@
 | `0404/local-diagnostics` | Web General settings defaults local diagnostics on. Disabling it preserves earlier FIG failures and stops recording across windows and reload. Re-enabling records a failed Save Copy write. The sink sees no reports or usage requests. (Step 6) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/clear-diagnostics` | Web General settings confirms before clearing local events. Cancel preserves them, failed deletion allows retry and clearing preserves the recording preference and saved FIG copy. (Step 7) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/diagnostics-retention` | Lowering web retention keeps the newest events across reload, even with recording off. Invalid or unwritable limits leave the log intact and failed pruning allows retry. (Step 8) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
+| `0404/diagnostics-stats` | Web General settings shows the local event count and rounded JSON size after recording, pruning and clearing, including in a second open panel. (Step 9) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -117,5 +118,14 @@ failed the replay. The capture shows the persisted limit of 50.
 Exact Contract, web, macOS and test passed. Hostless verify retained
 the Step 7 findings.
 
-Next open step: show the local diagnostics event count and size in web
-settings and check both after recording, pruning and clearing (Step 9).
+[Diagnostics count and size](../evidence/0404.md#step-9-diagnostics-count-and-size)
+adds the missing summary beside Clear. In Chromium and WebKit pruning
+reduced 100 events at 28 KB to 50 at 15 KB. Recording in a second tab
+changed the size to 14 KB at the same count. Clearing left the empty
+JSON list at 1 KB. Counting UTF-8 bytes or dropping the cross-window
+notification failed the replay. The capture shows the pruned log after
+reload. Exact Contract, web, macOS and test passed. Hostless verify
+retained the Step 8 findings. Native diagnostics remain open.
+
+Next open step: inspect recent local events in web settings and verify
+that clearing removes the displayed entries (Step 10).
