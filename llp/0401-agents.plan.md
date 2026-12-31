@@ -29,6 +29,8 @@
 
 **Step 13.** Edit X while Regenerate shows a replacement move. Check that the preview vanishes, a late commit is refused as stale and document Undo reaches the manual edit. Preserve out-of-order commits within one reply.
 
+**Step 14.** Regenerate after the stale refusal. Reuse the refused call ID, preview on the manual edit and deliver the fresh commit twice. Require one move, Undo reply back to X 96 and the earlier refusal still visible.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -57,4 +59,6 @@
 
 [Step 13 evidence](../evidence/0401.md#step-13-edit-during-a-replacement-preview) records the overwrite when commit used the latest revision. The call now keeps its preview's base revision across manual edits. The offline trials check stale refusal, the card at X 96 and the undo boundary.
 
-Next, regenerate after a stale refusal and check that a fresh preview can commit once over the manual edit and Undo reply restores it. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 14 evidence](../evidence/0401.md#step-14-regenerate-after-a-stale-refusal) covers the fresh turn in the engine, both browsers and background AppKit. The earlier probes stopped at document history after the refusal.
+
+Next, stop a fresh retry during preview and check that its late commit cannot affect a subsequent retry with the same call ID. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
