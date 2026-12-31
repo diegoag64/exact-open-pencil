@@ -120,6 +120,8 @@ extension Board {
     _ = try await companion.next("abort")
     try await wait("Stop") { last()?["state"] as? String == "stopped" && calls() == ["committed", "discarded"] }
     activate(a)
+    // The Exact tab strip consumes emitSelected on the next render.
+    try await Task.sleep(for: .milliseconds(150))
     try expect(positioned(state, 2, 340), "Stopped reply lost committed move")
     try capture("moved")
 
@@ -144,9 +146,13 @@ extension Board {
 
     try await host.control("send", prompt: "Move card")
     let failed = try await companion.open(revision: 1)
+    try await failed(["type": "event", "event": ["type": "commit", "callId": "delete",
+                                                  "intent": ["kind": "delete", "id": card.id]] as [String: Any]])
     try await failed(move("preview", "one", 400))
     try await failed(["type": "error"])
-    try await wait("companion failure") { last()?["state"] as? String == "failed" && calls() == ["discarded"] }
+    try await wait("companion failure") {
+      last()?["state"] as? String == "failed" && calls() == ["refused", "discarded"]
+    }
     try await host.control("send", prompt: "Move card")
     let final = try await companion.open(revision: 1)
     try await wait("idle turn") { !host.acting && last()?["state"] as? String == "streaming" }
@@ -172,7 +178,9 @@ extension Board {
     try await wait("parked stream") { !other.acting }
     closeInactive(b)
     try await late(move("commit", "late", 600))
+    guard let engine else { throw Failure("Missing original engine") }
+    let live: Snapshot = try await engine.request(["op": "automationSnapshot"])
     try expect(parked.closed && other.state == nil && agent(in: b) == nil &&
-               positioned(state, 5, 40), "Late reply survived tab close")
+               positioned(state, 5, 40) && positioned(live, 5, 40), "Late reply survived tab close")
   }
 }
