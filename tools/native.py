@@ -4390,8 +4390,8 @@ def verify_diagnostics(product, folder, visual_out=None):
     issues = [event for event in newest if event["level"] in ("warning", "error")]
     warnings = [event for event in issues if event["category"] == "ai"]
     renderer = [event for event in newest if event["category"] == "renderer"]
-    problems = ";press:diagnostics-problems;wait:300"
-    ai = ";select:diagnostics-category:ai;wait:350"
+    problems = ";focus:diagnostics-problems;press:diagnostics-problems;wait:300"
+    ai = ";focus:diagnostics-category;select:diagnostics-category:ai;wait:350"
     debug = ";select:diagnostics-category:renderer;wait:350"
     expand_error = f";press:diagnostic-{newest[0]['id']};wait:300"
     expand_tool = f";press:diagnostic-{warnings[0]['id']};wait:300"
@@ -4406,7 +4406,7 @@ def verify_diagnostics(product, folder, visual_out=None):
         assert ("Show more" in texts) == (shown < len(matches)), trial
         progress = [t for t in texts if re.fullmatch(r"\d+ of \d+", t)]
         assert progress == ([f"{shown} of {len(matches)}"] if shown < len(matches) else []), trial
-        assert ("No events match these filters." in texts) == (not matches), trial
+        assert ("No events match these filters." in texts) == (bool(expected) and not matches), trial
         assert [t for t in texts if t in (overflow, failed)] == ([error] if error else []), trial
         assert ("Retry" in texts) == (error == overflow), trial
         if expected:
@@ -4417,7 +4417,7 @@ def verify_diagnostics(product, folder, visual_out=None):
             else:
                 assert json.loads(log.read_bytes()) == expected, trial
         else:
-            assert "Errors and warnings" not in texts and not log.exists(), trial
+            assert cleared in texts and "Errors and warnings" not in texts and not log.exists(), trial
         assert sibling.read_bytes() == b"other storage record" and fixture.read_bytes() == original
         assert preference.read_text() == "true"
         return texts
@@ -4425,7 +4425,9 @@ def verify_diagnostics(product, folder, visual_out=None):
     filtered("older", more, newest, 40)
     texts = filtered("level", more + expand_error + problems, issues, 20, focus="diagnostics-problems")
     assert {"Error: TypeError", "errorName: TypeError · source: window"} <= set(texts)
-    texts = filtered("category", problems + more + ai, warnings, 20)
+    texts = filtered("category", more + expand_error + problems + more + ai, warnings, 20,
+                     focus="diagnostics-category")
+    assert texts[texts.index("All categories") - 1] == "ai"
     assert "errorName: TypeError · source: window" not in texts
     assert "Tool failed: get_selection" in texts and "Tool failed: ?" in texts
     selected = problems + ai + expand_tool
@@ -4438,9 +4440,11 @@ def verify_diagnostics(product, folder, visual_out=None):
     assert {"Erreurs et avertissements", "IA", "Moteur de rendu", tool_fields} <= set(french)
     assert french.count("Échec de l’outil : get_selection") == 23 and "Afficher plus" not in french
     (work / "language.txt").write_text("en")
-    texts = filtered("empty", selected + debug, [], 0)
+    texts = filtered("empty", selected + debug, [], 0, focus="diagnostics-category")
+    assert texts[texts.index("All categories") - 1] == "renderer"
     assert tool_fields not in texts
     filtered("renderer", problems + debug + ";press:diagnostics-all;wait:300", renderer, 20)
+    filtered("all", problems + ai + more + ";select:diagnostics-category:all;wait:350", issues, 20)
     filtered("reopen", selected + more + ";press:app-settings-done;wait:400;" + show, newest, 20)
     filtered("cancel", selected + ask + ";press:cancel-diagnostics;wait:300", warnings, 20,
              focus="settings-clear-diagnostics")
