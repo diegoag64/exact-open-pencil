@@ -109,6 +109,130 @@ async function events(page) {
   });
 }
 
+// Use the same faults for the reference recorder and the published window.
+export async function runtimeBurst(reference) {
+  const failure = Object.assign(new TypeError("Cannot load https://example.test/app.js?q=PRIVATE_QUERY for PRIVATE_MAIL@example.test"), {
+    code: 42, stack: "TypeError: Bearer PRIVATE_KEY\n    at draw (file:///Users/PRIVATE_USER/app.js:42:9)",
+  });
+  const provider = Object.assign(new Error("PRIVATE_PROMPT"), {
+    name: "AI_InvalidPromptError", stack: "AI_InvalidPromptError: PRIVATE_PROMPT\n    at send (chat.js:2:4)",
+  });
+  const fallback = "password=PRIVATE_VALUE";
+  for (let i = 0; i < 2; i++) {
+    if (reference) {
+      fixture.recordRuntimeError(failure, "window");
+      fixture.recordRuntimeError(fallback, "window");
+    } else {
+      dispatchEvent(new ErrorEvent("error", { error: failure, message: "PRIVATE_UNUSED" }));
+      dispatchEvent(new ErrorEvent("error", { message: fallback }));
+    }
+  }
+  if (reference) return fixture.recordRuntimeError(provider, "rejection");
+  dispatchEvent(new ErrorEvent("error", { message: "ResizeObserver loop completed with undelivered notifications." }));
+  // Let the browser surface the rejection. Suppress its default console report in the test only.
+  await new Promise(resolve => {
+    window.addEventListener("unhandledrejection", event => {
+      event.preventDefault();
+      resolve();
+    }, { once: true });
+    Promise.reject(provider);
+  });
+  await navigator.locks.request("open-pencil-diagnostics", () => {});
+}
+
+export function checkRuntime(log, appSession, appVersion) {
+  assert.equal(log.length, 3);
+  assert.doesNotMatch(JSON.stringify(log), /PRIVATE_/);
+  const expected = {
+    TypeError: { source: "window", errorCode: "42",
+      message: "Cannot load https://example.test/app.js for [redacted]",
+      stack: "TypeError: Bearer [redacted]\n    at draw (file:///Users/~/app.js:42:9)" },
+    UnknownError: { source: "window", errorCode: null, message: "password=[redacted]", stack: null },
+    AI_InvalidPromptError: { source: "rejection", errorCode: null, message: null,
+      stack: "AI_InvalidPromptError: [redacted]\n    at send (chat.js:2:4)" },
+  };
+  for (const { id, timestamp, ...event } of log) {
+    assert.match(id, /^[a-f0-9-]{36}$/);
+    assert(Number.isFinite(timestamp));
+    const { errorName } = event.attributes;
+    assert.deepEqual(event, {
+      name: "runtime.error", category: "runtime", level: "error",
+      attributes: { errorName, ...expected[errorName], info: null, appSession, appVersion },
+    });
+    delete expected[errorName];
+  }
+  assert.deepEqual(expected, {});
+}
+
+export async function exerciseRuntime(context, origin, expect, capture) {
+  const page = await context.newPage();
+  await page.goto(origin);
+  await page.getByTestId("welcome-skip").click();
+  await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
+  await page.evaluate(runtimeBurst, false);
+  const log = await events(page);
+  const session = log[0]?.attributes.appSession;
+  checkRuntime(log, session, "Exact port");
+  assert.match(session, /^[a-f0-9-]{36}$/);
+  const settings = await context.newPage();
+  await settings.goto(origin);
+  await settings.getByTestId("settings-open").click();
+  await expect(rows(settings)).toHaveCount(3);
+  await rows(settings).filter({ hasText: "TypeError" }).press("Enter");
+  await expect(details(settings)).toContainText("Cannot load https://example.test/app.js for [redacted]");
+  const stack = settings.getByTestId("diagnostics-stack");
+  await expect(stack).toHaveText(log.find(e => e.attributes.errorName === "TypeError").attributes.stack);
+  if (capture) {
+    await details(settings).evaluate(element => element.scrollIntoView({ block: "center" }));
+    await settings.screenshot({ path: capture });
+  }
+  await toggle(settings).click();
+  await page.reload();
+  // The static settings button can precede the workspace listeners.
+  await page.locator("html[data-interface-scale]").waitFor({ state: "attached" });
+  assert.equal(await page.evaluate(() => {
+    let inspected = false;
+    const error = new Error("PRIVATE_DISABLED");
+    Object.defineProperty(error, "code", { get() { inspected = true; } });
+    dispatchEvent(new ErrorEvent("error", { error }));
+    return inspected;
+  }), false);
+  await page.evaluate(runtimeBurst, false);
+  assert.deepEqual(await events(page), log);
+  await toggle(settings).click();
+  await page.evaluate(runtimeBurst, false);
+  const resumed = (await events(page)).filter(event => event.attributes.appSession !== session);
+  checkRuntime(resumed, resumed[0]?.attributes.appSession, "Exact port");
+  assert.match(resumed[0].attributes.appSession, /^[a-f0-9-]{36}$/);
+  await expect(rows(settings)).toHaveCount(6);
+
+  await page.clock.setFixedTime(new Date("2026-10-12T12:00:02Z"));
+  await page.evaluate(async () => {
+    const report = error => dispatchEvent(new ErrorEvent("error", { error }));
+    report("password=PRIVATE_CHANGED");
+    report(Object.assign(new Error("PRIVATE_RESPONSE"), {
+      name: "RequestError", code: -32603, stack: "PRIVATE_AGENT_STACK",
+    }));
+    report(Object.assign(new Error("x ".repeat(255)), {
+      name: "PRIVATE_NAME@example.test", code: "token=PRIVATE_CODE",
+      stack: "frame\n".repeat(26),
+    }));
+    await navigator.locks.request("open-pencil-diagnostics", () => {});
+  });
+  const all = await events(page);
+  assert.equal(all.length, 9);
+  assert.doesNotMatch(JSON.stringify(all), /PRIVATE_/);
+  const attributes = all.map(event => event.attributes);
+  assert.equal(attributes.filter(a => a.message === "password=[redacted]").length, 3);
+  const agent = attributes.find(a => a.errorName === "RequestError");
+  assert.equal(agent.message, null);
+  assert.equal(agent.stack, null);
+  const custom = attributes.find(a => a.errorName === "[redacted]");
+  assert.equal(custom.errorCode, "token=[redacted]");
+  assert.equal(custom.message, "x ".repeat(250));
+  assert.equal(custom.stack, Array(25).fill("frame").join("\n"));
+}
+
 async function savedCopy(page) {
   return page.evaluate(async () => {
     const file = await new Promise((resolve, reject) => {
