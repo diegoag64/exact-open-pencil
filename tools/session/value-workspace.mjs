@@ -1220,6 +1220,18 @@ try {
   await dayCss.press("Enter");
   assert.equal(await dayCss.inputValue(), "var(--computed-width) + 1rem");
   assert.deepEqual(await range(dayCss), [true, 21, 21]);
+  await dayCss.fill("var(--radius) + 1rem");
+  await dayCss.evaluate(input => input.setSelectionRange(9, 9));
+  await dayCss.press("Control+Space");
+  await dayCss.press("Enter");
+  assert.equal(await dayCss.inputValue(), "var(--radius) + 1rem");
+  assert.deepEqual(await range(dayCss), [true, 13, 13]);
+  await dayCss.fill("clamp(1rem, 4vw, 2rem)");
+  await dayCss.evaluate(input => input.setSelectionRange(3, 3));
+  await dayCss.press("Control+Space");
+  await dayCss.press("Enter");
+  assert.equal(await dayCss.inputValue(), "clamp(1rem, 4vw, 2rem)");
+  assert.deepEqual(await range(dayCss), [true, 6, 6]);
   await dayCss.fill("");
   await dayCss.pressSequentially("mi");
   await dayCss.press("ArrowLeft");

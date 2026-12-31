@@ -55,11 +55,17 @@ function completionRange(input, explicit) {
   const paren = tokens.at(typed ? -2 : -1);
   const name = tokens.at(typed ? -3 : -2);
   const term = typed ? last.text : "";
-  if (paren?.text === "(" && name?.text === "var" && name.to === paren.from) {
-    return { caret, term, from: name.from, to: value[caret] === ")" ? caret + 1 : caret, variablesOnly: true };
+  const variablesOnly = paren?.text === "(" && name?.text === "var" && name.to === paren.from;
+  // Filter by the prefix but replace the whole identifier, even mid-name.
+  let to = caret;
+  if (typed || variablesOnly || value.startsWith("--", caret))
+    to += value.slice(caret).match(/^[\w\u0080-\uFFFF-]*/)[0].length;
+  if (variablesOnly) {
+    if (value[to] === ")") to++;
+    return { caret, term, from: name.from, to, variablesOnly };
   }
   if (typed || explicit || !last || last.kind === "separator" || last.kind === "operator" || last.text === "(")
-    return { caret, term, from: caret - term.length, to: caret, variablesOnly: false };
+    return { caret, term, from: caret - term.length, to, variablesOnly: false };
 }
 
 function createControls(row, variable, mode) {
@@ -147,7 +153,8 @@ function showReferences(editor, references, catalog, labels, modeLabel) {
     if (moved()) return close();
     const { insert } = option.dataset;
     const from = completion?.from ?? input.selectionStart;
-    const to = completion?.to ?? input.selectionEnd;
+    let to = completion?.to ?? input.selectionEnd;
+    if (completion?.term && insert.endsWith("(") && input.value[to] === "(") to++;
     input.focus();
     close();
     input.setSelectionRange(from, to);
