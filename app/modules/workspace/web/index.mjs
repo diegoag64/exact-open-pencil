@@ -6449,10 +6449,10 @@ class Workspace {
     if (this.clearingDiagnostics || !page || page.limit >= page.events.length) return;
     const offset = page.limit;
     page.limit += diagnosticsPageSize;
-    this.publishDiagnostics(offset);
+    this.publishDiagnostics("added", offset);
   }
-  publishDiagnostics(offset = 0) {
-    const { events, limit, status, count, size } = this.diagnosticsPage;
+  publishDiagnostics(status, offset = 0) {
+    const { events, limit, count, size } = this.diagnosticsPage;
     const rows = recentDiagnostics(events.slice(offset, limit), this.language);
     const more = limit < events.length ? events.length : "";
     // A refresh replaces all visible rows. Stage it in page-sized batches so
@@ -6463,7 +6463,7 @@ class Workspace {
       this.events.emit("diagnosticsLog", ["partial", ...batch].join("\n"));
       start += diagnosticsPageSize;
     }
-    const summary = [status, count, size, more, offset ? "added" : ""].join("|");
+    const summary = [status, count, size, more].join("|");
     this.events.emit("diagnosticsLog", [summary, ...rows.slice(start)].join("\n"));
   }
   async refreshDiagnostics(empty = "empty") {
@@ -6480,8 +6480,8 @@ class Workspace {
       const size = Math.ceil(JSON.stringify(events).length / 1024);
       const failures = events.filter(event => event.name === "document.operation.failed" && event.attributes);
       const limit = failures.length && this.diagnosticsPage ? this.diagnosticsPage.limit : diagnosticsPageSize;
-      this.diagnosticsPage = { events: failures, limit, status, count, size };
-      this.publishDiagnostics();
+      this.diagnosticsPage = { events: failures, limit, count, size };
+      this.publishDiagnostics(status);
     } catch {
       if (read !== this.diagnosticsRead) return;
       // Let the user try clearing even when the log cannot be read.

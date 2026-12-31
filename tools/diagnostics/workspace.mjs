@@ -195,6 +195,9 @@ async function retention(settings, writer, failure, expect, capture, pagingCaptu
   await field.press("Enter");
   await settings.getByTestId("retention-prune-error").waitFor();
   await checkStats(settings, expect, 100, 28);
+  await more(settings).click();
+  await checkStats(settings, expect, 100, 28, 40);
+  await expect(settings.getByTestId("retention-retry")).toBeVisible();
   assert.equal(await stored(), "50");
   assert.deepEqual(await events(settings), initial.slice(-100));
   await settings.reload();
@@ -267,6 +270,9 @@ async function retention(settings, writer, failure, expect, capture, pagingCaptu
   await writer.getByRole("button", { name: "Clear", exact: true }).click();
   await writer.getByTestId("diagnostics-clear-error").waitFor();
   await checkStats(writer, expect, 50, 14, 40);
+  await more(writer).click();
+  await checkStats(writer, expect, 50, 14, 50);
+  await expect(writer.getByTestId("diagnostics-clear-error")).toBeVisible();
   await expect(rows(writer).nth(25)).toHaveAttribute("aria-expanded", "true");
   await writer.getByTestId("settings-clear-diagnostics").click();
   await writer.getByRole("button", { name: "Clear", exact: true }).click();

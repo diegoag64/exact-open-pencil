@@ -223,12 +223,13 @@ component App:
         pendingDiagnostics = pendingDiagnostics.concat(rows)
         pendingExpansion = preserved
       else:
-        diagnosticsLog = part(summary, 0)
         diagnosticsHeader = summary
-        if part(summary, 4) == "added":
+        if part(summary, 0) == "added":
+          // Paging the cached log must preserve any failed Clear or prune.
           diagnosticRows = diagnosticRows.concat(rows)
           focus(match rows.at(0) { case some(entry) => `diagnostic-${entry.id}`, case none => "settings-clear-diagnostics" })
         else:
+          diagnosticsLog = part(summary, 0)
           diagnosticRows = pendingDiagnostics.concat(rows)
           pendingDiagnostics = []
           pendingExpansion = false
