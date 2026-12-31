@@ -1353,7 +1353,7 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
     const parts = plainCopy.addPage("Parts");
     // Both Nested → Violet and Indirect → Contains Pair cross the same page boundary.
     const violet = plainCopy.createNode("COMPONENT", parts.id, { name: "Violet" });
-    plainCopy.createNode("RECTANGLE", violet.id, { name: "Mark" });
+    const mark = plainCopy.createNode("RECTANGLE", violet.id, { name: "Mark" });
     const nested = plainCopy.createNode("COMPONENT", choices.id, { name: "Nested" });
     plainCopy.createInstance(violet.id, nested.id);
     const cyclic = plainCopy.createNode("COMPONENT", parts.id, { name: "Contains Pair" });
@@ -1565,6 +1565,76 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
         file.close();
       }
     };
+    const editMark = async (file, reference) => {
+      const editing = bindDocument("edit Violet", file.graph);
+      const view = editing.attach("writer");
+      const name = "Show mark";
+      // Compare the actual child lists with a full parse, restricting only Core's
+      // pending Choices page to the one root already needed by the two badges.
+      const layers = (design, pending = false) => {
+        const rows = [];
+        const visit = id => {
+          const node = design.getNode(id);
+          rows.push({ id, parent: node.parentId, component: node.componentId, name: node.name, visible: node.visible });
+          const children = pending && id === choices.id ? [nested.id] : node.childIds;
+          children.forEach(visit);
+        };
+        for (const page of design.getPages()) visit(page.id);
+        equal(new Set(rows.map(row => row.id)).size, rows.length);
+        return rows;
+      };
+      const compare = (design, visible, { pending = false, core = reference.graph } = {}) => {
+        reference.flushComponentSync();
+        const expected = layers(core, pending);
+        const marks = expected.filter(row => row.name === "Mark");
+        equal(marks.map(mark => mark.visible), Array(pending ? 4 : 5).fill(visible));
+        equal(layers(design), expected);
+        equal(read(design), read(core));
+        if (core.getNode(violet.id).componentPropertyDefinitions.length) {
+          const [definition] = design.getNode(violet.id).componentPropertyDefinitions;
+          equal([definition.name, definition.type, definition.defaultValue], [name, "BOOLEAN", String(visible)]);
+          equal(design.getNode(mark.id).componentPropertyReferences, [{ propertyId: definition.id, field: "VISIBLE" }]);
+        }
+      };
+      try {
+        send(view, { kind: "page", id: parts.id });
+        equal(file.pending(parts.id), false);
+        equal(file.pending(choices.id), true);
+        compare(file.graph, true, { pending: true });
+        const { propertyId } = send(view, { kind: "componentPropertyExpose", id: mark.id, name });
+        const key = reference.exposeComponentProperty(mark.id, "VISIBLE", name);
+        send(view, { kind: "componentPropertyDefault", id: violet.id, propertyId, value: "false" });
+        equal(reference.setComponentPropertyDefault(violet.id, key, "false"), true);
+        equal(file.pending(choices.id), true);
+        compare(file.graph, false, { pending: true });
+        send(view, { kind: "page", id: choices.id });
+        equal(file.pending(choices.id), false);
+        compare(file.graph, false);
+        for (const command of [undo, redo]) {
+          send(view, command);
+          reference.undo[command.kind]();
+          compare(file.graph, command === undo);
+        }
+        const saved = (await file.save()).data;
+        const records = parseFigBuffer(saved.slice().buffer).nodeChanges;
+        equal(new Set(records.map(record => JSON.stringify(record.guid))).size, records.length);
+        const reopened = await parseFigFile((await figFormat.writeDocument(reference.graph)).data);
+        compare(await parseFigFile(saved), false, { core: reopened });
+        const copy = await openArchive(saved);
+        try {
+          await copy.load(pairs.id);
+          checkPending(copy, nested);
+          await copy.load(parts.id);
+          compare(copy.graph, false, { core: reopened, pending: true });
+          await copy.load(choices.id);
+          compare(copy.graph, false, { core: reopened });
+        } finally {
+          copy.close();
+        }
+      } finally {
+        editing.close();
+      }
+    };
     for (const choice of safe) {
       const reference = createEditor({ graph: await parseFigFile(initial) });
       try {
@@ -1575,6 +1645,7 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
           await file.load(pairs.id);
           checkPending(file, choice);
           equal(read(file.graph), read(reference.graph));
+          if (choice === nested) await editMark(file, reference);
         } finally {
           file.close();
         }
