@@ -239,8 +239,13 @@ Paste. Shadow colors follow the destination document profile. An
 unsupported effect or malformed shadow rejects the whole batch before
 writing the clipboard or changing the destination.
 
+[Step 33 inner shadow clipboard](../evidence/0209.md#step-33)
+preserves ordinary unbound inner shadows through Kiwi Copy, Cut and
+Paste, including their order alongside drop shadows and their color
+in the destination profile. Malformed shadows, unsupported effects
+and effect references refuse the whole batch without flattening it.
+
 Next, verify the remaining transfer boundaries below.
-Verify inner shadow transfer separately before enabling it.
 Verify live search, placement and reporting on both hosts when service
 keys are available.
 Vector point editing inside mixed frames and verification against live

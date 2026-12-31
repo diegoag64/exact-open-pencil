@@ -8,12 +8,12 @@ import { createSVGNodes, loadSVGStyles } from "@open-pencil/core/io/formats/svg"
 // The icons barrel also loads symbol fonts, which this worker does not use.
 import { createIconifyProvider } from "../node_modules/@open-pencil/core/dist/icons/provider.js";
 import { placeIcon } from "../node_modules/@open-pencil/core/dist/icons/render.js";
-import { materializeFigFragment } from "@open-pencil/fig";
+import { effectiveFigmaRawNodeFields, materializeFigFragment } from "@open-pencil/fig";
 import { parseFigmaClipboard } from "@open-pencil/fig/clipboard";
 import { convertFontFeatures, FONT_FEATURE_DEFAULTS, forEachImageReference, modeledEffectType } from "@open-pencil/fig/node-change";
 import { initCodec } from "@open-pencil/kiwi/fig/codec";
 import { figFileKind, decompressFigKiwiDataAsync } from "@open-pencil/kiwi/fig/container";
-import { guidToString } from "@open-pencil/kiwi/fig/guid";
+import { guidToString, isUnsetGuid } from "@open-pencil/kiwi/fig/guid";
 import { ByteBuffer, compileSchema, decodeBinarySchema } from "@open-pencil/kiwi/schema-runtime";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { collectionAssetKey, variableAssetKey } from "@open-pencil/scene-graph/asset-keys";
@@ -71,6 +71,7 @@ const strings = ["name", "text", "fontFamily", "fontStyle", "textAlignHorizontal
   "textDirection", "textAutoResize"];
 const colorKeys = ["r", "g", "b", "a"];
 const offsetKeys = ["x", "y"];
+const shadowTypes = new Set(["DROP_SHADOW", "INNER_SHADOW"]);
 const shadowKeys = new Set(["type", "color", "offset", "radius", "spread", "visible", "blendMode", "showShadowBehindNode"]);
 const matrixKeys = ["m00", "m01", "m02", "m10", "m11", "m12"];
 const arcKeys = ["startingAngle", "endingAngle", "innerRadius"];
@@ -241,13 +242,13 @@ function stroke(item) {
   return result;
 }
 
-function dropShadow(effect, wire) {
+function shadow(effect, wire) {
   if (!effect || typeof effect !== "object" || Array.isArray(effect) || effect.type === undefined) throw bad();
-  if (effect.type !== "DROP_SHADOW" ||
+  if (!shadowTypes.has(effect.type) ||
       Object.keys(effect).some(key => !shadowKeys.has(key) && effect[key] !== undefined)) throw unsupportedEffect();
   if (wire && Object.hasOwn(effect, "blendMode") && !blendModes.has(effect.blendMode)) throw bad();
   return {
-    type: "DROP_SHADOW",
+    type: effect.type,
     color: effect.color === undefined ? normalizeColor() : paintRecord(effect.color, colorKeys, unsupportedEffect),
     offset: effect.offset === undefined ? { x: 0, y: 0 } : paintRecord(effect.offset, offsetKeys, unsupportedEffect),
     radius: 0, spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: true,
@@ -258,16 +259,21 @@ function dropShadow(effect, wire) {
   };
 }
 
-function dropShadows(effects, wire = false) {
+function shadows(effects, wire = false) {
   if (!Array.isArray(effects)) throw bad();
-  return Array.from(effects, effect => dropShadow(effect, wire));
+  return Array.from(effects, effect => shadow(effect, wire));
+}
+
+function validateEffectStyle(style) {
+  if (style?.guid ? !isUnsetGuid(style.guid) : style?.assetRef) throw unsupportedEffect();
 }
 
 function validateWireEffects(nodeChanges) {
   const pending = [...nodeChanges];
   while (pending.length) {
     const change = pending.pop();
-    if (change.effects !== undefined) dropShadows(change.effects, true);
+    validateEffectStyle(change.styleIdForEffect);
+    if (change.effects !== undefined) shadows(change.effects, true);
     for (const nested of change.symbolData?.symbolOverrides ?? []) pending.push(nested);
     for (const nested of change.derivedSymbolData ?? []) pending.push(nested);
   }
@@ -366,10 +372,10 @@ function layer(node) {
     ...fields(node, ["boundVariables", "variableModes"], referenceRecord),
     ...fields(node, ["variableBindingScales"], recordOf(Number.isFinite)),
   };
-  if ([result.boundVariables, result.variableBindingScales].some(record =>
+  if (node.effectStyleId != null || [result.boundVariables, result.variableBindingScales].some(record =>
     Object.keys(record ?? {}).some(key => key.startsWith("effects/")))) throw unsupportedEffect();
   if (node.effects !== undefined) {
-    const effects = dropShadows(node.effects);
+    const effects = shadows(node.effects);
     if (effects.length) result.effects = effects;
   }
   const vector = vectorTypes.has(node.type);
@@ -447,6 +453,11 @@ function capture(node, graph) {
   const rawEffects = node.source?.fig?.rawNodeFields.effects;
   if (rawEffects !== undefined && (!Array.isArray(rawEffects) ||
       rawEffects.some(effect => !modeledEffectType(effect?.type)))) throw unsupportedEffect();
+  if (rawEffects !== undefined || node.source?.fig?.rawNodeFields.styleIdForEffect !== undefined) {
+    const fields = effectiveFigmaRawNodeFields(node);
+    validateEffectStyle(fields.styleIdForEffect);
+    if (fields.effects !== undefined) shadows(fields.effects, true);
+  }
   const props = layer(node);
   if (node.type === "GROUP" && ![node.x, node.y].every(finiteFloat)) throw bad();
   if (node.type === "BOOLEAN_OPERATION" && graph.getChildren(node.id).some(child => !booleanOperand(child.type)))
