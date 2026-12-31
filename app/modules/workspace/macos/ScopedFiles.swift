@@ -125,6 +125,12 @@ actor ScopedFileRecords {
     return (events.count, (length + 1023) / 1024)
   }
 
+  func clearDiagnostics() throws {
+    // Revalidate the log in case it became unreadable while confirmation was open.
+    guard try !readDiagnostics().isEmpty else { return }
+    try delete(diagnosticsLog)
+  }
+
   // Serialize the read and atomic replacement across windows. The engine's
   // raw error can quote private data, so it never enters this API.
   func recordFIGOpenFailure() async throws {
