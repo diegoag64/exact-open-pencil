@@ -70,7 +70,8 @@ function popoverDocument(generateId, fixture) {
       width: 240, height: 160, componentPropertyValues: { Open: value, Interaction: interaction },
     });
     const trigger = graph.createNode("FRAME", component.id, {
-      name: initiallyOpen && index ? "Open trigger" : "Trigger",
+      // The closed trigger reuses the open panel's layer name.
+      name: initiallyOpen && !index ? "Panel" : "Trigger",
       x: 48, y: 8, width: 144, height: 48, cornerRadius: 10,
       componentPropertyReferences: slot("target"), fills: solid(...colors[interaction]),
     });

@@ -29,9 +29,10 @@ function isOverlay(kind) {
   return kind === "tooltip" || kind === "popover";
 }
 
-function playableControl({ kind, parts }) {
+function playableControl({ kind, parts, openParts = parts }) {
   return kind === "button" || kind === "switch" ||
-    (isOverlay(kind) && Boolean(parts?.trigger && parts.content && parts.trigger !== parts.content));
+    (isOverlay(kind) && Boolean(parts?.trigger && parts.trigger !== parts.content &&
+      openParts?.content && openParts.trigger !== openParts.content));
 }
 
 // openedControls appends controls found only in the other variant. Place
@@ -68,8 +69,10 @@ export function playbackControls(graph, rootId, { behaviourControls, openedContr
       const initiallyOpen = control.booleans.open.designed;
       const closed = initiallyOpen ? other.get(path) : designed.get(path);
       const opened = initiallyOpen ? designed.get(path) : other.get(path);
+      // Slots can reuse a path across layouts. Only the closed layout's
+      // own content slot may be hidden when closing the overlay.
       if (opened?.parts.content) controls.set(path, {
-        ...control, parts: { ...control.parts, ...closed?.parts },
+        ...control, parts: closed?.parts ?? control.parts,
         openParts: opened.parts, reveal: opened.reveal,
       });
     }
@@ -166,7 +169,7 @@ export function createBehaviourSession(graph, rootId, resolvers) {
     const preview = project(graph, rootId, current);
     // Unbound content may be visible in the design even when the overlay is closed.
     for (const [path, control] of controls) {
-      if (!isOverlay(control.kind) || states.get(path).open) continue;
+      if (!isOverlay(control.kind) || states.get(path).open || !control.parts.content) continue;
       const content = findLayerByPath(preview, rootId, control.parts.content);
       if (content?.visible) preview.updateNodePreview(content.id, { visible: false });
     }
