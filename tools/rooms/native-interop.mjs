@@ -4,6 +4,8 @@ import { readFile, rename, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join, resolve, sep } from "node:path";
 import { chromium, expect } from "@playwright/test";
+import { figFormat } from "@open-pencil/core/io";
+import { SceneGraph } from "@open-pencil/scene-graph";
 import { attachMqttRelay } from "./mqtt-relay.mjs";
 import { startStunServer } from "./stun-server.mjs";
 
@@ -432,9 +434,11 @@ async function checkConversation(page, panel) {
       const row = thread.nth(index).getByRole("button", { name: entry.author + ": " + entry.text, exact: true });
       await expect(row).toBeVisible();
       await expect(row).toHaveAttribute("data-thread", entry.id);
-      await expect(row).toContainText("#" + entry.number + " ·");
+      const place = "#" + entry.number + " · " + entry.displayPageName;
+      await expect(row.locator("small")).toHaveText(place);
+      await expect(row).toHaveAccessibleDescription(place);
     }
-    await expect(pin).toHaveCount(2);
+    await expect(pin).toHaveCount(state.comments.filter(entry => entry.pageId === state.page).length);
     assert.deepEqual(await snapshot(), state, "Browser sort changed the document or view");
   }
   await checkOrder("newest", [newer, older], before);
@@ -478,6 +482,65 @@ async function checkConversation(page, panel) {
   await expect(pageDraft).toHaveValue("Keep browser draft");
   assert.equal(await page.evaluate(() => localStorage.getItem("pencil.commentSort")), "newest");
   console.error("PASS browser Share kept independent start order through a live reply and filters");
+
+  // Keep the native guest on Page 1 while this guest posts on a different page.
+  const onlyPage = panel.getByRole("checkbox", { name: "Only current page" });
+  await expect(onlyPage).not.toBeChecked();
+  assert.equal(updated.number, 3);
+  assert.equal(updated.displayPageName, "Page 1");
+  assert.equal(newer.displayPageName, "Page 1");
+  await page.evaluate(() => workspace.command("nextPage"));
+  await page.waitForFunction(() => !workspace.busy && workspace.state.pageName === "Proofs");
+  const camera = { x: 320, y: 120, zoom: 2 };
+  await page.evaluate(view => workspace.navigate(0, view), camera);
+  const second = await snapshot();
+  assert.notEqual(second.page, after.page);
+  assert.deepEqual(second, { ...after, dirty: false, page: second.page, visit: after.visit + 1,
+    selection: [], cameras: [camera] });
+  await expect(pageDraft).toHaveValue("");
+  await pageDraft.fill("Review folio");
+  await panel.getByRole("button", { name: "Post comment" }).click();
+  await expect.poll(snapshot, { timeout }).toMatchObject({
+    busy: false, dirty: true, revision: revision + 1,
+    comments: [updated, newer, { number: 5, pageId: second.page, displayPageName: "Proofs",
+      author: "Browser Indigo", text: "Review folio", x: camera.x, y: camera.y, replies: [] }],
+  });
+  const folio = (await snapshot()).comments.at(-1);
+  assert.ok(folio.id && folio.createdAt > newer.createdAt);
+  await writeMarker("folio.json", JSON.stringify(folio));
+  const posted = { ...second, revision: revision + 1, dirty: true, comments: [updated, newer, folio] };
+  await pageDraft.fill("Keep folio draft");
+  await checkOrder("newest", [folio, newer, updated], posted);
+  await expect(pin).toHaveAccessibleName("Browser Indigo: Review folio");
+  await save("numbers-all", true);
+
+  await onlyPage.check();
+  await checkOrder("newest", [folio], { ...posted, dirty: false });
+  await search.fill("folio");
+  await writeMarker("browser-folio-filtered.txt");
+  const removed = { ...posted, revision: revision + 1, comments: [updated, folio] };
+  await expect.poll(snapshot, { timeout }).toEqual(removed);
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("folio");
+  await expect(onlyPage).toBeChecked();
+  await expect(pageDraft).toHaveValue("Keep folio draft");
+  await expect(pin).toHaveAccessibleName("Browser Indigo: Review folio");
+  await checkOrder("newest", [folio], removed);
+  await save("numbers-filtered", true);
+
+  const savedPair = { ...removed, dirty: false };
+  await onlyPage.uncheck();
+  await checkOrder("newest", [folio], savedPair);
+  await search.fill("");
+  await checkOrder("newest", [folio, updated], savedPair);
+  await expect(pageDraft).toHaveValue("Keep folio draft");
+  await save("numbers-restored", true);
+  await page.evaluate(() => workspace.command("previousPage"));
+  await expect(pageDraft).toHaveValue("Keep browser draft");
+  await checkOrder("newest", [folio, updated], { ...savedPair, page: after.page,
+    visit: second.visit + 1, cameras: after.cameras });
+  await expect(pin).toHaveAccessibleName("Browser Indigo: Move this pin");
+  console.error("PASS browser Share kept document numbers across pages, native deletion and filters");
 }
 
 const server = createServer(serveWorkspace);
@@ -625,7 +688,10 @@ try {
     // Phase 3: Reverse direction — browser shares http://127.0.0.1:<port>/?room=<id>; native joins it.
     await button(panel, "Leave").click();
     await expect(button(page, "Share")).toBeVisible();
-    await page.evaluate(() => workspace.open());
+    const graph = new SceneGraph();
+    graph.addPage("Proofs");
+    const bytes = new Uint8Array((await figFormat.writeDocument(graph)).data);
+    await page.evaluate(data => workspace.open(new File([data], "Review.fig")), bytes);
     await page.waitForFunction(() => !workspace.busy && workspace.state.rows.length === 0);
     await page.evaluate(() => workspace.apply({ kind: "create", name: "Browser host layer", x: 40, y: 80, width: 80, height: 60 }));
     await page.waitForFunction(() => workspace.state.rows.some(row => row.name === "Browser host layer" && row.x === 40));

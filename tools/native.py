@@ -1182,10 +1182,11 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
     assert "PASS native Share found the moved pin only by its new layer" in output, output
     assert "PASS native Only my threads matched the filtered pin after replying" in output, output
     assert "PASS native Share and Reply kept independent start order through a live reply and filters" in output, output
+    assert "PASS native Share and Reply kept document numbers across pages, deletion and filters" in output, output
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { figFormat } from "@open-pencil/core/io";
-      import { commentAnchor, listCommentThreads, readComments } from "@open-pencil/scene-graph/comments";
+      import { commentAnchor, commentThreadNumbers, listCommentThreads, readComments } from "@open-pencil/scene-graph/comments";
       const folder = process.argv[1];
       const ids = await Bun.file(folder + "/conversation.json").json();
       async function readThreads(side, stage, drop) {
@@ -1193,7 +1194,21 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
         const data = await Bun.file(folder + "/" + name).arrayBuffer();
         const { graph } = await figFormat.readDocument({ name, data });
         const threads = readComments(graph);
-        for (const thread of threads) assert.equal(thread.pageId, graph.getPages()[0].id, name);
+        const [first, second] = graph.getPages();
+        if (stage.startsWith("numbers-")) {
+          assert.deepEqual(graph.getPages().map(page => page.name), ["Page 1", "Proofs"], name);
+          assert.deepEqual(threads.map(t => t.pageId), [first.id, first.id, first.id, first.id, second.id], name);
+          const numbers = commentThreadNumbers(threads);
+          assert.deepEqual(threads.map(t => numbers.get(t.id)), [1, 2, 3, 4, 5], name);
+          // The reader strips unknown keys, so inspect the stored records too.
+          const entry = graph.getNode(graph.rootId).pluginData.find(
+            item => item.pluginId === "open-pencil" && item.key === "comments");
+          const stored = JSON.parse(entry.value);
+          assert.deepEqual(stored.map(t => t.id), threads.map(t => t.id), name);
+          assert.ok(stored.every(t => !("number" in t) && !("displayPageName" in t)), name);
+        } else {
+          for (const thread of threads) assert.equal(thread.pageId, first.id, name);
+        }
         if (drop) {
           const thread = threads.at(-1);
           const anchor = commentAnchor(graph, thread.pageId, drop);
@@ -1363,6 +1378,25 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
       assert.deepEqual(afterSort, [...deleted, { ...replied, replies: [reply, live], updatedAt: live.createdAt }, newer]);
       assert.deepEqual(await sortPair("sort-swapped"), afterSort);
       console.log("PASS six sorted Share FIGs preserved creation order, anchors and the later reply");
+
+      async function numberedPair(stage) {
+        const threads = await readThreads("native", stage);
+        assert.deepEqual(threads, await readThreads("browser", stage), stage);
+        return threads;
+      }
+      const all = await numberedPair("numbers-all");
+      assert.deepEqual(all.slice(0, 4), afterSort);
+      const folio = all.at(-1);
+      const expected = await Bun.file(folder + "/folio.json").json();
+      assert.ok(folio.createdAt > live.createdAt && !folio.deleted && !folio.resolved && !folio.nodeId);
+      assert.deepEqual([folio.id, folio.createdAt, folio.author, folio.text, folio.pageName, folio.x, folio.y, folio.replies],
+        [expected.id, expected.createdAt, "Browser Indigo", "Review folio", "Proofs", 320, 120, []]);
+      const filtered = await numberedPair("numbers-filtered");
+      const removed = filtered[3];
+      assert.ok(removed.updatedAt > folio.createdAt);
+      assert.deepEqual(filtered, [...all.slice(0, 3), { ...newer, deleted: true, updatedAt: removed.updatedAt }, folio]);
+      assert.deepEqual(await numberedPair("numbers-restored"), filtered);
+      console.log("PASS six mixed FIGs kept #3 and #5 on separate pages and reserved #1, #2 and #4");
     """, folder], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
@@ -1396,7 +1430,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
             stages = ["native-resolved", "native-reopened", "both-replies", "native-deleted", "browser-deleted",
                       "native-cancel", "native-removed", "browser-cancel", "browser-removed",
                       "pin-start", "pin-canvas", "pin-layer", "share-moved", "search-old", "search-new",
-                      "mine-before", "mine-replied", "sort-before", "sort-replied", "sort-swapped"]
+                      "mine-before", "mine-replied", "sort-before", "sort-replied", "sort-swapped",
+                      "numbers-all", "numbers-filtered", "numbers-restored"]
             if side == "browser":
                 stages.append("confirm")
             for stage in stages:
@@ -1416,6 +1451,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                     capture = visual_out / f"0402-step61-{side}-{stage}.png"
                 elif stage.startswith("sort-"):
                     capture = visual_out / f"0402-step62-{side}-{stage}.png"
+                elif stage.startswith("numbers-"):
+                    capture = visual_out / f"0402-step63-{side}-{stage}.png"
                 else:
                     capture = visual_out / f"0402-step57-{side}-{stage}.png"
                 capture.write_bytes(png)
