@@ -23,6 +23,7 @@ import { guidToString } from "@open-pencil/kiwi/fig/guid";
 import { figArchive, registerFigArchive } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/archive/access.js";
 import { archiveBaseline, archiveChanges } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/archive/changes.js";
 import { loadReaderVariant } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/document-state.js";
+import { readerSessionOptions } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/options.js";
 import { figWriteSchema, parseFigBuffer, patchFigArchive, readStreamBytes, zipStream, readZipDirectory, zipEntryContents } from "@open-pencil/fig";
 import { loadFigDataCompressor, parseFigKiwiChunks } from "@open-pencil/kiwi/fig/container";
 import { ByteBuffer, compileSchema } from "@open-pencil/kiwi/schema-runtime";
@@ -93,10 +94,11 @@ function componentIndex(bytes) {
         interpreter = createOccurrenceInterpreter(nodeChanges);
       }
       try {
-        const occurrence = interpreter.instance(guidToString(record.guid));
+        // Match Core's handling of overrides whose target layer has been deleted.
+        const occurrence = interpreter.instance(guidToString(record.guid), readerSessionOptions([]));
         collectInstanceComponents(occurrence, dependencies);
       } catch {
-        // An unresolved override cannot prove this choice safe.
+        // Ambiguous paths are still fatal in the reader.
         definitions.set(parent, null);
       }
     }

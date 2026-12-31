@@ -3,6 +3,7 @@ import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { figFormat } from "@open-pencil/core/io";
 import { parseFigFile } from "@open-pencil/core/io/formats/fig";
 import { parseFigBuffer, patchFigArchive, readStreamBytes } from "@open-pencil/fig";
+import { stringToGuid } from "@open-pencil/kiwi/fig/guid";
 import {
   materializeLibraryAsset, publishLibraryInDocument, readPublishedLibraryRevision, serializeLibraryRevision,
 } from "@open-pencil/core/library";
@@ -1397,6 +1398,37 @@ export async function sharedSwapSwitchArchiveCase(equal, ids, send) {
         { thumbnailPNG, metaJSON, images: [] }));
     };
     const initial = await bindSlot(buffer, false);
+    // Keep the override to Pair but delete the layer it addresses, as FIG can do.
+    const removed = [stringToGuid(nested.childIds[0])];
+    const stale = await readStreamBytes(patchFigArchive(initial.slice().buffer,
+      { records: [], blobs: [], removed, replaceVariables: false }, { thumbnailPNG, metaJSON, images: [] }));
+    const checkRemovedTarget = async data => {
+      const file = await openArchive(data);
+      const live = file.graph;
+      const editing = bindDocument("removed swap target", live);
+      try {
+        const view = editing.attach("writer");
+        send(view, { kind: "page", id: pairs.id });
+        const outer = live.getNode(editable.id);
+        const [child] = exposedInstances(live, outer);
+        const definitions = componentPropertyDefinitions(live, child);
+        const offered = () => projectPropertyControls(live, pairs.id, outer, {
+          access: "edit", componentPropertyDefinitions: [],
+          exposedInstances: [{ id: child.id, componentPropertyDefinitions: definitions }],
+        }).exposedGroups[0].swaps[0].options.some(option => option.id === swapped.id);
+        equal(offered(), true);
+        equal(live.getNode(swapped.id), undefined);
+        send(view, { kind: "instancePropertySet", id: child.id,
+          propertyId: definitions.find(def => def.name === "Badge").id, value: swapped.id });
+        equal(canCreateInstance(live, swapped.id, child.id), true);
+        equal(live.getChildren(swapped.id)[0].childIds, []);
+        equal(file.pending(choices.id), true);
+      } finally {
+        editing.close();
+        file.close();
+      }
+    };
+    await checkRemovedTarget(stale);
     const step = async (reference, data, choice, property, value, member, count) => {
       const after = { member, assignments: [[true, choice.id]], badges: Array(count).fill(choice.id) };
       const file = await openArchive(data);
