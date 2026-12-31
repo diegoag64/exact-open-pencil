@@ -170,7 +170,8 @@ try {
   else if (mode === "--pages") await verifyPages();
   else if (mode === "--boolean") await verifyBoolean();
   else if (mode === "--strokes") await verifyStrokes();
-  else if (["--drop-shadow", "--inner-shadow", "--foreground-blur", "--background-blur"].includes(mode))
+  else if (["--drop-shadow", "--inner-shadow", "--foreground-blur", "--background-blur",
+    "--progressive-background-blur"].includes(mode))
     await verifyEffect(mode.slice(2));
   else if (mode === "--shapes") await verifyShapes();
   else if (mode === "--groups") await verifyGroups();
@@ -626,7 +627,9 @@ try {
   }
 
   async function verifyEffect(kind) {
-    const inner = kind === "inner-shadow", blur = kind === "foreground-blur", backdrop = kind === "background-blur";
+    const inner = kind === "inner-shadow", blur = kind === "foreground-blur";
+    const progressive = kind === "progressive-background-blur";
+    const backdrop = progressive || kind === "background-blur";
     const name = `${kind}.fig`;
     const layerName = blur || backdrop ? "Blurred rectangle" : "Shadowed rectangle";
     const input = resolve(`.parity/${name}`);
@@ -650,10 +653,13 @@ try {
         name: "${layerName}", x: 40, y: 40, width: 140, height: 100,
         fills: [{ type: "SOLID", color: { r: ${backdrop ? 1 : 0}, g: ${backdrop ? 1 : 0.5}, b: 1, a: 1 },
           visible: true, opacity: ${backdrop ? 0.01 : 1} }],
-        effects: [{ type: "${kind.toUpperCase().replace("-", "_")}",
+        effects: [{ type: "${backdrop ? "BACKGROUND_BLUR" : kind.toUpperCase().replace("-", "_")}",
           color: { r: 0.875, g: 0.125, b: 0.25, a: 1 }, offset: { x: ${inner || blur || backdrop ? 0 : 24},
             y: ${blur || backdrop ? 0 : 20} },
-          radius: ${blur || backdrop ? 16 : 4}, spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: false }],
+          radius: ${progressive ? 26 : blur || backdrop ? 16 : 4}, spread: 0, visible: true, blendMode: "NORMAL",
+          showShadowBehindNode: false,
+          ...(${progressive} ? { progressive: { startRadius: 0, startOffset: { x: 0.5, y: 0.25 },
+            endOffset: { x: 0.5, y: 0.75 } } } : {}) }],
       });
       await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
     `, input], { cwd: source, stdio: "inherit" });
@@ -674,15 +680,23 @@ try {
     const cut = await snapshot(1);
     assert.deepEqual([cut.children, cut.undo], [frame ?? "", "Cut"]);
     await expect(layer(original)).toHaveCount(0);
-    const backdropPixels = () => canvas.evaluate(element => {
+    const backdropPixels = () => canvas.evaluate((element, progressive) => {
       const ctx = element.getContext("2d");
-      return [[106, 90], [114, 90], [106, 30], [114, 30], [65, 90], [155, 90]].map(([x, y]) => {
+      const points = progressive ? [[106, 60], [114, 60], [106, 120], [114, 120], [106, 30], [114, 30]]
+        : [[106, 90], [114, 90], [106, 30], [114, 30], [65, 90], [155, 90]];
+      return points.map(([x, y]) => {
         const point = new DOMPoint(x, y).matrixTransform(ctx.getTransform());
         return ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data[0];
       });
-    });
+    }, progressive);
+    const sharpBackdrop = [0, 255, 0, 255, 0, 255];
+    const verifyProgressiveBackdrop = () => expect.poll(async () => {
+      const [topLeft, topRight, bottomLeft, bottomRight, outsideLeft, outsideRight] = await backdropPixels();
+      return [topRight - topLeft > 220, bottomRight - bottomLeft < 180 && bottomRight > bottomLeft,
+        outsideLeft === 0 && outsideRight === 255];
+    }).toEqual([true, true, true]);
     if (backdrop) {
-      await expect.poll(backdropPixels).toEqual([0, 255, 0, 255, 0, 255]);
+      await expect.poll(backdropPixels).toEqual(sharpBackdrop);
       await layer(frame).click();
       await expect(board).toHaveAttribute("data-selection", frame);
     }
@@ -692,16 +706,19 @@ try {
     assert.ok(replacement && replacement !== original);
     assert.deepEqual([pasted.children, pasted.undo], [frame ?? replacement, "Paste"]);
     if (backdrop) await expect(layer(replacement)).toHaveAttribute("data-parent", frame);
+    if (progressive) await verifyProgressiveBackdrop();
     await canvas.press(mod + "+z");
     assert.equal((await snapshot(3)).children, frame ?? "");
     await expect(layer(replacement)).toHaveCount(0);
+    if (progressive) await expect.poll(backdropPixels).toEqual(sharpBackdrop);
     await canvas.press(mod + "+Shift+z");
     assert.equal((await snapshot(4)).selection, replacement);
     const [x, y] = backdrop ? [] : await Promise.all(["X", "Y"].map(name =>
       page.getByLabel(name, { exact: true }).inputValue()));
     await canvas.press("Escape");
     await expect(board).toHaveAttribute("data-selection", "");
-    if (backdrop) {
+    if (progressive) await verifyProgressiveBackdrop();
+    else if (backdrop) {
       await expect.poll(async () => {
         const [left, right, outsideLeft, outsideRight, farLeft, farRight] = await backdropPixels();
         return [left > 25 && right < 230 && right > left,

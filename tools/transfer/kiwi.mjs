@@ -1521,7 +1521,7 @@ async function shadowClipboard(type) {
       };
       const before = view.snapshot(), beforeNodes = structuredClone([...target.nodes]);
       for (const [mutate, code] of [
-        [effect => { effect.type = "BACKGROUND_BLUR"; effect.blurOpType = "PROGRESSIVE"; }, "UNSUPPORTED_CONTENT"],
+        [effect => { effect.type = "FOREGROUND_BLUR"; effect.blurOpType = "PROGRESSIVE"; }, "UNSUPPORTED_CONTENT"],
         [effect => { effect.radiusVar = {}; }, "UNSUPPORTED_CONTENT"],
         [(_effect, node) => { node.styleIdForEffect = { guid: { sessionID: 9, localID: 1 } }; }, "UNSUPPORTED_CONTENT"],
         [(_effect, node) => { node.styleIdForEffect = { assetRef: { key: "effect-style" } }; }, "UNSUPPORTED_CONTENT"],
@@ -1583,18 +1583,23 @@ async function shadowClipboard(type) {
   console.log(`PASS ${label} Kiwi exchange, both color profiles, Cut/Paste, Undo/Redo, FIG reopen and atomic refusals`);
 }
 
-async function blurClipboard(type) {
+async function blurClipboard(type, progressive = false) {
   const source = new SceneGraph();
   const [page] = source.getPages();
   const defaults = { color: BLACK, offset: { x: 0, y: 0 }, radius: 0, spread: 0,
     visible: true, blendMode: "NORMAL", showShadowBehindNode: true };
+  const defaultRamp = { startRadius: 0, startOffset: { x: 0.5, y: 0 }, endOffset: { x: 0.5, y: 1 } };
+  const ramp = progressive ? { progressive: defaultRamp } : {};
+  const label = progressive ? `progressive ${type}` : type;
   const effects = [
     { ...defaults, type: "DROP_SHADOW", radius: 5, visible: false },
-    { ...defaults, type: type === "FOREGROUND_BLUR" ? "LAYER_BLUR" : type, radius: 12 },
+    { ...defaults, type: type === "FOREGROUND_BLUR" ? "LAYER_BLUR" : type, radius: 12,
+      ...(progressive ? { progressive: { startRadius: 3, startOffset: { x: 0.25, y: 0.125 },
+        endOffset: { x: 0.75, y: 0.875 } } } : {}) },
     { ...defaults, type: "INNER_SHADOW", radius: 4 },
     ...(type === "BACKGROUND_BLUR" ? [{ ...defaults, type: "FOREGROUND_BLUR", radius: 6 }] : []),
-    { ...defaults, type, radius: 7, visible: false },
-    { ...defaults, type },
+    { ...defaults, type, radius: 7, visible: false, ...ramp },
+    { ...defaults, type, ...ramp },
   ];
   const plain = source.createNode("RECTANGLE", page.id, { name: "Plain", width: 80, height: 70 });
   const blurred = source.createNode("RECTANGLE", page.id, {
@@ -1607,18 +1612,19 @@ async function blurClipboard(type) {
   const layers = graph => graph.getChildren(graph.getPages()[0].id);
   const verify = nodes => {
     assert.deepEqual(nodes.map(node => node.name), ["Plain", "Blurred"]);
-    assert.deepEqual(nodes.map(node => node.effects), [[], expected], `editable ${type} and effect order survive`);
+    assert.deepEqual(nodes.map(node => node.effects), [[], expected], `editable ${label} and effect order survive`);
   };
   const archive = await archiveOf();
   const target = archive.graph;
   try {
     await withClipboard(source, target, async ({ copy, cut, paste, view }) => {
       const external = await buildFigmaClipboardHTML(roots, source);
+      const copied = progressive ? await copy(roots) : undefined;
       await copy([plain]);
       const clipboard = written;
       for (const extra of [
         { type: "BACKGROUND_BLUR", blurOpType: "PROGRESSIVE" }, { type: "NOISE" }, { type: "TEXTURE" }, { type: "GLASS" },
-        { progressive: { startRadius: 0, startOffset: { x: 0, y: 0 }, endOffset: { x: 0, y: 1 } } },
+        { type: "FOREGROUND_BLUR", progressive: defaultRamp },
         { blurOpType: "PROGRESSIVE" }, { startRadius: 0 },
         { startOffset: { x: 0, y: 0 } }, { endOffset: { x: 0, y: 1 } }, { count: 1 },
       ]) {
@@ -1628,6 +1634,18 @@ async function blurClipboard(type) {
         await assert.rejects(cut(roots), { code: "UNSUPPORTED_CONTENT" });
         assert.deepEqual([...source.nodes], sourceNodes);
         assert.equal(written, clipboard);
+      }
+      if (progressive) {
+        for (const invalid of [{ startRadius: -1 }, { startOffset: { x: NaN, y: 0 } },
+          { endOffset: { x: 0 } }]) {
+          source.updateNode(blurred.id, { effects: [...effects, { ...effects.at(-1),
+            progressive: { ...defaultRamp, ...invalid } }] });
+          const sourceNodes = structuredClone([...source.nodes]);
+          await assert.rejects(copy(roots), { code: "MALFORMED_PAYLOAD" });
+          await assert.rejects(cut(roots), { code: "MALFORMED_PAYLOAD" });
+          assert.deepEqual([...source.nodes], sourceNodes);
+          assert.equal(written, clipboard);
+        }
       }
       source.updateNode(blurred.id, { effects });
       for (const patch of [{ boundVariables: { "effects/1/radius": "variable" } }, { effectStyleId: "9:1" }]) {
@@ -1640,13 +1658,13 @@ async function blurClipboard(type) {
       }
       source.updateNode(blurred.id, { boundVariables: {}, effectStyleId: null });
       const trials = [];
-      for (const [action, run] of [["Copy", () => copy(roots)], ["Cut", () => cut(roots)],
+      for (const [action, run] of [["Copy", () => copied ?? copy(roots)], ["Cut", () => cut(roots)],
         ["Paste", () => paste(external)]]) {
         try {
           trials.push(await run());
         } catch (error) {
           trials.push(error);
-          console.error(`${type} ${action}: ${error.code} ${error.message}`);
+          console.error(`${label} ${action}: ${error.code} ${error.message}`);
         }
       }
       const failure = trials.find(trial => trial instanceof Error);
@@ -1683,10 +1701,13 @@ async function blurClipboard(type) {
       };
       const before = view.snapshot(), beforeNodes = structuredClone([...target.nodes]);
       for (const [patch, code = "UNSUPPORTED_CONTENT"] of [
-        [{ type: "BACKGROUND_BLUR", blurOpType: "PROGRESSIVE" }], [{ type: "NOISE" }], [{ type: "GRAIN" }], [{ type: "GLASS" }],
-        [{ blurOpType: "PROGRESSIVE" }], [{ startRadius: 0 }], [{ startOffset: { x: 0, y: 0 } }],
-        [{ endOffset: { x: 0, y: 1 } }], [{ radiusVar: {} }], [{ count: 1 }],
+        [{ type: "FOREGROUND_BLUR", blurOpType: "PROGRESSIVE" }], [{ type: "NOISE" }], [{ type: "GRAIN" }], [{ type: "GLASS" }],
+        [{ blurOpType: "NORMAL", startRadius: 0 }], [{ blurOpType: "NORMAL", startOffset: { x: 0, y: 0 } }],
+        [{ blurOpType: "NORMAL", endOffset: { x: 0, y: 1 } }], [{ radiusVar: {} }], [{ count: 1 }],
         [{ radius: -1 }, "MALFORMED_PAYLOAD"],
+        ...(progressive ? [[{ startRadius: -1 }, "MALFORMED_PAYLOAD"],
+          [{ startOffset: { x: NaN, y: 0 } }, "MALFORMED_PAYLOAD"],
+          [{ endOffset: { x: 0, y: Infinity } }, "MALFORMED_PAYLOAD"]] : []),
       ]) {
         await assert.rejects(paste(encode(effect => Object.assign(effect, patch)),
           undefined, false, "Must not replace refused layers"), { code });
@@ -1699,20 +1720,26 @@ async function blurClipboard(type) {
       assert.deepEqual(view.snapshot(), before);
       assert.deepEqual([...target.nodes], beforeNodes);
       assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
-      for (const normal of [false, true]) {
+      if (progressive) {
+        await paste(trials[0]);
+        verify(layers(target));
+        assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+      }
+      const blurOps = progressive ? ["PROGRESSIVE"] : [undefined, "NORMAL"];
+      for (const blurOp of blurOps) {
         await paste(encode(effect => {
           for (const key of Object.keys(effect)) if (key !== "type") delete effect[key];
-          if (normal) effect.blurOpType = "NORMAL";
+          if (blurOp) effect.blurOpType = blurOp;
         }));
         verify(layers(target));
-        if (!normal) assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
+        if (!blurOp) assert.equal(view.apply(view.request({ kind: "undo" })).reason, undefined);
       }
     });
     await reopen(archive, graph => verify(layers(graph)));
   } finally {
     archive.close();
   }
-  console.log(`PASS ${type} Kiwi exchange, Cut/Paste, Undo/Redo, FIG reopen and atomic refusals`);
+  console.log(`PASS ${label} Kiwi exchange, Cut/Paste, Undo/Redo, FIG reopen and atomic refusals`);
 }
 
 async function importedEffectRefusal() {
@@ -1726,8 +1753,8 @@ async function importedEffectRefusal() {
   seedLayer("Plain", 0);
   seedLayer("Repeat and shadow", 100, [repeat, { type: "DROP_SHADOW", radius: 4 }]);
   seedLayer("Repeat only", 200, [repeat]);
-  seedLayer("Foreground and progressive background blur", 300,
-    [{ type: "FOREGROUND_BLUR", radius: 4 }, { type: "BACKGROUND_BLUR", radius: 5, blurOpType: "PROGRESSIVE" }]);
+  seedLayer("Background and progressive foreground blur", 300,
+    [{ type: "BACKGROUND_BLUR", radius: 4 }, { type: "FOREGROUND_BLUR", radius: 5, blurOpType: "PROGRESSIVE" }]);
   const style = { assetRef: { key: "effect-style" } };
   seedLayer("Inner shadow with unresolved style", 400, [{ type: "INNER_SHADOW", radius: 4 }], {
     styleIdForEffect: style,
@@ -1735,19 +1762,22 @@ async function importedEffectRefusal() {
   const radiusVar = { dataType: "ALIAS", resolvedDataType: "FLOAT",
     value: { alias: { assetRef: { key: "effect-radius" } } } };
   seedLayer("Inner shadow with unresolved binding", 500, [{ type: "INNER_SHADOW", radius: 4, radiusVar }]);
+  const progressive = { type: "BACKGROUND_BLUR", radius: 5, blurOpType: "PROGRESSIVE" };
+  seedLayer("Progressive background blur with unresolved style", 600, [progressive], { styleIdForEffect: style });
+  seedLayer("Progressive background blur with unresolved binding", 700, [{ ...progressive, radiusVar }]);
   const archive = await archiveOf(seed);
   try {
     const graph = archive.graph;
     const [plain, ...layers] = graph.getChildren(graph.getPages()[0].id);
     const rawTypes = node => node.source.fig.rawNodeFields.effects.map(effect => effect.type);
-    const expectedRawTypes = [["REPEAT", "DROP_SHADOW"], ["REPEAT"], ["FOREGROUND_BLUR", "BACKGROUND_BLUR"],
-      ["INNER_SHADOW"], ["INNER_SHADOW"]];
+    const expectedRawTypes = [["REPEAT", "DROP_SHADOW"], ["REPEAT"], ["BACKGROUND_BLUR", "FOREGROUND_BLUR"],
+      ["INNER_SHADOW"], ["INNER_SHADOW"], ["BACKGROUND_BLUR"], ["BACKGROUND_BLUR"]];
     assert.deepEqual(layers.map(node => node.effects.map(effect => effect.type)),
       expectedRawTypes.map(types => types.filter(type => type !== "REPEAT")));
     const verifyRawEffects = nodes => {
       assert.deepEqual(nodes.map(rawTypes), expectedRawTypes);
-      assert.deepEqual(nodes.at(-2).source.fig.rawNodeFields.styleIdForEffect, style);
-      assert.deepEqual(nodes.at(-1).source.fig.rawNodeFields.effects[0].radiusVar, radiusVar);
+      for (const index of [3, 5]) assert.deepEqual(nodes[index].source.fig.rawNodeFields.styleIdForEffect, style);
+      for (const index of [4, 6]) assert.deepEqual(nodes[index].source.fig.rawNodeFields.effects[0].radiusVar, radiusVar);
     };
     assert.equal(layers.at(-2).effectStyleId, null);
     assert.deepEqual(layers.at(-1).boundVariables, {});
@@ -2274,6 +2304,7 @@ await shadowClipboard("INNER_SHADOW");
 await shadowClipboard("DROP_SHADOW");
 await blurClipboard("FOREGROUND_BLUR");
 await blurClipboard("BACKGROUND_BLUR");
+await blurClipboard("BACKGROUND_BLUR", true);
 await importedEffectRefusal();
 await vectorAndIconClipboard();
 await booleanClipboard();

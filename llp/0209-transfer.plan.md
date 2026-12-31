@@ -258,6 +258,13 @@ blur and effect references still refuse the whole batch. The focused
 visual probe uses a shared frame raster so the pasted layer can sample
 the backdrop.
 
+[Step 36 progressive background blur clipboard](../evidence/0209.md#step-36)
+preserves ordinary unbound progressive Kiwi `BACKGROUND_BLUR` through
+Copy, Cut and Paste. Ramp endpoints and radii survive editing history and
+FIG reopen, including the pinned defaults for omitted ramp fields.
+Progressive foreground blur, effect bindings and shared effect styles
+still refuse the whole batch.
+
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
 keys are available.
