@@ -84,10 +84,11 @@ export function createBehaviourSession(graph, rootId, {
     if (typeof time !== "number" || !Number.isFinite(time)) return { reason: "invalid" };
     const duration = transition?.duration ?? 0;
     const at = Math.min(Math.max(time, 0), duration);
-    const preview = project(graph, rootId, transition?.to ?? overrides());
+    const current = overrides();
+    const preview = project(graph, rootId, current);
     const progress = at < duration ? easingPosition(transition.easing, at, duration) : 1;
     if (at < duration) {
-      const from = project(graph, rootId, transition.from);
+      const from = project(graph, rootId, new Map(current).set(transition.path, transition.previous));
       for (const node of [preview.getNode(rootId), ...preview.flattenTree(rootId).map(({ node }) => node)]) {
         const path = layerPath(preview, rootId, node.id);
         const previous = findLayerByPath(from, rootId, path);
@@ -122,18 +123,16 @@ export function createBehaviourSession(graph, rootId, {
       } else {
         Object.assign(state, interaction.get(type));
       }
-      const changed = JSON.stringify(previous) !== JSON.stringify(instanceState(control, state));
-      if (changed) {
+      let restarted = false;
+      if (JSON.stringify(previous) !== JSON.stringify(instanceState(control, state))) {
         const instance = control.behaviour?.transition && findLayerByPath(graph, rootId, path);
         const resolved = instance && resolveTransition(graph, control.behaviour, instance.id);
-        transition = undefined;
         if (resolved?.duration > 0) {
-          const to = overrides();
-          const from = new Map(to).set(path, previous);
-          transition = { ...resolved, from, to };
+          transition = { ...resolved, path, previous };
+          restarted = true;
         }
       }
-      return { ...describe(control, state), activated, changed };
+      return { ...describe(control, state), activated, restarted };
     },
     sample(time) {
       const { preview, ...state } = sampleGraph(undefined, time);

@@ -3011,7 +3011,7 @@ async function playBehaviour(state, { op, activePane, runId, rootId, triggers, v
       for (const { path, type } of triggers) {
         const result = run.playback.trigger(path, type);
         if (result.reason) throw Error(result.reason);
-        restarted ||= result.changed;
+        restarted ||= result.restarted;
       }
     }
     return await renderBehaviour(run, viewport, restarted && time !== undefined ? 0 : time, restarted);

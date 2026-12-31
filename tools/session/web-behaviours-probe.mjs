@@ -92,7 +92,7 @@ const state = { page: "page", revision: 5, visit: 1, activePane: 0, selection: [
   behaviourTarget: { rootId: "root" } };
 const before = structuredClone({ state, original });
 const messages = [], notices = [];
-let run, playback, requestError, animated, opacity;
+let run, playback, requestError, animated, opacity, buttonVariant;
 const ws = Object.assign(Object.create(roster["drawing-view"].view.prototype), {
   state, worker: {}, active: "tab", behaviourButton: toggle,
   panes: [{ canvas, behaviourOverlay: overlay, left: 30, top: 10, scale: 2 }],
@@ -116,7 +116,8 @@ const ws = Object.assign(Object.create(roster["drawing-view"].view.prototype), {
           ? new Map(controls).set("Group/Switch", { ...controls.get("Group/Switch"), states: undefined,
             behaviour: { transition: { duration: 0.4 } } }) : controls,
         resolvePlayState: (_document, _root, overrides) => {
-          const node = { id: rootId, opacity: overrides.get("Group/Switch").variants.Checked === "On" ? 1 : 0.25 };
+          const node = { id: rootId, opacity: overrides.get("Group/Switch").variants.Checked === "On" ? 1 : 0.25,
+            buttonVariant: overrides.get("Button").prefer.Interaction };
           return { getNode: () => node, flattenTree: () => [],
             updateNodePreview: (_id, changes) => Object.assign(node, changes) };
         },
@@ -130,11 +131,11 @@ const ws = Object.assign(Object.create(roster["drawing-view"].view.prototype), {
       assert.equal(runId, run);
       for (const { path, type } of message.triggers) {
         const result = playback.trigger(path, type);
-        restarted ||= result.changed;
+        restarted ||= result.restarted ?? result.changed;
       }
     }
     const sample = playback.sampleGraph(undefined, restarted && time !== undefined ? 0 : time);
-    opacity = sample.preview.getNode().opacity;
+    ({ opacity, buttonVariant } = sample.preview.getNode());
     return { runId, rootId, revision, visit, data: new Uint8Array([1]),
       time: sample.time, duration: sample.duration, restarted,
       controls: sample.controls.map((control, i) => ({
@@ -299,6 +300,14 @@ animatedSwitch.onpointerenter();
 assert(!frames.has(pending), "new input cancels the queued frame");
 await tick();
 assert.equal(opacity, 0.625, "no-op pointer input must not restart the fade");
+overlay.children[0].onpointerenter();
+await tick();
+assert.equal(opacity, 0.625, "unrelated Button hover must not settle or restart the Switch fade");
+assert.equal(buttonVariant, "Hover", "Button hover must appear in the sampled scene");
+await frame(250);
+assert.equal(opacity, 0.71875, "Switch fade must keep advancing on its original clock");
+assert.equal(buttonVariant, "Hover");
+console.log("PASS unrelated Button hover renders without interrupting the Switch fade");
 await frame(430);
 assert.equal(opacity, 1);
 assert.equal(frames.size, 0, "settled transition stops scheduling");
