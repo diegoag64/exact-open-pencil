@@ -382,7 +382,7 @@ function behaviourRoot(state) {
 
 function behaviourTarget(state) {
   const rootId = behaviourRoot(state);
-  if (rootId && playbackControls(graph, rootId, { behaviourControls, openedControls, resolvePlayState }).size)
+  if (rootId && playbackControls(graph, rootId, { behaviourControls, openedControls, resolvePlayState, findLayerByPath }).size)
     return { rootId };
 }
 
@@ -3014,7 +3014,7 @@ async function renderBehaviour(run, viewport, time, triggers) {
     const hitBounds = behaviourHitBounds(preview, rootId);
     const controls = sample.controls.map(control => {
       if (control.kind === "tooltip" || control.kind === "popover") {
-        const trigger = findLayerByPath(preview, rootId, control.trigger);
+        const trigger = control.trigger && findLayerByPath(preview, rootId, control.trigger);
         const content = control.open && findLayerByPath(preview, rootId, control.content);
         return { ...control, name: behaviourText(preview, trigger) || trigger?.name,
           bounds: hitBounds(trigger),

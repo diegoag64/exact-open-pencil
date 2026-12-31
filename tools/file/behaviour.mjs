@@ -468,15 +468,17 @@ async function check(browser, name) {
     await settings.click();
     await expect(wifi, "new playback resets the Switch").toHaveAttribute("aria-checked", "false");
     await stop.click();
-    await popoverPreview("open-popover");
-    await expect(wifi).toBeVisible();
-    await wifi.focus();
-    await page.keyboard.press("Escape");
-    await expect(wifi).toHaveCount(0);
-    await expect(settings, "authored-open Popover returns to the renamed closed trigger").toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(wifi).toBeVisible();
-    await stop.click();
+    for (const fixture of ["open-popover", "unbound-popover"]) {
+      await popoverPreview(fixture);
+      await expect(wifi).toBeVisible();
+      await wifi.focus();
+      await page.keyboard.press("Escape");
+      await expect(wifi).toHaveCount(0);
+      await expect(settings, fixture + " returns focus to its closed trigger").toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(wifi).toBeVisible();
+      await stop.click();
+    }
     await popoverPreview("nested-popover");
     await page.keyboard.press(tab);
     await expect(settings).toBeFocused();

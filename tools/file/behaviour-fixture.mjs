@@ -31,7 +31,8 @@ const solid = (r, g, b) => [{ type: "SOLID", visible: true, opacity: 1,
 
 function popoverDocument(generateId, fixture) {
   const nested = fixture === "nested-popover";
-  const initiallyOpen = fixture === "open-popover";
+  const unbound = fixture === "unbound-popover";
+  const initiallyOpen = fixture === "open-popover" || unbound;
   const graph = new SceneGraph(generateId);
   const [page] = graph.getPages();
   function label(frame, text, width = frame.width) {
@@ -71,9 +72,9 @@ function popoverDocument(generateId, fixture) {
     });
     const trigger = graph.createNode("FRAME", component.id, {
       // The closed trigger reuses the open panel's layer name.
-      name: initiallyOpen && !index ? "Panel" : "Trigger",
+      name: fixture === "open-popover" && !index ? "Panel" : "Trigger",
       x: 48, y: 8, width: 144, height: 48, cornerRadius: 10,
-      componentPropertyReferences: slot("target"), fills: solid(...colors[interaction]),
+      componentPropertyReferences: unbound && !index ? [] : slot("target"), fills: solid(...colors[interaction]),
     });
     if (button) graph.createInstance(button.id, trigger.id, { name: "Settings", x: 24 });
     else label(trigger, "Settings");
@@ -216,7 +217,7 @@ if (mode === "compare") {
   await Bun.write(file("transition"), (await figFormat.writeDocument(timed.graph)).data);
   const tooltip = tooltipDocument(() => `2:${++localId}`);
   await Bun.write(file("tooltip"), (await figFormat.writeDocument(tooltip)).data);
-  for (const fixture of ["popover", "nested-popover", "open-popover"]) {
+  for (const fixture of ["popover", "nested-popover", "open-popover", "unbound-popover"]) {
     const popover = popoverDocument(() => `2:${++localId}`, fixture);
     await Bun.write(file(fixture), (await figFormat.writeDocument(popover)).data);
   }

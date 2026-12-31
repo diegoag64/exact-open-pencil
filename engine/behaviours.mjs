@@ -50,13 +50,13 @@ function playbackOrder(controls, designed, other) {
   return new Map([leading, ...groups.values()].flat());
 }
 
-export function playbackControls(graph, rootId, { behaviourControls, openedControls, resolvePlayState }) {
+export function playbackControls(graph, rootId, { behaviourControls, openedControls, resolvePlayState, findLayerByPath }) {
   const designed = behaviourControls(graph, rootId);
   // Either layout can introduce controls or move slots. Inspect the other
   // layout on a private graph and keep the authored values for playback.
   const alternate = new Map();
   for (const [path, control] of designed) {
-    if (isOverlay(control.kind) && control.parts?.trigger && control.booleans.open?.definition.type === "VARIANT")
+    if (isOverlay(control.kind) && control.booleans.open?.definition.type === "VARIANT")
       alternate.set(path, instanceState(control, { open: !control.booleans.open.designed }));
   }
   let controls = designed;
@@ -69,11 +69,18 @@ export function playbackControls(graph, rootId, { behaviourControls, openedContr
       const initiallyOpen = control.booleans.open.designed;
       const closed = initiallyOpen ? other.get(path) : designed.get(path);
       const opened = initiallyOpen ? designed.get(path) : other.get(path);
-      // Slots can reuse a path across layouts. Only the closed layout's
-      // own content slot may be hidden when closing the overlay.
-      if (opened?.parts.content) controls.set(path, {
-        ...control, parts: closed?.parts ?? control.parts,
-        openParts: opened.parts, reveal: opened.reveal,
+      if (!opened?.parts.content) continue;
+      // Use the merged trigger binding only where its frame still exists.
+      // Keep content local: its path can name the trigger in the other layout.
+      const trigger = control.parts.trigger;
+      function slots(layout, scene) {
+        const parts = layout?.parts ?? {};
+        if (parts.trigger || !trigger || !findLayerByPath(scene, rootId, trigger)) return parts;
+        return { ...parts, trigger };
+      }
+      controls.set(path, {
+        ...control, parts: slots(closed, initiallyOpen ? preview : graph),
+        openParts: slots(opened, initiallyOpen ? graph : preview), reveal: opened.reveal,
       });
     }
     controls = playbackOrder(controls, designed, other);
