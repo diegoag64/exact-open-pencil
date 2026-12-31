@@ -67,9 +67,9 @@ if (process.argv[3]) {
 }
 if (process.argv[4]) {
   graph.updateNode(set.id, {
-    locked: false, width: 420,
+    locked: false, width: 560,
     componentPropertyDefinitions: [
-      { ...set.componentPropertyDefinitions[0], variantOptions: ["Default", "Hover", "Pressed"] },
+      { ...set.componentPropertyDefinitions[0], variantOptions: ["Default", "Hover", "Pressed", "Loop"] },
       { id: "prop:size", name: "Size", type: "VARIANT", defaultValue: "Small", variantOptions: ["Small", "Large"] },
     ],
   });
@@ -86,6 +86,12 @@ if (process.argv[4]) {
     const nested = graph.createInstance(normal.id, card.id);
     graph.updateNode(nested.id, { name, x: 16, y: 16 + 56 * index, isExposedInstance: true });
   }
+  // Valid at the page root, but swapping Action to this member would nest Card inside itself.
+  const loop = graph.createNode("COMPONENT", set.id, {
+    name: "State=Loop, Size=Small", x: 420, width: 152, height: 128,
+    componentPropertyValues: { State: "Loop", Size: "Small" },
+  });
+  graph.createInstance(card.id, loop.id);
   for (const [index, name] of ["Locked card", "Editable card"].entries()) {
     const instance = graph.createInstance(card.id, page.id);
     graph.updateNode(instance.id, { name, x: (index + 1) * 172, y: 72, locked: index === 0 });

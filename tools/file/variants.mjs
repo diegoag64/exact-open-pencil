@@ -80,6 +80,8 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       assert.deepEqual(cards, [[original, original], [original, original], [edited, original]]);
     };
     await open("variants-nested.fig");
+    await select("Inheriting instance");
+    await expect(menu("State").locator('option[value="Loop"]')).toBeEnabled();
     await select("Locked card");
     await expect(action).toBeDisabled();
     await select("Editable card");
@@ -88,6 +90,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await expect(axis("Action", "Size")).toHaveValue("Small");
     await expect(axis("Action", "Size").locator('option[value="Large"]')).toBeDisabled();
     await expect(action.locator('option[value="Pressed"]')).toBeDisabled();
+    await expect(action.locator('option[value="Loop"]')).toBeDisabled();
     await checkCards("Default");
     await action.selectOption("Hover");
     await ready(1);

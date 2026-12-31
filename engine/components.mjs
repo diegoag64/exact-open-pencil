@@ -485,8 +485,9 @@ export function switchedVariant(graph, { kind, id, propertyId, value }) {
   const def = instance?.type === "INSTANCE" && variantProperty(graph, instance, propertyId);
   if (!def) return;
   const main = instanceMainComponent(graph, instance);
-  return findOrBuildVariant(graph, main.parentId,
+  const target = findOrBuildVariant(graph, main.parentId,
     { ...variantValues(graph, main.parentId, main), [def.name]: value });
+  if (target && canCreateInstance(graph, target.id, instance.parentId)) return target;
 }
 
 function propertyError(graph, page, intent) {
@@ -593,7 +594,7 @@ function variantControls(graph, page, node, definitions, access) {
   if (!axes.length) return;
   const main = instanceMainComponent(graph, node);
   if (!main?.parentId) return;
-  // Match sparse sets without building variants just to populate the picker.
+  // Use saved values to rule out sparse combinations before resolving any nested targets.
   const current = variantValues(graph, main.parentId, main);
   const candidates = [
     ...getComponentSetVariants(graph, main.parentId).map(child => child.componentPropertyValues),
@@ -603,6 +604,13 @@ function variantControls(graph, page, node, definitions, access) {
     const others = axes.filter(other => other.id !== axis.id);
     const available = new Set(candidates.filter(values =>
       others.every(({ name }) => values[name] === current[name])).map(values => values[axis.name]));
+    // A matching variant can itself contain an enclosing component. Core rejects that swap.
+    if (node.parentId !== page && !disabled) {
+      for (const value of available) {
+        const intent = { kind: "instancePropertySet", id: node.id, propertyId: axis.id, value };
+        if (!switchedVariant(graph, intent)) available.delete(value);
+      }
+    }
     return { ...axis, value: current[axis.name], available: [...available] };
   }) };
 }
