@@ -443,6 +443,7 @@ input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums
 .variable-group {margin-top:8px}
 .variable-group button {margin-top:4px;max-inline-size:100%;overflow-wrap:anywhere}
 .variable-order {margin-top:8px}
+.variable-order > .variable-group-filter {margin-block:4px}
 .variable-order ol {max-block-size:12rem;overflow:auto;margin-block:4px;padding-inline-start:1.5em}
 .variable-order li {padding-block:2px;overflow-wrap:anywhere}
 .variable-order li > label {display:flex;align-items:baseline;gap:4px}

@@ -24,6 +24,7 @@ const { values } = parseArgs({ args, options: {
   "write-variable-duplicate-visual": { type: "string" },
   "write-variable-reorder-visual": { type: "string" },
   "write-variable-group-visual": { type: "string" },
+  "write-variable-group-filter-visual": { type: "string" },
 } });
 const { chromium, webkit } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const useWebKit = process.env.PORT_VALUES_BROWSER === "webkit";
@@ -1612,6 +1613,112 @@ try {
   await settled();
   assert.ok(await destination.isEnabled(), "ending the text draft restores grouping");
   console.log("Move to group matched pinned Core through batch move, keyboard history and retained FIG reopens; No group, no-op, empty, library, read-only and text draft checked");
+
+  await openAddFixture("filter-variable-groups.fig");
+  const groupFilter = tab.getByRole("combobox", { name: "Groups", exact: true });
+  const groupOptions = () => groupFilter.locator("option").allTextContents();
+  const chooseGroup = path => groupFilter.selectOption(path ? "path:" + path : "");
+  const visibleNames = async () => (await reorderRows()).map(([, name]) => name);
+  await browseForRename(widthId);
+  assert.equal(await groupFilter.count(), 1, "local collection group filter is available");
+  await browseForRename("");
+  assert.equal(await groupFilter.count(), 0, "no collection is open");
+  await browseForRename("960:3");
+  assert.equal(await groupFilter.count(), 0, "ungrouped collection has no filter");
+  await browseForRename("920:7");
+  assert.equal(await groupFilter.count(), 0, "grouped library collection has no filter");
+  await select("Child");
+  await browseForRename(widthId);
+  const beforeFiltering = await tokenState();
+  const beforeFilterPicture = await snapshot();
+  const beforeFilterValues = await groupValuesAndBindings();
+  const allRows = await reorderRows();
+  const beforeFilteringOrder = await tab.evaluate(() => workspace.state.variableCollections.find(c => c.id === "910:1").variableIds);
+  const brandNames = ["Brand/Base", "Brand/Primary/Accent", "Brand/Primary/Spacing/CardWidth", "Brand/Secondary/Shown"];
+  assert.deepEqual(await groupOptions(), [
+    `All (${allRows.length})`, "Brand (4)", "Brand/Primary (2)", "Brand/Primary/Spacing (1)",
+    "Brand/Secondary (1)", "Branding (1)",
+  ]);
+  await groupFilter.focus();
+  await groupFilter.press("b");
+  assert.equal(await groupFilter.inputValue(), "path:Brand");
+  assert.deepEqual(await visibleNames(), brandNames, "parent includes nested rows, not Brand-like prefixes or root variables");
+  assert.equal(await move("up", "Brand/Primary/Accent").count(), 0, "do not reorder across hidden rows");
+  await include("Brand/Base").check();
+  await chooseGroup("Brand/Primary");
+  assert.deepEqual(await visibleNames(), brandNames.slice(1, 3));
+  await filter.fill("Accent");
+  assert.deepEqual(await visibleNames(), [brandNames[1]], "search intersects the active group");
+  assert.ok(await groupOptions().then(options => options.includes("Brand/Primary (2)")), "the count ignores search");
+  await filter.fill("Title");
+  assert.deepEqual(await visibleNames(), [], "a matching token outside the group is not shown");
+  assert.ok(await tab.locator(".variable-group-empty").isVisible());
+  assert.ok(await groupMove.isDisabled(), "hidden rows cannot be moved by a bulk action");
+  await filter.fill("No such variable");
+  assert.equal(await tab.getByText("No matching variables", { exact: true }).count(), 1,
+    "an empty group and document search announce one result");
+  await filter.fill("");
+  await chooseGroup("");
+  assert.deepEqual(await reorderRows(), allRows);
+  assert.ok(await move("up", "Brand/Primary/Accent").isEnabled());
+  assert.ok(!(await include("Brand/Base").isChecked()), "a hidden selection is not restored");
+  assert.deepEqual(await tokenState(), beforeFiltering);
+  assert.deepEqual(await snapshot(), beforeFilterPicture);
+  assert.deepEqual(await groupValuesAndBindings(), beforeFilterValues);
+  assert.equal(await widthBinding.getAttribute("value"), widthId);
+  assert.deepEqual(await tab.evaluate(() => workspace.state.variableCollections.find(c => c.id === "910:1").variableIds),
+    beforeFilteringOrder);
+  await chooseGroup("Brand");
+  await browseForRename("910:5");
+  assert.equal(await groupFilter.inputValue(), "path:Brand", "browsing the same collection keeps its filter");
+  await browseForRename("960:3");
+  await browseForRename(widthId);
+  assert.equal(await groupFilter.inputValue(), "", "switching collections clears the filter");
+  await chooseGroup("Brand/Primary/Spacing");
+  await renameField.fill("CardWidth");
+  await renameField.press("Enter");
+  await settled();
+  assert.equal(await groupFilter.inputValue(), "", "renaming out of the last row clears the filter");
+  assert.ok(!(await groupOptions()).includes("Brand/Primary/Spacing (1)"));
+  await tab.keyboard.press("Control+z");
+  await settled();
+  assert.equal(await groupFilter.inputValue(), "", "undo restores the group, not the stale filter");
+  await chooseGroup("Brand/Primary/Spacing");
+  await tab.evaluate(() => workspace.activeCanvas().focus());
+  await tab.keyboard.press("Control+Shift+z");
+  await settled();
+  assert.equal(await groupFilter.inputValue(), "", "redo clears the filter when its path disappears again");
+  await tab.keyboard.press("Control+z");
+  await settled();
+  await chooseGroup("Brand/Primary/Spacing");
+  await destination.selectOption({ label: "New group…" });
+  await groupName.fill("Layout/Widths");
+  await include("Brand/Primary/Spacing/CardWidth").check();
+  await groupMove.click();
+  await settled();
+  assert.equal(await groupFilter.inputValue(), "path:Layout/Widths", "a group move follows the destination like the pinned panel");
+  assert.deepEqual(await visibleNames(), ["Layout/Widths/CardWidth"]);
+  await chooseGroup("Brand/Secondary");
+  await tab.evaluate(() => workspace.apply({ kind: "variableRemove", variableId: "910:7" }));
+  await settled();
+  assert.equal(await groupFilter.inputValue(), "", "deleting the last group member clears the filter");
+  assert.ok(!(await groupOptions()).includes("Brand/Secondary (1)"));
+  await tab.evaluate(async () => {
+    await workspace.ask(workspace.worker, { op: "widgetMode", mode: "read" });
+    await workspace.apply({ kind: "select", ids: [] });
+  });
+  await chooseGroup("Brand/Primary");
+  assert.deepEqual(await visibleNames(), ["Brand/Primary/Accent"], "read-only views can filter local collections");
+  assert.ok(await destination.isDisabled(), "filtering does not grant write access");
+  if (values["write-variable-group-filter-visual"]) {
+    await openAddFixture("filter-variable-groups.fig");
+    await select("Child");
+    await browseForRename(widthId);
+    await chooseGroup("Brand/Primary");
+    await groupFilter.evaluate(control => control.closest(".variable-order").scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-variable-group-filter-visual"] });
+  }
+  console.log("Group filter checked parent and nested counts, search, layer and binding preservation, collection reset, live edits, history, library and read-only controls");
 
   await openAddFixture("rename-variables.fig");
   await browseForRename(coreRename.id);
