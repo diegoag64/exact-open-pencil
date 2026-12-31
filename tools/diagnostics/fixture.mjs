@@ -20,7 +20,7 @@ import { donate } from "@/app/donation";
 const { diagnosticsEnabled, usageEnabled, diagnosticsRetention } = useDiagnosticsSettings();
 
 export { recordPreparationOutcome, recordRuntimeError } from "@/app/diagnostics";
-export { diagnostics };
+export { diagnostics, diagnosticsEnabled, recordDocumentFailure };
 
 export async function defaults() {
   await resolveUsageStatsQuestion();
