@@ -181,8 +181,10 @@ try {
   await page.locator(".add-export").click();
   await idle();
   async function downloadExport(format) {
-    await page.locator(".export-row select").selectOption(format);
-    await idle();
+    if (format) {
+      await page.locator(".export-row select").selectOption(format);
+      await idle();
+    }
     const [download] = await Promise.all([page.waitForEvent("download"), page.locator(".run-export").click()]);
     await idle();
     const data = await readFile(await download.path(), "utf8");
@@ -209,17 +211,26 @@ try {
   await idle();
   await apply({ kind: "specPlaceMarkdown", markdown: await badgeWorker.evaluate(seedBadge), x: 180, y: 0 });
   const badgeSpec = (await select()).id;
+  await page.locator(".add-export").click();
+  await idle();
+  await page.locator(".export-row select").selectOption("spec");
+  await idle();
   async function recordInstance(phase, worker) {
     const markdown = await source(badgeSpec);
     const data = await worker.evaluate(instanceSnapshot, badgeSpec);
     console.log("0302 I " + JSON.stringify({ phase, markdown, data }));
+    console.log("0302 B " + JSON.stringify({ phase, ...await downloadExport() }));
+    return data;
   }
-  await recordInstance("placed", badgeWorker);
+  const { iconId, minusId } = await recordInstance("placed", badgeWorker);
+  await apply({ kind: "instanceSwap", id: iconId, componentId: minusId });
+  await recordInstance("swapped", badgeWorker);
+  await press("ControlOrMeta+z");
+  await recordInstance("undo", badgeWorker);
+  await press("ControlOrMeta+Shift+z");
+  await recordInstance("redo", badgeWorker);
   const [reopened] = await Promise.all([page.waitForEvent("worker"), reopen(".fig")]);
   await recordInstance("reopen", reopened);
-  await page.locator(".add-export").click();
-  await idle();
-  console.log("0302 B " + JSON.stringify(await downloadExport("spec")));
   if (process.env.INSTANCE_SCREENSHOT) await page.screenshot({ path: process.env.INSTANCE_SCREENSHOT });
 
   await page.evaluate(() => workspace.command("newBoard"));
