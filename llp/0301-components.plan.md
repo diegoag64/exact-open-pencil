@@ -2,8 +2,8 @@
 
 **Type:** Plan
 **Status:** Active
-**Governs:** `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `engine/archive.mjs`, `engine/components.mjs`, `engine/fig-document.mjs`, `engine/session.mjs`, `tools/component-worker.py`, `tools/session/component-exposure.mjs`, `tools/session/component-library.mjs`, `tools/session/component-slot.mjs`, `tools/session/component-text.mjs`, `tools/session/component-variant.mjs`, `tools/session/component-worker.mjs`, `tools/session/components.mjs`, `tools/session/suite.mjs`
-**Source:** `packages/scene-graph/src/instances`, `packages/scene-graph/src/slots`, `packages/core/src/library`, `src/app/libraries`, `tests/e2e/components/library`, `tests/e2e/components/property-authoring.spec.ts`, `tests/fixtures/slots.fig`
+**Governs:** `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/style.mjs`, `app/modules/workspace/web/variants.mjs`, `engine/archive.mjs`, `engine/components.mjs`, `engine/fig-document.mjs`, `engine/session.mjs`, `tools/component-worker.py`, `tools/file/variants.mjs`, `tools/session/component-exposure.mjs`, `tools/session/component-library.mjs`, `tools/session/component-slot.mjs`, `tools/session/component-text.mjs`, `tools/session/component-variant.mjs`, `tools/session/component-worker.mjs`, `tools/session/components.mjs`, `tools/session/suite.mjs`
+**Source:** `packages/scene-graph/src/instances`, `packages/scene-graph/src/slots`, `packages/core/src/editor/components/variants`, `packages/core/src/library`, `src/app/libraries`, `tests/e2e/components/library`, `tests/e2e/components/property-authoring.spec.ts`, `tests/e2e/components/variant-authoring.spec.ts`, `tests/fixtures/slots.fig`
 **Related:** LLP 0300, LLP 0209
 
 ## Properties
@@ -65,4 +65,6 @@ Before accepting components in the FIG worker, test propagation across panes. Du
 
 [Step 19 evidence](../evidence/0301.md#step-19-rename-and-delete-component-properties-in-the-workspace) verifies the Step 11 inspector controls for definition rows in Chromium and WebKit: renaming keeps property identity, bindings and assignments; deleting clears them in one undo step. Instance swap definitions offer rename and delete, but no value editor.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next: wire and verify the Step 13 variant controls in the workspace. Step 14 slot controls remain unwired, exposed instances list no variant or instance swap properties, and native workspace parity remains unverified.
+[Step 20 evidence](../evidence/0301.md#step-20-edit-variants-in-the-workspace) covers Step 13 in the component inspector. Edit axes and values on a set, choose the member to change, or switch an instance among available combinations. The browser check follows a text override through undo, redo and FIG reopen.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next, wire and verify the Step 14 slot controls in the workspace. Exposed instances still omit variant and instance swap properties. Native workspace parity remains unverified.

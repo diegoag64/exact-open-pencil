@@ -27,7 +27,7 @@ function sameTarget(left, right) {
     left.incarnation === right.incarnation && left.page === right.page;
 }
 
-export function createAgentEdits({ view, resolveCredential, openStream, schedule = work => work() }) {
+export function createAgentEdits({ view, resolveCredential, openStream, schedule = work => work(), historyLimit = Infinity }) {
   if (!["move", "edit"].includes(view.sync(-1).access)) throw new TypeError("Agent edit attachment required");
   let granted = true;
   let credentialRevision = 0;
@@ -36,6 +36,11 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
   const diagnostics = [];
   const secrets = new Set();
   const safeText = text => redactText(text, [...secrets]);
+
+  function remember(history, entry) {
+    history.push(entry);
+    if (history.length > historyLimit) history.shift();
+  }
 
   function scope(turn, state) {
     if (!granted) return "revoked";
@@ -64,13 +69,13 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     const signature = JSON.stringify(intent);
     if (prior && prior.state !== "preview") {
       if (event.type === "commit" && signature !== prior.signature) {
-        diagnostics.push("call_conflict");
+        remember(diagnostics, "call_conflict");
         finish(turn, "failed");
       }
       return;
     }
     if (!prior && turn.calls.size === maxCalls) {
-      diagnostics.push("call_limit");
+      remember(diagnostics, "call_limit");
       finish(turn, "failed");
       return;
     }
@@ -99,6 +104,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     if (event.type === "preview") {
       call.state = "preview";
       call.preview = view.canMove(intent.id) ? { intent, revision: state.revision } : null;
+      if (call.preview && view.nestedMoveBounds) call.preview.bounds = view.nestedMoveBounds(intent);
       return;
     }
     const before = view.undoStep();
@@ -125,7 +131,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     const controller = new AbortController();
     const turn = { target, controller, signal: controller.signal, state: "streaming",
       calls: new Map(), edits: [], prompt, text: "" };
-    conversation.push(turn);
+    remember(conversation, turn);
     current = turn;
     return run(turn, credentialRevision);
   }
@@ -157,18 +163,18 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
           await schedule(() => current === turn && updateCall(turn, event));
         } else if (event?.type === "text" && typeof event.text === "string") {
           if (turn.text.length + event.text.length > maxText) {
-            diagnostics.push("text_limit");
+            remember(diagnostics, "text_limit");
             finish(turn, "failed");
           } else {
             turn.text += event.text;
           }
         } else if (event?.type === "diagnostic" && typeof event.text === "string" && event.text.length <= maxText) {
-          diagnostics.push(event.text);
+          remember(diagnostics, event.text);
         }
       }
     } catch {
       if (current === turn) {
-        diagnostics.push("stream_failed");
+        remember(diagnostics, "stream_failed");
         finish(turn, "failed");
       }
     } finally {
@@ -181,12 +187,15 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     return call.undoState?.() === "undone" ? "undone" : call.state;
   }
 
-  function undo() {
-    if (!granted || current) return false;
+  function replySteps(live) {
     const turn = conversation.at(-1);
-    if (!turn || !sameTarget(turn.target, view.sync(-1))) return false;
-    const calls = turn.edits.filter(call => callState(call) === "committed");
-    return calls.length > 0 && view.undoSteps(calls.map(call => call.step));
+    if (!granted || current || !turn || !sameTarget(turn.target, live)) return [];
+    return turn.edits.filter(call => callState(call) === "committed").map(call => call.step);
+  }
+
+  function undo() {
+    const steps = replySteps(view.sync(-1));
+    return steps.length > 0 && view.undoSteps(steps);
   }
 
   return {
@@ -214,8 +223,12 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
             call.state === "preview" && call.preview?.revision === live.revision)?.preview
         : null;
       return {
+        granted,
+        canUndo: view.ownsUndoSuffix(replySteps(live)),
         preview: preview ? structuredClone(preview) : null,
         conversation: conversation.map(turn => ({
+          page: turn.target.page,
+          prompt: safeText(turn.prompt),
           state: turn.state,
           text: turn.state === "streaming" ? "" : safeText(turn.text),
           calls: [...turn.calls.values()].map(call => ({

@@ -1,0 +1,135 @@
+// One composer per attached document. Only the active one is mounted.
+export function createChatPanel(control) {
+  const panel = document.createElement("section");
+  panel.className = "chat-panel";
+  panel.setAttribute("aria-label", "Chat");
+  panel.innerHTML = `
+    <style>
+      .shell:not(.compact,.home,.tour,.collapsed) .room-controls {grid-column-end:3}
+      .chat-panel {border-bottom:1px solid var(--border);margin-bottom:16px;padding-bottom:16px;overflow-wrap:anywhere}
+      .chat-panel :is(header,footer,.chat-actions) {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+      .chat-panel header {justify-content:space-between}
+      .chat-panel [role=status] {font-weight:500;color:var(--muted)}
+      .chat-panel .transcript {max-height:32vh;overflow:auto;overscroll-behavior:contain}
+      .chat-panel article {margin-bottom:12px}
+      .chat-panel p {white-space:pre-wrap;margin:6px 0}
+      .chat-panel .question {background:var(--field);padding:8px 10px;border-radius:10px;margin-inline-start:12px}
+      .chat-panel .call {color:var(--muted);font-size:.95em;margin-block:4px}
+      .chat-panel .preview {color:light-dark(#6d28d9,#c4b5fd);font-weight:600}
+      .chat-panel textarea {display:block;resize:vertical;width:100%;min-height:4em;max-height:10em;
+        margin:10px 0 6px;padding:8px;font:inherit;color:inherit;background:var(--panel);
+        border:1px solid var(--border);border-radius:8px;field-sizing:content}
+      .chat-panel button {text-align:center;overflow-wrap:anywhere}
+      .chat-panel footer {justify-content:space-between}
+      .chat-panel .revoke {background:transparent;color:var(--muted);padding-inline:0}
+      .chat-panel .revoke:hover {color:var(--error)}
+      .chat-panel .send:enabled {background:var(--primary);color:var(--panel);padding-inline:16px}
+    </style>
+    <header>Chat <span role="status"></span></header>
+    <div class="transcript" tabindex="0" role="log" aria-label="Recent replies"></div>
+    <div class="chat-actions">
+      <button class="undo">Undo reply</button>
+      <button class="again">Regenerate</button>
+    </div>
+    <textarea rows="2" dir="auto" maxlength="65536" aria-label="Message" placeholder="Ask for a change…"></textarea>
+    <footer>
+      <button class="revoke" title="End agent access for this document until it closes">Revoke access</button>
+      <button class="stop">Stop</button>
+      <button class="send">Send</button>
+    </footer>`;
+  const find = selector => panel.querySelector(selector);
+  const input = find("textarea"), send = find(".send"), stop = find(".stop");
+  const again = find(".again"), undo = find(".undo"), revoke = find(".revoke");
+  const log = find(".transcript"), status = find("[role=status]");
+  let state, shownMove, blocked;
+
+  function syncSend() {
+    send.disabled = blocked || input.disabled || send.hidden || !input.value.trim();
+  }
+
+  function submit() {
+    if (send.disabled || !control("send", input.value.trim())) return;
+    blocked = true;
+    input.value = "";
+    syncSend();
+    input.focus();
+  }
+  input.oninput = syncSend;
+  input.onkeydown = event => {
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    event.preventDefault();
+    if (!event.repeat) submit();
+  };
+  send.onclick = submit;
+  stop.onclick = () => control("stop");
+  revoke.onclick = () => control("revoke");
+  again.onclick = () => control("regenerate");
+  undo.onclick = () => control("undo");
+
+  function update(snapshot, page, revision, busy) {
+    const { conversation, granted, preview } = snapshot;
+    const last = conversation.at(-1);
+    const streaming = last?.state === "streaming";
+    const samePage = page === last?.page;
+    const move = samePage && preview?.revision === revision ? preview.intent : null;
+    if (state !== snapshot || shownMove !== move) {
+      const follow = log.scrollTop + log.clientHeight >= log.scrollHeight - 2;
+      log.replaceChildren(...conversation.map(turn => reply(turn, turn === last ? move : null)));
+      if (follow) log.scrollTop = log.scrollHeight;
+      state = snapshot;
+      shownMove = move;
+    }
+    status.textContent = !granted ? "Access revoked" : last ? label(last.state) : "Ready";
+    input.disabled = revoke.hidden = !granted;
+    stop.hidden = !streaming;
+    send.hidden = streaming || !granted;
+    again.hidden = !granted || !last || streaming;
+    undo.hidden = again.hidden || !snapshot.canUndo;
+    again.disabled = undo.disabled = busy || !samePage;
+    blocked = busy;
+    syncSend();
+  }
+  return { panel, update };
+}
+
+function label(value) {
+  return value[0].toUpperCase() + value.slice(1).replaceAll("_", " ");
+}
+
+function reply(turn, move) {
+  const item = document.createElement("article");
+  function add(text, className) {
+    const line = document.createElement("p");
+    line.dir = "auto";
+    line.className = className;
+    line.textContent = text;
+    item.append(line);
+  }
+  add(turn.prompt, "question");
+  if (turn.text) add(turn.text, "answer");
+  for (const call of turn.calls) {
+    const reason = call.reason ? " · " + label(call.reason) : "";
+    add(label(call.tool) + " · " + label(call.state) + reason, "call");
+  }
+  if (move) add("Preview at X " + move.x + ", Y " + move.y, "preview");
+  if (turn.state !== "completed" && turn.state !== "streaming") add(label(turn.state), "call");
+  return item;
+}
+
+export function drawAgentPreview(ctx, agent, page, revision, scale) {
+  const preview = agent?.preview;
+  if (!preview || preview.revision !== revision || agent.conversation.at(-1)?.page !== page.page) return;
+  const { id, x, y } = preview.intent;
+  const row = preview.bounds ?? page.rows.find(row => row.id === id);
+  if (!row || row.hidden) return;
+  ctx.save();
+  ctx.translate(preview.bounds?.x ?? x, preview.bounds?.y ?? y);
+  if (row.axes) ctx.transform(...row.axes);
+  ctx.fillStyle = "#7c3aed20";
+  ctx.fillRect(0, 0, row.width, row.height);
+  ctx.strokeStyle = "#7c3aed";
+  ctx.lineWidth = 2 / scale;
+  ctx.setLineDash([6 / scale, 4 / scale]);
+  ctx.strokeRect(0, 0, row.width, row.height);
+  ctx.restore();
+}
