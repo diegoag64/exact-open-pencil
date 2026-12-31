@@ -2774,7 +2774,7 @@ async function applyComponent(request, current, intent) {
   const swap = propertySwapId(graph, intent);
   const componentId = definition?.id ?? set ?? swap ?? intent.componentId;
   // Instance overrides can reveal layers or produce wider text on another page.
-  const checkInstances = intent.kind === "componentTextBind" ||
+  const checkInstances = intent.kind === "componentTextBind" || intent.kind === "componentTextUnbind" ||
     intent.kind === "componentVisibilityBind" || intent.kind === "componentVisibilityUnbind" ||
     (swap && intent.kind !== "instancePropertySet");
   const roots = checkInstances ? componentInstanceRoots(intent.id) : new Set();

@@ -28257,6 +28257,7 @@ async function editTextProperty(browser, engine) {
     await name.press("Enter");
     await ready(1);
     await check("Unbound", null, "created and linked text");
+    await expect(panel.getByRole("combobox", { name: /^Link layer:/ })).toHaveCount(0);
     await expect(create).toBeHidden();
     await expect(subtitle).toHaveAccessibleName("Subtitle Default");
     await expect(subtitle).toHaveValue("Unbound");
@@ -28320,8 +28321,20 @@ async function editTextProperty(browser, engine) {
     await tab.getByTestId("close").click();
     await open("link-text.fig");
     await select("Bound component");
+    const saveAndReopen = async suffix => {
+      await tab.getByTestId("save").click();
+      await tab.locator('[data-saved="3"][aria-busy="false"]').waitFor();
+      const download = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      const file = engine + "-" + suffix + ".fig";
+      await (await download).saveAs(capture + "/" + file);
+      await tab.getByTestId("close").click();
+      await open(file);
+    };
     const link = panel.getByRole("combobox", { name: "Link layer: Caption" });
-    const checkLink = async linked => {
+    const detachTitle = panel.getByRole("button", { name: "Detach property: Title", exact: true });
+    const detachCaption = panel.getByRole("button", { name: "Detach property: Caption", exact: true });
+    const checkLink = async (linked, unbound = "Details") => {
       const values = await tab.workers()[0].evaluate(() => {
         const graph = self.viewportTestGraph();
         const roots = graph.getChildren(graph.getPages()[0].id);
@@ -28329,21 +28342,26 @@ async function editTextProperty(browser, engine) {
           .map(name => roots.find(node => node.name === name));
         const [property] = main.componentPropertyDefinitions;
         return {
+          definition: [property.name, property.defaultValue],
           bound: graph.getChildren(main.id).map(layer => layer.componentPropertyReferences.some(ref =>
             ref.field === "TEXT" && ref.propertyId === property.id)),
           texts: [main, inherited, overridden].map(node => graph.getChildren(node.id).map(child => child.text)),
-          assignment: overridden.componentPropertyAssignments[property.id],
+          assignments: [inherited, overridden].map(node => node.componentPropertyAssignments[property.id] ?? null),
         };
       });
       assert.deepEqual(values, {
+        definition: ["Caption", "Buy"],
         bound: [true, linked, false],
-        texts: ["Buy", "Buy", "Upgrade"].map(value => [value, linked ? value : "Details", "Unbound"]),
-        assignment: "Upgrade",
+        texts: ["Buy", "Buy", "Upgrade"].map(value => [value, linked ? value : unbound, "Unbound"]),
+        assignments: [null, "Upgrade"],
       });
     };
     await checkLink(false);
     await expect(link.locator("option:not([disabled])")).toHaveText(["Caption"]);
-    await panel.getByRole("textbox", { name: "Caption Default" }).press(engine === "webkit" ? "Alt+Tab" : "Tab");
+    const next = engine === "webkit" ? "Alt+Tab" : "Tab";
+    await panel.getByRole("textbox", { name: "Caption Default" }).press(next);
+    await expect(detachTitle).toBeFocused();
+    await detachTitle.press(next);
     await expect(link).toBeFocused();
     if (engine === "chromium" && process.env.PENCIL_TEXT_LINK_PNG)
       await tab.screenshot({ path: process.env.PENCIL_TEXT_LINK_PNG });
@@ -28358,21 +28376,41 @@ async function editTextProperty(browser, engine) {
     await tab.getByTestId("redo").click();
     await ready(3);
     await checkLink(true);
-    await tab.getByTestId("save").click();
-    await tab.locator('[data-saved="3"][aria-busy="false"]').waitFor();
-    const linkedDownload = tab.waitForEvent("download");
-    await tab.getByRole("link", { name: "Download FIG" }).click();
-    const linkedCopy = engine + "-linked.fig";
-    await (await linkedDownload).saveAs(capture + "/" + linkedCopy);
-    await tab.getByTestId("close").click();
-    await open(linkedCopy);
+    await saveAndReopen("linked");
     await checkLink(true);
     await select("Overridden instance");
     await expect(panel.getByRole("textbox", { name: "Caption Override" })).toHaveValue("Upgrade");
     await expect(link).toBeHidden();
     if (engine === "chromium" && process.env.PENCIL_TEXT_LINKED_PNG)
       await tab.screenshot({ path: process.env.PENCIL_TEXT_LINKED_PNG });
-    console.log("Passed workspace text property creation, default, override, undo/redo and FIG reopen",
+    await expect(detachCaption).toBeHidden();
+    await select("Bound component");
+    await detachTitle.press(next);
+    await expect(detachCaption).toBeFocused();
+    if (engine === "chromium" && process.env.PENCIL_TEXT_DETACH_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_TEXT_DETACH_PNG });
+    await detachCaption.press("Enter");
+    await ready(1);
+    await checkLink(false, "Buy");
+    await expect(detachTitle).toBeEnabled();
+    await expect(detachCaption).toBeHidden();
+    await expect(link.locator("option:not([disabled])")).toHaveText(["Caption"]);
+    await tab.getByTestId("undo").click();
+    await ready(2);
+    await checkLink(true);
+    await expect(detachCaption).toBeEnabled();
+    await tab.getByTestId("redo").click();
+    await ready(3);
+    await checkLink(false, "Buy");
+    await saveAndReopen("detached-text");
+    await checkLink(false, "Buy");
+    await select("Bound component");
+    await expect(detachTitle).toBeEnabled();
+    await expect(detachCaption).toBeHidden();
+    await expect(link.locator("option:not([disabled])")).toHaveText(["Caption"]);
+    if (engine === "chromium" && process.env.PENCIL_TEXT_DETACHED_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_TEXT_DETACHED_PNG });
+    console.log("Passed workspace text property creation, link, detach, default, override, undo/redo and FIG reopen",
       engine, browser.version());
   } finally {
     await profile.close();

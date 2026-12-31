@@ -152,5 +152,12 @@ const labelId = textEditor.exposeComponentProperty(title.id, "TEXT", "Label");
 textEditor.setInstanceComponentProperty(occurrence.id, labelId, "Upgrade");
 textEditor.flushComponentSync();
 await Bun.write(process.argv[8], (await figFormat.writeDocument(text)).data);
+// Detaching reverses the risk: only the short override fits at the far edge.
+textEditor.setInstanceComponentProperty(occurrence.id, labelId, "I");
+textEditor.setComponentPropertyDefault(cardText.id, labelId, "Upgrade");
+for (const layer of text.getChildren(cardText.id).slice(1))
+  textEditor.bindComponentProperty(layer.id, "TEXT", labelId);
+textEditor.flushComponentSync();
+await Bun.write(process.argv[9], (await figFormat.writeDocument(text)).data);
 textEditor.dispose();
 textEditor.releaseGraphResources();

@@ -15663,7 +15663,7 @@ class Workspace {
     const [, , , , , defaultLabel, inherited, overridden] = visibilityPropertyLabels[this.language];
     const [, , apply] = textPropertyLabels[this.language];
     const instance = kind === "instancePropertySet";
-    const visibilityOptions = properties.filter(property => property.detachable)
+    const visibilityOptions = properties.filter(property => property.type === "BOOLEAN" && property.detachable)
       .map(({ id, name }) => ({ id, name }));
     if (changed || values.children.length !== properties.length ||
         properties.some(({ id }, i) => values.children[i].dataset.propertyId !== id)) {
@@ -15711,7 +15711,7 @@ class Workspace {
       const row = management ? entry.firstElementChild : entry;
       if (management) {
         const hasLayers = property.linkable?.length || property.detachable?.length;
-        const picker = property.detachable?.length && visibilityOptions.length > 1
+        const picker = type === "BOOLEAN" && property.detachable?.length && visibilityOptions.length > 1
           ? { ...property, visibilityOptions } : property;
         this.renderPropertyPickers(row.nextElementSibling, target, kind, hasLayers ? [picker] : []);
       }
