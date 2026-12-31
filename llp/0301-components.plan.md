@@ -3,7 +3,7 @@
 **Type:** Plan
 **Status:** Active
 **Governs:** `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/web/slots.mjs`, `app/modules/workspace/web/style.mjs`, `app/modules/workspace/web/variants.mjs`, `engine/archive.mjs`, `engine/components.mjs`, `engine/fig-document.mjs`, `engine/session.mjs`, `tools/component-worker.py`, `tools/file/slots.mjs`, `tools/file/variants.mjs`, `tools/session/component-exposure.mjs`, `tools/session/component-library.mjs`, `tools/session/component-slot.mjs`, `tools/session/component-text.mjs`, `tools/session/component-variant.mjs`, `tools/session/component-worker.mjs`, `tools/session/components.mjs`, `tools/session/suite.mjs`
-**Source:** `packages/scene-graph/src/instances`, `packages/scene-graph/src/slots`, `packages/core/src/editor/components/slots`, `packages/vue/src/controls/slots`, `src/components/properties/component-properties/slot`, `packages/core/src/editor/components/variants`, `packages/core/src/library`, `src/app/libraries`, `tests/e2e/components/library`, `tests/e2e/components/property-authoring.spec.ts`, `tests/e2e/components/variant-authoring.spec.ts`, `tests/fixtures/slots.fig`
+**Source:** `packages/scene-graph/src/instances`, `packages/scene-graph/src/slots`, `packages/core/src/editor/components/slots`, `packages/vue/src/controls/slots`, `src/components/properties/component-properties/slot`, `packages/core/src/editor/components/variants`, `packages/vue/src/controls/component-props`, `src/components/properties/component-properties/ExposedInstanceGroup.vue`, `packages/core/src/library`, `src/app/libraries`, `tests/e2e/components/library`, `tests/e2e/components/property-authoring.spec.ts`, `tests/e2e/components/variant-authoring.spec.ts`, `tests/fixtures/slots.fig`
 **Related:** LLP 0300, LLP 0209
 
 ## Properties
@@ -71,4 +71,6 @@ Before accepting components in the FIG worker, test propagation across panes. Du
 
 [Step 22 evidence](../evidence/0301.md#step-22-edit-instance-slot-content) covers adding a component to a top-level instance’s slot, clearing it to an explicit empty override and resetting to inherited content. Undo, redo and FIG reopen preserve ownership and leave the definition and sibling intact. The web picker uses loaded components and respects preferred-only slots.
 
-`0301/components` remains `unmeasured` for the full authoring workflow. Next, expose variant choices for nested instances and verify isolated changes through history and FIG reopen. Exposed instance swaps and native workspace parity remain open.
+[Step 23 evidence](../evidence/0301.md#step-23-switch-exposed-nested-variants) covers variant choices in the Nested instances inspector. Switching one exposed instance changes only its occurrence. Locked cards and unavailable combinations disable editing. The browser probe checks the definition, sibling and second card through undo, redo and FIG reopen.
+
+`0301/components` remains `unmeasured` for the full authoring workflow. Next, verify instance swap choices for exposed nested instances, including compatible overrides and FIG reopen. Native workspace parity remains open.

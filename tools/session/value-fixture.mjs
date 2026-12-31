@@ -113,7 +113,8 @@ assert.deepEqual(card().expressions, { [day]: { css: responsive, resolved: 24 } 
 const cssWidth = cssGraph.resolveVariable(renamedId, night);
 assert.equal(cssWidth, 48);
 const formulaText = formatVariableFormula(cssGraph, card().valuesByMode[night]);
-await Bun.write(join(work, "variable-css.json"), JSON.stringify({ responsive, arithmetic, width: cssWidth, formulaText }));
+const candidates = cssReferenceCandidates(renameGraph, renamedVariable);
+await Bun.write(join(work, "variable-css.json"), JSON.stringify({ responsive, arithmetic, width: cssWidth, formulaText, candidates }));
 cssEditor.dispose();
 
 const { graph: descriptionGraph } = await figFormat.readDocument({ name: "Description.fig", data });

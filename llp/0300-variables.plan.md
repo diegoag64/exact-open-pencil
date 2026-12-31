@@ -145,6 +145,8 @@ Step 55 adds **CSS expression** to each mode of an opened FLOAT variable in the 
 
 CSS editing pauses while Duplicate, Add variable or the variable picker opens another record. A blur commit made before Duplicate stays on the original, and editing resumes on the copy.
 
-Next, compare the pinned CSS reference picker and insertion at the caret with manual `var()` entry. LLP 0207 remains active.
+Step 56 adds **Use a variable** to each open CSS expression. Search the other number tokens by name or collection. Clicking a result or pressing Enter inserts its `var(--name)` at the caret or replaces the selection, then returns focus just after the reference. The draft waits for Enter or blur before updating the document. See [the picker comparison, controls and limits](../evidence/0300.md#insert-css-references-at-the-caret).
+
+Next, compare inline CSS completions while typing with the pinned formula field. LLP 0207 remains active.
 
 As in Core, every style in a file counts as local, so a library copy is not refused. Style updates check for path text on materialized pages; text-style binding and removal also check previously unopened pages. Styles refuse shader paints and effects, except applying a file's Figma shader: Core takes none into a style from a layer, and applying copies no preset. Applying or detaching a style follows the reference picker: a layer keeps its own variable bindings and does not take the style's, although updating the style then binds its users as the plugin API does. The web workspace sends layer mode, variable binding and literal variable value edits, text style commands need their faces loaded first, and the session delta does not report paint changes. A saved file gives a new style a different ID, so a host must read style IDs again after reopening.

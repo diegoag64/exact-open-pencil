@@ -18,7 +18,7 @@ import { diagnostics, diagnosticsChanges, diagnosticsKey, diagnosticsState, setD
   retentionKey, getDiagnosticsRetention, setDiagnosticsRetention } from "./diagnostics.mjs";
 import { diagnosticsLabels } from "./locale.mjs";
 import { Statuses } from "./statuses.mjs";
-import { VariantInspector } from "./variants.mjs";
+import { instanceVariantPickers, VariantInspector } from "./variants.mjs";
 import { SlotInspector } from "./slots.mjs";
 import { createPresenterLink, mountSpeakerWindow } from "./speaker-window.mjs";
 import { speakerWindowLabels } from "./locale.mjs";
@@ -3992,8 +3992,8 @@ class Workspace {
     const notesDraft = this.slideNotesTarget && !this.presentation && !this.slideNotesField?.disabled && this.slideNotesField.value !== this.slideNotesTarget.notes;
     const variableDraft = [this.variableDescription, this.variableCssName].some(input =>
       !input.disabled && input.matches(":focus") && input.value !== input.defaultValue);
-    const expressionDraft = this.valueDraft?.matches(".variable-css-source:focus") &&
-      this.valueDraft.value !== this.valueDraft.defaultValue;
+    const css = this.variableValueGroup?.querySelector(".variable-css-editor:focus-within .variable-css-source");
+    const expressionDraft = css && css.value !== css.defaultValue;
     return working || notesDraft || variableDraft || expressionDraft || label?.point?.edits.length ||
       (label?.changed && (label.rich?.steps.length || label.input.value !== label.text));
   }
@@ -9668,7 +9668,7 @@ class Workspace {
     // A switch can queue behind a blur commit. Keep the old controls locked
     // through intermediate projections until run() restores the inspector.
     this.switchingVariable = true;
-    for (const field of this.variableValueGroup.querySelectorAll(".variable-css-expression :is(textarea, button)"))
+    for (const field of this.variableValueGroup.querySelectorAll(".variable-css-expression :is(textarea, button, input)"))
       field.disabled = true;
   }
   editVariableCollection(intent) {
@@ -10332,10 +10332,10 @@ class Workspace {
       const title = [variable.collectionName, variable.name, mode.name].join(" / ");
       const disabled = (this.busy && !this.editing) || variable.readOnly;
       if (mode.css !== undefined) {
-        const keepDraft = this.navigating && group.children[index].querySelector(".variable-css-source:focus");
+        const keepDraft = this.navigating && group.children[index].querySelector(".variable-css-editor:focus-within");
         const blocked = this.switchingVariable || variable.readOnly || this.state.access !== "edit" || !!this.textSelection ||
           (this.busy && !this.editing && !keepDraft);
-        showCssExpression(group.children[index], variable, mode, this.language, blocked,
+        showCssExpression(group.children[index], variable, mode, this.state.variableCatalog, this.language, blocked,
           (input, cssSource) => this.editVariableValue(input, () => ({ cssSource })));
       }
       if (mode.alias) {
@@ -15562,15 +15562,27 @@ class Workspace {
         name.id = "exposed-instance-" + i;
         name.append(document.createElement("bdi"));
         group.setAttribute("aria-labelledby", name.id);
+        const axes = document.createElement("fieldset");
+        axes.className = "property-create";
         const values = document.createElement("div");
         values.className = "property-values";
-        group.append(name, values);
+        group.append(name, axes, values);
         return group;
       }));
     }
-    groups.forEach(({ id, name, properties }, i) => {
-      const [label, values] = exposed.children[i].children;
+    groups.forEach(({ id, name, variants, properties }, i) => {
+      const [label, axes, values] = exposed.children[i].children;
       label.firstElementChild.textContent = name;
+      axes.hidden = !variants;
+      axes.disabled = this.busy || !variants || variants.disabled;
+      const signature = JSON.stringify(variants?.axes ?? []);
+      if (axes.dataset.signature !== signature) {
+        axes.dataset.signature = signature;
+        axes.replaceChildren(...instanceVariantPickers(variants?.axes ?? [], intent => {
+          if (!this.busy && !axes.disabled && axes.isConnected && axes.dataset.signature === signature)
+            this.apply({ id, ...intent });
+        }));
+      }
       this.renderPropertyValues(values, view.kind, id, properties, changed);
     });
   }
