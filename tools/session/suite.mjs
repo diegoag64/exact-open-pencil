@@ -6051,7 +6051,7 @@ if (typeof WorkerGlobalScope === "undefined") {
   await variantArchiveCase(equal, ids, send);
   passed.push("variant axes, values and compatible overrides survive FIG reopen");
   await sharedSwapSwitchArchiveCase(equal, ids, send);
-  passed.push("shared swap assignments match Core through variant switches, undo, redo and FIG reopen");
+  passed.push("page and exposed nested swaps stay local through variant switches, history and FIG reopen against Core");
   await slotArchiveCase(equal, ids, send);
   passed.push("slot definitions and removal on unopened pages survive FIG reopen");
   await boundTextCase(equal, ids, send, true);
