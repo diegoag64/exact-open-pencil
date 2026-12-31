@@ -1045,6 +1045,13 @@ async function run(engine, origin) {
         await x.press("Enter");
         const replacement = { ...manual, rows: [{ id: ownerTab.layer, x: 320, y: 80 }] };
         await checkBranch(30, replacement, "replaced", { canRestore: false, redo: null });
+        const beforeRestore = await page.evaluateHandle(id => window.testAgentState(id), ownerTab.id);
+        await control(ownerTab.id, "restore");
+        await page.waitForFunction(({ id, before }) => window.testAgentState(id) !== before,
+          { id: ownerTab.id, before: beforeRestore });
+        assert.deepEqual(await state(ownerTab.id), await beforeRestore.jsonValue());
+        await beforeRestore.dispose();
+        assert.deepEqual(await projection(ownerTab.id), { ...replacement, revision: 30, redo: null });
         await byId("undo").click();
         await checkBranch(31, manual, "replacement-undo", { canRestore: false });
         messages.push("credential", "open");
