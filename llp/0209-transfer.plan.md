@@ -337,8 +337,17 @@ also refuse unsupported expressions in inactive color modes before
 changing the clipboard. Packaged Chromium measured the color change
 and a subsequent offset edit.
 
-Step 47 will check how pinned Core transfers a local effect style
-whose shadow uses variables and whether edits reach every pasted user.
+[Step 47 variable-bound local effect styles](../evidence/0209.md#step-47)
+replaces the binding refusal for local shadow styles. Paste remaps the
+definition and its users together. Edits reach both users, each in its
+own mode. Cut and Paste reuse live bindings or restore a deleted driver
+with a separate style. Copy and Cut check every copied variable mode
+before replacing the clipboard, including unrelated sibling bindings.
+Packaged Chromium measured a color and offset edit and retained the
+renamed style. Library styles and conflicting overrides still refuse.
+
+Step 48 will compare local variable-bound foreground blur radii with
+pinned Core through Kiwi, mode changes and FIG reopen.
 
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service

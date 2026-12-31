@@ -2902,6 +2902,179 @@ async function shadowColorBindings(from, to) {
   console.log(`PASS shadow colors ${from} to ${to}: aliases, alpha, modes, lengths, edits, Cut/Paste, FIG reopen and inactive expression refusal`);
 }
 
+async function boundEffectStyle() {
+  const seed = new SceneGraph();
+  seed.documentColorSpace = "display-p3";
+  const [page] = seed.getPages();
+  const theme = seed.createCollection("Elevation");
+  const dark = seed.createMode(theme.id, "Dark");
+  const length = seed.createVariable("Length", "FLOAT", theme.id, 6);
+  length.valuesByMode[dark] = 10;
+  const size = seed.createVariable("Size", "FLOAT", theme.id, { aliasId: length.id });
+  const ink = seed.createVariable("Ink", "COLOR", theme.id, color);
+  const shadow = { type: "DROP_SHADOW", color, offset: { x: 3, y: 4 }, radius: 6,
+    spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: true };
+  const style = seed.createNode("RECTANGLE", page.id, {
+    name: "Elevation", sharedStyleType: "EFFECT", internalOnly: true,
+    effects: [shadow, { ...shadow, type: "INNER_SHADOW", spread: -12 }],
+    boundVariables: { "effects/0/color": ink.id, "effects/0/radius": size.id, "effects/1/spread": size.id },
+    variableBindingScales: { "effects/1/spread": -2 },
+  });
+  style.source.id = "1:500";
+  seed.createNode("RECTANGLE", page.id, { name: "Plain" });
+  for (const x of [120, 240]) seed.createNode("RECTANGLE", page.id, {
+    name: "Card", x, effects: style.effects, effectStyleId: style.source.id,
+  });
+  const layers = graph => graph.getChildren(graph.getPages()[0].id);
+  const definitions = graph => [...graph.getAllNodes()].filter(node => node.sharedStyleType === "EFFECT");
+  const check = (graph, radius, expected, second = radius) => {
+    assert.equal(definitions(graph).length, 1);
+    const [definition] = definitions(graph);
+    const users = layers(graph).filter(node => node.name === "Card");
+    assert.equal(users.length, 2);
+    assert.equal(graph.variables.size, 3);
+    assert.equal(graph.variableCollections.size, 1);
+    const ids = Object.fromEntries([...graph.variables.values()].map(item => [item.name, item.id]));
+    assert.deepEqual(definition.boundVariables, {
+      "effects/0/color": ids.Ink, "effects/0/radius": ids.Size, "effects/1/spread": ids.Size,
+    });
+    assert.deepEqual(definition.variableBindingScales, { "effects/1/spread": -2 });
+    for (const [index, user] of users.entries()) {
+      assert.equal(user.effectStyleId, definition.source.id);
+      assert.deepEqual(user.boundVariables, definition.boundVariables);
+      assert.deepEqual(user.variableBindingScales, definition.variableBindingScales);
+      const value = index ? second : radius;
+      assert.deepEqual([user.effects[0].radius, user.effects[1].spread], [value, -2 * value]);
+      for (const key of ["r", "g", "b", "a"])
+        assert.ok(Math.abs(user.effects[0].color[key] - expected[key]) < 1e-6);
+    }
+    return { ...ids, styleId: definition.source.id };
+  };
+  const source = await archiveOf(seed);
+  const target = await archiveOf();
+  try {
+    const original = layers(source.graph);
+    const editor = createEditor({ graph: source.graph });
+    editor.select(original.map(node => node.id));
+    const { html } = await editor.prepareCopy();
+    const { nodes, blobs } = await parseFigmaClipboard(html);
+    const wire = nodes.find(node => node.styleType === "EFFECT");
+    assert.equal(wire.effects[0].colorVar.resolvedDataType, "COLOR");
+    assert.equal(wire.effects[1].spreadVar.dataType, "EXPRESSION");
+    check(materializeFigFragment(nodes, blobs).graph, 6, color);
+    const doc = target.graph;
+    const mapped = convertColor(color, "display-p3", "srgb", "map");
+    await withClipboard(source.graph, doc, async ({ copy, paste, view }) => {
+      const payload = await copy(original);
+      const copied = await parseFigmaClipboard(payload);
+      check(materializeFigFragment(copied.nodes, copied.blobs).graph, 6, color);
+      const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
+      const before = view.snapshot();
+      const invalid = nodes.map(node => node !== wire ? node : { ...wire,
+        effects: [{ ...wire.effects[0], radiusVar: wire.effects[0].colorVar }, wire.effects[1]] });
+      await assert.rejects(paste(encodeFigmaClipboard(invalid, blobs, 47), undefined, false, "No fallback"),
+        { code: "UNSUPPORTED_CONTENT" });
+      // The same FLOAT alias without the style's multiplier would be silently replaced by Core.
+      const conflict = nodes.map(node => !node.styleIdForEffect ? node : { ...node,
+        effects: [wire.effects[0], { ...wire.effects[1], spreadVar: wire.effects[0].radiusVar }] });
+      await assert.rejects(paste(encodeFigmaClipboard(conflict, blobs, 47), undefined, false, "No fallback"),
+        { code: "UNSUPPORTED_CONTENT" });
+      assert.deepEqual(view.snapshot(), before);
+      await paste(html);
+      check(doc, 6, mapped);
+      send({ kind: "undo" });
+      assert.equal(layers(doc).length + definitions(doc).length + doc.variables.size + doc.variableCollections.size, 0);
+      await paste(payload);
+      const ids = check(doc, 6, mapped);
+      const [collection] = doc.variableCollections.values();
+      send({ kind: "variableMode", id: layers(doc)[2].id, collectionId: collection.id,
+        modeId: collection.modes.find(mode => mode.name === "Dark").modeId });
+      check(doc, 6, mapped, 10);
+      send({ kind: "undo" });
+      send({ kind: "variableValue", id: ids.Length, modeId: collection.defaultModeId, value: 9 });
+      check(doc, 9, mapped);
+      send({ kind: "variableValue", id: ids.Ink, modeId: collection.defaultModeId, value: blue });
+      check(doc, 9, blue);
+      send({ kind: "undo" });
+      check(doc, 9, mapped);
+      send({ kind: "redo" });
+      check(doc, 9, blue);
+      check(source.graph, 6, color);
+    });
+    await withClipboard(doc, doc, async ({ cut, paste, view }) => {
+      const ids = check(doc, 9, blue);
+      const payload = await cut([layers(doc)[2]]);
+      const [collection] = doc.variableCollections.values();
+      assert.equal(view.apply(view.request({ kind: "variableValue", id: ids.Length,
+        modeId: collection.defaultModeId, value: 12 })).reason, undefined);
+      await paste(payload);
+      assert.deepEqual(check(doc, 12, blue), ids);
+    });
+    await reopen(target, graph => check(graph, 12, blue));
+    await withClipboard(doc, doc, async ({ cut, paste, view }) => {
+      const ids = check(doc, 12, blue);
+      const payload = await cut([layers(doc)[2]]);
+      const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
+      send({ kind: "variableRemove", variableId: ids.Length });
+      await paste(payload);
+      const [, retained, restored] = layers(doc);
+      assert.equal(retained.effectStyleId, ids.styleId);
+      assert.notEqual(restored.effectStyleId, ids.styleId);
+      const style = doc.getSharedStyleNode(restored.effectStyleId, "EFFECT");
+      assert.deepEqual(style.boundVariables, restored.boundVariables);
+      const size = doc.variables.get(style.boundVariables["effects/0/radius"]);
+      const [collection] = doc.variableCollections.values();
+      const driver = size.valuesByMode[collection.defaultModeId].aliasId;
+      assert.notEqual(driver, ids.Length);
+      send({ kind: "variableValue", id: driver, modeId: collection.defaultModeId, value: 15 });
+      assert.equal(doc.getNode(restored.id).effects[1].spread, -30);
+      send({ kind: "undo" });
+      send({ kind: "undo" });
+      assert.equal(definitions(doc).length, 1);
+      assert.equal(doc.variables.has(driver), false);
+    });
+  } finally {
+    target.close();
+    source.close();
+  }
+  // Strict Kiwi also reads inactive modes, including a sibling's unrelated binding.
+  const unsupported = {
+    expression: "UNSUPPORTED", function: "KEYFRAME", references: [], modes: [],
+    value: { dataType: "EXPRESSION", resolvedDataType: "FLOAT",
+      value: { expressionValue: { expressionFunction: "KEYFRAME", expressionArguments: [] } } },
+  };
+  async function refuseInactive(driver) {
+    driver.valuesByMode[dark] = unsupported;
+    const imported = await archiveOf(seed);
+    try {
+      const graph = imported.graph;
+      const [plain, user, , sibling] = layers(graph);
+      const sizeId = user.boundVariables["effects/0/radius"];
+      assert.equal(graph.resolveNumberVariableForNode(user.id, sizeId), 6);
+      const variable = [...graph.variables.values()].find(item => item.name === driver.name);
+      assert.ok(Object.values(variable.valuesByMode).some(value => value.expression === "UNSUPPORTED"));
+      await withClipboard(graph, graph, async ({ copy, cut, view }) => {
+        await copy([plain]);
+        const before = view.snapshot(), clipboard = written, saved = structuredClone([...graph.nodes]);
+        for (const action of [copy, cut]) {
+          await assert.rejects(action([sibling ?? plain, user]), { code: "UNSUPPORTED_CONTENT" }, action.name);
+          assert.equal(written, clipboard);
+          assert.deepEqual(view.snapshot(), before);
+          assert.deepEqual([...graph.nodes], saved);
+        }
+      });
+    } finally {
+      imported.close();
+    }
+  }
+  await refuseInactive(length);
+  length.valuesByMode[dark] = 10;
+  const corner = seed.createVariable("Corner", "FLOAT", theme.id, 4);
+  seed.createNode("RECTANGLE", page.id, { name: "Sibling", cornerRadius: 4, boundVariables: { cornerRadius: corner.id } });
+  await refuseInactive(corner);
+  console.log("PASS bound local effect style: two users, modes, variable edits, Cut/Paste, FIG reopen and inactive driver refusal");
+}
+
 async function deletedShadowCollection() {
   const graph = new SceneGraph();
   const [page] = graph.getPages();
@@ -3578,6 +3751,7 @@ await shadowRadiusBindings();
 await shadowLengthBindings();
 await shadowColorBindings("display-p3", "srgb");
 await shadowColorBindings("srgb", "display-p3");
+await boundEffectStyle();
 await deletedShadowCollection();
 await paintedStrokeClipboard();
 await shadowClipboard("INNER_SHADOW");
