@@ -683,6 +683,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   var roomsChanged: (() -> Void)?
   var room: RoomStatus? { engine?.room }
+  var roomCommentTab: String { active }
+  var roomCommentPage: String? { state?.page }
+  var roomComments: [RoomComment] {
+    guard let comments = room?.comments, comments.pageId == state?.page else { return [] }
+    return comments.threads
+  }
+  var canPostRoomComment: Bool { canShareRoom && room?.hasDocument == true && state != nil }
   var canShareRoom: Bool { !busy && state?.tour == false && engine != nil }
   var canJoinRoom: Bool { !busy && !closed && state?.tour != true }
   var roomLabels: [String: String] = [:]
@@ -694,6 +701,16 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   func setRoomGuestName(_ name: String) {
     sendRoomAction(["op": "roomSetGuestName", "name": name])
+  }
+
+  func addRoomComment(text: String) async throws -> Bool {
+    guard canPostRoomComment, let state, let room, let engine,
+          !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+    layoutSubtreeIfNeeded()
+    let index = state.activePane ?? 0
+    let pane = panes.indices.contains(index) ? panes[index] : singlePane
+    let point = pane.unproject(CGPoint(x: pane.bounds.midX, y: pane.bounds.midY))
+    return try await engine.addRoomComment(text: text, roomId: room.id, pageId: state.page, visit: state.visit, at: point)
   }
 
   func followRoomPeer(_ peerId: String?) {
@@ -867,7 +884,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       clearHover(resetPointer: oldValue?.page != state?.page || oldValue?.visit != state?.visit ||
         oldValue?.activePane != state?.activePane || oldValue?.revision != state?.revision)
       fontsChanged?()
-      if oldValue?.tour != state?.tour { roomsChanged?() }
+      if oldValue?.tour != state?.tour || (room != nil && oldValue?.page != state?.page) { roomsChanged?() }
     }
   }
   private(set) var busy = false {
