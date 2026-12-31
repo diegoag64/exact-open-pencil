@@ -442,6 +442,12 @@ input {display:block;width:100%;margin-top:4px;font-variant-numeric:tabular-nums
 .variable-duplicate,.variable-remove {display:block;max-width:100%;margin-top:4px;overflow-wrap:anywhere}
 .variable-group {margin-top:8px}
 .variable-group button {margin-top:4px;max-inline-size:100%;overflow-wrap:anywhere}
+.variable-type-filter {margin-block:8px;overflow-wrap:anywhere}
+.variable-type-filter summary {cursor:pointer}
+.variable-type-filter fieldset {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin:4px 0 0;padding:4px;border:0}
+.variable-type-filter button {grid-column:1/-1;justify-self:start}
+.variable-type-filter fieldset label {display:flex;align-items:center;gap:4px;margin:0}
+.variable-type-filter input {width:auto;margin:0;flex:none}
 .variable-order {margin-top:8px}
 .variable-order > .variable-group-filter {margin-block:4px}
 .variable-order ol {max-block-size:12rem;overflow:auto;margin-block:4px;padding-inline-start:1.5em}

@@ -690,6 +690,21 @@ export const variableGroupFilterLabels = {
   "zh-CN": ["分组", "全部"],
 };
 
+export const variableTypeFilterLabels = {
+  "en": ["Filter by type", "All types"],
+  "ar": ["التصفية حسب النوع", "كل الأنواع"],
+  "de": ["Nach Typ filtern", "Alle Typen"],
+  "es": ["Filtrar por tipo", "Todos los tipos"],
+  "fr": ["Filtrer par type", "Tous les types"],
+  "it": ["Filtra per tipo", "Tutti i tipi"],
+  "ja": ["種類で絞り込む", "すべての種類"],
+  "ko": ["유형별 필터링", "모든 유형"],
+  "pl": ["Filtruj według typu", "Wszystkie typy"],
+  "pt-BR": ["Filtrar por tipo", "Todos os tipos"],
+  "ru": ["Фильтр по типу", "Все типы"],
+  "zh-CN": ["按类型筛选", "所有类型"],
+};
+
 export const variableGroupLabels = {
   "en": ["Move to group", "No group", "New group…", "Group name", "Move", "Include in group move"],
   "ar": ["نقل إلى مجموعة", "بلا مجموعة", "مجموعة جديدة…", "اسم المجموعة", "نقل", "تضمين في النقل إلى المجموعة"],
