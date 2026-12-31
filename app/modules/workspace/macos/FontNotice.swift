@@ -33,6 +33,7 @@ final class WorkspaceView: NSView {
     rooms.layoutChanged = { [weak self] in self?.needsLayout = true }
     rooms.traverse = { [weak board] event, view in board?.traverseStops(event, from: view) ?? false }
     board.roomsChanged = { [weak rooms] in rooms?.refresh() }
+    board.roomPinOpened = { [weak rooms] in rooms?.openPinThread($0) }
     board.noticeStops = { [weak notice, weak rooms] in
       let stops = rooms?.stops ?? []
       guard let notice, !notice.isHidden else { return stops }

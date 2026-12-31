@@ -299,6 +299,7 @@ final class RoomControls: NSView, NSTextFieldDelegate {
     resolveThread.isHidden = selected == nil
     replyThread.isHidden = choices.isEmpty
     replyRow.isHidden = replyTarget == nil
+    board.retainRoomPin(for: open ? replyTarget?.thread : nil)
     threadRow.isHidden = choices.isEmpty
     resolutionError.stringValue = resolutionFailure.map {
       labels[$0] ?? ($0 == "reopenError" ? "Could not reopen the comment. Try again." :
@@ -333,11 +334,23 @@ final class RoomControls: NSView, NSTextFieldDelegate {
 
   @objc private func selectReplyThread() {
     let index = replyThread.indexOfSelectedItem - 1
+    selectThread(replyChoices.indices.contains(index) ? replyChoices[index] : nil)
+  }
+
+  func openPinThread(_ thread: String?) {
+    if thread != nil { open = true }
+    selectThread(thread)
+    if thread == nil { window?.makeFirstResponder(board) }
+  }
+
+  private func selectThread(_ thread: String?) {
     guard let room = board.room, room.hasDocument, let page = board.roomCommentPage else { return }
-    selectedThreads[ReplyPage(tab: board.roomCommentTab, room: room.id, page: page)] =
-      replyChoices.indices.contains(index) ? replyChoices[index] : nil
+    selectedThreads[ReplyPage(tab: board.roomCommentTab, room: room.id, page: page)] = thread
     refresh()
-    if !replyInput.isHiddenOrHasHiddenAncestor { window?.makeFirstResponder(replyInput) }
+    if !replyInput.isHiddenOrHasHiddenAncestor {
+      window?.contentView?.layoutSubtreeIfNeeded()
+      window?.makeFirstResponder(replyInput)
+    }
   }
 
   @objc private func toggleResolvedComments() {

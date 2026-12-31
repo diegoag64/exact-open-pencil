@@ -13,7 +13,8 @@ extension Board {
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
     if !["native-room-copy.fig", "native-interop-copy.fig", "native-presence-copy.fig",
          "native-comments-copy.fig", "native-replies-copy.fig", "native-resolution-seed.fig",
-         "native-resolution-resolved.fig", "native-resolution-copy.fig"].contains(Self.roomSaveName) {
+         "native-resolution-resolved.fig", "native-resolution-copy.fig",
+         "native-pin-threads-copy.fig", "peer-pin-threads-copy.fig"].contains(Self.roomSaveName) {
       Self.roomSavePanel = completion
     } else {
       completion(folder.appendingPathComponent(Self.roomSaveName))
@@ -30,6 +31,7 @@ extension Board {
         else if trial.hasPrefix("native-rooms-replies") { try await testRoomsComments(replies: true) }
         else if trial.hasPrefix("native-rooms-resolution") { try await testRoomsComments(resolution: true) }
         else if trial.hasPrefix("native-rooms-pins") { try await testRoomsPins() }
+        else if trial.hasPrefix("native-rooms-pin-threads") { try await testRoomsPins(threads: true) }
         else { try await testRooms() }
       } catch {
         print("FAIL native rooms:", error.localizedDescription)
@@ -46,7 +48,7 @@ extension Board {
     }
   }
 
-  private func testRoomsPins() async throws {
+  private func testRoomsPins(threads: Bool = false) async throws {
     try await untilRoom("Missing background workspace") { window != nil && superview is WorkspaceView }
     guard let window, let content = window.contentView, let host = superview as? WorkspaceView else {
       throw Failure("Missing background canvas")
@@ -134,6 +136,10 @@ extension Board {
       throw Failure("Missing 32 pt native canvas pin at the posted tip")
     }
     print("PASS both native canvases drew a 32 pt pin at the anchor")
+    if threads {
+      try await testRoomsPinThreads(peer: peer, first: thread, window: window, content: content, controls: host.rooms)
+      return
+    }
 
     let negative = trial.hasSuffix("negative")
     if negative { let _: Bool = try await engine.request(["op": "testDropRoomUpdates"]) }
@@ -260,6 +266,223 @@ extension Board {
     guard try !hasPin(self, tip: tip(on: self, at: moved, pane: 0)),
           try hasPin(peer, tip: tip(on: peer, at: moved)) else { throw Failure("Leaving did not clear only the departing canvas") }
     print("PASS native room pins cleared on leave")
+  }
+
+  private func testRoomsPinThreads(peer: Board, first: RoomComment, window: NSWindow, content: NSView,
+                                   controls: RoomControls) async throws {
+    func find(_ view: NSView, _ id: String) -> NSView? {
+      if view.identifier?.rawValue == id { return view }
+      return view.subviews.lazy.compactMap { find($0, id) }.first
+    }
+    func click(_ id: String) throws {
+      guard let control = find(controls, id) as? NSButton, control.isEnabled, !control.isHiddenOrHasHiddenAncestor else {
+        throw Failure("Missing room control: " + id)
+      }
+      control.performClick(nil)
+    }
+    guard let native = engine, let remote = peer.engine, let roomId = room?.id, let snapshot = state,
+          let picker = find(controls, "room-reply-thread") as? NSPopUpButton,
+          let input = find(controls, "room-reply-input") as? NSTextField,
+          let send = find(controls, "room-reply-send") as? NSButton,
+          let list = find(controls, "room-comment-list") as? NSTextView else {
+      throw Failure("Missing native pin thread controls")
+    }
+    let page = first.pageId
+    func setCamera(x: CGFloat, y: CGFloat) async throws {
+      guard let state else { throw Failure("Missing camera snapshot") }
+      let result: Snapshot = try await native.request(["op": "zoomPane", "revision": state.revision,
+        "visit": state.visit, "index": 0, "camera": ["x": x, "y": y, "zoom": 1]])
+      anchors.removeValue(forKey: 0)
+      try show(result)
+      content.layoutSubtreeIfNeeded()
+    }
+    func point(_ thread: RoomComment, pane index: Int = 0, dx: CGFloat = 16, dy: CGFloat = -16) -> CGPoint {
+      content.layoutSubtreeIfNeeded()
+      let pane = panes.isEmpty ? singlePane : panes[index]
+      return CGPoint(x: pane.origin.x + thread.x * pane.scale + dx, y: pane.origin.y + thread.y * pane.scale + dy)
+    }
+    func press(_ p: CGPoint) throws {
+      guard content.hitTest(convert(p, to: content.superview)) === self else {
+        throw Failure("The native witness point was not on the canvas")
+      }
+      for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+        guard let event = NSEvent.mouseEvent(with: type, location: convert(p, to: nil), modifierFlags: [],
+          timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+        else { throw Failure("Missing background pin click event") }
+        if type == .leftMouseDown { mouseDown(with: event) }
+        else { mouseUp(with: event) }
+      }
+    }
+    func editor(_ thread: RoomComment) -> NSTextView? {
+      guard picker.selectedItem?.title.contains(thread.text) == true, !input.isHiddenOrHasHiddenAncestor,
+            let editor = input.currentEditor() as? NSTextView, window.firstResponder === editor else { return nil }
+      return editor
+    }
+    func type(_ text: String, in editor: NSTextView) {
+      editor.selectAll(nil)
+      editor.insertText(text, replacementRange: editor.selectedRange())
+    }
+    func capture(_ view: NSView, _ rect: CGRect) throws -> NSBitmapImageRep {
+      guard let bitmap = view.bitmapImageRepForCachingDisplay(in: rect) else { throw Failure("Missing pin thread bitmap") }
+      view.cacheDisplay(in: rect, to: bitmap)
+      return bitmap
+    }
+    func edgeColor(_ thread: RoomComment) throws -> NSColor {
+      let sample = point(thread, dy: -31)
+      let area = CGRect(x: floor(sample.x) - 2, y: floor(sample.y) - 2, width: 4, height: 4)
+      let bitmap = try capture(self, area)
+      guard let color = bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB)
+      else { throw Failure("Missing pin outline pixel") }
+      return color
+    }
+    guard try await native.addRoomComment(text: "Check spacing", roomId: roomId, pageId: page,
+                                          visit: snapshot.visit, at: CGPoint(x: first.x + 20, y: first.y)) else {
+      throw Failure("Could not create the second pin")
+    }
+    try await untilRoom("Both threads did not reach the room peers") {
+      !busy && !peer.busy && roomComments.count == 2 && peer.roomComments.count == 2
+    }
+    guard let second = roomComments.first(where: { $0.id != first.id }), let top = roomComments.last else {
+      throw Failure("Missing overlapping pin")
+    }
+    try click("room-panel")
+    try await setCamera(x: first.x, y: first.y)
+    guard input.isHiddenOrHasHiddenAncestor, list.isHiddenOrHasHiddenAncestor else {
+      throw Failure("Share was not closed before the first pin click")
+    }
+    let idle = try edgeColor(first)
+    try press(point(first))
+    guard let field = editor(first), !list.isHiddenOrHasHiddenAncestor, !send.isEnabled else {
+      throw Failure("Canvas pin did not open Share and focus its Reply field")
+    }
+    guard try edgeColor(first) != idle else { throw Failure("The selected pin did not draw a distinct outline") }
+    print("PASS canvas pin opened Share, focused Reply and drew a selected outline")
+
+    let reply = "Native reply from canvas"
+    let negative = trial.hasSuffix("negative")
+    if negative { let _: Bool = try await native.request(["op": "testDropRoomUpdates"]) }
+    type(reply, in: field)
+    field.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    try await untilRoom("Canvas reply did not post locally and clear its field") {
+      list.string.contains(reply) && (input.currentEditor()?.string ?? input.stringValue).isEmpty
+    }
+    func delivered() -> Bool {
+      peer.roomComments.first(where: { $0.id == first.id })?.replies.contains {
+        $0.author == "Native Amber" && $0.text == reply
+      } == true
+    }
+    if negative {
+      try await untilRoom("Negative control did not drop a Yjs update") {
+        let drops: Int = try await native.request(["op": "testDroppedRoomUpdates"])
+        return drops > 0
+      }
+      do {
+        try await untilRoom("dropped Yjs update left the peer without the pin reply", timeout: .seconds(2), delivered)
+      } catch {
+        guard peer.roomComments.count == 2, peer.roomComments.allSatisfy({ $0.replies.isEmpty }) else { throw error }
+        throw error
+      }
+      throw Failure("Negative control delivered the dropped pin reply")
+    }
+    try await untilRoom("Pin reply did not reach the peer under its thread", delivered)
+    print("PASS pin reply reached the peer under the selected thread")
+
+    content.layoutSubtreeIfNeeded()
+    guard let png = try capture(content, content.bounds).representation(using: .png, properties: [:]) else {
+      throw Failure("Missing selected pin PNG")
+    }
+    try png.write(to: folder.appendingPathComponent("native-rooms-pin-threads.png"))
+    guard let firstEditor = editor(first) else { throw Failure("Posting lost Reply focus") }
+    type("Keep anchor draft", in: firstEditor)
+    try press(point(first, dx: 26))
+    if top.id == first.id {
+      guard picker.indexOfSelectedItem == 0 else { throw Failure("Click through the top pin selected the lower pin") }
+    } else {
+      guard editor(top) != nil else { throw Failure("Overlapping pins did not select the top pin") }
+    }
+    if editor(second) == nil { try press(point(second)) }
+    guard let secondEditor = editor(second), secondEditor.string.isEmpty else {
+      throw Failure("Switching pins carried the first thread's draft to the second")
+    }
+    type("Keep spacing draft", in: secondEditor)
+    try press(point(first))
+    guard editor(first)?.string == "Keep anchor draft" else { throw Failure("First pin lost its draft on switch") }
+    try press(point(first))
+    guard picker.indexOfSelectedItem == 0, input.isHiddenOrHasHiddenAncestor, try edgeColor(first) == idle else {
+      throw Failure("Clicking the active pin did not clear selection and outline")
+    }
+    try press(point(first))
+    guard editor(first)?.string == "Keep anchor draft" else { throw Failure("Toggling the first pin lost its draft") }
+    guard let visit = peer.state?.visit, let revision = state?.revision else {
+      throw Failure("Missing remote resolution snapshot")
+    }
+    let resolved: Bool = try await remote.request(["op": "roomResolveComment", "roomId": roomId,
+                                                   "pageId": page, "visit": visit, "threadId": first.id])
+    guard resolved else { throw Failure("Peer could not resolve the first thread") }
+    try await untilRoom("Remote resolution did not clear the selected thread") {
+      !busy && (state?.revision ?? 0) > revision && roomComments.count == 1 &&
+        picker.indexOfSelectedItem == 0 && input.isHiddenOrHasHiddenAncestor
+    }
+    try press(point(second))
+    guard editor(second)?.string == "Keep spacing draft" else { throw Failure("Remote resolution lost the other draft") }
+    try click("room-show-resolved")
+    try press(point(first))
+    guard editor(first)?.string == "Keep anchor draft" else { throw Failure("Resolved pin lost its reply draft") }
+    try click("room-show-resolved")
+    guard picker.indexOfSelectedItem == 0, input.isHiddenOrHasHiddenAncestor else {
+      throw Failure("Hiding resolved pins did not clear the selected thread")
+    }
+    print("PASS overlap, toggle, pin switches and remote resolution preserved independent drafts")
+
+    try click("room-panel")
+    content.layoutSubtreeIfNeeded()
+    try await setCamera(x: second.x, y: second.y + singlePane.bounds.height / 2 - 28)
+    let covered = point(second)
+    guard rulersVisible, (0..<20).contains(covered.y - singlePane.bounds.minY) else {
+      throw Failure("Ruler witness missed the top ruler")
+    }
+    try press(covered)
+    guard list.isHiddenOrHasHiddenAncestor else { throw Failure("Ruler click opened the pin underneath") }
+    toggleCanvasAid("view-rulers")
+    try press(covered)
+    toggleCanvasAid("view-rulers")
+    guard editor(second)?.string == "Keep spacing draft" else {
+      throw Failure("Ruler witness did not click a real pin with the ruler hidden")
+    }
+    print("PASS ruler blocked the pin click; hiding it made the same point clickable")
+
+    try await setCamera(x: second.x, y: second.y)
+    split(down: false)
+    try await untilRoom("Canvas did not activate its new split pane") {
+      !busy && state?.activePane == 1 && state?.paneSelections?.count == 2
+    }
+    changePage(next: true)
+    try await untilRoom("Split panes did not show separate pages") { !busy && state?.page != page }
+    try press(point(second, pane: 1))
+    guard state?.activePane == 1, input.isHiddenOrHasHiddenAncestor else {
+      throw Failure("Pin hit testing leaked onto a different split page")
+    }
+    try await untilRoom("Other-page click did not finish") { !busy }
+    try press(point(second))
+    try await untilRoom("Inactive-pane pin did not activate its page and focus Reply") {
+      !busy && state?.activePane == 0 && state?.page == page && editor(second)?.string == "Keep spacing draft"
+    }
+    print("PASS inactive-pane pin activated its own page and focused Reply with its draft")
+
+    for (board, name) in [(self, "native-pin-threads-copy.fig"), (peer, "peer-pin-threads-copy.fig")] {
+      Self.roomSaveName = name
+      let copy = folder.appendingPathComponent(name)
+      board.saveCopy()
+      try await untilRoom("Pin thread scoped save was not acknowledged") {
+        !board.busy && board.state?.dirty == false && FileManager.default.fileExists(atPath: copy.path)
+      }
+    }
+    print("PASS both native pin thread peers saved scoped FIG copies")
+    try click("room-leave")
+    try await untilRoom("Leaving did not clear the selected pin thread") {
+      !busy && room == nil && picker.indexOfSelectedItem == 0 && input.isHiddenOrHasHiddenAncestor
+    }
+    print("PASS leaving the room cleared the selected pin thread")
   }
 
   private func testRoomsPresence() async throws {
