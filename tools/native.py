@@ -79,7 +79,8 @@ def package(work, out, test, scoped_files=False, automation=False, vectors=False
         shutil.copy(SOURCE / "packages/vue/src/shared/assets/cursors" / (cursor + ".svg"), assets)
     web.bundle_palette(assets / "palette.js", native=True)
     room_keys = {"share", "shareThisFile", "copyLink", "leaveRoom", "join", "pasteRoomLinkOrId",
-                 "roomLink", "joiningTitle", "invalidRoomLink", "sharedFile"}
+                 "roomLink", "joiningTitle", "invalidRoomLink", "sharedFile",
+                 "inThisRoom", "yourName", "enterYourName", "follow", "followingPerson", "stopFollowing"}
     locales = SOURCE / "packages/vue/src/i18n/locales"
     room_labels = {path.parent.name: {key: value for key, value in json.loads(path.read_text()).items()
                                     if key in room_keys}
@@ -582,9 +583,8 @@ def launch(product, folder, trial, script, appearance=None, *, timeout=40, envir
     return result.stdout
 
 
-def verify_rooms(product, folder, bun, negative, visual_out):
-    (folder / "welcome.done").touch()
-    relay = subprocess.Popen(["node", "--input-type=module", "-e", """
+def native_room_relay():
+    return subprocess.Popen(["node", "--input-type=module", "-e", """
       import { once } from "node:events";
       import { createServer } from "node:http";
       import { attachMqttRelay } from "./mqtt-relay.mjs";
@@ -599,6 +599,11 @@ def verify_rooms(product, folder, bun, negative, visual_out):
         NATIVE_ROOM_STUN: stun.url
       }));
     """], cwd=ROOT / "tools/rooms", stdout=subprocess.PIPE, text=True)
+
+
+def verify_rooms(product, folder, bun, negative, visual_out):
+    (folder / "welcome.done").touch()
+    relay = native_room_relay()
     try:
         environment = json.loads(relay.stdout.readline())
         output = launch(product, folder, "native-rooms-negative" if negative else "native-rooms",
@@ -640,6 +645,56 @@ def verify_rooms(product, folder, bun, negative, visual_out):
     if visual_out:
         visual_out.mkdir(parents=True, exist_ok=True)
         capture = visual_out / "0402-step30-native-rooms.png"
+        capture.write_bytes(png)
+        print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
+
+
+def verify_rooms_presence(product, folder, bun, negative, visual_out):
+    (folder / "welcome.done").touch()
+    fixture = folder / "Presence.fig"
+    subprocess.run([bun, "-e", """
+      import { SceneGraph } from "@open-pencil/scene-graph";
+      import { figFormat } from "@open-pencil/core/io";
+      const graph = new SceneGraph();
+      const first = graph.getPages()[0], second = graph.addPage("Presence review");
+      graph.createNode("RECTANGLE", first.id, { name: "First card", x: 20, y: 20, width: 140, height: 80 });
+      graph.createNode("RECTANGLE", second.id, { name: "Review card", x: 20, y: 20, width: 140, height: 80 });
+      await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
+    """, fixture], cwd=SOURCE, check=True)
+    relay = native_room_relay()
+    try:
+        environment = json.loads(relay.stdout.readline())
+        output = launch(product, folder, "native-rooms-presence-negative" if negative else "native-rooms-presence",
+                        "wait:35000", "light", timeout=55, environment=environment)
+    finally:
+        relay.terminate()
+        relay.wait(timeout=10)
+    assert "PASS native presence established before mutation" in output, output
+    if negative:
+        assert "PASS negative control: outbound awareness dropped after join" in output, output
+        assert "FAIL native rooms: peer awareness did not reach native" in output, output
+        raise SystemExit("Negative control: peer awareness did not reach native")
+    assert "PASS native presence cleared and scoped FIG saved without document or history changes" in output, output
+    subprocess.run([bun, "-e", """
+      import assert from "node:assert/strict";
+      import { parseFigBuffer } from "@open-pencil/fig";
+      const original = parseFigBuffer(await Bun.file(process.argv[1]).arrayBuffer());
+      const saved = parseFigBuffer(await Bun.file(process.argv[2]).arrayBuffer());
+      assert.deepEqual(saved.nodeChanges, original.nodeChanges);
+      assert.doesNotMatch(JSON.stringify(saved.nodeChanges), /Native Amber|رفيق/);
+      console.log("PASS decoded scoped FIG: original page and layer records; zero presence records");
+    """, fixture, folder / "native-presence-copy.fig"], cwd=SOURCE, check=True)
+    with zipfile.ZipFile(folder / "native-presence-copy.fig") as saved:
+        with zipfile.ZipFile(fixture) as original:
+            assert set(saved.namelist()) == set(original.namelist())
+        for name in saved.namelist():
+            data = saved.read(name)
+            assert b"Native Amber" not in data and "رفيق".encode() not in data, name
+    png = (folder / "native-rooms-presence.png").read_bytes()
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    if visual_out:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        capture = visual_out / "0402-step32-native-presence.png"
         capture.write_bytes(png)
         print(f"{hashlib.sha256(png).hexdigest()}  {capture}")
 
@@ -3964,6 +4019,8 @@ if __name__ == "__main__":
     mode.add_argument("--rooms", action="store_true", help="verify account-free rooms in background AppKit")
     mode.add_argument("--rooms-interop", action="store_true",
                       help="verify native-to-browser room interoperability and reconnect convergence")
+    mode.add_argument("--rooms-presence", action="store_true",
+                      help="verify transient native room presence and following in background AppKit")
     mode.add_argument("--automation", action="store_true", help="verify background macOS automation")
     mode.add_argument("--launch-files", action="store_true",
                       help="open files in the packaged app through LaunchServices, hidden")
@@ -3995,7 +4052,7 @@ if __name__ == "__main__":
     image_replace = args.image_replace or args.image_replace_negative_control
     icon_picker = args.icon_picker or args.icon_picker_negative_control
     photo_picker = args.photo_picker or args.photo_picker_negative_control
-    rooms = args.rooms or args.rooms_interop
+    rooms = args.rooms or args.rooms_interop or args.rooms_presence
     if subprocess.check_output(["git", "-C", SDK, "rev-parse", "HEAD"], text=True).strip() != PIN:
         raise SystemExit("Wrong SDK")
     os.environ["EXACT_ROOT"] = str(SDK)
@@ -4031,6 +4088,8 @@ if __name__ == "__main__":
                 verify_rooms(product, folder, bun, args.negative_control, args.visual_out)
             elif args.rooms_interop:
                 verify_rooms_interop(product, folder, bun, args.negative_control, args.visual_out)
+            elif args.rooms_presence:
+                verify_rooms_presence(product, folder, bun, args.negative_control, args.visual_out)
             elif args.scoped_files:
                 verify_scoped_files(product, folder)
             elif automation:

@@ -11,7 +11,7 @@ extension Board {
   func reportEditorStatus() { print("editor-status", notice.stringValue) }
   func testSave() { saveCopy() }
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
-    if Self.roomSaveName != "native-room-copy.fig" && Self.roomSaveName != "native-interop-copy.fig" {
+    if !["native-room-copy.fig", "native-interop-copy.fig", "native-presence-copy.fig"].contains(Self.roomSaveName) {
       Self.roomSavePanel = completion
     } else {
       completion(folder.appendingPathComponent(Self.roomSaveName))
@@ -23,6 +23,7 @@ extension Board {
     Task { @MainActor in
       do {
         if trial.hasPrefix("native-rooms-interop") { try await testRoomsInterop() }
+        else if trial.hasPrefix("native-rooms-presence") { try await testRoomsPresence() }
         else { try await testRooms() }
       } catch {
         print("FAIL native rooms:", error.localizedDescription)
@@ -37,6 +38,213 @@ extension Board {
       guard clock.now < deadline else { throw Failure(message) }
       try await Task.sleep(for: .milliseconds(40))
     }
+  }
+
+  private func testRoomsPresence() async throws {
+    try await untilRoom("Missing background workspace") { window != nil && superview is WorkspaceView }
+    guard let content = window?.contentView, let controls = (superview as? WorkspaceView)?.rooms else {
+      throw Failure("Missing native room controls")
+    }
+    func find(_ view: NSView, _ id: String) -> NSView? {
+      if view.identifier?.rawValue == id { return view }
+      return view.subviews.lazy.compactMap { find($0, id) }.first
+    }
+    func button(_ id: String) throws -> NSButton {
+      guard let button = find(controls, id) as? NSButton, !button.isHiddenOrHasHiddenAncestor, button.isEnabled else {
+        throw Failure("Missing native presence control: " + id)
+      }
+      return button
+    }
+    func capture(_ view: NSView, _ area: CGRect) throws -> Data {
+      view.layoutSubtreeIfNeeded()
+      guard let bitmap = view.bitmapImageRepForCachingDisplay(in: area) else { throw Failure("Missing native bitmap") }
+      view.cacheDisplay(in: area, to: bitmap)
+      guard let png = bitmap.representation(using: .png, properties: [:]) else { throw Failure("Missing native PNG") }
+      return png
+    }
+    open(folder.appendingPathComponent("Presence.fig"))
+    try await untilRoom("Room fixture did not open") { !busy && state?.hasNextPage == true }
+    guard let baseline = state else { throw Failure("Missing pre-room snapshot") }
+    try button("room-panel").performClick(nil)
+    try button("room-share").performClick(nil)
+    try await untilRoom("Share did not attach the fixture") { !busy && room?.hasDocument == true }
+    guard let local = room, let guest = find(controls, "room-guest-name") as? NSTextField,
+          controls.stops.contains(where: { $0 === guest }) else { throw Failure("Missing guest name stop") }
+    let peer = Engine()
+    defer { peer.close() }
+    try await peer.start()
+    let _: Snapshot = try await peer.request(["op": "new", "name": "Peer.fig"])
+    peer.room = try await peer.request(["op": "roomAttach", "roomId": local.link, "seed": false])
+    try await untilRoom("Second native WebKit peer did not join") {
+      let status: RoomStatus? = try await peer.request(["op": "roomStatus"])
+      return status?.hasDocument == true && status?.peers.count == 1 && room?.peers.count == 1
+    }
+    guard let remote = room?.peers.first, let native = engine else { throw Failure("Missing native peer") }
+    let followID = "room-follow-" + remote.peerId
+    print("PASS native presence established before mutation")
+
+    guest.stringValue = "Native Amber"
+    guard let action = guest.action, guest.sendAction(action, to: guest.target) else {
+      throw Failure("Guest name could not commit")
+    }
+    try await untilRoom("Native guest name or viewport did not reach peer") {
+      let status: RoomStatus? = try await peer.request(["op": "roomStatus"])
+      guard let remote = status?.peers.first?.presence else { return false }
+      return remote.name == "Native Amber" && remote.pageId == baseline.page && remote.viewport != nil
+    }
+    let negative = trial.hasSuffix("negative")
+    if negative {
+      let _: Bool = try await peer.request(["op": "testDropRoomUpdates", "awareness": true])
+    }
+    let _: Bool = try await peer.request(["op": "roomSetGuestName", "roomId": local.id, "name": "رفيق"])
+    if negative {
+      try await untilRoom("Negative control did not drop awareness") {
+        let drops: Int = try await peer.request(["op": "testDroppedRoomUpdates"])
+        return drops > 0
+      }
+      print("PASS negative control: outbound awareness dropped after join")
+    }
+    try await untilRoom("peer awareness did not reach native", timeout: .seconds(5)) {
+      room?.peers.first?.presence.name == "رفيق" && ((try? button(followID).title.contains("رفيق")) == true)
+    }
+    let followed = try button(followID)
+    guard controls.stops.contains(where: { $0 === followed }) else { throw Failure("Follow missing from keyboard stops") }
+    print("PASS native guest name committed; peer name projected in the visible peer list")
+
+    let original: Snapshot = try await peer.request(["op": "automationSnapshot"])
+    let second: Snapshot = try await peer.request(["op": "nextPage", "revision": original.revision, "visit": original.visit])
+    guard original.page != second.page else { throw Failure("Peer could not visit the second page") }
+    let target = PaneCamera(x: 130, y: 110, zoom: 2)
+    func publish(_ zoom: CGFloat, cursor: Any = NSNull(), from sender: Engine? = nil) async throws {
+      let _: Bool = try await (sender ?? peer).request(["op": "roomPresence", "roomId": local.id,
+        "pageId": second.page, "viewport": ["x": target.x, "y": target.y, "zoom": zoom], "cursor": cursor])
+    }
+    try await publish(target.zoom)
+    try await untilRoom("Remote second-page viewport did not arrive") {
+      room?.peers.first?.presence.viewport == target
+    }
+    guard state?.page == baseline.page else { throw Failure("Presence switched the page without Follow") }
+    native.witnessNativeReply = { [weak self, weak native] request in
+      guard request["op"] as? String == "roomViewport" else { return }
+      native?.witnessNativeReply = nil
+      self?.followRoomPeer(nil)
+    }
+    followed.performClick(nil)
+    try await untilRoom("Unfollowing during a page switch left the canvas on the old page") {
+      !busy && room?.followedPeerId == nil && state?.page == second.page
+    }
+    let switched: Snapshot = try await native.request(["op": "automationSnapshot"])
+    guard state?.visit == switched.visit, switched.page == second.page,
+          (state?.paneCameras?.first ?? nil) == (switched.paneCameras?.first ?? nil),
+          (switched.paneCameras?.first ?? nil) != target else {
+      throw Failure("Unfollowing during a page switch applied the peer camera or left stale state")
+    }
+    changePage(next: false)
+    try await untilRoom("Could not navigate after unfollowing an in-flight page switch") {
+      !busy && state?.page == baseline.page
+    }
+    print("PASS unfollow during page switch keeps native and engine pages aligned without applying the peer camera")
+    followed.performClick(nil)
+    try await untilRoom("Follow did not apply the remote page and camera") {
+      !busy && room?.followedPeerId == remote.peerId && state?.page == second.page &&
+        (state?.paneCameras?.first ?? nil) == target
+    }
+    layoutSubtreeIfNeeded()
+    let pane = panes.isEmpty ? singlePane : panes[state?.activePane ?? 0]
+    let patch = CGRect(x: pane.bounds.midX, y: pane.bounds.midY, width: 64, height: 36)
+    let clear = try capture(self, patch)
+    try await publish(target.zoom, cursor: ["x": target.x, "y": target.y])
+    try await untilRoom("Remote cursor did not arrive") {
+      room?.peers.first?.presence.cursor == RoomPeer.Point(x: target.x, y: target.y)
+    }
+    let visible = try capture(self, patch)
+    guard visible != clear else { throw Failure("Remote cursor did not change the canvas pixels") }
+    try capture(content, content.bounds).write(to: folder.appendingPathComponent("native-rooms-presence.png"))
+    try await publish(1.5, cursor: ["x": target.x, "y": target.y])
+    try await untilRoom("Follow stopped tracking later camera updates") {
+      !busy && (state?.paneCameras?.first ?? nil)?.zoom == 1.5
+    }
+    print("PASS Follow tracks page and later viewport; remote cursor changes canvas pixels")
+
+    wheelInput(at: CGPoint(x: patch.midX, y: patch.midY), dx: 20, dy: 0, flags: [])
+    try await untilRoom("Manual pan did not stop following") { !busy && room?.followedPeerId == nil }
+    let panCamera = state?.paneCameras?.first ?? nil
+    guard panCamera?.x != target.x else { throw Failure("Manual pan did not move the camera") }
+    try await publish(3)
+    try await untilRoom("Unfollowed peer update did not arrive") { room?.peers.first?.presence.viewport?.zoom == 3 }
+    guard (state?.paneCameras?.first ?? nil) == panCamera else { throw Failure("An unfollowed peer moved the canvas") }
+    followed.performClick(nil)
+    try await untilRoom("Follow could not restart") { !busy && room?.followedPeerId == remote.peerId }
+    followed.performClick(nil)
+    try await untilRoom("Follow toggle did not stop following") { room?.followedPeerId == nil }
+    layoutSubtreeIfNeeded()
+    let dragPane = panes.isEmpty ? singlePane : panes[state?.activePane ?? 0]
+    guard let window, window.makeFirstResponder(self),
+          let rectangleKey = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "r",
+            charactersIgnoringModifiers: "r", isARepeat: false, keyCode: 15) else {
+      throw Failure("Could not start the rectangle drag")
+    }
+    func dragEvent(_ type: NSEvent.EventType, offset: CGFloat) throws -> NSEvent {
+      let point = CGPoint(x: dragPane.bounds.midX + offset, y: dragPane.bounds.midY + offset)
+      guard let event = NSEvent.mouseEvent(with: type, location: convert(point, to: nil), modifierFlags: [],
+        timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+        clickCount: 1, pressure: 1) else { throw Failure("Could not make a canvas drag event") }
+      return event
+    }
+    keyDown(with: rectangleKey)
+    mouseDown(with: try dragEvent(.leftMouseDown, offset: 0))
+    defer { if start != nil { cancelOperation(nil) } }
+    for offset: CGFloat in [16, 32] {
+      mouseDragged(with: try dragEvent(.leftMouseDragged, offset: offset))
+      let expected = RoomPeer.Point(x: (dragPane.bounds.midX + offset - dragPane.origin.x) / dragPane.scale,
+                                    y: (dragPane.bounds.midY + offset - dragPane.origin.y) / dragPane.scale)
+      try await untilRoom("Remote cursor did not track the rectangle drag") {
+        guard let cursor = peer.room?.peers.first?.presence.cursor else { return false }
+        return abs(cursor.x - expected.x) < 0.01 && abs(cursor.y - expected.y) < 0.01
+      }
+    }
+    cancelOperation(nil)
+    print("PASS remote cursor tracks both canvas drag positions before mouse-up")
+    followed.performClick(nil)
+    try await untilRoom("Follow could not restart before disconnect") { !busy && room?.followedPeerId == remote.peerId }
+    try await publish(3, cursor: ["x": target.x, "y": target.y])
+    try await untilRoom("Missing cursor before disconnect") { room?.peers.first?.presence.cursor != nil }
+    let _: Bool = try await peer.request(["op": "roomLeave"])
+    try await untilRoom("Disconnect did not clear peers, cursor and follow") {
+      room?.peers.isEmpty == true && room?.followedPeerId == nil && find(controls, followID) == nil
+    }
+    print("PASS manual pan and toggle stop follow; peer disconnect clears row, cursor and follow")
+
+    let stale: Bool? = try await native.request(["op": "roomPresence", "roomId": "stale", "pageId": second.page])
+    guard stale == nil else { throw Failure("Stale room presence request was accepted") }
+    let observer = Engine()
+    defer { observer.close() }
+    try await observer.start()
+    let _: Snapshot = try await observer.request(["op": "new", "name": "Observer.fig"])
+    observer.room = try await observer.request(["op": "roomAttach", "roomId": local.link, "seed": false])
+    try await untilRoom("Observer could not join before native leave") {
+      let status: RoomStatus? = try await observer.request(["op": "roomStatus"])
+      return status?.hasDocument == true && status?.peers.count == 1 && room?.peers.count == 1
+    }
+    try await publish(3, cursor: ["x": target.x, "y": target.y], from: observer)
+    try await untilRoom("Observer did not publish presence") { room?.peers.first?.presence.cursor != nil }
+    guard state?.revision == baseline.revision, state?.dirty == baseline.dirty,
+          state?.undo == baseline.undo, state?.redo == baseline.redo else {
+      throw Failure("Presence changed document revision, dirty state or history")
+    }
+    try button("room-leave").performClick(nil)
+    try await untilRoom("Leave did not clear presence on both sides") {
+      let status: RoomStatus? = try await observer.request(["op": "roomStatus"])
+      return !busy && room == nil && guest.isHiddenOrHasHiddenAncestor && status?.peers.isEmpty == true
+    }
+    Self.roomSaveName = "native-presence-copy.fig"
+    saveCopy()
+    let copy = folder.appendingPathComponent(Self.roomSaveName)
+    try await untilRoom("Detached native presence copy did not save") {
+      !busy && state?.dirty == false && FileManager.default.fileExists(atPath: copy.path)
+    }
+    print("PASS native presence cleared and scoped FIG saved without document or history changes")
   }
 
   private func testRooms() async throws {

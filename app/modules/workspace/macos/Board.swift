@@ -208,6 +208,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     cancelPaintSample()
     resetCaretBlink()
     clearHover()
+    roomPointer = nil
+    scheduleRoomPresence()
     hand = false
     zoomKey = nil
     holdingDragEscape = false
@@ -674,13 +676,109 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   func selectFontLayers() { paneCommand("selectFontIssues", index: state?.activePane ?? 0) }
   func retryFonts() { paneCommand("fonts", index: state?.activePane ?? 0) }
   private var engine: Engine? {
-    didSet { roomsChanged?() }
+    didSet {
+      roomPresenceChanged()
+      roomsChanged?()
+    }
   }
   var roomsChanged: (() -> Void)?
   var room: RoomStatus? { engine?.room }
   var canShareRoom: Bool { !busy && state?.tour == false && engine != nil }
   var canJoinRoom: Bool { !busy && !closed && state?.tour != true }
   var roomLabels: [String: String] = [:]
+  private var roomPointer: CGPoint?
+  private var roomPresenceTask: Task<Void, Never>?
+  private var sentRoomPresence: RoomPeer.Presence?
+  private var appliedRoomFollow: RoomPeer?
+  private var stoppingRoomFollow = false
+
+  func setRoomGuestName(_ name: String) {
+    sendRoomAction(["op": "roomSetGuestName", "name": name])
+  }
+
+  func followRoomPeer(_ peerId: String?) {
+    guard room != nil else { return }
+    if peerId == nil {
+      guard room?.followedPeerId != nil, !stoppingRoomFollow else { return }
+      stoppingRoomFollow = true
+    }
+    sendRoomAction(["op": "roomFollow", "peerId": peerId.map { $0 as Any } ?? NSNull()])
+  }
+
+  private func sendRoomAction(_ action: [String: Any]) {
+    guard let engine, let room else { return }
+    var message = action
+    message["roomId"] = room.id
+    Task { @MainActor in
+      let _: Bool? = try? await engine.request(message)
+    }
+  }
+
+  private func roomPresenceChanged() {
+    guard let room else {
+      sentRoomPresence = nil
+      appliedRoomFollow = nil
+      stoppingRoomFollow = false
+      needsDisplay = true
+      return
+    }
+    if room.followedPeerId == nil {
+      appliedRoomFollow = nil
+      stoppingRoomFollow = false
+    }
+    needsDisplay = true
+    scheduleRoomPresence()
+  }
+
+  private func scheduleRoomPresence() {
+    guard room != nil, roomPresenceTask == nil else { return }
+    roomPresenceTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(33))
+      guard let self else { return }
+      roomPresenceTask = nil
+      guard !closed, let state, let room, room.hasDocument, let engine else { return }
+      layoutSubtreeIfNeeded()
+      let index = state.activePane ?? 0
+      let pane = panes.indices.contains(index) ? panes[index] : singlePane
+      let origin = pane.origin
+      guard pane.scale.isFinite, pane.scale > 0 else { return }
+      let point = roomPointer.map { convert($0, from: nil) }
+      let cursor = point.flatMap { point -> RoomPeer.Point? in
+        guard pane.bounds.contains(point) else { return nil }
+        return .init(x: (point.x - origin.x) / pane.scale, y: (point.y - origin.y) / pane.scale)
+      }
+      let camera = PaneCamera(x: (pane.bounds.midX - origin.x) / pane.scale,
+                              y: (pane.bounds.midY - origin.y) / pane.scale, zoom: pane.scale)
+      let page = state.panePages?[index].page ?? state.page
+      let newPage = page != sentRoomPresence?.pageId
+      let newCursor = newPage || cursor != sentRoomPresence?.cursor
+      let newCamera = newPage || camera != sentRoomPresence?.viewport
+      if newCursor || newCamera {
+        sentRoomPresence = .init(name: room.guestName, pageId: page, cursor: cursor, viewport: camera, color: nil)
+        var publish: [String: Any] = ["op": "roomPresence", "pageId": page]
+        if newCursor { publish["cursor"] = cursor.map { ["x": $0.x, "y": $0.y] as Any } ?? NSNull() }
+        if newCamera { publish["viewport"] = ["x": camera.x, "y": camera.y, "zoom": camera.zoom] }
+        sendRoomAction(publish)
+      }
+      guard !busy, start == nil, resizing == nil, !hasMarkedText(), !inspectorFocused, !stoppingRoomFollow,
+            let peer = room.peers.first(where: { $0.peerId == room.followedPeerId }),
+            peer.presence.pageId != nil || peer.presence.viewport != nil else { return }
+      if let appliedRoomFollow, appliedRoomFollow.peerId == peer.peerId,
+         appliedRoomFollow.presence.pageId == peer.presence.pageId,
+         appliedRoomFollow.presence.viewport == peer.presence.viewport { return }
+      appliedRoomFollow = peer
+      run(keepingLabel: peer.presence.pageId == nil || state.page == peer.presence.pageId) { [self] in
+        let result: Snapshot? = try await engine.request(["op": "roomViewport", "roomId": room.id, "peerId": peer.peerId])
+        guard let result, !closed, self.engine === engine else { return }
+        if result.page != state.page {
+          appliedRoomFollow = nil
+          try show(result)
+        } else if !stoppingRoomFollow, self.room?.followedPeerId == peer.peerId {
+          try show(result)
+        }
+      }
+    }
+  }
 
   func shareRoom() {
     guard canShareRoom, let engine, engine.room == nil else { return }
@@ -773,7 +871,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   private(set) var busy = false {
-    didSet { roomsChanged?() }
+    didSet {
+      roomsChanged?()
+      if !busy { scheduleRoomPresence() }
+    }
   }
   private(set) var closed = false
   private var requestingText = false
@@ -3709,6 +3810,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         self.window?.makeFirstResponder(self)
         return
       }
+      if ["previousPage", "nextPage", "zoomPane", "zoomSelection", "previousFrame", "nextFrame"].contains(op) {
+        followRoomPeer(nil)
+      }
       var message: [String: Any] = ["op": op, "revision": state.revision, "visit": state.visit, "index": index]
       if let ids { message["ids"] = ids }
       if op == "fonts" { message["retry"] = true }
@@ -3852,6 +3956,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   override func mouseExited(with event: NSEvent) {
+    roomPointer = nil
+    scheduleRoomPresence()
     clearLoupe()
     clearHover()
     if start == nil && penDraft?.cursor != nil {
@@ -3861,6 +3967,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   override func mouseMoved(with event: NSEvent) {
+    roomPointer = event.locationInWindow
+    scheduleRoomPresence()
     if sampleToken != nil { moveLoupe(to: convert(event.locationInWindow, from: nil)); return }
     if start == nil, var draft = penDraft {
       guard vectorCurrent(draft) else { cancelOperation(nil); return }
@@ -4557,6 +4665,34 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     context.fillPath()
   }
 
+  private func drawRoomCursors(in pane: Pane, page: String) {
+    for peer in room?.peers ?? [] {
+      guard peer.presence.pageId == page, let cursor = peer.presence.cursor else { continue }
+      let x = pane.origin.x + cursor.x * pane.scale
+      let y = pane.origin.y + cursor.y * pane.scale
+      guard pane.bounds.contains(CGPoint(x: x, y: y)) else { continue }
+      let pointer = NSBezierPath()
+      pointer.move(to: CGPoint(x: x, y: y))
+      pointer.line(to: CGPoint(x: x + 3, y: y + 16))
+      pointer.line(to: CGPoint(x: x + 7, y: y + 10))
+      pointer.line(to: CGPoint(x: x + 14, y: y + 8))
+      pointer.close()
+      peer.tint.setFill()
+      pointer.fill()
+      NSColor.white.setStroke()
+      pointer.stroke()
+      let attrs: [NSAttributedString.Key: Any] = [
+        .font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.white
+      ]
+      let name = NSAttributedString(string: peer.presence.name, attributes: attrs)
+      let width = min(pane.bounds.width, ceil(name.size().width) + 10)
+      let tag = CGRect(x: min(x + 10, pane.bounds.maxX - width), y: min(y + 13, pane.bounds.maxY - 19),
+                       width: width, height: 19)
+      NSBezierPath(roundedRect: tag, xRadius: 4, yRadius: 4).fill()
+      name.draw(in: tag.insetBy(dx: 5, dy: 2))
+    }
+  }
+
   override func draw(_ dirtyRect: NSRect) {
     guard let state else {
       // Match the Forma canvas behind the Home footer.
@@ -4821,6 +4957,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
           drawGuidePositions(in: pane, delta: delta, state: state)
         }
       }
+      drawRoomCursors(in: pane, page: state.panePages?[index].page ?? state.page)
       NSGraphicsContext.restoreGraphicsState()
       if let view = overview(pane, index, state) { drawOverview(view, index, state) }
     }
@@ -5007,6 +5144,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   private func present(_ next: Snapshot) {
+    scheduleRoomPresence()
     boardModeChanged?(next.boardMode)
     hasLayers?(!next.tour && !next.rows.isEmpty)
     hasSelection?(!next.tour && !next.selection.isEmpty)
@@ -5108,6 +5246,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
 
   private func park() {
+    if let sentRoomPresence, sentRoomPresence.cursor != nil, let page = sentRoomPresence.pageId {
+      sendRoomAction(["op": "roomPresence", "pageId": page, "cursor": NSNull()])
+    }
+    roomPointer = nil
+    sentRoomPresence = nil
+    appliedRoomFollow = nil
+    stoppingRoomFollow = false
     clearSelectedText()
     if let state, let engine {
       tabs[active] = Document(engine: engine, filename: filename, state: state, anchors: anchors, ratios: ratios, pictures: pictures, checks: checks)
@@ -5387,7 +5532,10 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
     target.onRoomDocumentChanged = target.onAutomationChanged
     target.onRoomChanged = { [weak self, weak target] in
-      if let self, let target, engine === target { roomsChanged?() }
+      if let self, let target, engine === target {
+        roomPresenceChanged()
+        roomsChanged?()
+      }
     }
   }
 
@@ -6563,7 +6711,9 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       .filter { !$0.isHidden && $0.isEnabled }
     let stops: [NSView] = (noticeStops?() ?? []) + handles.prefix(dividers.count).map { $0 } + tools
     guard event.keyCode == 48, event.modifierFlags.isDisjoint(with: [.command, .option, .control]),
-          let window, window.firstResponder === view, !stops.isEmpty else { return false }
+          let window, !stops.isEmpty else { return false }
+    guard window.firstResponder === view ||
+          ((view as? NSTextField)?.currentEditor().map { window.firstResponder === $0 } ?? false) else { return false }
     let backwards = event.modifierFlags.contains(.shift)
     if view === self && backwards { return false }
     let next = (stops.firstIndex(where: { $0 === view }) ?? -1) + (backwards ? -1 : 1)
@@ -6907,6 +7057,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   override func keyDown(with event: NSEvent) {
     if event.keyCode == 53 {
+      followRoomPeer(nil)
       if layerPress != nil { cancelLayerPress(); return }
       if holdingDragEscape && event.isARepeat { return }
       holdingDragEscape = false
@@ -7631,6 +7782,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let surfaces = panes.isEmpty ? [singlePane] : panes
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(point) }),
           surfaces[index].scale >= minZoom else { return }
+    followRoomPeer(nil)
     var step = WheelStep(index: index)
     if let slot = wheelSteps.lastIndex(where: { $0.index == index }),
        !wheelSteps[slot].tool, wheelSteps[slot].mapZoom.isEmpty == (world == nil) {
@@ -7751,6 +7903,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     let surfaces = panes.isEmpty ? [singlePane] : panes
     guard let index = surfaces.firstIndex(where: { $0.bounds.contains(point) }),
           surfaces[index].scale >= minZoom, window?.makeFirstResponder(self) == true else { return }
+    followRoomPeer(nil)
     cancelPaintSample()
     clearHover()
     start = point
@@ -8019,6 +8172,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       }
       guard !busy, pane.scale >= minZoom, start == nil,
             window?.makeFirstResponder(self) == true, !busy else { return }
+      followRoomPeer(nil)
       let marker = view.map.project(view.viewport)
       let inside = p.x >= marker.minX && p.x <= marker.maxX && p.y >= marker.minY && p.y <= marker.maxY
       let offset = inside ? CGPoint.zero : CGPoint(x: marker.midX - p.x, y: marker.midY - p.y)
@@ -8031,6 +8185,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     if zoomKey != nil && !secondary {
       guard !busy || (sendingWheel && afterEdit == nil && resumeWheelLabel == nil),
             start == nil, pane.scale >= minZoom else { return }
+      followRoomPeer(nil)
       selectedGuide = nil
       start = p
       zoomOutCursor = event.modifierFlags.contains(.option)
@@ -8373,6 +8528,8 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     }
   }
   override func mouseDragged(with event: NSEvent) {
+    roomPointer = event.locationInWindow
+    scheduleRoomPresence()
     if labelDrag != nil { extendLabelDrag(event); return }
     if hoverLocation != nil {
       clearHover()
@@ -8871,6 +9028,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     preview = nil
     start = nil
     needsDisplay = true
+    scheduleRoomPresence()
     // A previous camera reply may have arrived during the next press.
     // Resume committed steps on release or cancellation of that press.
     if endingZoom { flushWheel() }

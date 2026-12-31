@@ -3324,7 +3324,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     }
     const mark = finding && await findMark(reveal.node, message.match);
     if (target.id !== current.page) visit(view, target.id);
-    if (following && message.viewport) setCamera(view, message.viewport);
+    else if (following && message.viewport) setCamera(view, message.viewport);
     if (finding) {
       const { node, size, maxZoom } = reveal;
       const selection = view.apply(view.request({ kind: "select", ids: [node.id] }));
