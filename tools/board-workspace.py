@@ -20,5 +20,7 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
     bundle_web_helpers(workspace)
     bundle(work, dist / "engine", True, "fig-worker.mjs", "worker.js")
     shutil.copy(ROOT / "tools/parity/spec-links.md", work)
+    shutil.copy(ROOT / "tools/parity/spec-tokens.md", work)
+    shutil.copy(ROOT / "tools/parity/spec-tokens.mjs", work)
     shutil.copyfile(ROOT / "tools/file/board-workspace.mjs", work / "board-workspace.mjs")
     subprocess.run(["node", "board-workspace.mjs"], cwd=work, check=True)

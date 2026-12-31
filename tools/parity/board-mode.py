@@ -32,7 +32,9 @@ def reference(visual_out):
         subprocess.run(["git", "init", "--quiet"], cwd=source, check=True)
         name = "board-mode-parity.spec.ts"
         shutil.copyfile(ROOT / "tools/parity/board-mode.spec.ts", source / "tests/e2e" / name)
+        shutil.copy(ROOT / "tools/parity/spec-tokens.mjs", source / "tests/e2e")
         env = dict(os.environ, OPENPENCIL_TEST_SERVER="app", OPENPENCIL_TEST_REUSE_SERVER="0",
+                   SPEC_TOKENS=(ROOT / "tools/parity/spec-tokens.md").read_text(),
                    SPEC_LINKS=(ROOT / "tools/parity/spec-links.md").read_text(),
                    VITE_OPENPENCIL_CLOUD="off", PATH=str(bun.parent) + os.pathsep + os.environ["PATH"])
         if visual_out:
@@ -86,6 +88,53 @@ def read_links(path):
     if [entry["phase"] for entry in entries] != ["edited", "reopen"]:
         raise ValueError(f"{path.name}: expected link edit and FIG reopen observations")
     return entries
+
+
+def compare_tokens(traces):
+    markdown = (ROOT / "tools/parity/spec-tokens.md").read_text()
+    blue = ("#0066FF", [0, 102, 255, 255])
+    purple = ("#9933FF", [153, 51, 255, 255])
+    add, change = "Add variable", "Update variable value"
+    steps = [
+        ("missing", None, "Edit spec", ""),
+        ("resolved", blue, add, ""),
+        ("undo-add", None, "Edit spec", add),
+        ("redo-add", blue, add, ""),
+        ("changed", purple, change, ""),
+        ("undo-change", blue, add, change),
+        ("redo-change", purple, change, ""),
+        ("reopen", purple, "", ""),
+    ]
+    for host, entries in traces.items():
+        if [entry["phase"] for entry in entries] != [step[0] for step in steps]:
+            raise ValueError(f"{host}: incomplete token history")
+        first = entries[0]["data"]
+        variable = entries[1]["data"]["variableId"]
+        if not variable or len(first["blockIds"]) != 3 or len(set(first["blockIds"])) != 3:
+            raise ValueError(f"{host}: missing token or generated blocks")
+        if host == "OpenPencil":
+            rewritten = markdown.replace("{colors.accent}", ':token{name="colors/accent"}')
+            if entries[-1]["editorSource"] != rewritten:
+                raise ValueError("Pinned Code panel changed its token readback")
+        for entry, (phase, value, undo, redo) in zip(entries, steps):
+            data = entry["data"]
+            if entry["markdown"] != markdown or (entry["undo"], entry["redo"]) != (undo, redo):
+                raise ValueError(f"{host} {phase}: changed Markdown or token history")
+            if any(data[key] != first[key] for key in ("collectionId", "modeId", "blockIds")):
+                raise ValueError(f"{host} {phase}: token or block identity changed")
+            rows = [[["Theme", None], ["Mode 1", None]]]
+            if value:
+                label, swatch = value
+                text = "Accent ●\u2009" + label
+                runs = [[7, 1, variable, swatch], [8, 8, variable, None]]
+                rows.append([["colors/accent", None], [label, swatch]])
+            else:
+                text = "Accent {colors.accent}"
+                runs = [[7, 15, "{colors.accent}", None]]
+            if data["variableId"] != (variable if value else None) or data["text"] != text or data["runs"] != runs:
+                raise ValueError(f"{host} {phase}: unexpected token or binding {data!r}")
+            if data["rows"] != rows:
+                raise ValueError(f"{host} {phase}: unexpected token table {data['rows']!r}")
 
 
 def compare_links(traces):
@@ -204,12 +253,14 @@ if __name__ == "__main__":
     comparison = commands.add_parser("compare")
     comparison.add_argument("reference", type=Path)
     comparison.add_argument("native", type=Path)
-    comparison.add_argument("--web", type=Path, help="Include the Exact web workspace link trace")
+    comparison.add_argument("--web", type=Path, help="Include the Exact web workspace link and token traces")
     comparison.add_argument("--negative-control", nargs="?", const="width",
                             choices=("width", "binding", "route", "jam-binding", "jam-route", "jam-shared",
                                      "post-draw-text", "post-draw-tool", "sticky-drag",
                                      "markdown-source", "markdown-tree", "markdown-bounds", "markdown-history",
-                                     "broken-reference", "missing-token", "unsafe-link", "safe-link"))
+                                     "broken-reference", "missing-token", "unsafe-link", "safe-link",
+                                     "token-binding", "token-undo", "token-table", "token-swatch",
+                                     "token-history", "token-source"))
     args = parser.parse_args()
     if args.action == "reference":
         reference(args.visual_out)
@@ -223,8 +274,11 @@ if __name__ == "__main__":
             source_markdown = read_markdown_trace(args.reference)
             native_markdown = read_markdown_trace(args.native)
             links = {"OpenPencil": read_links(args.reference), "AppKit": read_links(args.native)}
+            tokens = {"OpenPencil": read_entries(args.reference, "0302 T "),
+                      "AppKit": read_entries(args.native, "0302 T ")}
             if args.web:
                 links["Web"] = read_links(args.web)
+                tokens["Web"] = read_entries(args.web, "0302 T ")
             if args.negative_control == "width":
                 native[1]["box"][2] += 1
             elif args.negative_control == "binding":
@@ -265,14 +319,29 @@ if __name__ == "__main__":
                         "start": 15, "length": 6, "link": {"type": "URL", "value": "javascript:noop"}})
             elif args.negative_control == "safe-link":
                 links["Web" if args.web else "AppKit"][1]["blocks"][2]["runs"] = []
+            elif args.negative_control == "token-binding":
+                tokens["AppKit"][1]["data"]["runs"][0][2] = "{colors.accent}"
+            elif args.negative_control == "token-undo":
+                tokens["AppKit"][2]["data"]["rows"] = tokens["AppKit"][1]["data"]["rows"]
+            elif args.negative_control == "token-table":
+                for trace in tokens.values():
+                    trace[4]["data"]["rows"] = trace[3]["data"]["rows"]
+            elif args.negative_control == "token-swatch":
+                tokens["Web" if args.web else "AppKit"][-1]["data"]["rows"][1][1][1] = None
+            elif args.negative_control == "token-history":
+                tokens["AppKit"][5]["redo"] = ""
+            elif args.negative_control == "token-source":
+                tokens["AppKit"][-1]["markdown"] = tokens["OpenPencil"][-1]["editorSource"]
             compare(source, native)
             compare_connector(source_connector, native_connector)
             compare_post_draw(source_post, native_post)
             compare_markdown(source_markdown, native_markdown)
             compare_links(links)
+            compare_tokens(tokens)
         except ValueError as error:
             sys.exit(str(error))
         print("Design and board R: AppKit matches OpenPencil tool, node kind and bounds")
+        print("Token binding, color and table through undo, redo and FIG reopen:", ", ".join(tokens))
         print("Connected shape move, delete and undo: AppKit matches OpenPencil bounds, bindings and route")
         print("JAM reopen, move back and second reopen: both hosts preserve bounds, bindings and route")
         print("Post-draw typing, sticky drag sizing, and connector tool retention: AppKit matches OpenPencil")
