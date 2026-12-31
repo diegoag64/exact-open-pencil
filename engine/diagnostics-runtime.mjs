@@ -2,6 +2,8 @@ import { diagnosticErrorDetails as describe } from "@/app/diagnostics/error";
 import { scrubDiagnosticText } from "@/app/diagnostics/scrub";
 import { createCanvasId } from "@/app/storage/id";
 
+export { describeDiagnosticError, isInternalError } from "@/app/diagnostics/error";
+
 // One run per page, without mounting the reference recovery service.
 export const recoverySessionId = createCanvasId();
 

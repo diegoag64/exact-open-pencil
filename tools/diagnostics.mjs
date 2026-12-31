@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
+import { checkReferenceChat, exerciseChat } from "./diagnostics/chat.mjs";
 import { checkReferenceDocuments, exerciseDocuments } from "./diagnostics/documents.mjs";
 import { checkReferencePreparations, exercisePreparations } from "./diagnostics/preparation.mjs";
 import { exerciseRuntime, exerciseWorkspace, longEvent, mixedEvents, runtimeBurst, checkRuntime } from "./diagnostics/workspace.mjs";
@@ -334,10 +335,11 @@ for (const engine of [chromium, webkit]) {
     checkRuntime(recorded, "fixture", "0.19.0-beta.2");
     await checkReferencePreparations(reference.page);
     await checkReferenceDocuments(reference.page);
+    await checkReferenceChat(reference.page);
     assert.deepEqual(reference.requests, []);
     assert.deepEqual(reference.errors, []);
     await reference.page.close();
-    console.log("PASS reference runtime, preparation and document recording and scrubbing");
+    console.log("PASS reference runtime, preparation, document and chat recording and scrubbing");
     const rows = [
       await exercise(browser, dev, { name: "development", official: false, consent: true }),
       await exercise(browser, fork, { name: "unofficial", official: false, consent: true }),
@@ -355,6 +357,15 @@ for (const engine of [chromium, webkit]) {
     ]) rows.push(await exercise(browser, release, { official: true, ...scenario }));
     if (engine === chromium && process.env.PENCIL_DIAGNOSTICS_PNG) await capture(browser, rows);
     if (publication) {
+      const chat = await browser.newContext({ serviceWorkers: "block", locale: "en-US" });
+      try {
+        const sink = await installSink(chat, publication);
+        await exerciseChat(chat, origin, expect, engine === chromium && process.env.PENCIL_CHAT_PNG);
+        assert.deepEqual(sink, { requests: [], errors: [] });
+        console.log("PASS local chat failures, scrubbing, opt-out, Stop, retry and silent sink");
+      } finally {
+        await chat.close();
+      }
       const documents = await browser.newContext({ serviceWorkers: "block", locale: "en-US" });
       try {
         const sink = await installSink(documents, publication);

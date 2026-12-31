@@ -15,7 +15,7 @@ import { tabPreviews } from "./previews.mjs";
 import { createChatPanel, drawAgentPreview } from "./chat.mjs";
 import { watchUpdates } from "./updates.mjs";
 import { diagnostics, diagnosticMessages, summarizeDiagnosticEvent, diagnosticsChanges, diagnosticsKey, diagnosticsState, setDiagnostics, recordDocumentFailure,
-  recordPreparationOutcome, recordRuntimeError, retentionKey, getDiagnosticsRetention, setDiagnosticsRetention } from "./diagnostics.mjs";
+  recordChatFailed, recordPreparationOutcome, recordRuntimeError, retentionKey, getDiagnosticsRetention, setDiagnosticsRetention } from "./diagnostics.mjs";
 import { diagnosticsLabels } from "./locale.mjs";
 import { Statuses } from "./statuses.mjs";
 import { instanceSwapPicker, instanceVariantPickers, VariantInspector } from "./variants.mjs";
@@ -8180,6 +8180,13 @@ class Workspace {
         if (data.agentClosed && !tab.automationListener) return this.disposeAutomationWorker(tab);
         if (this.closed || this.tabs.get(tabId) !== tab) return;
         if (data.agentState) {
+          // A snapshot can repeat a failed turn. Only its transition is new.
+          // Provider diagnostics and both sides of the conversation are private.
+          if (crypto.randomUUID && diagnosticsState() === "on" &&
+              tab.agent?.conversation.at(-1)?.state === "streaming" &&
+              data.agentState.conversation.at(-1)?.state === "failed") {
+            recordChatFailed({ errorName: "AgentTurnError", errorCode: null, message: null, stack: null });
+          }
           const repaint = tab.agent?.preview || data.agentState.preview;
           tab.agent = data.agentState;
           if (this.active === tabId) {
