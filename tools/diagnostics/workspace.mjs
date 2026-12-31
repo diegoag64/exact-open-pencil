@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 const preference = "open-pencil:diagnostics-enabled";
 const retentionKey = "open-pencil:diagnostics-retention";
 const toggle = page => page.getByRole("button", { name: "Local diagnostics", exact: true });
+const rows = page => page.getByTestId("diagnostics-event");
+const details = page => page.getByTestId("diagnostics-fields");
 
 async function checkStats(page, expect, count, size) {
   const summary = `${count} events · ${size} KB`;
@@ -11,6 +13,8 @@ async function checkStats(page, expect, count, size) {
   await expect(stats).toBeVisible();
   await expect(page.getByRole("button", { name: "Clear diagnostics", exact: true }))
     .toHaveAccessibleDescription(summary);
+  await expect(rows(page)).toHaveCount(Math.min(count, 20));
+  if (!count) await expect(details(page)).toHaveCount(0);
 }
 
 async function failedOpen(page) {
@@ -119,6 +123,7 @@ async function retention(settings, writer, failure, expect, capture) {
     ...failure, timestamp: index + 1, id: failure.id.slice(0, -3) + String(102 - index).padStart(3, "0"),
     sessionId: "検".repeat(index === 52 ? 1024 : 20),
   }));
+  initial.at(-1).attributes = { ...failure.attributes, operation: "save" };
   await settings.evaluate(events => new Promise((resolve, reject) => {
     const request = indexedDB.open("open-pencil-diagnostics");
     request.onerror = () => reject(request.error);
@@ -192,6 +197,8 @@ async function retention(settings, writer, failure, expect, capture) {
   await expect(toggle(settings)).toHaveAttribute("aria-pressed", "false");
   assert.deepEqual(await events(settings), initial.slice(-50));
   await checkStats(settings, expect, 50, 15);
+  await rows(settings).first().click();
+  await expect(details(settings)).toContainText("operation: save");
   await settings.getByTestId("settings-clear-diagnostics").scrollIntoViewIfNeeded();
   if (capture) await settings.screenshot({ path: capture });
   await toggle(settings).click();
@@ -203,6 +210,8 @@ async function retention(settings, writer, failure, expect, capture) {
   assert.deepEqual(after.slice(0, -1), initial.slice(-49));
   checkFailure(after.at(-1), "open", "Error", null);
   await checkStats(settings, expect, 50, 14);
+  await expect(rows(settings).nth(1)).toHaveAttribute("aria-expanded", "true");
+  await expect(details(settings)).toContainText("operation: save");
 
   await writer.getByTestId("settings-open").click();
   await writer.getByTestId("settings-clear-diagnostics").click();
@@ -223,7 +232,7 @@ async function rejectPreference(page, preference) {
   }, preference);
 }
 
-export async function exerciseWorkspace(context, origin, expect, capture, retentionCapture) {
+export async function exerciseWorkspace(context, origin, expect, capture, retentionCapture, eventsCapture) {
   const page = await context.newPage();
   await page.goto(origin);
   await page.getByTestId("welcome-skip").click();
@@ -240,8 +249,18 @@ export async function exerciseWorkspace(context, origin, expect, capture, retent
   const clear = settings.getByRole("button", { name: "Clear diagnostics", exact: true });
   await expect(clear).toBeEnabled();
   await checkStats(settings, expect, 1, 1);
+  const open = rows(settings).first();
+  await expect(open).toHaveAccessibleName(/Document operation failed.*Error/);
+  await open.press("Enter");
+  await expect(open).toHaveAttribute("aria-expanded", "true");
+  await expect(open).toBeFocused();
+  await expect(details(settings)).toHaveText("operation: open · format: fig · errorName: Error");
   await settings.getByTestId("settings-language").selectOption("fr");
   await expect(settings.getByTestId("diagnostics-stats")).toHaveText("1 événements · 1 Ko");
+  await expect(open).toContainText("Échec de l’opération sur le document");
+  const clock = await settings.evaluate(time =>
+    new Intl.DateTimeFormat("fr", { timeStyle: "medium" }).format(time), first[0].timestamp);
+  await expect(open).toContainText(clock);
   await settings.getByTestId("settings-language").selectOption("en");
   await page.getByTestId("settings-open").click();
   await toggle(settings).click();
@@ -274,6 +293,11 @@ export async function exerciseWorkspace(context, origin, expect, capture, retent
   assert.deepEqual(resumed[0], first[0]);
   checkFailure(resumed[1], "save", "QuotaExceededError", "22");
   await checkStats(settings, expect, 2, 1);
+  await expect(rows(settings).first()).toContainText("QuotaExceededError");
+  await expect(rows(settings).last()).toHaveAttribute("aria-expanded", "true");
+  await expect(details(settings)).toContainText("operation: open");
+  await rows(settings).last().press("Space");
+  await expect(details(settings)).toHaveCount(0);
 
   await rejectPreference(settings, preference);
   await toggle(settings).press("Enter");
@@ -297,6 +321,13 @@ export async function exerciseWorkspace(context, origin, expect, capture, retent
   const dialog = settings.getByRole("dialog", { name: "Clear diagnostics" });
   const cancel = dialog.getByRole("button", { name: "Cancel" });
   const confirm = dialog.getByRole("button", { name: "Clear", exact: true });
+  await rows(settings).first().click();
+  const saveFields = "operation: save · format: fig · errorName: QuotaExceededError · errorCode: 22";
+  await expect(details(settings)).toHaveText(saveFields);
+  if (eventsCapture) {
+    await details(settings).evaluate(element => element.scrollIntoView({ block: "center" }));
+    await settings.screenshot({ path: eventsCapture });
+  }
   await clear.click();
   await expect(cancel).toBeFocused();
   await expect(dialog).toHaveAccessibleDescription("This removes locally stored diagnostic events from this device.");
@@ -306,6 +337,7 @@ export async function exerciseWorkspace(context, origin, expect, capture, retent
   await clear.press("Space");
   await cancel.click();
   await expect(clear).toBeFocused();
+  await expect(details(settings)).toHaveText(saveFields);
   assert.deepEqual(await events(settings), resumed);
 
   await settings.evaluate(() => {
@@ -320,6 +352,7 @@ export async function exerciseWorkspace(context, origin, expect, capture, retent
   await confirm.click();
   await settings.getByTestId("diagnostics-clear-error").waitFor();
   await checkStats(settings, expect, 2, 1);
+  await expect(details(settings)).toHaveText(saveFields);
   assert.deepEqual(await events(settings), resumed);
   await clear.press("Enter");
   await settings.keyboard.press("Tab");
