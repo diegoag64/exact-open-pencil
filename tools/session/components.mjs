@@ -934,6 +934,7 @@ function slotFixture(ids) {
   const layers = [40, 64].map(x => graph.createNode("RECTANGLE", component.id,
     { name: String(x), x, y: 44, width: 12, height: 12 }));
   const outside = graph.createNode("FRAME", page.id, { name: "Outside" });
+  const nonPreferred = graph.createNode("COMPONENT", page.id, { name: "Other badge" });
   const protectedComponent = graph.createNode("COMPONENT", page.id, {
     librarySource: { readOnly: true, sourceNodeId: "source",
       identity: { libraryId: "library", assetKey: "card", revisionId: "v1" } },
@@ -945,7 +946,8 @@ function slotFixture(ids) {
     graph.updateNode(instance.id, { name: i ? "Empty occurrence" : "Owned occurrence" });
     return instance;
   });
-  return { graph, page, other, owner, component, frame, fallback, layers, outside, protectedComponent, protectedFrame, instances };
+  return { graph, page, other, owner, component, frame, fallback, layers, outside, nonPreferred,
+    protectedComponent, protectedFrame, instances };
 }
 
 function slotState({ graph, owner, component, instances }) {
@@ -1025,7 +1027,7 @@ function slotCase(equal, ids, send) {
       [{ ...clear, id: port.instances[1].id }, "unknown-layer"],
       [{ ...clear, propertyId: "prop:variant" }, "invalid"],
       [{ ...add, componentId: "missing" }, "unknown-component"],
-      [{ ...add, componentId: port.component.id }, "invalid"],
+      [{ ...add, componentId: port.nonPreferred.id }, "invalid"],
       [{ ...add, propertyId: wrapped, componentId: port.component.id }, "invalid"],
       [{ kind: "slotCreate", ids: [] }, "invalid"],
       [{ kind: "slotCreate", id: "missing" }, "unknown-layer"],
@@ -1046,6 +1048,7 @@ function slotCase(equal, ids, send) {
       [{ kind: "slotRemove", id: port.protectedComponent.id, propertyId: "prop:protected" }, "library-definition"],
     ]) equal(writer.apply(writer.request(intent)).reason, reason);
     equal(writer.snapshot().revision, before);
+    compare();
     // Wrapping also creates a frame ID; use it in a later journal entry.
     const coreWrapper = core.graph.getChildren(core.component.id).find(node => slotPropertyId(node) === coreWrapped).id;
     step({ kind: "slotRemove", id: port.owner.id, propertyId: wrapped },
