@@ -33,6 +33,7 @@
 | `0404/native-diagnostics-preference` | Native Settings defaults local diagnostics on, remembers opt-out and re-enable across background relaunches, reports a refused re-enable and sends no HTTP requests through the witness sink. (Step 19) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-fig-diagnostics` | A malformed local FIG records one classified native failure. Opt-out preserves it across relaunch, re-enable resumes recording and a valid retry leaves the log intact. The HTTP sink stays silent. (Step 20) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-diagnostics-stats` | Native Settings shows the local event count and rounded compact JSON size, including the empty log and retained events after opt-out and relaunch. It leaves malformed logs intact. (Step 21) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
+| `0404/native-clear-diagnostics` | Native Settings confirms Clear. Cancel, Escape and failed deletion retain local events. Retry clears only the log and preserves the recording preference across relaunch. (Step 22) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -258,7 +259,16 @@ Both headless browsers and Exact Contract, web, macOS and test passed.
 Hostless verify retained the Step 20 findings. The replay uses synthetic
 stores and covers one process at a time.
 
-Next open step: confirm or cancel clearing the native log. Check
-that the count survives cancellation and failed deletion, and that
-successful clearing preserves the recording preference across relaunch
-(Step 22).
+Step 22, [Clear native diagnostics](../evidence/0404.md#step-22-clear-native-diagnostics),
+adds the translated confirmation to Step 21's summary. The background
+captures show the prompt, two events after refusal and zero after retry.
+Cancel and Escape kept the log. Both recording states survived Clear
+and relaunch with the synthetic FIG and sibling record intact. Skipping
+deletion, hiding refusal or removing the whole store failed the controls.
+Both headless browsers and Exact Contract, web, macOS and test passed.
+Hostless verify retained the Step 21 findings. The replay covers
+synthetic stores and process-local updates.
+
+Next open step (Step 23) is native diagnostics retention. Compare presets,
+custom limits, pruning failure and retry with Step 8. Verify that the
+newest events and selected limit survive relaunch.

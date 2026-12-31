@@ -3824,7 +3824,8 @@ def verify_limit_tabs(product, folder):
     (work / "welcome.done").touch()
     (work / "language.txt").write_text("en")
     # Native popup buttons may be skipped when Full Keyboard Access is off.
-    buttons = ["settings-diagnostics", "settings-online-fonts", "settings-clear-fonts", "settings-fallbacks"]
+    buttons = ["settings-diagnostics", "settings-clear-diagnostics", "settings-online-fonts",
+               "settings-clear-fonts", "settings-fallbacks"]
     limits = ["limit-10", "limit-25", "limit-50", "limit-100", "custom-limit"]
     order = ["settings-theme", "settings-motion", *buttons, "settings-zoom-speed", *limits]
     for steps in range(1, len(order) + 1):
@@ -4034,11 +4035,13 @@ def verify_diagnostics(product, folder, visual_out=None):
     events = []
     previous = None
 
-    def settings(trial, script, expected):
+    def settings(trial, script, expected, *, dialogs=1, focus=None):
         output = launch(product, work, trial, script, "light")
         assert "unexpected diagnostics request" not in output, trial
         report = json.loads((work / (trial + ".json")).read_text())
-        assert report["dialogs_open"] == 1, trial
+        assert report["dialogs_open"] == dialogs, trial
+        if focus:
+            assert report["focused_test_id"] == focus, (trial, report["focused_test_id"])
         texts = report["texts"]
         summaries = [text for text in texts if "events ·" in text or "événements ·" in text]
         assert summaries == ([expected] if expected else []), (trial, summaries)
@@ -4063,7 +4066,9 @@ def verify_diagnostics(product, folder, visual_out=None):
             "✓  Local diagnostics" if enabled else "Local diagnostics"
         ], trial
         assert ("Could not save this setting on this device." in texts) == (name == "refused"), trial
-        assert not {"Diagnostics retention", "Clear diagnostics", "✓  Online fonts"} & set(texts), trial
+        # Probe texts include the heading of the closed confirmation dialog.
+        assert texts.count("Clear diagnostics") == 2, trial
+        assert not {"Diagnostics retention", "✓  Online fonts"} & set(texts), trial
         assert (preference.read_text() if preference.exists() else None) == saved, trial
         if name not in ("default", "relaunch", "restored"):
             continue
@@ -4124,14 +4129,64 @@ def verify_diagnostics(product, folder, visual_out=None):
         data = b"{" if name == "malformed" else json.dumps(events, indent=2).encode()
         logs[0].write_bytes(data)
         trial = "welcome-diagnostics-" + name
-        settings(trial, script, expected)
+        texts = settings(trial, script, expected)
+        if name == "larger":
+            assert texts.count("Effacer les diagnostics") == 2, trial
+        if name == "malformed":
+            assert texts.count("Effacer les diagnostics") == 1, trial
         assert logs[0].read_bytes() == data, trial
+
+    log = logs[0]
+    retained = json.dumps(events, indent=2).encode()
+    log.write_bytes(retained)
+    (work / "language.txt").write_text("en")
+    sibling = log.with_name("unrelated")
+    sibling.write_bytes(b"other storage record")
+    original = fixture.read_bytes()
+    show = "press:settings-open;wait:500"
+    ask = ";press:settings-clear-diagnostics;wait:300"
+    confirm = ";press:confirm-diagnostics;wait:500"
+    try_empty = ";focus:settings-clear-diagnostics;wait:200;key:\r:36;wait:300"
+    failed = "Could not clear diagnostics. Try again."
+    cleared = "Diagnostics cleared."
+
+    def check_clear(name, script, *, removed=False, enabled=False, prompt=False, message=None):
+        trial = "welcome-diagnostics-" + name
+        texts = settings(trial, show + script, "0 events · 1 KB" if removed else "2 events · 2 KB",
+                         dialogs=2 if prompt else 1,
+                         focus="cancel-diagnostics" if prompt else "settings-clear-diagnostics")
+        if prompt:
+            assert {"Cancel", "Clear", "This removes locally stored diagnostic events from this device."} <= set(texts)
+        assert [text for text in texts if text in (failed, cleared)] == ([message] if message else []), trial
+        assert ("✓  Local diagnostics" if enabled else "Local diagnostics") in texts, trial
+        assert preference.read_text() == ("true" if enabled else "false"), trial
+        assert (not log.exists() if removed else log.read_bytes() == retained), trial
+        assert sibling.read_bytes() == b"other storage record" and fixture.read_bytes() == original, trial
+
+    check_clear("prompt", ";press:settings-diagnostics;wait:300" + ask, prompt=True)
+    check_clear("cancel", ask + ";press:cancel-diagnostics;wait:300")
+    check_clear("escape", ask + ";key:\x1b:53;wait:300")
+    permissions = log.parent.stat().st_mode
+    try:
+        log.parent.chmod(0o500)
+        check_clear("failed", ask + confirm, message=failed)
+        check_clear("retry", ask + confirm + ask, message=failed, prompt=True)
+    finally:
+        log.parent.chmod(permissions)
+    check_clear("cleared", ask + confirm, removed=True, message=cleared)
+    check_clear("empty", try_empty, removed=True)
+    log.write_bytes(retained)
+    check_clear("cleared-enabled", ";press:settings-diagnostics;wait:300" + ask + confirm,
+                removed=True, enabled=True, message=cleared)
+    check_clear("empty-enabled", try_empty, removed=True, enabled=True)
     if visual_out:
         visual_out.mkdir(parents=True, exist_ok=True)
         shutil.copy(work / "welcome-diagnostics-relaunch-host.png", visual_out / "0404-native-diagnostics.png")
         shutil.copy(work / "welcome-diagnostics-recorded-host.png", visual_out / "0404-native-stats.png")
         shutil.copy(work / "welcome-diagnostics-relaunch-open-host.png", visual_out / "0404-native-open.png")
-    print("Passed native diagnostics preference, FIG failures and retry, relaunch counts and localized log sizes")
+        for name in ("prompt", "failed", "cleared"):
+            shutil.copy(work / f"welcome-diagnostics-{name}-host.png", visual_out / f"0404-native-{name}.png")
+    print("Passed native diagnostics preference, FIG failures, localized sizes, Clear cancellation, refusal, retry and relaunch")
 
 
 def verify_settings(product, folder):
