@@ -38,6 +38,7 @@
 | `0404/native-recent-diagnostics` | Native Settings lists the newest 20 local FIG failures first. Cancel and refused deletion preserve expanded fields. Confirmed Clear removes the rows and details through relaunch. (Step 24) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-diagnostics-paging` | Show more adds up to 20 older native FIG failures, focuses the first added event and keeps expansion and failure status. Successful Clear resets the open panel to 20 on refill. (Step 25) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/native-diagnostics-filters` | Native Settings filters classified events by level and category before paging. Either change starts at the newest 20 matches. Choices and Clear totals cover the full classified fixture. (Step 26) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
+| `0404/native-diagnostics-details` | Native Settings keeps false and zero in classified runtime fields and excludes raw messages, stacks and session identifiers. At 390 points, Tab reaches the fields and long synthetic details scroll independently by keyboard. (Step 27) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -312,6 +313,16 @@ browsers and Exact Contract, web, macOS and test passed. Hostless
 verify retained Step 25's findings. New event shapes use synthetic
 records and the native recorder remains limited to FIG failures.
 
-Next open step (Step 27) is native long diagnostic details. Compare
-wrapping, scrolling and focus with Step 13 using only classified
-synthetic fields and keep raw messages and stacks private.
+Step 27, [Long native diagnostic details](../evidence/0404.md#step-27-long-native-diagnostic-details),
+restores false and zero and fixes Tab skipping the fields. At 390
+points AppKit shows the classified event in two lines. Repeating
+only those fields in the witness shows seven full lines at a time.
+Page Down, End and Home scroll inside the focus ring. Controls caught
+truncation and leaks of messages, stacks and identifiers. Both
+headless browsers and Exact Contract, web, macOS and test passed.
+Hostless verify retained Step 26's findings. The native replay uses
+synthetic stores, scripted keys and one background window.
+
+Next open step (Step 28) is native runtime diagnostics. Compare
+Step 14's recording, deduplication and opt-out using synthetic errors
+and keep raw messages and stacks private.
