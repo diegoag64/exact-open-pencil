@@ -75,7 +75,7 @@ def package(work, out, test, scoped_files=False, automation=False, vectors=False
     module = app / "modules/workspace/macos"
     assets = module / "Resources/Engine.bundle"
     bundle(work, assets, test, "mac-host.mjs", "engine.js", constant_credential=automation_reopen_control,
-           native_room_fixture=rooms)
+           native_room_fixture=rooms, agents=agents)
     web.bundle_web_helpers(app / "modules/workspace/web")
     for cursor in ("hand", "hand-grab", "zoom-in", "zoom-out"):
         shutil.copy(SOURCE / "packages/vue/src/shared/assets/cursors" / (cursor + ".svg"), assets)
@@ -1209,7 +1209,8 @@ def verify_agents(product, folder, visual_out):
                  "agent-stale-preview.png", "agent-stale-edit.png", "agent-stale-refused.png",
                  "agent-fresh-preview.png", "agent-fresh-commit.png", "agent-fresh-undo.png",
                  "agent-retry-preview.png", "agent-retry-stopped.png", "agent-retry-late.png",
-                 "agent-retry-committed.png", "agent-retry-undone.png"):
+                 "agent-retry-committed.png", "agent-retry-undone.png",
+                 "agent-revoke-preview.png", "agent-revoke-late.png"):
         assert (folder / name).stat().st_size > 0
         if visual_out:
             visual_out.mkdir(parents=True, exist_ok=True)

@@ -26,10 +26,11 @@ call = "one"
 if mode == "partial":
     print(move("commit", call, 180, 80))
     call = "two"
-if mode == "delayed":
-    print(move("preview", call, 240))
+if mode in ("delayed", "revoke"):
+    x = 240 if mode == "delayed" else 340
+    print(move("preview", call, x))
     # The witness holds this complete event at the native reply boundary.
-    print(move("commit", call, 240), flush=True)
+    print(move("commit", call, x), flush=True)
     time.sleep(15)
     sys.exit()
 if mode == "resume":
