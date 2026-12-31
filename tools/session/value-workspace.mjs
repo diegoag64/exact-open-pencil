@@ -31,6 +31,7 @@ const { values } = parseArgs({ args, options: {
   "write-variable-publishing-visibility-visual": { type: "string" },
   "write-variable-scopes-visual": { type: "string" },
   "write-variable-css-name-visual": { type: "string" },
+  "write-variable-unit-visual": { type: "string" },
 } });
 const { chromium, webkit } = await import(join(source, "node_modules/@playwright/test/index.mjs"));
 const useWebKit = process.env.PORT_VALUES_BROWSER === "webkit";
@@ -1126,6 +1127,82 @@ try {
   };
   const renameRequests = () => tab.evaluate(() => window.variableRenameRequests);
   const variableBindings = () => tab.evaluate(() => workspace.state.variableBindings);
+  const unit = tab.getByRole("combobox", { name: "Unit", exact: true });
+  assert.equal(await unit.count(), 0, "no Unit before opening a variable");
+  await select("Child");
+  await browseForRename(coreRename.id);
+  assert.equal(await unit.count(), 1, "opened FLOAT variable offers Unit");
+  const units = JSON.parse(await readFile(join(work, "variable-units.json"), "utf8"));
+  assert.deepEqual(await unit.locator("option").allTextContents(), ["Auto", ...units.options]);
+  const unitPicture = await snapshot(), unitBindings = await variableBindings();
+  const checkUnit = async (expected, revision, undo, redo) => {
+    const state = await tokenState();
+    assert.equal(await unit.inputValue(), expected.unit);
+    assert.deepEqual([state.revision, state.undo, state.redo], [revision, undo, redo]);
+    assert.deepEqual(state.browsedVariable.modes.map(mode => mode.value), expected.values);
+    assert.deepEqual(await variableBindings(), unitBindings);
+    const suffix = expected.unit === "auto" ? "px" : expected.unit;
+    for (const [index, mode] of ["Day", "Night"].entries()) {
+      const input = tab.getByRole("spinbutton", { name: `Theme / CardWidth / ${mode} (${suffix})`, exact: true });
+      assert.equal(await input.inputValue(), expected.text[index]);
+    }
+    assert.deepEqual(await snapshot(), { ...unitPicture, revision, childWidth: expected.values[1],
+      wide: expected.values[1] > 40 ? unitPicture.child : unitPicture.wide });
+  };
+  const tokenEdit = "Update variable token", valueEdit = "Update variable value";
+  await checkUnit(units.auto, 0, null, null);
+  await unit.selectOption("rem");
+  await settled();
+  await checkUnit(units.rem, 1, tokenEdit, null);
+  await history("undo");
+  await checkUnit(units.auto, 2, null, tokenEdit);
+  await history("redo");
+  await checkUnit(units.rem, 3, tokenEdit, null);
+  const nightWidth = await field("CardWidth", "Night");
+  await nightWidth.fill("5");
+  await nightWidth.press("Escape");
+  await checkUnit(units.rem, 3, tokenEdit, null);
+  await nightWidth.fill("3.25");
+  await nightWidth.press("Enter");
+  await settled();
+  await checkUnit(units.wide, 4, valueEdit, null);
+  await history("undo");
+  await checkUnit(units.rem, 5, tokenEdit, valueEdit);
+  await history("redo");
+  await checkUnit(units.wide, 6, valueEdit, null);
+  await reopenFig("number units");
+  await select("Child");
+  assert.equal(await (await field("CardWidth", "Night")).inputValue(), "3.25", "layer-bound value uses rem");
+  await browseForRename(coreRename.id);
+  await checkUnit(units.wide, 0, null, null);
+  if (values["write-variable-unit-visual"]) {
+    await unit.evaluate(menu => menu.scrollIntoView({ block: "center" }));
+    await tab.screenshot({ path: values["write-variable-unit-visual"] });
+  }
+  await unit.selectOption("auto");
+  await settled();
+  await checkUnit({ ...units.auto, values: [24, 52], text: ["24", "52"] }, 1, tokenEdit, null);
+  await reopenFig("automatic units");
+  await select("Child");
+  await browseForRename(coreRename.id);
+  await checkUnit({ ...units.auto, values: [24, 52], text: ["24", "52"] }, 0, null, null);
+  await tab.locator('.variable-scopes input[data-scope="OPACITY"]').check();
+  await settled();
+  assert.equal(await tab.getByRole("spinbutton", { name: "Theme / CardWidth / Night", exact: true }).inputValue(), "52");
+  await browseForRename("910:15");
+  assert.equal(await unit.count(), 0, "TIMING has no Unit selector");
+  await browseForRename("920:5");
+  assert.ok(await unit.isDisabled(), "library-owned FLOAT");
+  await browseForRename("920:7");
+  assert.ok(await unit.isEnabled(), "file-owned FLOAT in a library collection");
+  await tab.evaluate(async () => {
+    await workspace.ask(workspace.worker, { op: "widgetMode", mode: "read" });
+    await workspace.apply({ kind: "select", ids: [] });
+  });
+  assert.ok(await unit.isDisabled(), "read-only view");
+  console.log("FLOAT Unit, rem input, rendering, history and two FIG reopens matched pinned token values");
+
+  await openAddFixture("rename-variables.fig");
   const cssName = tab.getByRole("textbox", { name: "CSS name", exact: true });
   const cssRequests = () => tab.evaluate(() => window.variableCssNameRequests);
   assert.equal(await cssName.count(), 0, "no CSS name before opening a variable");
@@ -1427,7 +1504,7 @@ try {
     assert.equal(await renameField.inputValue(), name);
     assert.deepEqual(await snapshot(), { ...originalPicture, revision });
     for (const { name: mode, value } of browsedVariable.modes) {
-      const field = tab.getByRole("spinbutton", { name: `Theme / ${name} / ${mode}`, exact: true });
+      const field = tab.getByRole("spinbutton", { name: `Theme / ${name} / ${mode} (px)`, exact: true });
       assert.equal(await field.inputValue(), String(value));
     }
   };
@@ -2397,7 +2474,7 @@ try {
   await select("Child");
   const labels = await tab.locator(".variable-values span").allTextContents();
   assert.deepEqual(labels, ["Accent", "CardWidth", "Shown", "Brand"].flatMap(name =>
-    ["Day", "Night"].map(mode => `Theme / ${name} / ${mode}`)));
+    ["Day", "Night"].map(mode => `Theme / ${name} / ${mode}${name === "CardWidth" ? " (px)" : ""}`)));
   const alias = await field("Accent", "Night");
   assert.equal(await (await field("Accent", "Night", "select")).count(), 1, "alias retarget control");
   assert.equal(await alias.locator("option:checked").textContent(), "Theme / Brand");
@@ -2481,7 +2558,7 @@ try {
 
   await select("Sibling");
   assert.deepEqual(await tab.locator(".variable-values span").allTextContents(),
-    ["Brand", "Radius"].flatMap(name => ["Day", "Night"].map(mode => `Theme / ${name} / ${mode}`)));
+    ["Brand", "Radius"].flatMap(name => ["Day", "Night"].map(mode => `Theme / ${name} / ${mode}${name === "Radius" ? " (px)" : ""}`)));
   console.log("A variable bound outside the binding menu has value inputs");
 
   await select("Fixed");
