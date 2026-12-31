@@ -515,9 +515,28 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
           await tab.screenshot({ path: capturePath });
         }
       }
+      // With these layer names the return to Light already restored Second.
+      // Reset on the reopened card must keep both property choices.
+      await tab.getByTestId("edit-menu").click();
+      await tab.getByTestId("edit-instanceReset").click();
+      await ready(1);
+      await checkCard(previous);
+      await tab.getByTestId("undo").click();
+      await ready(2);
+      await checkCard(previous);
+      await tab.getByTestId("redo").click();
+      await ready(3);
+      await checkCard(previous);
+      await reopen(3, "reset-" + (other ?? "inherited"));
+      await checkCard(previous);
+      const resetPath = other ? process.env.PENCIL_RESET_EXPLICIT_PNG : process.env.PENCIL_RESET_INHERITED_PNG;
+      if (engine === "chromium" && resetPath) {
+        await swaps.scrollIntoViewIfNeeded();
+        await tab.screenshot({ path: resetPath });
+      }
       await tab.getByTestId("close").click();
     }
-    console.log("Passed moved swap switches with inherited and explicit Other, history and FIG reopen", engine, browser.version());
+    console.log("Passed moved swap switches and reset with inherited and explicit Other, history and FIG reopen", engine, browser.version());
 
     await open(copyName("shared-swap"));
     const switched = {};
