@@ -1139,10 +1139,12 @@ try {
   await cssAction("Add", "Day").click();
   assert.ok(await dayCss.evaluate(input => input.matches(":focus")));
   assert.equal(await dayCss.getAttribute("dir"), "ltr");
-  for (const invalid of ["calc(2px +", "var(--missing)", "var(--card-width)", "red", "2px; color: red"]) {
+  for (const invalid of ["calc(2px +", "var(--missing)", "var(--card-width)", "-var(--radius)", "red", "2px; color: red"]) {
     await dayCss.fill(invalid);
     await dayCss.press("Enter");
     assert.ok(await dayCss.evaluate(input => input.matches(":focus") && input.ariaInvalid === "true"));
+    if (invalid === "var(--missing)")
+      assert.equal(await dayCss.evaluate(input => input.nextElementSibling.textContent), "No token is named --missing");
   }
   await dayCss.press("Escape");
   assert.equal(await dayCss.count(), 0);
@@ -1154,6 +1156,7 @@ try {
   assert.equal(await dayCss.inputValue(), cssReference.responsive);
   await cssAction("Add", "Night").click();
   await nightCss.fill("50vw");
+  assert.equal(await nightCss.evaluate(input => input.parentElement.querySelector("output").textContent), "≈ 550px");
   await nightCss.press("Tab");
   await settled();
   assert.equal(await nightCss.inputValue(), "50vw");
@@ -1162,7 +1165,6 @@ try {
   await nightCss.press("Escape");
   assert.equal(await nightCss.inputValue(), "50vw");
   await nightCss.fill(cssReference.arithmetic);
-  assert.equal(await nightCss.evaluate(input => input.parentElement.querySelector("output").textContent), "48px");
   await nightCss.press("Enter");
   await settled();
   const checkExpression = async revision => {
