@@ -2275,6 +2275,7 @@ async function localEffectStyle(graph, plain, styled) {
   const { html } = await editor.prepareCopy();
   const reference = await parseFigmaClipboard(html);
   const wireStyle = reference.nodes.find(node => node.styleType === "EFFECT");
+  assert.equal(wireStyle.symbolDescription, "Card elevation");
   const linked = reference.nodes.find(node => node.name === styled.name);
   assert.deepEqual(linked.styleIdForEffect, { guid: wireStyle.guid });
   const target = await archiveOf();
@@ -2291,6 +2292,7 @@ async function localEffectStyle(graph, plain, styled) {
       assert.equal(styles.length, 1);
       const [style] = styles;
       assert.equal(style.name, name);
+      assert.equal(style.symbolDescription, wireStyle.symbolDescription);
       assert.equal(style.internalOnly, true);
       assert.equal(style.effects[0].radius, radius);
       const layers = scene.getChildren(scene.getPages()[0].id);
@@ -2307,6 +2309,7 @@ async function localEffectStyle(graph, plain, styled) {
       const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
       const payload = await copy([plain, styled]);
       const copied = await parseFigmaClipboard(payload);
+      assert.equal(copied.nodes.find(node => node.styleType === "EFFECT").symbolDescription, wireStyle.symbolDescription);
       const imported = materializeFigFragment(copied.nodes, copied.blobs);
       const user = imported.graph.getNode(imported.rootIds[1]);
       assert.equal(imported.graph.getSharedStyleNode(user.effectStyleId, "EFFECT").name, definition.name);
@@ -2369,7 +2372,8 @@ async function effectDependencyIsolation() {
     spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: true,
   };
   const style = seed.createNode("RECTANGLE", page.id, {
-    name: "Shared shadow", sharedStyleType: "EFFECT", internalOnly: true, effects: [effect],
+    name: "Shared shadow", symbolDescription: "Card elevation",
+    sharedStyleType: "EFFECT", internalOnly: true, effects: [effect],
   });
   style.source.id = "1:500";
   const token = seed.createVariable("Shadow radius", "FLOAT", seed.createCollection("Effects").id, 3);

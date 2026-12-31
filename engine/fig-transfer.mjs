@@ -388,7 +388,7 @@ function localEffectStyle(node, id) {
       node.effectStyleId != null || effectiveFigmaRawNodeFields(node).key != null ||
       bindingFields.some(field => Object.keys(node[field]).length)) throw unsupportedEffect();
   validateSourceEffects(node);
-  return { name: node.name, internalOnly: true, sharedStyleType: "EFFECT",
+  return { name: node.name, symbolDescription: node.symbolDescription, internalOnly: true, sharedStyleType: "EFFECT",
     effects: clipboardEffects(node.effects), source: { ...createDefaultSourceMetadata(), id } };
 }
 
