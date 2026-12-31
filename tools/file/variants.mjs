@@ -385,8 +385,70 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
     await swaps.scrollIntoViewIfNeeded();
     if (engine === "chromium" && process.env.PENCIL_SWITCHED_SWAP_PNG)
       await tab.screenshot({ path: process.env.PENCIL_SWITCHED_SWAP_PNG });
-    await tab.getByTestId("close").click();
     console.log("Passed shared swap variant switches, assignments, history and FIG reopen", engine, browser.version());
+
+    const checkPairs = async (state, override) => {
+      await checkSwitches();
+      const pairs = await tab.workers()[0].evaluate(() => {
+        const graph = self.viewportTestGraph();
+        const [sheet, pairPage] = graph.getPages();
+        const cards = graph.getChildren(sheet.id).find(node => node.name === "Cards");
+        const swap = cards.componentPropertyDefinitions.find(def => def.type === "INSTANCE_SWAP");
+        const name = id => graph.getNode(id).name;
+        const readChild = child => ({
+          name: child.name,
+          state: graph.getNode(child.componentId).componentPropertyValues.State,
+          assignments: Object.entries(child.componentPropertyAssignments)
+            .map(([id, value]) => [id === swap.id, name(value)]),
+          badges: graph.getChildren(child.id).filter(layer => layer.type === "INSTANCE")
+            .map(layer => name(layer.componentId)),
+        });
+        return graph.getChildren(pairPage.id).map(pair => [
+          pair.name, pair.componentPropertyAssignments, graph.getChildren(pair.id).map(readChild),
+        ]);
+      });
+      const inherited = name => ({ name, state: "Dark", assignments: [], badges: ["Premium"] });
+      const untouched = [inherited("Action"), inherited("Secondary")];
+      const current = override ? "Custom" : "Premium";
+      const edited = { name: "Action", state, assignments: override ? [[true, current]] : [],
+        badges: state === "Light" ? [current, current] : [current] };
+      assert.deepEqual(pairs, [
+        ["Pair", {}, untouched], ["Peer", {}, untouched], ["Editable pair", {}, [edited, inherited("Secondary")]],
+      ]);
+      await expect(action).toHaveValue(state);
+      await expect(badge("Action")).toHaveAccessibleName(override ? "Badge Override" : "Badge Inherited");
+      await expect(badge("Action").locator("option:checked")).toHaveText(current);
+      await expect(axis("Secondary", "State")).toHaveValue("Dark");
+      await expect(badge("Secondary")).toHaveAccessibleName("Badge Inherited");
+      await expect(badge("Secondary").locator("option:checked")).toHaveText("Premium");
+    };
+    await visit("next");
+    await select("Editable pair");
+    await checkPairs("Dark", false);
+    await badge("Action").selectOption({ label: "Custom" });
+    await ready(1);
+    await checkPairs("Dark", true);
+    await action.selectOption("Light");
+    await ready(2);
+    await checkPairs("Light", true);
+    await tab.getByTestId("undo").click();
+    await ready(3);
+    // Core clears selection when reversing a variant switch.
+    await select("Editable pair");
+    await checkPairs("Dark", true);
+    await tab.getByTestId("redo").click();
+    await ready(4);
+    await select("Editable pair");
+    await checkPairs("Light", true);
+    await reopen(4, "nested-shared-swap");
+    await visit("next");
+    await select("Editable pair");
+    await checkPairs("Light", true);
+    await nested.scrollIntoViewIfNeeded();
+    if (engine === "chromium" && process.env.PENCIL_NESTED_SHARED_SWAP_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_NESTED_SHARED_SWAP_PNG });
+    await tab.getByTestId("close").click();
+    console.log("Passed exposed shared swap, sibling isolation, history and FIG reopen", engine, browser.version());
 
     const checkCards = async state => {
       const cards = await tab.workers()[0].evaluate(() => {
