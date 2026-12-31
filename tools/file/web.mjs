@@ -27955,6 +27955,7 @@ async function editVisibilityProperty(browser, engine) {
       const instances = ["Inheriting instance", "Overridden instance"].map(byName);
       const child = (node, name) => graph.getChildren(node.id).find(layer => layer.name === name);
       const property = set.componentPropertyDefinitions.find(def => def.name === "Show badge");
+      const mark = set.componentPropertyDefinitions.find(def => def.name === "Show mark");
       const linked = name => !!property && child(variant, name).componentPropertyReferences.some(ref =>
         ref.field === "VISIBLE" && ref.propertyId === property.id);
       const visible = name => [variant, ...instances].map(node => child(node, name).visible);
@@ -27964,6 +27965,12 @@ async function editVisibilityProperty(browser, engine) {
         linked: [linked("Badge"), linked("Border"), linked("Accent")],
         assignments: instances.map(instance => instance.componentPropertyAssignments[property?.id] ?? null),
         visible: visible("Badge"), border: visible("Border"), accent: visible("Accent"),
+        ...(mark && {
+          mark: visible("Mark"),
+          markLinks: ["Badge", "Border", "Mark"].map(name => child(variant, name).componentPropertyReferences
+            .some(ref => ref.field === "VISIBLE" && ref.propertyId === mark.id)),
+          markAssignments: instances.map(instance => instance.componentPropertyAssignments[mark.id] ?? null),
+        }),
       };
     });
     const all = [true, true, true];
@@ -27988,6 +27995,7 @@ async function editVisibilityProperty(browser, engine) {
     await check("true", null, [true, true, true], "created and linked Boolean");
     await expect(toggle).toBeChecked();
     await expect(layer.locator("option").filter({ hasText: "Badge" })).toHaveCount(0);
+    await layer.selectOption({ label: "Default / Border" });
     await propertyName.fill("Show badge");
     await create.click();
     await tab.locator("output.error").waitFor();
@@ -28050,13 +28058,13 @@ async function editVisibilityProperty(browser, engine) {
     await expect(link).toBeHidden();
     await select("Badge variants");
     await expect(link).toBeEnabled();
-    await expect(link.locator("option")).toHaveText(["Choose a layer", "Default / Border"]);
+    await expect(link.locator("option")).toHaveText(["Choose a layer", "Default / Border", "Default / Mark"]);
     if (engine === "chromium" && process.env.PENCIL_VISIBILITY_LINK_PNG)
       await tab.screenshot({ path: process.env.PENCIL_VISIBILITY_LINK_PNG });
     await link.selectOption({ label: "Default / Border" });
     await ready(2);
     await check("true", "false", [true, true, false], "shared visibility", true);
-    await expect(link).toBeHidden();
+    await expect(link.locator("option")).toHaveText(["Choose a layer", "Default / Mark"]);
     const linkedCopy = await save(2);
     await tab.getByTestId("undo").click();
     await ready(3);
@@ -28076,7 +28084,7 @@ async function editVisibilityProperty(browser, engine) {
     await check("true", "false", [true, true, false], "detach Border");
     await expect(detachBadge).toBeEnabled();
     await expect(detachBorder).toBeHidden();
-    await expect(link.locator("option")).toHaveText(["Choose a layer", "Default / Border"]);
+    await expect(link.locator("option")).toHaveText(["Choose a layer", "Default / Border", "Default / Mark"]);
     const detached = await save(5);
     await tab.getByTestId("undo").click();
     await ready(6);
@@ -28129,6 +28137,54 @@ async function editVisibilityProperty(browser, engine) {
     await expect(panel.getByText("Override", { exact: true })).toBeVisible();
     console.log("Passed workspace Boolean visibility creation, linking, detaching, default, override, undo/redo, FIG reopen and reset semantics",
       engine, browser.version());
+
+    const move = panel.getByRole("combobox", { name: "Link layer: Default / Border" });
+    const checkMove = async moved => {
+      assert.deepEqual(await snapshot(), {
+        definitions: [["Show badge", "true"], ["Show mark", "false"]],
+        linked: [true, !moved, false], assignments: [null, "false"],
+        visible: [true, true, false], border: [!moved, !moved, moved], accent: all,
+        mark: [false, false, true], markLinks: [false, moved, true], markAssignments: [null, "true"],
+      });
+      await expect(move.locator("option:checked")).toHaveText(moved ? "Show mark" : "Show badge");
+    };
+    await select("Badge variants");
+    await layer.selectOption({ label: "Default / Mark" });
+    await propertyName.fill("Show mark");
+    await create.click();
+    await ready(1);
+    await select("Overridden instance");
+    await panel.getByRole("checkbox", { name: /^Show mark/ }).press("Space");
+    await ready(2);
+    await select("Badge variants");
+    await link.selectOption({ label: "Default / Border" });
+    await ready(3);
+    await checkMove(false);
+    await expect(move.locator("option")).toHaveText(["Show badge", "Show mark"]);
+    await detachBorder.press(engine === "webkit" ? "Alt+Tab" : "Tab");
+    await expect(move).toBeFocused();
+    if (engine === "chromium" && process.env.PENCIL_VISIBILITY_MOVE_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_VISIBILITY_MOVE_PNG });
+    await move.selectOption({ label: "Show mark" });
+    await ready(4);
+    await checkMove(true);
+    const movedCopy = await save(4);
+    await tab.getByTestId("undo").click();
+    await ready(5);
+    await checkMove(false);
+    const undoneCopy = await save(5);
+    await tab.getByTestId("close").click();
+    await open(undoneCopy);
+    await select("Badge variants");
+    await checkMove(false);
+    await tab.getByTestId("close").click();
+    await open(movedCopy);
+    await select("Badge variants");
+    await checkMove(true);
+    await move.scrollIntoViewIfNeeded();
+    if (engine === "chromium" && process.env.PENCIL_VISIBILITY_MOVED_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_VISIBILITY_MOVED_PNG });
+    console.log("Passed workspace move between Boolean properties, both overrides, Undo and FIG reopen", engine);
   } finally {
     await profile.close();
   }

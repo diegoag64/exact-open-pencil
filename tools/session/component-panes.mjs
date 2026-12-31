@@ -101,8 +101,8 @@ const button = visibility.createNode("COMPONENT", visibility.getPages()[0].id, {
 });
 const hidden = { width: 32, height: 32, visible: false, fills };
 const badge = visibility.createNode("RECTANGLE", button.id, { ...hidden, name: "Badge" });
-visibility.createNode("RECTANGLE", button.id, { ...hidden, name: "Far", x: 300 });
-visibility.createNode("RECTANGLE", button.id, { ...hidden, name: "Near", x: 32 });
+const far = visibility.createNode("RECTANGLE", button.id, { ...hidden, name: "Far", x: 300 });
+const near = visibility.createNode("RECTANGLE", button.id, { ...hidden, name: "Near", x: 32 });
 const strip = visibility.createNode("FRAME", visibility.addPage("Instances").id, {
   width: 32, height: 32, clipsContent: false, fills,
 });
@@ -117,5 +117,12 @@ await Bun.write(process.argv[5], (await figFormat.writeDocument(visibility)).dat
 author.setInstanceComponentProperty(copy.id, show, "false");
 author.flushComponentSync();
 await Bun.write(process.argv[6], (await figFormat.writeDocument(visibility)).data);
+// Start the move with both layers linked, before the worker loads Instances.
+author.bindComponentProperty(far.id, "VISIBLE", show);
+author.bindComponentProperty(near.id, "VISIBLE", show);
+const mark = author.createComponentProperty(button.id, "Show mark", "BOOLEAN", "false");
+author.setInstanceComponentProperty(copy.id, mark, "true");
+author.flushComponentSync();
+await Bun.write(process.argv[7], (await figFormat.writeDocument(visibility)).data);
 author.dispose();
 author.releaseGraphResources();

@@ -574,12 +574,16 @@ function propertyError(graph, page, intent) {
     if (!layer || propertyTargetError(graph, page, layer) ||
         propertyExposureOwner(graph, layer, binding)?.id !== id) return "invalid";
     if (visibility) {
-      const def = node.componentPropertyDefinitions.find(item => item.id === propertyId);
-      if (def?.type !== "BOOLEAN" || (def.defaultValue !== "true" && def.defaultValue !== "false")) return "invalid";
+      const validBoolean = id => node.componentPropertyDefinitions.some(def =>
+        def.id === id && def.type === "BOOLEAN" && (def.defaultValue === "true" || def.defaultValue === "false"));
+      if (!validBoolean(propertyId)) return "invalid";
       const references = layer.componentPropertyReferences.filter(ref => ref.field === binding);
-      if (kind === "componentVisibilityUnbind")
-        return references.length === 1 && references[0].propertyId === propertyId ? null : "invalid";
-      return references.length ? "invalid" : null;
+      const current = references.length === 1 && references[0].propertyId;
+      if (kind === "componentVisibilityUnbind") return current === propertyId ? null : "invalid";
+      const { fromPropertyId } = intent;
+      if (fromPropertyId === undefined) return references.length ? "invalid" : null;
+      return typeof fromPropertyId === "string" && current === fromPropertyId &&
+        fromPropertyId !== propertyId && validBoolean(fromPropertyId) ? null : "invalid";
     }
     if (node.type !== "COMPONENT_SET") return "invalid";
     const target = propertySwapId(graph, intent);
@@ -1039,7 +1043,7 @@ export function editComponent(editor, page, intent) {
 
 export function remapComponent(intent, ids, graph) {
   const next = { ...intent };
-  for (const field of ["id", "componentId", "propertyId", "layerId"]) {
+  for (const field of ["id", "componentId", "propertyId", "fromPropertyId", "layerId"]) {
     const id = next[field];
     if (ids.has(id)) next[field] = ids.get(id);
     else if (field === "id" && typeof id === "string") {
