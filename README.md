@@ -4,11 +4,9 @@ A local-first design editor for the web and macOS, built with Exact and the Open
 
 [Workspace guide](tools/guide.md) · [Port map](llp/0000-port.explainer.md) · [Architecture](llp/0002-architecture.rfc.md) · [Verification](llp/0003-parity.spec.md)
 
-## Port progress
+![Status of verified OpenPencil properties across the local editor, design systems, integrations, foundations and distribution](evidence/port-status.svg)
 
-![Implementation status by plan, grouped into foundations, local editor, design systems and formats, integrations, and distribution](evidence/port-status.svg)
-
-Each square represents a distinct [evidence](evidence/) link in a plan’s **Proof** section. Counts include gaps and failed checks. Plan labels track implementation. [Cloud and S3](llp/0403-cloud.plan.md) are deferred.
+\* Green shows the share of [plan properties](llp/0000-port.explainer.md) verified as `holds`. Gray covers failed and unmeasured properties. Each property counts equally, even when one covers an entire feature. The upper tiles scale with distinct [evidence](evidence/) links per plan, with a minimum size for labels. [Cloud and S3](llp/0403-cloud.plan.md) are deferred.
 
 ## Run locally
 
