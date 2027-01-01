@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import { checkReferenceChat, exerciseChat } from "./diagnostics/chat.mjs";
 import { checkReferenceDocuments, exerciseDocuments } from "./diagnostics/documents.mjs";
 import { checkReferencePreparations, exercisePreparations } from "./diagnostics/preparation.mjs";
+import { checkReferenceReport, exerciseReport } from "./diagnostics/report.mjs";
 import { exerciseRuntime, exerciseWorkspace, longEvent, mixedEvents, runtimeBurst, checkRuntime } from "./diagnostics/workspace.mjs";
 
 const source = resolve(".parity/source");
@@ -123,10 +124,13 @@ async function installSink(context, publication) {
   return { requests, errors };
 }
 
+function browserAgent(engine) {
+  return "Mozilla/5.0 (Macintosh) " + (engine === chromium ? "Chrome/159.0" : "Version/27.2 Safari/605.1");
+}
+
 async function localPage(browser, script, blocked) {
-  const agent = browser.browserType() === chromium ? "Chrome/159.0" : "Version/27.2 Safari/605.1";
   const page = await browser.newPage({
-    serviceWorkers: "block", locale: "en-US", userAgent: "Mozilla/5.0 (Macintosh) " + agent,
+    serviceWorkers: "block", locale: "en-US", userAgent: browserAgent(browser.browserType()),
   });
   const { requests, errors } = await installSink(page.context());
   await page.clock.setFixedTime(new Date(timestamp));
@@ -330,6 +334,12 @@ for (const engine of [chromium, webkit]) {
   const browser = await engine.launch({ headless: true });
   try {
     console.log(engine.name(), browser.version());
+    const report = await localPage(browser, release);
+    const draft = await checkReferenceReport(report.page);
+    assert.deepEqual(report.requests, []);
+    assert.deepEqual(report.errors, []);
+    await report.page.close();
+    console.log("PASS reference report snapshot, activity selection and reopening");
     const reference = await localPage(browser, dev);
     assert.equal(await reference.page.evaluate(() => fixture.diagnosticsEnabled.value), true);
     for (const enabled of [false, true]) {
@@ -370,6 +380,16 @@ for (const engine of [chromium, webkit]) {
     ]) rows.push(await exercise(browser, release, { official: true, ...scenario }));
     if (engine === chromium && process.env.PENCIL_DIAGNOSTICS_PNG) await capture(browser, rows);
     if (publication) {
+      const reports = await browser.newContext({ serviceWorkers: "block", locale: "en-US",
+        userAgent: browserAgent(engine) });
+      try {
+        const sink = await installSink(reports, publication);
+        await exerciseReport(reports, origin, expect, draft, engine === chromium && process.env.PENCIL_REPORT_PNG);
+        assert.deepEqual(sink, { requests: [], errors: [] });
+        console.log("PASS local report snapshot, opt-out, cancel, privacy and silent sink");
+      } finally {
+        await reports.close();
+      }
       const chat = await browser.newContext({ serviceWorkers: "block", locale: "en-US" });
       try {
         const sink = await installSink(chat, publication);

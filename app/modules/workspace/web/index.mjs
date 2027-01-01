@@ -16,8 +16,8 @@ import { createChatPanel, drawAgentPreview } from "./chat.mjs";
 import { watchUpdates } from "./updates.mjs";
 import { diagnostics, diagnosticMessages, summarizeDiagnosticEvent, diagnosticsChanges, diagnosticsKey, diagnosticsState, setDiagnostics, recordDocumentFailure,
   recordChatCompleted, recordChatFailed, recordChatStopped, recordDiagnostic, recordPreparationOutcome, recordRuntimeError,
-  retentionKey, getDiagnosticsRetention, setDiagnosticsRetention } from "./diagnostics.mjs";
-import { diagnosticsLabels } from "./locale.mjs";
+  retentionKey, getDiagnosticsRetention, setDiagnosticsRetention, buildReport, parseUserAgent } from "./diagnostics.mjs";
+import { diagnosticsLabels, reportLabels } from "./locale.mjs";
 import { Statuses } from "./statuses.mjs";
 import { instanceVariantPickers, propertyPicker, VariantInspector } from "./variants.mjs";
 import { SlotInspector } from "./slots.mjs";
@@ -1425,6 +1425,39 @@ function recordRuntimeFailure(event) {
 }
 
 const diagnosticsPageSize = 20;
+
+// Only this window's recorder can supply report activity. Project the fields
+// classified by our producers. Even scrubbed runtime text can quote user data.
+async function recentReportActivity() {
+  const recent = diagnostics.recent();
+  if (!recent.length) return [];
+  // A different window can clear or prune the shared log without changing
+  // this window's in-memory recorder. Only use the store for membership.
+  const retained = new Set((await diagnostics.list()).map(event => event.id));
+  const fields = new Map([
+    ["runtime.error", ["source"]],
+    ["document.operation.failed", ["operation", "format", "errorName", "errorCode", "retryable"]],
+    ["editor.preparation.finished", ["kind", "outcome", "cancellationReason", "failureCode", "terminalPhase", "durationBucket"]],
+    ["chat.stopped", []],
+    ["chat.completed", ["finishReason"]],
+    ["chat.failed", ["errorName", "errorCode"]],
+    ["tool.completed", ["tool", "durationMs", "mutates", "failed", "errorName"]],
+  ]);
+  return recent.filter(event => retained.has(event.id) && fields.has(event.name)).map(event => ({
+    name: event.name, category: event.category, level: event.level, timestamp: event.timestamp,
+    attributes: Object.fromEntries(Object.entries(event.attributes)
+      .filter(([key]) => fields.get(event.name).includes(key))),
+  }));
+}
+
+function problemPreview(note, activity) {
+  const { os, browser } = parseUserAgent(navigator.userAgent, navigator.maxTouchPoints);
+  const report = buildReport({ exceptions: null, note, email: "", activity, attachments: [] }, {
+    build: { app: "web", version: "0.0.0-exact", platform: os, arch: "unknown", browser },
+    installId: null,
+  });
+  return report ? JSON.stringify(report, null, 2) : "";
+}
 
 function eventLabels(language) {
   const messages = diagnosticMessages[language.toLowerCase()] ?? diagnosticMessages.en;
@@ -5877,7 +5910,7 @@ class Workspace {
     this.events.emit("motionLabels", motionLabels[code]);
     const log = eventLabels(code);
     this.events.emit("diagnosticsLabels", [diagnosticsLabels[code], log.filterLevel, log.filterAll,
-      log.filterProblems, log.filterCategory, log.allCategories, log.noMatchingEvents].join("|"));
+      log.filterProblems, log.filterCategory, log.allCategories, log.noMatchingEvents, reportLabels[code]].join("|"));
     this.refreshDiagnostics();
     this.events.emit("onlineFontLabels", onlineFontLabels[code]);
     this.events.emit("systemFontLabels", systemFontLabels[code]);
@@ -6064,6 +6097,17 @@ class Workspace {
     if (name === "showMoreDiagnostics") return this.showMoreDiagnostics();
     if (name === "setDiagnosticsRetention") return void this.changeDiagnosticsRetention(args.value);
     if (name === "clearDiagnostics") return void this.clearDiagnostics();
+    if (name === "watchReport") {
+      this.reportActivity = args.shown ? recentReportActivity().catch(() => []) : null;
+      return;
+    }
+    if (name === "previewReport" && this.reportActivity) {
+      const snapshot = this.reportActivity;
+      return void snapshot.then(activity => {
+        if (this.reportActivity !== snapshot) return;
+        this.events.emit("reportPreview", problemPreview(args.note, args.includeActivity ? activity : null));
+      });
+    }
     if (name === "setOnlineFonts") {
       if (args.value !== "off" && args.value !== "on") return;
       try { localStorage.setItem(onlineFontsKey, args.value); }
@@ -16065,6 +16109,7 @@ class Workspace {
     window.removeEventListener("storage", this.refreshShelf);
     window.removeEventListener("error", recordRuntimeFailure);
     window.removeEventListener("unhandledrejection", recordRuntimeFailure);
+    this.reportActivity = null;
     this.watchDiagnostics(false);
     this.transferBinding.dispose();
     window.removeEventListener("dragover", this.dragFiles);
