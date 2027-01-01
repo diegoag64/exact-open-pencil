@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parents[1]
 ID = r"[0-9]{4}(?:\.[0-9]{3})*"
@@ -36,8 +37,11 @@ def documents():
             require((ROOT / target).exists(), f"{number} governs missing {target}")
         docs[number] = (path, info, body)
     for path in [*(p for p, _, _ in docs.values()), ROOT / "README.md",
-                 ROOT / "AGENTS.md", ROOT / "llp/AGENTS.md", ROOT / "evidence/README.md"]:
+                 ROOT / "AGENTS.md", ROOT / "llp/AGENTS.md", ROOT / "evidence/README.md",
+                 ROOT / "tools/guide.md"]:
         for target in re.findall(r"\]\(([^)]+)\)", path.read_text()):
+            if path == ROOT / "README.md" and target == "evidence/port-status.svg":
+                continue  # Checked after optional regeneration.
             if "://" not in target:
                 require((path.parent / target.split("#")[0]).exists(), f"{path} → {target}")
     return docs
@@ -106,6 +110,81 @@ def check_plans(docs):
         print(label, path)
 
 
+MILESTONES = {
+    "01": "Foundations",
+    "02": "Local editor",
+    "03": "Design systems & formats",
+    "04": "Integrations",
+    "05": "Distribution",
+}
+COLORS = {"Complete": "#63e5ad", "Active": "#79bbff", "Planned": "#c0c7d4", "Blocked": "#ff938b"}
+
+
+def status_map(docs):
+    """Show implementation state and distinct proof links for each initial plan."""
+    groups = {prefix: [] for prefix in MILESTONES}
+    totals = Counter()
+    for number, (path, info, body) in docs.items():
+        state = info["Status"]
+        if info["Type"] != "Plan" or state == "Deferred":
+            continue
+        name = path.name.split("-", 1)[1].removesuffix(".plan.md").replace("-", " ").capitalize()
+        name = {"Distribution surfaces": "Embeds & diagnostics", "Rooms": "Collaboration",
+                "Transfer": "Clipboard & media", "Archive": "FIG archives",
+                "Boards specs": "Boards & specs"}.get(name, name)
+        proof = body.partition("\n## Proof\n")[2].partition("\n## ")[0]
+        links = set(re.findall(r"\]\((\.\./evidence/[^)]+)\)", proof))
+        groups[number[:2]].append((name, state, len(links)))
+        totals[state] += 1
+
+    elements = []
+
+    def label(x, y, value, color="#f2f5fc", size=16, weight=400):
+        elements.append(f'<text x="{x}" y="{y}" fill="{color}" font-size="{size}" '
+                        f'font-weight="{weight}">{escape(value)}</text>')
+
+    label(26, 39, f"{sum(totals.values())} plans", size=23, weight=700)
+    for index, (state, color) in enumerate(COLORS.items()):
+        label(224 + 184 * index, 38, f"{totals[state]} {state.lower()}", color, 18, 600)
+
+    heights = [62, 62]
+    for prefix, rows in groups.items():
+        column = 0 if prefix in ("01", "02") else 1
+        x = 26 + column * 466
+        y = heights[column]
+        elements.append(f'<path stroke="#354052" d="M{x} {y}h438"/>')
+        label(x, y + 32, MILESTONES[prefix], size=20, weight=700)
+        label(x + 390, y + 31, "Links", "#b2bed1", 14)
+        y += 63
+        for name, state, count in rows:
+            color = COLORS[state]
+            label(x, y, name, size=15)
+            label(x + 166, y, state, color, 14)
+            label(x + 396, y, str(count), "#dbe2ef", 15)
+            # Center each grid beside its label. Wrap long records onto extra rows.
+            for start in range(0, max(count, 1), 340):
+                size = min(count - start, 340)
+                rows_used = (size + 33) // 34
+                tiles = []
+                for i in range(size):
+                    row, col = divmod(i, 34)
+                    tiles.append(f"M{246 + col * 4} {row * 4}h3v3h-3z")
+                if tiles:
+                    top = y - 5 - rows_used * 2
+                    elements.append(f'<path fill="{color}" transform="translate({x} {top})" '
+                                    f'd="{"".join(tiles)}"/>')
+                y += 48
+        heights[column] = y + 4
+    height = max(heights)
+    return "\n".join([
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="960" height="{height}" '
+        f'viewBox="0 0 960 {height}" font-family="Arial, sans-serif">',
+        '<title>OpenPencil port plans and evidence links</title>',
+        '<rect width="100%" height="100%" rx="16" fill="#101722"/>',
+        *elements, "</svg>", "",
+    ])
+
+
 def group(path):
     parts = path.split("/")
     if parts[0] in {"packages", "tests"}:
@@ -140,8 +219,17 @@ def source_check(repo, docs):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, help="pinned OpenPencil checkout")
+    parser.add_argument("--update-status", action="store_true", help="refresh the README progress map")
     args = parser.parse_args()
     record = documents()
     check_plans(record)
     if args.source:
         source_check(args.source, record)
+    graphic = ROOT / "evidence/port-status.svg"
+    require(re.search(r"!\[[^\]]+\]\(evidence/port-status\.svg\)", (ROOT / "README.md").read_text()),
+            "Embed the port progress map in README.md")
+    expected = status_map(record)
+    if args.update_status:
+        graphic.write_text(expected)
+    require(graphic.is_file() and graphic.read_text() == expected,
+            "Refresh the README map with python3 tools/record.py --update-status")

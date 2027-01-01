@@ -9,5 +9,6 @@ Read [the design map](llp/0000-port.explainer.md) and run `python3 tools/record.
 - When blocked, record the failing command, host, observed result and next discriminating test in the plan. Continue independent work. For SDK questions follow [host triage](llp/0004-hosts.research.md) before suggesting an issue. Filing or sending reports requires authorization.
 - Update the plan and its evidence with the implementation. Follow [LLP conventions](llp/AGENTS.md). Run the relevant checks and the record checker. Report remaining skips and host limits.
 - Keep tests and review probes in the background. Use headless browsers and the default `tools/native.py` launcher or `--exact-background` for direct macOS probes. Only use foreground windows or real panels when explicitly requested. Report skipped checks.
+- On every PR, check the [README progress map](README.md#port-progress) against the affected plans and evidence. Run `python3 tools/record.py --update-status` after plan changes, include any regenerated graphic in the same PR and rerun `python3 tools/record.py` before handoff.
 - Use `$exact-review` for every targeted review and recheck.
 - When possible, include a visual of the implemented change in the final response. Prefer a capture from a verified run.
