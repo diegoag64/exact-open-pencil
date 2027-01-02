@@ -8682,6 +8682,17 @@ class Workspace {
     }, !request || (request.op === "fonts" && !request.retry));
   }
   async applyOnce(intent, request, options) {
+    // Room snapshots wait for pointer-up. Keep an absolute board drop at
+    // the pointer, but record its Undo against the peer's latest position.
+    const tab = this.tabs.get(this.active);
+    if (intent?.kind === "move" && tab?.room && tab.automationRefresh && this.state.documentKind === "board" &&
+        this.state.rows.some(row => row.id === intent.id) && this.selected()?.id === intent.id) {
+      const { page, visit, activePane } = this.state;
+      await this.applyProjection(null, { op: "automationSnapshot" });
+      if (this.closed || this.tabs.get(this.active) !== tab || this.state.page !== page ||
+          this.state.visit !== visit || this.state.activePane !== activePane || this.selected()?.id !== intent.id ||
+          !this.state.rows.some(row => row.id === intent.id && !row.locked && !row.hidden)) return;
+    }
     const pageSwitch = request?.op === "nextPage" || request?.op === "previousPage" ||
       (request?.op === "revealFind" && request.match.pageId !== this.state.page);
     const fontRetry = request?.op === "fonts" && request.retry;

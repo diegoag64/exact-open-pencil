@@ -9801,6 +9801,19 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       guard let self, self.state?.selection == selected else { return }
       if row.nested == true || selected.count > 1 {
         self.apply(self.nestedMoveIntent(row, ids: ids, delta: CGPoint(x: box.minX - row.x, y: box.minY - row.y)))
+      } else if !duplicate, let before = self.state, before.boardMode, self.room != nil,
+                self.automationRefreshes.contains(self.active), let engine = self.engine {
+        // A held drag defers the room refresh. Keep the landing absolute
+        // and let the engine take the previous position from the live board.
+        self.run { [self] in
+          let next: Snapshot = try await engine.request(["op": "automationSnapshot"])
+          guard !closed, self.engine === engine else { return }
+          try show(next)
+          guard next.page == before.page, next.visit == before.visit, next.activePane == before.activePane,
+                next.selection == [row.id], let target = next.rows.first(where: { $0.id == row.id }),
+                target.locked != true, target.hidden != true else { return }
+          try await submit(["kind": "move", "id": row.id, "x": box.minX, "y": box.minY])
+        }
       } else {
         self.apply(["kind": duplicate ? "duplicate" : "move", "id": row.id, "x": box.minX, "y": box.minY])
       }
