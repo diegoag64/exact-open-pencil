@@ -26,6 +26,14 @@ def wait_for(path):
         time.sleep(0.02)
 
 
+if mode.startswith("edit-"):
+    text, x = {"edit-first": ("Move farther", 224), "edit-again": ("Move token-blue", 320),
+               "edit-manual": ("Move back", 288)}[mode]
+    assert request == {"prompt": text + undone}
+    print(move("commit", "replacement", x, 40))
+    print('{"type":"done"}', flush=True)
+    sys.exit()
+
 if mode.startswith("context-"):
     note = {"context-first": "", "context-undo": undone, "context-read": "", "context-redo": redone}[mode]
     assert request == {"prompt": "Move card" + note}
