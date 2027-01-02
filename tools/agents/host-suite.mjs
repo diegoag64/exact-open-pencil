@@ -1256,15 +1256,24 @@ async function stopFreshPreview(deliveryRevision) {
       assert.deepEqual(rows, edited.rows);
       assert.equal(redo, null);
     }
+    function checkFreshUndo() {
+      checkStopped(17, 0, pair.creation, undonePair.calls, discarded);
+      const { rows, undo, redo } = f.canvas.sync(-1);
+      assert.deepEqual([rows, undo, redo], [pair.initialRows, "Create rectangle", "Move"]);
+      assert.ok(f.canvas.ownsRedoPrefix([fresh]));
+    }
     checkEdit(16);
-    await deliver();
-    checkEdit(16);
+    if (deliveryRevision === 16) {
+      await deliver();
+      checkEdit(16);
+    }
     pair.edit({ kind: "undo" });
     await f.host.control("snapshot");
-    checkStopped(17, 0, pair.creation, undonePair.calls, discarded);
-    const { rows, undo, redo } = f.canvas.sync(-1);
-    assert.deepEqual([rows, undo, redo], [pair.initialRows, "Create rectangle", "Move"]);
-    assert.ok(f.canvas.ownsRedoPrefix([fresh]));
+    checkFreshUndo();
+    if (deliveryRevision === 17) {
+      await deliver();
+      checkFreshUndo();
+    }
     // Consume the new move to expose any old branch hidden behind it.
     pair.edit({ kind: "redo" });
     await f.host.control("snapshot");
@@ -1309,7 +1318,7 @@ async function stopFreshPreview(deliveryRevision) {
         await f.host.control("snapshot");
         revision = 15;
         checkInitialPosition(revision);
-        if (deliveryRevision === 16) return editRecreatedCard();
+        if (deliveryRevision >= 16) return editRecreatedCard();
       }
       if (deliveryRevision === revision) {
         await deliver();
@@ -1335,6 +1344,7 @@ await check(() => stopFreshPreview(13));
 await check(() => stopFreshPreview(14));
 await check(() => stopFreshPreview(15));
 await check(() => stopFreshPreview(16));
+await check(() => stopFreshPreview(17));
 
 for (const port of open) port.close();
 console.log("Agent host wiring checks passed:", checks);

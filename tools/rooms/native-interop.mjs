@@ -771,14 +771,8 @@ async function checkConversation(page, panel) {
     const deleting = actor === "browser";
     const author = deleting ? "Native Amber" : "Browser Indigo";
     let current = target;
-    for (const outcome of ["cancel", "confirm"]) {
-      const step = "menu-reply-" + actor + "-" + outcome;
-      const text = author + " before " + outcome;
-      if (deleting) {
-        await askDelete(pin);
-        await writeMarker(step + "-open.txt");
-      } else {
-        await waitForMarker(step + "-open.txt");
+    async function post(step, text) {
+      if (!deleting) {
         await draft.fill(text);
         await card.getByRole("button", { name: "Post reply" }).click();
       }
@@ -788,6 +782,33 @@ async function checkConversation(page, panel) {
       await expect.poll(snapshot, { message: step, timeout }).toEqual({ ...edited, comments: [expected, ...remaining] });
       current = (await snapshot()).comments[0];
       const posted = current.replies.at(-1);
+      if (deleting) await expect(cancel).toBeFocused();
+      else await writeMarker(step + "-id.txt", posted.id);
+      await expect(rows).toHaveCount(current.replies.length);
+      await expect(rows.last()).toHaveAttribute("data-reply", posted.id);
+      await expect(rows.last()).toContainText(text);
+      await expect(draft).toHaveValue(deleting ? replyText : "");
+      await save(step, true);
+      return posted;
+    }
+    for (const outcome of ["cancel", "confirm"]) {
+      const step = "menu-reply-" + actor + "-" + outcome;
+      if (deleting) {
+        await askDelete(pin);
+        await writeMarker(step + "-open.txt");
+      } else {
+        await waitForMarker(step + "-open.txt");
+      }
+      const obsolete = await post(step + "-extra", author + " withdraw before " + outcome);
+      const kept = await post(step, author + " before " + outcome);
+      if (!deleting) {
+        const row = rows.filter({ hasText: obsolete.text });
+        await expect(row).toHaveAttribute("data-reply", obsolete.id);
+        await row.getByRole("button", { name: "Delete reply", exact: true }).press("Enter");
+      }
+      current = { ...current, replies: current.replies.filter(reply => reply.id !== obsolete.id) };
+      const edited = { ...before, revision: revision + 1, dirty: true, comments: [current, ...remaining] };
+      await expect.poll(snapshot, { message: step, timeout }).toEqual(edited);
       if (deleting) {
         await expect(cancel).toBeFocused();
         if (outcome === "cancel") {
@@ -796,17 +817,18 @@ async function checkConversation(page, panel) {
           await expect(pin).toBeFocused();
         }
       } else {
-        await writeMarker(step + "-id.txt", posted.id);
+        await expect(remove.first()).toBeFocused();
       }
       await expect(rows).toHaveCount(current.replies.length);
-      await expect(rows.last()).toHaveAttribute("data-reply", posted.id);
-      await expect(rows.last()).toContainText(text);
+      await expect(rows.filter({ hasText: obsolete.text })).toHaveCount(0);
+      await expect(rows.last()).toHaveAttribute("data-reply", kept.id);
+      await expect(rows.last()).toContainText(kept.text);
       await expect(draft).toHaveValue(deleting ? replyText : "");
       await expect(pin).toHaveAttribute("aria-expanded", "true");
       assert.equal(await page.evaluate(() => workspace.tabs.get(workspace.active).room.drafts.get(
         workspace.roomDraftKey())), pageText);
-      assert.deepEqual(await snapshot(), { ...edited, comments: [current, ...remaining] }, step);
-      await save(step, true);
+      assert.deepEqual(await snapshot(), edited, step);
+      await save(step + "-removed", true);
     }
 
     if (actor === "native") await askDelete(pin);

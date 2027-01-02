@@ -52,6 +52,7 @@
 | `0404/web-report-preview` | Web Settings previews a local problem note with the latest 50 retained synthetic runtime errors from this window at open, oldest first. Exclusion omits activity, Cancel and Escape discard the draft, and a fresh preview respects a clear in another window. Error text, stacks and identifiers stay out of the preview and the sink stays silent. (Step 38) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/native-report-preview` | AppKit Settings previews the latest 50 retained runtime errors from this window at open, oldest first, with only their source attribute. Exclusion omits activity. Cancel and Escape discard the draft and return focus. Clear and relaunch prevent stale activity on reopening. The native request sink stays silent. (Step 39) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/web-report-contact` | The local web preview omits blank contact, includes a trimmed valid address and suppresses invalid drafts. Clearing the field removes the address. Cancel, Escape and reload discard it. The diagnostic log and request sink receive no contact. (Step 40) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
+| `0404/native-report-contact` | AppKit previews trimmed optional contact with or without activity. Blank contact is omitted. Malformed or overlong addresses suppress the preview. Cancel, Escape and relaunch discard contact. Local diagnostic storage and the request sink receive no draft. (Step 41) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -461,6 +462,12 @@ The web replay checks the syntax warning and the 254-character
 boundary independently. It clears contact, cancels drafts, clears
 the log in another window and reloads with the request sink silent.
 
-Next open step (Step 41) is optional contact in the AppKit preview.
-Compare the same synthetic drafts in the background package and
-verify cancellation, Clear, relaunch and the silent native sink.
+Step 41, [Optional AppKit report contact](../evidence/0404.md#step-41-optional-appkit-report-contact),
+uses the shared validator and builder in JavaScriptCore. The replay
+checks the address before and after toggling activity, clears the
+field, cancels drafts and relaunches with the native sink silent.
+
+Next open step (Step 42) is a web report after a failed document
+export. Exercise a synthetic edit, cancellation and retry. Compare
+the classified activity with the pinned builder, check the saved
+edit after reopening and keep document content out of the report.

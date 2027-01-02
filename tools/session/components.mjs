@@ -1940,6 +1940,18 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
           const deleted = { ...basicDefault, deleted: true };
           await compare(false, deleted);
           await checkHistory(basicDefault, deleted);
+
+          // Reset clears only the unbound swap. With no Light swap to
+          // clear, Undo still belongs to the deletion of Other.
+          resetInstance(explicit, !!lightOverride);
+          const lightReset = { ...deleted, lightOther: basic.id, badges: [custom.id, basic.id] };
+          await compare(false, lightReset);
+          await checkHistory(lightOverride ? deleted : basicDefault, lightReset);
+
+          resetInstance(dark.explicit);
+          const darkReset = { ...lightReset, darkOverride: basic.id };
+          await compare(false, darkReset);
+          await checkHistory(lightReset, darkReset);
           return;
         }
         await compare(true);
