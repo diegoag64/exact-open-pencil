@@ -2,7 +2,7 @@
 
 **Type:** Plan
 **Status:** Active
-**Source:** `packages/embed/src`, `src/app/embed`, `src/app/document/io/embedder.ts`, `src/app/document/io/read.ts`, `src/views/WorkspaceView.vue`, `src/views/embed/EmbedView.vue`, `src/views/widget`, `src/service-worker`, `vite/pwa.ts`, `src/app/shell/updater/web.ts`, `tests/integration/cloud/service-worker.test.ts`, `tests/app/shell/updater/web.test.ts`, `packages/feedback/src`, `src/app/telemetry`, `src/app/diagnostics`, `src/app/ai/chat/session.ts`, `src/app/shell/ui.ts`, `tests/app/diagnostics`, `src/app/usage`, `src/app/reports`, `src/app/metrics`, `src/app/campaigns`, `src/app/donation`, `src/app/shell/menu/help.ts`, `src/components/settings`, `desktop/src/system/env.rs`, `packages/embed/tests/port.test.ts`, `packages/feedback/tests`
+**Source:** `packages/embed/src`, `src/app/embed`, `src/app/document/io/embedder.ts`, `src/app/document/io/read.ts`, `src/app/document/io/write.ts`, `src/views/WorkspaceView.vue`, `src/views/embed/EmbedView.vue`, `src/views/widget`, `src/service-worker`, `vite/pwa.ts`, `src/app/shell/updater/web.ts`, `tests/integration/cloud/service-worker.test.ts`, `tests/app/shell/updater/web.test.ts`, `packages/feedback/src`, `src/app/telemetry`, `src/app/diagnostics`, `src/app/ai/chat/session.ts`, `src/app/shell/ui.ts`, `tests/app/diagnostics`, `src/app/usage`, `src/app/reports`, `src/app/metrics`, `src/app/campaigns`, `src/app/donation`, `src/app/shell/menu/help.ts`, `src/components/settings`, `desktop/src/system/env.rs`, `packages/embed/tests/port.test.ts`, `packages/feedback/tests`
 **Related:** LLP 0202
 **Governs:** `engine/report-preview.mjs`, `engine/diagnostics-settings.mjs`, `engine/diagnostics-runtime.mjs`, `engine/diagnostics-tool.mjs`, `engine/agent-edits.mjs`, `engine/agent-host.mjs`, `engine/diagnostics-macos.mjs`, `engine/mac-host.mjs`, `engine/embed-protocol.mjs`, `engine/embed-port.mjs`, `engine/widget/`, `engine/fig-worker.mjs`, `engine/fig-document.mjs`, `tools/widget.py`, `tools/embed.py`, `tools/embed/`, `app/app.contract`, `app/modules/workspace/module.contract`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/Engine.swift`, `app/modules/workspace/macos/ScopedFiles.swift`, `app/modules/workspace/macos/Workspace.swift`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/updates.mjs`, `tools/native.py`, `tools/native/Witness.swift`, `tools/file.py`, `tools/file/service-worker.js`, `tools/offline.py`, `tools/file/offline.mjs`, `tools/diagnostics.mjs`, `tools/diagnostics/`
 
@@ -58,6 +58,7 @@
 | `0404/web-import-report` | A valid SVG followed by a malformed SVG in one web drop leaves the unsaved selection intact. Activity shows only the classified failure and can be excluded. After Cancel, one undo and redo restore the prior edit. The reopened FIG exports its triangle. The workspace request sink stays silent. (Step 44) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/native-import-report` | A valid SVG followed by a malformed SVG in one AppKit drop leaves the dirty selection and history intact. The report shows only the classified failure as activity. Exclusion removes it. After Cancel, undo and redo, the reopened FIG exports the same SVG as before the drop. The native request sink stays silent. (Step 45) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/web-save-report` | When storage rejects web Save Copy, the recovery draft survives and no copy appears. Only the classified FIG failure appears as activity and exclusion removes it. Cancel preserves the dirty selection and history. After undo and redo, retry clears the draft and the reopened copy exports the triangle. The workspace request sink stays silent. (Step 46) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
+| `0404/native-save-report` | A refused AppKit FIG save preserves the destination and dirty edit. The report includes only the classified failure as activity. Exclusion and opt-out omit it. Cancel restores focus and preserves the recovery draft and history. After undo and redo, retry clears the draft and the reopened copy exports the original SVG. The native sink stays silent. (Step 47) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -500,6 +501,11 @@ byte-identical through report cancellation. After undo and redo,
 retry writes one copy and removes the draft. The saved triangle
 exports after reload.
 
-Next open step (Step 47) is a refused AppKit FIG save. Check the
-edited window's local failure activity, report privacy, Cancel,
-undo and redo, then retry at a fresh destination and reopen.
+Step 47, [AppKit report after a refused FIG save](../evidence/0404.md#step-47-appkit-report-after-a-refused-fig-save),
+records the failure in the edited window. Cancel preserves the
+draft bytes. After undo and redo, retry leaves the conflicting
+destination intact and the reopened copy reproduces the SVG.
+
+Next open step (Step 48) is a failed web FIG open alongside an
+unsaved design. Check report activity, privacy, cancellation and
+the original edit's history and recovery.
