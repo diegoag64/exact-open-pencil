@@ -1457,17 +1457,29 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
         const author = actor === "browser" ? "Native Amber" : "Browser Indigo";
         for (const outcome of ["cancel", "confirm"]) {
           const step = "menu-reply-" + actor + "-" + outcome;
-          const pair = await numberedPair(step);
-          const id = await Bun.file(folder + "/" + step + "-id.txt").text();
-          const posted = pair[index].replies.at(-1);
-          assert.ok(id && !prior.some(t => t.replies.some(r => r.id === id)), step);
-          assert.ok(posted && !posted.deleted && posted.createdAt > lastUpdate, step);
-          assert.deepEqual([posted.id, posted.author, posted.text], [id, author, author + " before " + outcome], step);
+          const withdrawn = prior[index].replies.length;
+          for (const [name, text] of [[step + "-extra", author + " withdraw before " + outcome],
+                                      [step, author + " before " + outcome]]) {
+            const pair = await numberedPair(name);
+            const id = await Bun.file(folder + "/" + name + "-id.txt").text();
+            const posted = pair[index].replies.at(-1);
+            assert.ok(id && !prior.some(t => t.replies.some(r => r.id === id)), name);
+            assert.ok(posted && !posted.deleted && posted.createdAt > lastUpdate, name);
+            assert.deepEqual([posted.id, posted.author, posted.text], [id, author, text], name);
+            const target = prior[index];
+            assert.deepEqual(pair, prior.with(index, { ...target, updatedAt: posted.createdAt,
+              replies: [...target.replies, posted] }), name);
+            prior = pair;
+            lastUpdate = posted.createdAt;
+          }
+          const removed = await numberedPair(step + "-removed");
           const target = prior[index];
-          assert.deepEqual(pair, prior.with(index, { ...target, updatedAt: posted.createdAt,
-            replies: [...target.replies, posted] }), step);
-          prior = pair;
-          lastUpdate = posted.createdAt;
+          const { updatedAt } = removed[index];
+          assert.ok(updatedAt > lastUpdate, step);
+          const replies = target.replies.with(withdrawn, { ...target.replies[withdrawn], deleted: true });
+          assert.deepEqual(removed, prior.with(index, { ...target, updatedAt, replies }), step + "-removed");
+          prior = removed;
+          lastUpdate = updatedAt;
         }
         const threads = await numberedPair(stage);
         const { updatedAt } = threads[index];
@@ -1477,7 +1489,7 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
         lastUpdate = updatedAt;
       }
       console.log("PASS eight mixed pin Delete FIGs kept cancelled threads, tombstones and replies");
-      console.log("PASS eight pending Delete FIGs preserved peer replies through dismissal and before confirmation");
+      console.log("PASS 24 mixed FIGs kept peer reply tombstones and surviving rows during pin Delete");
     """, folder], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
@@ -1517,8 +1529,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                       "menu-browser-resolved", "menu-browser-reopened",
                       "menu-copy-resolved", "menu-copy-reopened", "menu-copied-resolved", "menu-copied-reopened",
                       "menu-delete-browser-cancel", "menu-delete-browser", "menu-delete-native-cancel", "menu-delete-native",
-                      "menu-reply-browser-cancel", "menu-reply-browser-confirm",
-                      "menu-reply-native-cancel", "menu-reply-native-confirm"]
+                      *(f"menu-reply-{actor}-{outcome}{suffix}" for actor in ("browser", "native")
+                        for outcome in ("cancel", "confirm") for suffix in ("-extra", "", "-removed"))]
             if side == "browser":
                 stages.extend(["confirm", "menu-delete-prompt"])
             for stage in stages:
@@ -1549,7 +1561,7 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                 elif stage.startswith("menu-delete-"):
                     capture = visual_out / f"0402-step68-{side}-{stage}.png"
                 elif stage.startswith("menu-reply-"):
-                    capture = visual_out / f"0402-step69-{side}-{stage}.png"
+                    capture = visual_out / f"0402-step70-{side}-{stage}.png"
                 elif stage.startswith("menu-"):
                     capture = visual_out / f"0402-step66-{side}-{stage}.png"
                 else:
@@ -4977,6 +4989,10 @@ def verify_report_preview(product, folder, visual_out=None):
     show = "press:settings-open;wait:500"
     begin = ";press:settings-report;wait:400"
     note = ";type:report-note:  Example problem  ;wait:400"
+    email = "reply+local@example.org"
+    address = ";type:report-email:  " + email + "  ;wait:400"
+    malformed = ";type:report-email:reply@example;wait:400"
+    longest = "a" * 242 + "@example.org"
     toggle = ";press:report-activity;wait:300"
     cancel = ";press:report-cancel;wait:300"
     clear = ";press:settings-clear-diagnostics;wait:300;press:confirm-diagnostics;wait:600"
@@ -4984,7 +5000,7 @@ def verify_report_preview(product, folder, visual_out=None):
             "arch": "arm64" if os.uname().machine == "arm64" else "x64", "browser": "unknown",
             "note": "Example problem"}
 
-    def replay(name, actions, *, seed=False, closed=False):
+    def replay(name, actions, *, seed=False, closed=False, invalid=False, activity=True):
         trial = "welcome-diagnostics-report-" + name
         script = ("press:open;wait:1800;" if seed else "") + show + actions
         output = launch(product, work, trial, script, "light")
@@ -4995,18 +5011,33 @@ def verify_report_preview(product, folder, visual_out=None):
         if closed:
             assert probe["focused_test_id"] == "settings-report", trial
         texts = probe["texts"]
+        if not closed:
+            assert "Email (optional)" in texts, trial
+            assert ("Only if you want us to follow up." in texts) != invalid, trial
+            assert ("Enter an email address, or leave it empty." in texts) == invalid, trial
+        for path in work.glob("*/storage-v1/*"):
+            if path.is_file():
+                data = path.read_bytes()
+                assert b"@example" not in data and b"Example problem" not in data, (trial, path.name)
         if name in ("blank", "discard"):
             assert probe["focused_test_id"] == "report-note", trial
         if closed or name in ("blank", "discard"):
             assert not any("Example problem" in text for text in texts), trial
-        assert ("✓  Include recent activity" in texts) == (name != "excluded"), trial
+            assert not any("@example" in text for text in texts), trial
+        assert ("✓  Include recent activity" in texts) == activity, trial
         assert not any("PRIVATE_" in text for text in texts), trial
         previews = [json.loads(text) for text in texts if text.startswith("{")]
         assert len(previews) <= 1, trial
         return previews[0] if previews else None
 
     assert replay("blank", begin) is None
-    preview = replay("snapshot", begin + note + toggle + toggle, seed=True)
+    assert replay("contact-only", begin + address) is None
+    assert replay("whitespace", begin + note + ";type:report-email:   ;wait:400") == body
+    assert replay("malformed", begin + note + address + malformed, invalid=True) is None
+    assert replay("too-long", begin + note + ";type:report-email:a" + longest + ";wait:400") is None
+    assert replay("maximum", begin + note + ";type:report-email:" + longest + ";wait:400") == {**body, "email": longest}
+    assert replay("erase", begin + note + address + ";type:report-email:;wait:400") == body
+    preview = replay("snapshot", begin + note + malformed + address + toggle + toggle, seed=True)
     log, = work.glob("*/storage-v1/diagnostics.json")
     stored = json.loads(log.read_bytes())
     # 51 window events, a different window's event and a same-window event after open.
@@ -5017,16 +5048,19 @@ def verify_report_preview(product, folder, visual_out=None):
         steps.append({"timestamp": timestamp.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
                       "level": "error", "category": "runtime", "name": "runtime.error",
                       "attributes": {"source": event["attributes"]["source"]}})
-    assert preview == {**body, "steps": steps}, "report snapshot or privacy"
+    assert preview == {**body, "email": email, "steps": steps}, "report snapshot or privacy"
     assert replay("relaunch", begin + note) == body
     assert json.loads(log.read_bytes()) == stored
-    assert replay("excluded", begin + note + toggle, seed=True) == body
-    assert replay("cancel", begin + note + toggle + cancel, closed=True) is None
-    assert replay("escape", begin + note + ";key:\x1b:53;wait:400", closed=True) is None
-    assert replay("discard", begin + note + cancel + begin) is None
-    reopened = replay("restore", begin + note + toggle + cancel + begin + note, seed=True)
-    assert len(reopened["steps"]) == 50
-    assert replay("clear", begin + note + cancel + clear + begin + note, seed=True) == body
+    assert replay("excluded", begin + note + toggle, seed=True, activity=False) == body
+    assert replay("excluded-contact", begin + address + note + toggle, seed=True, activity=False) == {**body, "email": email}
+    assert replay("cancel", begin + note + address + toggle + cancel, closed=True) is None
+    escape = ";key:\x1b:53;wait:400"
+    assert replay("escape", begin + note + address + escape, closed=True) is None
+    assert replay("escape-reset", begin + note + malformed + escape + begin + note) == body
+    assert replay("discard", begin + note + address + cancel + begin) is None
+    reopened = replay("restore", begin + note + address + toggle + cancel + begin + note, seed=True)
+    assert len(reopened["steps"]) == 50 and "email" not in reopened
+    assert replay("clear", begin + note + address + cancel + clear + begin + note, seed=True) == body
     assert not log.exists()
     assert replay("cleared-relaunch", begin + note) == body
     assert not log.exists()

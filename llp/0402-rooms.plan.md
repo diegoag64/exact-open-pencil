@@ -76,6 +76,7 @@
 | `0402/native-browser-pin-copy-text` | After a peer resolves or reopens a visible pin, Copy text writes the exact thread body only to the acting guest's clipboard. Both guests keep focus, local drafts and clean history. Both FIGs preserve the comments across each copy round. (Step 67) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-pin-delete` | Cancel and Escape from pin-menu Delete preserve each guest's drafts and saved conversation. With both prompts open, either guest can confirm. Both hosts clear the prompts, pin and Share entry in one revision. Both FIGs retain the thread tombstone and all replies. (Step 68) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-pending-delete-replies` | A peer reply keeps pin-menu Delete open on either host. Cancel in Chromium and Escape in AppKit preserve the new reply and local draft. After another reply, confirmation tombstones the latest thread with both replies in both FIGs. (Step 69) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
+| `0402/native-browser-pending-delete-reply-removal` | A peer can delete one reply while pin-menu Delete stays open on AppKit or Chromium. Dismissal keeps the newer reply and local drafts. Confirmation preserves the withdrawn reply inside the deleted thread in both FIGs. (Step 70) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 
 ## Implementation
 
@@ -694,5 +695,13 @@ Confirmation preserved both replies in each saved tombstone.
 Step 68 missed a two-reply limit on deleted layer pins. Step 69
 caught the truncated thread after both live views had converged.
 Foreground sheet tracking and shipping Safari remain open.
-Next, delete a reply from the other guest while pin-menu Delete is
-pending and verify the reply tombstone survives the thread deletion.
+
+[Step 70 evidence](../evidence/0402.md#step-70-peer-reply-deletion-during-pin-menu-delete)
+shows each peer withdrawing an earlier reply while the other guest
+has Delete open. Cancel and Escape kept the surviving rows and drafts.
+After confirmation, both FIGs retained the thread and reply tombstones.
+Step 69 missed a fault that discarded deleted replies on layer pins.
+Step 70 caught it after both live views converged.
+Next, resolve a pin from the other guest while Delete is open and
+resolved pins are hidden. Check that a late confirmation cannot
+delete the resolved thread.
