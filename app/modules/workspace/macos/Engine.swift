@@ -280,6 +280,10 @@ struct Layer: Decodable {
     if type == "GROUP", let coverage {
       return coverage.contains { $0.hit(at: point, scale: scale, secondary: secondary, guide: guide) != nil } ? self : nil
     }
+    if type == "INSTANCE", deep, !secondary, !guide, let coverage {
+      guard clip != true || containsPoint(point) else { return nil }
+      return coverage.contains { $0.hit(at: point, scale: scale, deep: true) != nil } ? self : nil
+    }
     if let frameCoverage {
       let inside = containsPoint(point)
       guard inside || clip != true else { return nil }
@@ -294,7 +298,7 @@ struct Layer: Decodable {
         for i in contents.indices {
           let child = contents[firstOnTop == true ? i : contents.count - 1 - i]
           if secondary && boundTextContents == true && child.editableText == true { continue }
-          if let leaf = child.hit(at: point, scale: scale, secondary: secondary) {
+          if let leaf = child.hit(at: point, scale: scale, secondary: secondary, deep: deep) {
             return locked == true ? self : leaf
           }
         }
@@ -305,7 +309,7 @@ struct Layer: Decodable {
       guard clip != true || containsPoint(point) else { return nil }
       var empty: Layer?
       for child in parts.reversed() where child.hidden != true {
-        let candidate = child.hit(at: point, scale: scale, secondary: secondary, guide: guide)
+        let candidate = child.hit(at: point, scale: scale, secondary: secondary, guide: guide, deep: deep)
         if section == true, secondary || child.locked != true, let contents = child.contents {
           if candidate != nil || child.clip != true {
             for i in contents.indices {

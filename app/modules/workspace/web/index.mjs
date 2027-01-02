@@ -13244,9 +13244,14 @@ class Workspace {
     const slide = this.stagedSlide(index);
     if (slide && !pointInSlideStage(slide, x, y)) return;
     const pad = guide ? 0 : LAYER_HIT_PAD / pane.scale;
+    const deep = !includeLocked && !guide && (e.metaKey || e.ctrlKey);
     const hits = r => {
       if (r.hidden || (!includeLocked && r.locked)) return false;
       if (r.type === "GROUP" && r.coverage) return r.coverage.some(hits);
+      if (deep && r.type === "INSTANCE" && r.coverage) {
+        if (r.clip && (x < r.x || y < r.y || x > r.x + r.width || y > r.y + r.height)) return false;
+        return r.coverage.some(hits);
+      }
       if (r.frameCoverage) {
         const local = { x: x - r.x, y: y - r.y };
         const point = r.axes ? new DOMMatrix(r.axes).inverse().transformPoint(local) : local;
@@ -13299,7 +13304,6 @@ class Workspace {
     };
     const drillContents = child => {
       const selected = pendingSelection ?? this.state.paneSelections?.[index] ?? this.state.selection;
-      const deep = !includeLocked && (e.metaKey || e.ctrlKey);
       let current = child, enter = drill;
       while (!guide && current.contents && !current.locked) {
         const open = current.contents.some(part => layerRows(part).some(item => selected.includes(item.id)));
