@@ -5011,53 +5011,64 @@ def report_body():
             "note": "Example problem"}
 
 
-def verify_export_report(product, folder, visual_out=None):
-    prefix = "welcome-diagnostics-export-report-"
-    svg = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80">'
-           b'<path id="PRIVATE_CONTENT" fill="#e97922" d="M10 65L50 10L90 65Z"/></svg>')
+def verify_document_report(product, folder, operation, visual_out=None):
+    prefix = f"welcome-diagnostics-{operation}-report-"
+    files = {"PRIVATE_LAYER.svg": (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80">'
+                                   b'<path id="PRIVATE_CONTENT" fill="#e97922" d="M10 65L50 10L90 65Z"/></svg>')}
+    if operation == "import":
+        # Put a valid file first so a partial commit would leave a circle.
+        files["PRIVATE_PARTIAL.svg"] = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">'
+                                        b'<circle cx="10" cy="10" r="8"/></svg>')
+        files["PRIVATE_BAD.SVG"] = b"<svg>PRIVATE_REJECTED"
+        recovery, exported = "recover", "before.svg"
+    else:
+        files["PRIVATE_EXISTING.svg"] = b"PRIVATE_DESTINATION"
+        recovery, exported = "retry", "retry.svg"
     preview = ("press:open;wait:4000;press:commands;wait:400;press:palette-settings;wait:500;"
                "press:settings-report;wait:400;type:report-note:Example problem;wait:400")
     exclude = ";press:report-activity;wait:300"
     cancel = ";press:report-cancel;wait:300;press:app-settings-done;wait:400;press:save;wait:3500"
-    for name, actions in (("included", ""), ("excluded", exclude), ("retry", exclude + cancel)):
+    for name, actions in (("included", ""), ("excluded", exclude), (recovery, exclude + cancel)):
         trial = prefix + name
         work = folder / trial
         work.mkdir()
         (work / "welcome.done").touch()
         (work / "language.txt").write_text("en")
-        original = work / "PRIVATE_LAYER.svg"
-        original.write_bytes(svg)
-        destination = work / "PRIVATE_EXISTING.svg"
-        destination.write_bytes(b"PRIVATE_DESTINATION")
+        for filename, data in files.items():
+            (work / filename).write_bytes(data)
         started = time.time_ns() // 1_000_000
         output = launch(product, work, trial, preview + actions, "light")
-        assert "unexpected diagnostics request" not in output and "export report failed" not in output, trial
+        assert "unexpected diagnostics request" not in output and "document report failed" not in output, trial
         stages = [json.loads(line[6:]) for line in output.splitlines() if line.startswith("stage ")]
-        expected = ["before-conflict", "after-conflict"]
-        if name == "retry":
-            expected += ["after-cancel", "after-retry"]
+        expected = ["before-failure", "after-failure"]
+        if name == recovery:
+            expected += ["after-cancel", "after-redo" if operation == "import" else "after-retry"]
         assert [row["stage"] for row in stages] == expected, stages
-        assert all(row == dict(stages[0], stage=row["stage"]) for row in stages), stages
-        assert original.read_bytes() == svg and destination.read_bytes() == b"PRIVATE_DESTINATION"
+        before = stages[0]
+        assert before["nodes"] == "4" and before["dirty"] == "true" and before["revision"] == "1", before
+        for row in stages:
+            revision = "3" if row["stage"] == "after-redo" else "1"
+            assert row == dict(before, stage=row["stage"], revision=revision), row
+        assert all((work / filename).read_bytes() == data for filename, data in files.items())
         log, = work.glob("*/storage-v1/diagnostics.json")
         assert b"PRIVATE_" not in log.read_bytes() and b"Example problem" not in log.read_bytes()
         events = json.loads(log.read_bytes())
-        check_document_failures(events, [("export", "svg")], started)
+        check_document_failures(events, [(operation, "svg")], started)
         probe = json.loads((work / (trial + ".json")).read_text())
         previews = [json.loads(text) for text in probe["texts"] if text.startswith("{")]
-        if name == "retry":
-            assert "export report saved" in output and probe["dialogs_open"] == 0
+        if name == recovery:
+            assert "document report saved" in output and probe["dialogs_open"] == 0
             assert not previews and not any("Example problem" in text for text in probe["texts"])
-            retry = (work / "retry.svg").read_bytes()
-            path, = ET.fromstring(retry).iter("{http://www.w3.org/2000/svg}path")
+            artwork = (work / exported).read_bytes()
+            path, = ET.fromstring(artwork).iter("{http://www.w3.org/2000/svg}path")
             assert path.get("d") == "M0 55L40 0L80 55L0 55Z" and path.get("fill") == "#E97922"
             result = launch(product, work, prefix + "reopen", "press:open;wait:4000")
-            assert "export report reopened" in result and "unexpected diagnostics request" not in result
-            assert (work / "reopened.svg").read_bytes() == retry
+            assert "document report reopened" in result and "unexpected diagnostics request" not in result
+            assert (work / "reopened.svg").read_bytes() == artwork
             reopened = json.loads(log.read_bytes())
             preparation = check_fig_preparation(reopened, "completed", "preparing-render")
             assert reopened == events + [preparation]
-            assert destination.read_bytes() == b"PRIVATE_DESTINATION"
+            assert all((work / filename).read_bytes() == data for filename, data in files.items())
             continue
         assert probe["dialogs_open"] == 2
         assert not any("PRIVATE_" in text for text in probe["texts"])
@@ -5069,9 +5080,10 @@ def verify_export_report(product, folder, visual_out=None):
                               "name": event["name"], "level": event["level"], "category": event["category"],
                               "attributes": event["attributes"]}]
             if visual_out:
-                shutil.copy(work / (trial + "-host.png"), visual_out / "0404-native-export-report.png")
+                visual_out.mkdir(parents=True, exist_ok=True)
+                shutil.copy(work / (trial + "-host.png"), visual_out / f"0404-native-{operation}-report.png")
         assert previews == [body], previews
-    print("Passed native export report privacy, exclusion, cancellation, retry and FIG reopen")
+    print(f"Passed native {operation} report privacy, exclusion, cancellation, recovery and FIG reopen")
 
 
 def verify_report_preview(product, folder, visual_out=None):
@@ -5163,7 +5175,8 @@ def verify_report_preview(product, folder, visual_out=None):
 
 def verify_diagnostics(product, folder, visual_out=None):
     verify_report_preview(product, folder, visual_out)
-    verify_export_report(product, folder, visual_out)
+    verify_document_report(product, folder, "import", visual_out)
+    verify_document_report(product, folder, "export", visual_out)
     verify_chat_diagnostics(product, folder, visual_out)
     verify_document_failures(product, folder, visual_out)
     verify_fig_preparations(product, folder, visual_out)
