@@ -2,7 +2,7 @@ import { createDocumentGraph, createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
 import { materializeLibraryAsset, publishLibraryInDocument } from "@open-pencil/core/library";
 
-export async function librarySwapFixture() {
+export async function librarySwapFixture({ framed = false, transparent = false } = {}) {
   const library = createDocumentGraph("design", "light");
   const [page] = library.getPages();
   const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
@@ -19,22 +19,54 @@ export async function librarySwapFixture() {
   editor.flushComponentSync();
   editor.dispose();
   const card = library.createNode("COMPONENT", page.id, {
-    name: "Card", componentKey: "card", width: 144, height: 100, cornerRadius: 16, fills: fill(0.7, 0.8, 1),
+    name: "Card", componentKey: "card", width: 144, height: 100, cornerRadius: 16,
+    fills: transparent ? [] : fill(0.7, 0.8, 1),
+  });
+  if (framed) library.updateNode(card.id, {
+    layoutMode: "HORIZONTAL", paddingLeft: 22, paddingTop: 22, primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED",
   });
   const action = library.createInstance(button.id, card.id, { x: 22, y: 22 });
   library.updateNode(action.id, { name: "Action", isExposedInstance: true });
+  if (transparent) {
+    const inset = library.createNode("FRAME", card.id, {
+      name: "Inset", layoutPositioning: "ABSOLUTE", x: 2, y: 24, width: 14, height: 32, fills: [],
+    });
+    library.createNode("RECTANGLE", inset.id, {
+      name: "Locked shape", width: 14, height: 18, locked: true, fills: fill(0, 0, 0),
+    });
+    library.createNode("ELLIPSE", card.id, {
+      name: "Border", layoutPositioning: "ABSOLUTE", x: 6, y: 62, width: 10, height: 24, fills: [],
+      strokes: [{ ...fill(0, 0, 0)[0], weight: 6, align: "OUTSIDE" }],
+    });
+  }
   const publish = () => publishLibraryInDocument(library, { libraryId: "cards", name: "Cards" });
   const v1 = await publish();
   const consumer = createDocumentGraph("design", "light");
   const [target] = consumer.getPages();
   const { componentId } = materializeLibraryAsset(consumer, v1, "card");
-  consumer.createInstance(componentId, target.id, { name: "Edited card", x: 0, y: 0 });
-  consumer.createInstance(componentId, target.id, { name: "Inherited card", x: 0, y: 120, locked: true });
+  const place = (parent, name, y, control = false) => {
+    const locked = control && !transparent;
+    if (!framed) return consumer.createInstance(componentId, parent.id, { name, x: 0, y, locked });
+    const frame = consumer.createNode("FRAME", parent.id, {
+      name: locked ? "Locked frame" : "Editable frame", x: 0, y, width: 208, height: 124, locked,
+      fills: fill(1, 1, 1),
+    });
+    if (name === "Edited card" || (transparent && control)) consumer.createNode("RECTANGLE", frame.id, {
+      name: control ? "Backing" : "Behind", x: 2, y: 32, width: 68, height: 70, fills: fill(1, 0, 0),
+    });
+    consumer.createInstance(componentId, frame.id, { name, x: 12, y: 12 });
+    if (control) consumer.createNode("FRAME", frame.id, {
+      name: "Spacer", x: 32, y: 32, width: 50, height: 50, fills: [],
+    });
+  };
+  place(target, "Edited card", 0);
+  place(target, "Inherited card", framed ? 156 : 120, true);
   consumer.createNode("COMPONENT", target.id, {
     ...mark, name: "Local", x: 240, y: 34, fills: fill(0.92, 0.26, 0.06),
   });
   const later = consumer.addPage("Later");
-  consumer.createInstance(componentId, later.id, { name: "Later card", x: 0, y: 0 });
+  const container = framed ? consumer.createNode("FRAME", later.id, { name: "Outer", width: 240, height: 160 }) : later;
+  place(container, "Later card", 0);
   library.updateNode(card.id, { width: 184, fills: fill(0.4, 0.84, 0.66) });
   library.updateNode(button.id, { width: 120 });
   await publish();
@@ -45,7 +77,11 @@ export async function librarySwapFixture() {
 }
 
 if (import.meta.main) {
-  const { consumer, publication } = await librarySwapFixture();
+  const { consumer, publication } = await librarySwapFixture({ framed: process.argv[3] === "framed" });
   await Bun.write(process.argv[1], consumer);
   await Bun.write(process.argv[2], publication);
+  if (process.argv[4]) {
+    const clear = await librarySwapFixture({ framed: true, transparent: true });
+    await Bun.write(process.argv[4], clear.consumer);
+  }
 }
