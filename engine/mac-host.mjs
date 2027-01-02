@@ -312,7 +312,7 @@ window.attachAgent = async () => {
   await agentHost.connect(port1);
   return true;
 };
-window.agentControl = (action, prompt) => agentHost?.control(action, prompt);
+window.agentControl = (action, prompt, replyId) => agentHost?.control(action, prompt, replyId);
 window.agentReply = (id, reply) => companionPort?.postMessage({ ...reply, id });
 window.closeAgent = () => {
   agentHost?.close();

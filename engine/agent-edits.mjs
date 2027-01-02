@@ -157,7 +157,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     const target = view.sync(-1);
     if (target.reason) return Promise.resolve(false);
     const controller = new AbortController();
-    const turn = { target, controller, signal: controller.signal, state: "streaming",
+    const turn = { id: crypto.randomUUID(), target, controller, signal: controller.signal, state: "streaming",
       calls: new Map(), edits: [], prompt, text: "" };
     remember(conversation, turn);
     current = turn;
@@ -215,21 +215,27 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     return call.undoState?.() === "undone" ? "undone" : call.state;
   }
 
-  function replySteps(live, state) {
-    const turn = conversation.at(-1);
+  function replySteps(turn, live, state) {
     if (!granted || current || !turn || !sameTarget(turn.target, live)) return [];
     return turn.edits.filter(call => callState(call) === state).map(call => call.step);
   }
 
-  function undo() {
-    return view.undoSteps(replySteps(view.sync(-1), "committed"));
+  // An omitted ID targets the latest reply (including Regenerate). Never
+  // retarget a delayed action when its reply leaves the bounded transcript.
+  function reply(id) {
+    return id === undefined ? conversation.at(-1) : conversation.find(turn => turn.id === id);
+  }
+
+  function undo(visible = view, id) {
+    const live = view.sync(-1);
+    return sameTarget(live, visible.sync(-1)) && view.undoSteps(replySteps(reply(id), live, "committed"));
   }
 
   return {
     send, undo,
-    restore(visible = view) {
+    restore(visible = view, id) {
       const live = view.sync(-1);
-      return sameTarget(live, visible.sync(-1)) && view.redoSteps(replySteps(live, "undone"));
+      return sameTarget(live, visible.sync(-1)) && view.redoSteps(replySteps(reply(id), live, "undone"));
     },
     regenerate() {
       if (!granted || current || !conversation.length) return Promise.resolve(false);
@@ -253,12 +259,20 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
         ? [...current.calls.values()].findLast(call =>
             call.state === "preview" && call.preview?.revision === live.revision)?.preview
         : null;
+      // Only one reply can own each history boundary. They can differ.
+      const undoReplyId = conversation.findLast(turn =>
+        view.ownsUndoSuffix(replySteps(turn, live, "committed")))?.id ?? null;
+      const restoreReplyId = conversation.findLast(turn =>
+        view.ownsRedoPrefix(replySteps(turn, live, "undone")))?.id ?? null;
+      const last = conversation.at(-1);
       return {
         granted,
-        canUndo: view.ownsUndoSuffix(replySteps(live, "committed")),
-        canRestore: view.ownsRedoPrefix(replySteps(live, "undone")),
+        undoReplyId, restoreReplyId,
+        canUndo: undoReplyId === last?.id,
+        canRestore: restoreReplyId === last?.id,
         preview: preview ? structuredClone(preview) : null,
         conversation: conversation.map(turn => ({
+          id: turn.id,
           page: turn.target.page,
           prompt: safeText(turn.prompt),
           state: turn.state,

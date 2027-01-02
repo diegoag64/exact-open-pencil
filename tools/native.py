@@ -1639,6 +1639,7 @@ def verify_agents(product, folder, visual_out):
     assert "agent replay passed" in output, next(
         (line for line in output.splitlines() if line.startswith("agent replay failed")), output)
     for name in ("agent-before.png", "agent-moved.png", "agent-undone.png",
+                 "agent-earlier-split.png", "agent-earlier-undone.png", "agent-earlier-restored.png",
                  "agent-process.png", "agent-exit.png", "agent-retry.png",
                  "agent-partial.png", "agent-partial-exit.png", "agent-parked-retry.png",
                  "agent-parked-undo.png", "agent-manual-partial.png", "agent-manual-partial-exit.png",
