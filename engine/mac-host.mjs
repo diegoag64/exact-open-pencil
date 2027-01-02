@@ -20,7 +20,7 @@ import { acquireIcon, fetchStockPhotoBytes, ICONIFY_ORIGIN, iconPreviewUrl, MAX_
   reportStockPhotoUse, searchIcons, searchStockPhotos } from "./transfer-media.mjs";
 import { decodeBase64, DEFAULT_MAX_PAYLOAD_BYTES } from "./transfer-format.mjs";
 import { attachWindowRoomTransport, createPortRoomTransport, createTrysteroRoomTransport } from "./room-browser-transport.mjs";
-import { createRoomId, nameForGuest, parseRoomLink } from "./room-info.mjs";
+import { createRoomId, nameForGuest, parseRoomLink, randomGuestColor } from "./room-info.mjs";
 import { generateGuestName } from "guest-name";
 import { openYjsRoom } from "./yjs-room.mjs";
 import { recordRuntimeError } from "./runtime/events/runtime.ts";
@@ -119,7 +119,6 @@ window.closeRoom = () => {
 };
 
 const nativeShareLink = id => `https://app.openpencil.dev/rooms/${id}`;
-const peerColors = [0x1764c0, 0x8338a6, 0x007a65, 0xb13755, 0x975209];
 
 function roomComments() {
   return room?.getComments({ includeResolved: true, numbered: true });
@@ -184,10 +183,8 @@ function attachRoom({ roomId, seed, defaultGuestName: workspaceName }) {
   };
   let attached;
   try {
-    const tint = peerColors[crypto.getRandomValues(new Uint8Array(1))[0] % peerColors.length];
-    const guestColor = { r: (tint >> 16) / 255, g: ((tint >> 8) & 255) / 255, b: (tint & 255) / 255, a: 1 };
     attached = openYjsRoom({
-      roomId: id, seed, session, guestColor, joinRoom: () => createPortRoomTransport(port2, enqueue),
+      roomId: id, seed, session, guestColor: randomGuestColor(), joinRoom: () => createPortRoomTransport(port2, enqueue),
       onPresenceChange: publish,
       onDocumentChange: documentChanged,
       onLocalEdit() { if (hasAnchors) commentsChanged(); },

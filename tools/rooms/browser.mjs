@@ -524,6 +524,79 @@ function canvasCenter(scope) {
   });
 }
 
+const cursors = scope => scope.locator(".room-cursors > div");
+
+async function checkRoomCursor(host, guest) {
+  const share = page => page.getByRole("button", { name: "Share", exact: true });
+  for (const page of [host, guest]) await share(page).click();
+  const saved = async () => {
+    const { graph } = await figFormat.readDocument({ name: "Presence.fig", data: await savedBytes(guest) });
+    const layers = [...graph.getAllNodes()].map(({ id, name, x, y }) => ({ id, name, x, y }));
+    assert.ok(layers.some(layer => layer.name === "Cross-context room witness"));
+    return { layers, comments: readComments(graph) };
+  };
+  const original = await saved();
+  const state = () => guest.evaluate(() => {
+    const { revision, dirty, undo, redo, selection } = workspace.state;
+    return { revision, dirty, undo, redo, selection };
+  });
+  const before = await state();
+  const { x, y } = await canvasCenter(host);
+  const cursor = cursors(guest);
+  const location = () => cursor.evaluate(mark => {
+    const canvas = mark.closest("section").querySelector("canvas");
+    const box = canvas.getBoundingClientRect(), tip = mark.getBoundingClientRect();
+    const { color } = workspace.tabs.get(workspace.active).room.peers[0].presence;
+    const rgb = [color.r, color.g, color.b].map(channel => Math.round(channel * 255));
+    const label = mark.querySelector("bdi");
+    return {
+      dx: Math.round(tip.x - box.x - canvas.clientWidth / 2),
+      dy: Math.round(tip.y - box.y - canvas.clientHeight / 2),
+      labelHeight: label.offsetHeight,
+      tinted: getComputedStyle(label).backgroundColor === "rgb(" + rgb.join(", ") + ")",
+      through: workspace.host.shadowRoot.elementFromPoint(tip.x + 2, tip.y + 5) === canvas,
+    };
+  });
+  await host.mouse.move(x - 32, y + 28);
+  await guest.waitForFunction(() => workspace.tabs.get(workspace.active).room.peers[0]?.presence.cursor);
+  await expect(cursor).toHaveText("Trystero host");
+  await expect(cursor.locator("bdi")).toBeVisible();
+  const expected = { dx: -32, dy: 28, labelHeight: 16, tinted: true, through: true };
+  await expect.poll(location).toEqual(expected);
+  await guest.evaluate(() => workspace.navigate(0, { x: 64, y: 70, zoom: 2 }));
+  await expect.poll(location).toEqual({ ...expected, dy: 36 });
+  await host.mouse.move(x + 16, y - 10);
+  await expect.poll(location).toEqual({ ...expected, dx: 64, dy: -40 });
+  if (process.env.ROOM_CURSOR_SCREENSHOT) await guest.screenshot({ path: process.env.ROOM_CURSOR_SCREENSHOT });
+  assert.deepEqual(await state(), before);
+  assert.deepEqual(await saved(), original);
+  await guest.evaluate(() => workspace.command("splitRight"));
+  await expect(cursor).toHaveCount(2);
+  await guest.evaluate(() => workspace.command("nextPage"));
+  const panes = guest.locator("section:visible");
+  await expect(cursors(panes.nth(1))).toHaveCount(0);
+  await expect(cursors(panes.first())).toHaveText("Trystero host");
+  await guest.evaluate(() => workspace.command("closePane", { index: 1 }));
+  await expect(panes).toHaveCount(1);
+  await guest.evaluate(() => workspace.navigate(0, { x: 900, y: 60, zoom: 1 }));
+  await expect(cursor).toHaveCount(0);
+  await guest.evaluate(() => workspace.navigate(0, { x: 80, y: 60, zoom: 1 }));
+  await expect(cursor).toHaveCount(1);
+  const id = await host.evaluate(() => {
+    const id = workspace.active;
+    workspace.activate("");
+    return id;
+  });
+  await expect(cursor).toHaveCount(0);
+  await host.evaluate(id => workspace.activate(id), id);
+  await host.mouse.move(x, y);
+  await expect(cursor).toHaveCount(1);
+  await host.mouse.move(1, 1);
+  await expect(cursor).toHaveCount(0);
+  for (const page of [host, guest]) await share(page).click();
+  console.log("PASS WebRTC peer cursor followed motion and local camera without intercepting edits or changing history");
+}
+
 async function checkPinDrag(host, guest, moveLayer) {
   const peers = [host, guest];
   const [[original]] = await Promise.all(peers.map(savedComments));
@@ -2308,6 +2381,7 @@ async function checkTrystero(origin) {
     };
     await moveLayer(40);
     await Promise.all(pages.map(page => page.evaluate(() => workspace.navigate(0, { x: 80, y: 60, zoom: 1 }))));
+    if (!negativeControl) await checkRoomCursor(host, guest);
     await checkComments(host, guest, moveLayer);
     if (!negativeControl) await checkFollowDuringReply(host, guest);
     await checkResolution(host, guest);
@@ -2490,11 +2564,17 @@ async function checkWebKitRoom() {
       process.exitCode = 1;
     } else {
       await waitX(host, 60);
+      await button(host, "Share").click();
+      const center = await canvasCenter(host);
+      await host.mouse.move(center.x, center.y);
+      await expect(cursors(guest)).toHaveText("WebKit host");
       relay.paused = true;
       await Promise.all(pages.map(page => page.evaluate(() => {
         window.interruptedRoomPeer = window.connectedRoomLink()[0];
       })));
       await host.evaluate(() => window.roomLinks.get(window.interruptedRoomPeer).close());
+      await expect(cursors(guest)).toHaveCount(0);
+      await button(host, "Share").click();
       await Promise.all(pages.flatMap(page => [
         page.waitForFunction(() => window.interruptedRoomPeer.connectionState === "closed" &&
           !window.connectedRoomLink()),

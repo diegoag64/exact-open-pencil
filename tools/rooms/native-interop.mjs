@@ -1033,8 +1033,16 @@ try {
   await page.waitForFunction(() => workspace.state.rows.some(row => row.name === "Browser live edit" && row.x === 180));
   await writeMarker("browser-live.txt");
 
-  await waitForMarker("native-live.txt");
+  const nativeName = await waitForMarker("native-live.txt");
   await page.waitForFunction(() => workspace.state.rows.some(row => row.name === "Native live edit" && row.x === 16), null, { timeout });
+  const nativeCursor = page.locator(".room-cursors > div");
+  await expect(nativeCursor).toHaveText(nativeName, { timeout });
+  await expect.poll(() => nativeCursor.evaluate(mark => {
+    const pane = workspace.panes[0], box = pane.canvas.getBoundingClientRect();
+    const tip = mark.getBoundingClientRect();
+    return [Math.round((tip.x - box.x - pane.left) / pane.scale),
+      Math.round((tip.y - box.y - pane.top) / pane.scale)];
+  })).toEqual([56, 140]);
   console.error("PASS native Share link joined by browser and bidirectional live edits converged");
 
   if (negativeControl) {
@@ -1067,6 +1075,8 @@ try {
     });
     await page.waitForFunction(() =>
       window.interruptedRoomPeer.connectionState === "closed" && !window.connectedRoomLink(), null, { timeout });
+    await expect(nativeCursor).toHaveCount(0);
+    console.error("PASS AppKit cursor at native layer center cleared on WebRTC disconnect");
     await writeMarker("partitioned.txt");
 
     await page.evaluate(() => workspace.apply({ kind: "create", name: "Browser offline layer", x: 120, y: 190, width: 80, height: 60 }));

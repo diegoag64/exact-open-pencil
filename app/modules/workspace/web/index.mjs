@@ -1753,6 +1753,7 @@ class Workspace {
                 <button class="close-pane">×</button>
               </div>
               <div class="comment-layer"><div></div></div>
+              <div class="room-cursors" aria-hidden="true"></div>
               <svg class="guides" aria-hidden="true"></svg>
               <canvas tabindex="0"></canvas>
               <svg class="rulers" aria-hidden="true"></svg>
@@ -2190,7 +2191,8 @@ class Workspace {
       };
       const canvas = section.querySelector("canvas");
       const pane = { section, activate, zoom, map: section.querySelector(".minimap"), canvas,
-        pins: section.querySelector(".comment-layer > div"), behaviourOverlay: section.querySelector(".behaviour-overlay") };
+        pins: section.querySelector(".comment-layer > div"), cursors: section.querySelector(".room-cursors"),
+        behaviourOverlay: section.querySelector(".behaviour-overlay") };
       const overlay = pane.behaviourOverlay;
       overlay.onpointerdown = event => {
         if (event.target === overlay && !event.defaultPrevented) {
@@ -7089,6 +7091,13 @@ class Workspace {
     if (id !== "" && !tab) return;
     const changed = this.active !== id;
     if (changed) {
+      const outgoing = this.tabs.get(this.active);
+      if (outgoing?.room?.cursor) {
+        const room = outgoing.room;
+        if (room.cursorFrame) cancelAnimationFrame(room.cursorFrame);
+        room.cursorFrame = room.cursor = null;
+        this.sendRoom(outgoing, "roomSetCursor", { pageId: this.state.page, point: null });
+      }
       this.releaseSlideStageRaster();
       this.pendingCommentFocus = null;
       this.clearNudge();
@@ -7467,10 +7476,13 @@ class Workspace {
     if (room.cursorFrame) cancelAnimationFrame(room.cursorFrame);
     room.dispose?.();
     delete tab.room;
+    if (this.tabs.get(this.active) === tab)
+      for (const pane of this.panes) pane.cursors.replaceChildren();
   }
   renderRoom() {
     const tab = this.tabs.get(this.active);
     const room = tab?.room;
+    this.panes.forEach((pane, index) => this.renderRoomCursors(pane, index, room?.peers));
     if (this.commentDelete && (this.commentDelete.room !== room || !room?.hasDocument))
       this.closeCommentDelete();
     this.find(".room-share").disabled = !tab?.worker || tab.state.tour;
@@ -8120,6 +8132,41 @@ class Workspace {
       tab.room.viewportKey = key;
       this.sendRoom(tab, "roomSetViewport", { viewport, pageId });
     }
+  }
+  renderRoomCursors(pane, index, peers) {
+    const { cursors, canvas } = pane;
+    if (!peers?.length || !pane.section.isConnected || !pane.scale || this.state.tour ||
+        this.presentation?.activePane === index || this.stagedSlide(index, true)) {
+      if (cursors.firstChild) cursors.replaceChildren();
+      return;
+    }
+    const page = (this.state.panePages?.[index] ?? this.state).page;
+    const preview = this.panPreview(pane);
+    const scale = preview?.zoom ?? pane.scale;
+    const left = preview?.left ?? pane.left, top = preview?.top ?? pane.top;
+    const width = canvas.clientWidth, height = canvas.clientHeight;
+    cursors.style.height = height + "px";
+    // Keep pointer sizes in CSS pixels and reuse the labels during motion.
+    let count = 0;
+    for (const { presence } of peers) {
+      const { cursor, pageId, name, color } = presence;
+      if (!cursor || pageId !== page) continue;
+      const x = left + cursor.x * scale, y = top + cursor.y * scale;
+      if (x < 0 || x >= width || y < 0 || y >= height) continue;
+      let mark = cursors.children[count++];
+      if (!mark) {
+        mark = document.createElement("div");
+        mark.append(document.createElement("bdi"));
+        cursors.append(mark);
+      }
+      const label = mark.firstChild;
+      if (label.textContent !== name) label.textContent = name;
+      mark.style.setProperty("--peer-color", color ? `rgb(${color.r * 255} ${color.g * 255} ${color.b * 255})` : "#1764c0");
+      mark.style.transform = `translate(${x}px, ${y}px)`;
+      label.style.transform = `translateX(min(0px, calc(${width - x - 10}px - 100%)))`;
+      label.style.top = y + 30 > height ? "-18px" : "12px";
+    }
+    while (cursors.childElementCount > count) cursors.lastChild.remove();
   }
   publishRoomCursor(pane, event) {
     const tab = this.tabs.get(this.active), room = tab?.room;
@@ -12948,7 +12995,9 @@ class Workspace {
         sample = null;
       }
     }
-    const comments = this.tabs.get(this.active)?.room?.comments;
+    const room = this.tabs.get(this.active)?.room;
+    if (room || pane.cursors.firstChild) this.renderRoomCursors(pane, index, room?.peers);
+    const comments = room?.comments;
     if (comments || pane.pinState) this.renderCommentPins(pane, index, slide ? undefined : comments);
     const guideOverlay = canvas.previousElementSibling;
     const rulerOverlay = canvas.nextElementSibling;
