@@ -13397,12 +13397,12 @@ class Workspace {
           }
           continue;
         }
-        // A clear frame's empty area is a fallback behind painted siblings.
+        // Deep presses pass through empty frames to the enclosing paint.
         let empty;
         const child = row.parts.findLast(part => {
           if (!hits(part)) return false;
           if (!part.frame || part.hasPaint || (part.contents ?? part.coverage)?.some(hits)) return true;
-          empty ??= part;
+          if (!deep) empty ??= part;
           return false;
         }) ?? empty;
         if (child) {

@@ -343,7 +343,7 @@ struct Layer: Decodable {
         if hit.frame == true && hit.hasPaint == false && (hit.contents ?? hit.coverage)?.contains(where: {
           $0.hit(at: point, scale: scale, secondary: secondary, guide: guide) != nil
         }) != true {
-          if empty == nil { empty = hit }
+          if !deep && empty == nil { empty = hit }
           continue
         }
         return locked == true ? self : hit
