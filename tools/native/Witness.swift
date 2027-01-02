@@ -87,6 +87,7 @@ func testOnline(_ url: URL) -> URL {
 
 @MainActor private var requests: [String] = []
 @MainActor private var reportDraft: ScopedFileRecords.Draft?
+@MainActor private var openReportTab: String?
 @MainActor private var windowsClosed = 0
 
 @MainActor private final class DiagnosticsCompanion: AgentCompanion {
@@ -132,6 +133,12 @@ extension Board {
   func testFieldTraversal() {
     if trial.hasPrefix("welcome-diagnostics-") {
       precondition(DiagnosticsSink.registered)
+      if trial == "welcome-diagnostics-open-report-relaunch" {
+        Task {
+          do { try await testRecoveredOpenReport() }
+          catch { print("open report failed", error) }
+        }
+      }
       if trial == "welcome-diagnostics-refill" {
         NotificationCenter.default.addObserver(self, selector: #selector(refillDiagnostics),
                                                name: ScopedFileRecords.diagnosticsChanged, object: nil)
@@ -154,6 +161,25 @@ extension Board {
   }
 
   func testReportOpened() {
+    if trial.hasPrefix("welcome-diagnostics-open-report-") {
+      Task {
+        do {
+          try await checkOpenReportState()
+          record("report-opened")
+          if ProcessInfo.processInfo.environment["OPEN_REPORT_CAPTURE"] == "1" {
+            try await Task.sleep(for: .milliseconds(650))
+            guard let content = window?.contentView,
+                  let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
+              throw Failure("Missing open-report window")
+            }
+            content.cacheDisplay(in: content.bounds, to: rep)
+            try rep.representation(using: .png, properties: [:])?.write(
+              to: folder.appendingPathComponent("open-report-window.png"))
+          }
+        } catch { print("open report failed", error) }
+      }
+      return
+    }
     guard trial == "welcome-diagnostics-report-snapshot" else { return }
     Task {
       try await ScopedFileRecords.shared.recordChatOutcome(.stopped, in: reportActivity)
@@ -603,6 +629,103 @@ extension Board {
 
   private enum ReportOperation: String, CaseIterable { case `import`, export, save }
 
+  private func waitForOpenReportDraft(after previous: Data? = nil) async throws -> ScopedFileRecords.Draft {
+    for _ in 0..<100 {
+      let drafts = try await ScopedFileRecords.shared.drafts()
+      if drafts.count == 1, let draft = drafts.first, draft.bytes != previous { return draft }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    throw Failure("Missing current recovery draft")
+  }
+
+  private func checkOpenReportState() async throws {
+    guard openReportTab == active, order == [active], paths[active] == nil else {
+      throw Failure("Changed open-report tab")
+    }
+    let drafts = try await ScopedFileRecords.shared.drafts()
+    guard let reportDraft, drafts.count == 1, drafts[0].id == reportDraft.id,
+          drafts[0].name == reportDraft.name, drafts[0].bytes == reportDraft.bytes else {
+      throw Failure("Changed open-report draft")
+    }
+  }
+
+  private func testRecoveredOpenReport() async throws {
+    for _ in 0..<100 {
+      if state?.dirty == true, !busy { break }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    guard order == [active], paths[active] == nil, state?.dirty == true, state?.nodes == 4,
+          let layer = state?.rows.first, layer.name == "PRIVATE_LAYER",
+          layer.selectionRows.contains(where: { $0.name == "PRIVATE_CONTENT" }) else {
+      throw Failure("Missing recovered SVG layer")
+    }
+    apply(["kind": "select", "ids": [layer.id]])
+    try await settle()
+    try await captureSVGExport(to: folder.appendingPathComponent("reopened.svg"))
+    print("open report recovered")
+  }
+
+  private func testFailedOpenReport() async throws {
+    newDesign()
+    try await settle()
+    try await dropDiagnosticFiles(["PRIVATE_LAYER.svg"])
+    guard let layer = state?.selected, layer.name == "PRIVATE_LAYER" else {
+      throw Failure("Missing open-report selection")
+    }
+    let artwork = try await waitForOpenReportDraft()
+    insert()
+    try await settle()
+    let rectangle = try await waitForOpenReportDraft(after: artwork.bytes)
+    history("undo")
+    try await settle()
+    apply(["kind": "select", "ids": [layer.id]])
+    try await settle()
+    reportDraft = try await waitForOpenReportDraft(after: rectangle.bytes)
+    guard reportDraft?.id == artwork.id, rectangle.id == artwork.id else {
+      throw Failure("Changed draft ID during edits")
+    }
+    openReportTab = active
+    record("before-failure")
+    open(folder.appendingPathComponent("PRIVATE_NAME.fig"))
+    try await settle()
+    guard notice.stringValue.contains("Invalid FIG chunks") else {
+      throw Failure("Expected failed FIG open: " + notice.stringValue)
+    }
+    if trial.hasSuffix("-lost-draft"), let reportDraft {
+      try await ScopedFileRecords.shared.remove(reportDraft.id)
+    }
+    if trial.hasSuffix("-lost-selection") {
+      apply(["kind": "select", "ids": [String]()])
+      try await settle()
+    }
+    try await checkOpenReportState()
+    record("after-failure")
+    if trial.hasSuffix("-stray-request") {
+      _ = try? await URLSession.shared.data(from: URL(string: "http://127.0.0.1:9/step49")!)
+    }
+  }
+
+  private func testOpenReportRecovery() async throws {
+    try await checkOpenReportState()
+    record("after-cancel")
+    history("undo")
+    try await settle()
+    guard state?.nodes == 2, state?.rows.isEmpty == true, state?.selection.isEmpty == true,
+          state?.undo == nil, state?.redo == "Drop files" else { throw Failure("Expected one SVG undo") }
+    for _ in 0..<100 {
+      if try await ScopedFileRecords.shared.drafts().isEmpty { break }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    guard try await ScopedFileRecords.shared.drafts().isEmpty else { throw Failure("Undo left a stale draft") }
+    history("redo")
+    try await settle()
+    let draft = try await waitForOpenReportDraft()
+    guard draft.id == reportDraft?.id else { throw Failure("Changed redo draft ID") }
+    record("after-redo")
+    try await captureSVGExport(to: folder.appendingPathComponent("before.svg"))
+    print("open report ready to recover")
+  }
+
   private func testDocumentReport(_ operation: ReportOperation) async throws {
     if trial.hasSuffix("-reopen") {
       open(folder.appendingPathComponent("closed.fig"))
@@ -732,6 +855,13 @@ extension Board {
   }
 
   func testOpen() {
+    if trial.hasPrefix("welcome-diagnostics-open-report-"), !trial.hasSuffix("-relaunch") {
+      Task {
+        do { try await testFailedOpenReport() }
+        catch { print("open report failed", error) }
+      }
+      return
+    }
     if let operation = ReportOperation.allCases.first(where: { trial.hasPrefix("welcome-diagnostics-" + $0.rawValue + "-report-") }) {
       Task {
         do { try await testDocumentReport(operation) }
@@ -10811,6 +10941,13 @@ extension Board {
   }
 
   func testSave() {
+    if trial == "welcome-diagnostics-open-report-recover" {
+      Task {
+        do { try await testOpenReportRecovery() }
+        catch { print("open report failed", error) }
+      }
+      return
+    }
     let saving = trial == "welcome-diagnostics-save-report-recover"
     let recovering = saving || trial == "welcome-diagnostics-import-report-recover"
     if recovering || trial == "welcome-diagnostics-export-report-retry" {

@@ -60,6 +60,7 @@
 | `0404/web-save-report` | When storage rejects web Save Copy, the recovery draft survives and no copy appears. Only the classified FIG failure appears as activity and exclusion removes it. Cancel preserves the dirty selection and history. After undo and redo, retry clears the draft and the reopened copy exports the triangle. The workspace request sink stays silent. (Step 46) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/native-save-report` | A refused AppKit FIG save preserves the destination and dirty edit. The report includes only the classified failure as activity. Exclusion and opt-out omit it. Cancel restores focus and preserves the recovery draft and history. After undo and redo, retry clears the draft and the reopened copy exports the original SVG. The native sink stays silent. (Step 47) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/web-open-report` | A failed web FIG picker open and report cancellation preserve the active dirty design, selection, history and byte-identical draft. Only classified preparation and document failures appear as activity; exclusion omits them. Undo and redo still work and reloading recovers the unsaved artwork without a saved copy. The workspace request sink stays silent. (Step 48) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace --open-report-controls` | holds |
+| `0404/native-open-report` | A failed scoped AppKit FIG open and the local report preserve the active dirty design, selection, history and byte-identical draft in a background window. The preview matches the pinned builder with classified activity or no steps. Undo and redo still work, relaunch recovers the unsaved artwork, and the native request sink stays silent. (Step 49) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -513,6 +514,12 @@ events are classified. Report cancellation preserves the live edit and
 its draft; undo and redo still work, and reloading restores the artwork
 without a saved copy.
 
-Next open step (Step 49) is the corresponding failed AppKit FIG open
-alongside an unsaved design, using a background window and scoped
-synthetic input.
+Step 49, [AppKit report after a failed FIG open](../evidence/0404.md#step-49-appkit-report-after-a-failed-fig-open),
+checks the scoped equivalent in a background window. The active design
+and draft survive both the failed open and report cancellation; a relaunch
+recovers the artwork without a saved copy.
+
+Next open step (Step 50) is to check report activity isolation with two
+open web designs: distinguish their document operations in the local
+preview and verify that switching tabs and cancelling the report leave
+both drafts recoverable.

@@ -5152,6 +5152,173 @@ def verify_document_report(product, folder, operation, visual_out=None):
     print(f"Passed native {operation} report privacy, exclusion, cancellation, recovery and FIG reopen")
 
 
+def reference_open_report(events, include):
+    build = {key: value for key, value in report_body().items() if key not in ("kind", "note")}
+    return json.loads(subprocess.check_output([runtime(), "-e", """
+      import { diagnostics } from './src/app/diagnostics/recorder.ts';
+      import { recordPreparationOutcome } from './src/app/diagnostics/events/preparation.ts';
+      import { recordDocumentFailure } from './src/app/diagnostics/events/document.ts';
+      import { buildReport } from './src/app/reports/build.ts';
+      const [events, build, include] = JSON.parse(process.argv.at(-1));
+      const duration = { 'under-100ms': 50, '100ms-1s': 500, '1s-5s': 2000,
+        '5s-30s': 10000, 'over-30s': 35000 };
+      for (const event of events) {
+        if (event.name === 'editor.preparation.finished') {
+          recordPreparationOutcome({ kind: 'document-open', outcome: 'failed',
+            cancellationReason: null, failureCode: 'decode-failed', terminalPhase: 'decoding',
+            durationMs: duration[event.attributes.durationBucket], subject: 'PRIVATE_NAME.fig' });
+        } else {
+          recordDocumentFailure({ operation: 'open', format: 'fig', errorName: 'Error',
+            errorCode: null, retryable: null, message: 'PRIVATE_BODY' });
+        }
+      }
+      const activity = diagnostics.recent().map(event => {
+        const actual = events.find(({ name }) => name === event.name);
+        const expected = { ...event, id: actual.id, timestamp: actual.timestamp };
+        const { name, category, level, attributes } = actual;
+        if (JSON.stringify([name, category, level]) !== JSON.stringify([expected.name, expected.category, expected.level]) ||
+            JSON.stringify(Object.entries(attributes).sort()) !== JSON.stringify(Object.entries(expected.attributes).sort()))
+          throw Error('Native activity does not match the pinned recorder');
+        return expected;
+      });
+      if (activity.length !== 2) throw Error('Missing pinned failed-open events');
+      console.log(JSON.stringify(buildReport({ exceptions: null, note: 'Example problem', email: '',
+        activity: include ? activity : null, attachments: [] }, { build, installId: null })));
+    """, json.dumps([events, build, include])], cwd=SOURCE))
+
+
+def check_failed_open_report(log, previews, expected):
+    assert b"PRIVATE_" not in log and b"Example problem" not in log, "Private content in the local log"
+    assert "PRIVATE_" not in json.dumps(previews), "Private content in the report preview"
+    assert previews == [expected], "Failed-open preview differs from the pinned builder"
+
+
+def check_failed_open_sink(output):
+    assert "unexpected diagnostics request" not in output, "The native request sink was not silent"
+
+
+def verify_failed_open_report(product, folder, visual_out=None):
+    prefix = "welcome-diagnostics-open-report-"
+    preview = (";press:commands;wait:400;press:palette-settings;wait:500;"
+               "press:settings-report;wait:400;type:report-note:Example problem;wait:400")
+    exclude = ";press:report-activity;wait:300"
+    cancel = ";press:report-cancel;wait:300"
+    recover = ";press:app-settings-done;wait:400;press:save;wait:4500"
+    for name, actions in [
+        ("included", preview), ("excluded", preview + exclude), ("cancel", preview + cancel),
+        ("recover", preview + exclude + cancel + recover),
+        ("lost-draft", ""), ("lost-selection", ""), ("stray-request", ""),
+    ]:
+        trial = prefix + name
+        work = folder / trial
+        work.mkdir()
+        (work / "welcome.done").touch()
+        (work / "language.txt").write_text("en")
+        (work / "PRIVATE_NAME.fig").write_bytes(b"PRIVATE_BODY")
+        (work / "PRIVATE_LAYER.svg").write_bytes(
+            b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80">'
+            b'<path id="PRIVATE_CONTENT" fill="#e97922" d="M10 65L50 10L90 65Z"/></svg>')
+        started = time.time_ns() // 1_000_000
+        capture = name == "included" and visual_out is not None
+        output = launch(product, work, trial, "press:open;wait:6500" + actions,
+                        environment={"OPEN_REPORT_CAPTURE": "1"} if capture else None)
+        if name == "lost-draft":
+            assert "open report failed" in output and "Changed open-report draft" in output, output
+            assert "after-failure" not in output, output
+            check_failed_open_sink(output)
+            print("PASS native failed-open fault control: lost-draft")
+            continue
+        assert "open report failed" not in output, output
+        if name != "stray-request":
+            check_failed_open_sink(output)
+        stages = [json.loads(line[6:]) for line in output.splitlines() if line.startswith("stage ")]
+        expected_stages = ["before-failure", "after-failure"]
+        if actions:
+            expected_stages.append("report-opened")
+        if name == "recover":
+            expected_stages += ["after-cancel", "after-redo"]
+        assert [row["stage"] for row in stages] == expected_stages, stages
+        before = stages[0]
+        assert (before["nodes"], before["dirty"], before["revision"], before["undo"], before["redo"]) == (
+            "4", "true", "3", "Drop files", "Create rectangle"), before
+        assert before["children"] == before["selection"] and before["selection"], before
+        for row in stages:
+            revision = "5" if row["stage"] == "after-redo" else "3"
+            expected_row = dict(before, stage=row["stage"], revision=revision)
+            if name == "lost-selection" and row["stage"] == "after-failure":
+                assert row == dict(expected_row, selection=""), row
+                expect_open_report_fault(name, "Failed-open editor state changed",
+                                         lambda: check_failed_open_state(row, expected_row))
+            else:
+                check_failed_open_state(row, expected_row)
+        if name == "lost-selection":
+            continue
+        if name == "stray-request":
+            expect_open_report_fault(name, "The native request sink was not silent",
+                                     lambda: check_failed_open_sink(output))
+            continue
+        assert [path.name for path in work.glob("*.fig")] == ["PRIVATE_NAME.fig"]
+        assert (work / "PRIVATE_NAME.fig").read_bytes() == b"PRIVATE_BODY"
+        log, = work.glob("*/storage-v1/diagnostics.json")
+        raw = log.read_bytes()
+        events = json.loads(raw)
+        assert len(events) == 2, events
+        prep = check_fig_preparation(events, "failed", "decoding", "decode-failed")
+        assert re.fullmatch(r"[a-f0-9-]{36}", prep["id"])
+        assert started <= prep["timestamp"] <= time.time_ns() // 1_000_000
+        assert len({event["id"] for event in events}) == 2
+        check_document_failures([event for event in events if event != prep], [("open", "fig")], started)
+        probe = json.loads((work / (trial + ".json")).read_text())
+        previews = [json.loads(value) for value in probe["texts"] if value.startswith("{")]
+        expected = reference_open_report(events, name == "included") if name in ("included", "excluded") else None
+        if expected is not None:
+            assert probe["dialogs_open"] == 2 and (("steps" in expected) == (name == "included"))
+            check_failed_open_report(raw, previews, expected)
+        else:
+            assert b"PRIVATE_" not in raw and b"Example problem" not in raw and not previews
+            assert not any("Example problem" in value for value in probe["texts"])
+        if name == "included":
+            missing = dict(previews[0], steps=previews[0]["steps"][:-1])
+            expect_open_report_fault("missing-activity", "Failed-open preview differs from the pinned builder",
+                                     lambda: check_failed_open_report(raw, [missing], expected))
+            private = json.dumps([events[0] | {"attributes": events[0]["attributes"] | {"message": "PRIVATE_BODY"}},
+                                  events[1]]).encode()
+            expect_open_report_fault("private-activity", "Private content in the local log",
+                                     lambda: check_failed_open_report(private, previews, expected))
+            if capture:
+                visual_out.mkdir(parents=True, exist_ok=True)
+                shutil.copy(work / "open-report-window.png", visual_out / "0404-native-open-report.png")
+        elif name == "cancel":
+            assert probe["dialogs_open"] == 1 and probe["focused_test_id"] == "settings-report", probe
+        elif name == "recover":
+            assert probe["dialogs_open"] == 0 and "open report ready to recover" in output, output
+            artwork = (work / "before.svg").read_bytes()
+            path, = ET.fromstring(artwork).iter("{http://www.w3.org/2000/svg}path")
+            assert path.get("d") == "M0 55L40 0L80 55L0 55Z" and path.get("fill") == "#E97922"
+            result = launch(product, work, prefix + "relaunch", "wait:6500")
+            check_failed_open_sink(result)
+            assert "open report recovered" in result, result
+            assert (work / "reopened.svg").read_bytes() == artwork
+            reopened = json.loads(log.read_bytes())
+            assert reopened == events + [check_fig_preparation(
+                reopened[2:], "completed", "preparing-render", kind="recovery-restore")]
+    print("Passed native failed FIG open, private report, draft recovery and silent sink")
+
+
+def check_failed_open_state(actual, expected):
+    assert actual == expected, "Failed-open editor state changed"
+
+
+def expect_open_report_fault(name, message, check):
+    try:
+        check()
+    except AssertionError as error:
+        assert str(error) == message, error
+    else:
+        raise AssertionError(f"Accepted open-report fault: {name}")
+    print(f"PASS native failed-open fault control: {name}")
+
+
 def verify_report_preview(product, folder, visual_out=None):
     work = folder / "report"
     work.mkdir()
@@ -5240,6 +5407,7 @@ def verify_report_preview(product, folder, visual_out=None):
 
 
 def verify_diagnostics(product, folder, visual_out=None):
+    verify_failed_open_report(product, folder, visual_out)
     verify_report_preview(product, folder, visual_out)
     verify_document_report(product, folder, "import", visual_out)
     verify_document_report(product, folder, "save", visual_out)
