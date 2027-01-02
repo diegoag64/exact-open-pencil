@@ -1584,12 +1584,13 @@ async function shadowClipboard(type) {
   console.log(`PASS ${label} Kiwi exchange, both color profiles, Cut/Paste, Undo/Redo, FIG reopen and atomic refusals`);
 }
 
+const defaultRamp = { startRadius: 0, startOffset: { x: 0.5, y: 0 }, endOffset: { x: 0.5, y: 1 } };
+
 async function blurClipboard(type, progressive = false) {
   const source = new SceneGraph();
   const [page] = source.getPages();
   const defaults = { color: BLACK, offset: { x: 0, y: 0 }, radius: 0, spread: 0,
     visible: true, blendMode: "NORMAL", showShadowBehindNode: true };
-  const defaultRamp = { startRadius: 0, startOffset: { x: 0.5, y: 0 }, endOffset: { x: 0.5, y: 1 } };
   const ramp = progressive ? { progressive: defaultRamp } : {};
   const label = progressive ? `progressive ${type}` : type;
   const effects = [
@@ -2365,7 +2366,7 @@ async function localEffectStyle(graph, plain, styled) {
   console.log("PASS editable local effect style: pinned Kiwi, shared update, Undo/Redo, same-document Cut/Paste and FIG reopen");
 }
 
-async function cutBeforeStyleRebind(type) {
+async function cutBeforeStyleRebind(type, progressive = false) {
   const graph = new SceneGraph();
   const [page] = graph.getPages();
   const effects = [{ type: "FOREGROUND_BLUR", color: BLACK, offset: { x: 0, y: 0 }, radius: 6,
@@ -2377,18 +2378,19 @@ async function cutBeforeStyleRebind(type) {
   const card = graph.createNode("RECTANGLE", page.id, { name: "Card", effects, effectStyleId: style.source.id });
   const driver = graph.createVariable("Radius", "FLOAT", graph.createCollection("Blur").id, 12);
   const alternate = graph.createNode("RECTANGLE", page.id, {
-    name: "Alternate", effects: [{ ...effects[0], type }],
+    name: "Alternate", effects: [{ ...effects[0], type, ...(progressive ? { progressive: defaultRamp } : {}) }],
   });
   graph.bindVariable(alternate.id, "effects/0/radius", driver.id);
-  await withClipboard(graph, graph, async ({ cut, paste, view }) => {
+  await withClipboard(graph, graph, async ({ copy, cut, paste, view }) => {
     const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
     const payload = await cut([card]);
     send({ kind: "styleUpdate", styleId: style.source.id, name: "Bound", id: alternate.id });
     assert.equal(style.boundVariables["effects/0/radius"], driver.id);
     await paste(payload);
     const pasted = graph.getNode(view.snapshot().selection[0]);
-    if (type === "LAYER_BLUR") {
+    if (!progressive) {
       assert.equal(pasted.effectStyleId, style.source.id);
+      assert.equal(pasted.effects[0].type, type === "LAYER_BLUR" ? "FOREGROUND_BLUR" : type);
       assert.equal(pasted.boundVariables["effects/0/radius"], driver.id);
       assert.equal(pasted.effects[0].radius, 12);
       send({ kind: "variableValue", id: driver.id, modeId: graph.variableCollections.get(driver.collectionId).defaultModeId,
@@ -2400,6 +2402,12 @@ async function cutBeforeStyleRebind(type) {
       return;
     }
     assert.notEqual(pasted.effectStyleId, style.source.id);
+    const before = view.snapshot(), clipboard = written;
+    for (const action of [copy, cut]) {
+      await assert.rejects(action([pasted, alternate]), { code: "UNSUPPORTED_CONTENT" });
+      assert.deepEqual(view.snapshot(), before);
+      assert.equal(written, clipboard);
+    }
     const saved = graph.getSharedStyleNode(pasted.effectStyleId, "EFFECT");
     assert.equal(saved.name, "Soft");
     assert.equal(pasted.effects[0].radius, 6);
@@ -2521,8 +2529,8 @@ async function effectRadiusBindings(type, secondType) {
         assert.equal(layers(doc).length + doc.variables.size + doc.variableCollections.size, 0);
       };
       unchanged();
-      if (type === "FOREGROUND_BLUR") {
-        for (const extra of [{ type: "BACKGROUND_BLUR" }, { xVar: alias }, { spreadVar: alias }]) {
+      if (type === "FOREGROUND_BLUR" || type === "BACKGROUND_BLUR") {
+        for (const extra of [{ blurOpType: "PROGRESSIVE" }, { xVar: alias }, { spreadVar: alias }]) {
           const changes = nodes.map(node => node === wire
             ? { ...wire, effects: [{ ...wire.effects[0], ...extra }] } : node);
           await assert.rejects(paste(encodeFigmaClipboard(changes, blobs, 48), undefined, false, "No fallback"),
@@ -2551,6 +2559,7 @@ async function effectRadiusBindings(type, secondType) {
       }
       const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
       const reversed = structuredClone(nodes);
+      if (type === "BACKGROUND_BLUR") reversed.find(node => node.name === "Direct").effects[0].blurOpType = "NORMAL";
       const [outer, inner] = reversed.find(node => node.name === "Scaled").effects;
       outer.radiusVar = product(alias, factor);
       const half = inner.radiusVar.value.expressionValue.expressionArguments[0];
@@ -3858,12 +3867,14 @@ await pastePageContainers();
 await effectDependencyIsolation();
 await effectRadiusBindings("DROP_SHADOW", "INNER_SHADOW");
 await effectRadiusBindings("FOREGROUND_BLUR", "FOREGROUND_BLUR");
+await effectRadiusBindings("BACKGROUND_BLUR", "BACKGROUND_BLUR");
 await shadowLengthBindings();
 await shadowColorBindings("display-p3", "srgb");
 await shadowColorBindings("srgb", "display-p3");
 await boundEffectStyle();
 await cutBeforeStyleRebind("LAYER_BLUR");
 await cutBeforeStyleRebind("BACKGROUND_BLUR");
+await cutBeforeStyleRebind("BACKGROUND_BLUR", true);
 await deletedShadowCollection();
 await paintedStrokeClipboard();
 await shadowClipboard("INNER_SHADOW");
