@@ -27887,6 +27887,7 @@ async function updateLibrary(browser, engine) {
         }, framed);
         assert.deepEqual(dimensions, [width, width]);
         if (framed) {
+          await expect(tab.locator(".layers button[data-layer]").filter({ hasText: /^Spacer$/ })).toBeVisible();
           await tab.locator(".layers button[data-layer]").filter({ hasText: /^Inherited card$/ }).click();
           await expect(icon).toHaveAccessibleName("Icon Inherited");
           await expect(icon).toBeDisabled();

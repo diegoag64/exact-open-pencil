@@ -989,9 +989,11 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       const auto = n.layoutMode !== "NONE";
       const children = graph.getChildren(n.id);
       const hasVector = !auto && plainFrame(n) && children.some(clipboardFrameVector);
+      const hasLibraryInstance = !auto && children.some(c => frameLibraryInstance(graph, c, n.parentId));
       const contents = auto ? (supportedCardChildren(children, true, true) ? children : []) : children.filter(c =>
         frameShape(c) || frameLibraryInstance(graph, c, n.parentId) || (plainFrame(n) && clipboardFrameChild(c)) ||
         (plainFrame(n) && c.type === "TEXT" && !c.skew && !c.isMask && !c.internalOnly) ||
+        (hasLibraryInstance && simpleFrame(c) && !c.childIds.length && c.layoutMode === "NONE") ||
         (c.type === "FRAME" && vectorArtworkChildren(graph, c)));
       if (contents.length && (contents.length === children.length || hasVector || (!auto && contents.some(clipboardPageGroup)))) {
         row.clip = clipsChildren(n);

@@ -34,7 +34,8 @@ export async function librarySwapFixture({ framed = false } = {}) {
       name: locked ? "Locked frame" : "Editable frame", x: 0, y, width: 208, height: 124, locked,
       fills: fill(1, 1, 1),
     });
-    return consumer.createInstance(componentId, frame.id, { name, x: 12, y: 12 });
+    consumer.createInstance(componentId, frame.id, { name, x: 12, y: 12 });
+    if (locked) consumer.createNode("FRAME", frame.id, { name: "Spacer", x: 198, y: 32, width: 6, height: 12 });
   };
   place(target, "Edited card", 0);
   place(target, "Inherited card", framed ? 156 : 120, true);
