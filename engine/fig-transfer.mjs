@@ -461,7 +461,10 @@ const paintStyles = [
 ];
 
 function stylePaints(fills, keys = wirePaintKeys) {
-  if (!fills?.length || (fills.length > 1 && fills.some(fill => fill.type !== "SOLID"))) throw unsupportedFill();
+  if (!fills?.length) throw unsupportedFill();
+  const layeredGradient = fills.length === 2 && fills[0].type === "SOLID" &&
+    ["GRADIENT_LINEAR", "GRADIENT_RADIAL"].includes(fills[1].type);
+  if (fills.length > 1 && !layeredGradient && fills.some(fill => fill.type !== "SOLID")) throw unsupportedFill();
   return fills.map(fill => stylePaint(fill, keys));
 }
 
@@ -480,12 +483,11 @@ function stylePaint(fill, keys) {
 }
 
 function validateWireStylePaints(fills) {
-  if (fills?.length === 1 && gradients.has(fills[0].type)) {
-    const { stops, transform, color = BLACK, ...fill } = fills[0];
-    stylePaints([{ ...fill, color, gradientStops: stops, gradientTransform: transform }]);
-  } else {
-    stylePaints(fills);
-  }
+  stylePaints(fills?.map(item => {
+    if (!gradients.has(item.type)) return item;
+    const { stops, transform, color = BLACK, ...fill } = item;
+    return { ...fill, color, gradientStops: stops, gradientTransform: transform };
+  }));
 }
 
 function localStyle(node, id, graph, effectVariables) {
