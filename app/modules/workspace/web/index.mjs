@@ -16,7 +16,8 @@ import { createChatPanel, drawAgentPreview } from "./chat.mjs";
 import { watchUpdates } from "./updates.mjs";
 import { diagnostics, diagnosticMessages, summarizeDiagnosticEvent, diagnosticsChanges, diagnosticsKey, diagnosticsState, setDiagnostics, recordDocumentFailure,
   recordChatCompleted, recordChatFailed, recordChatStopped, recordDiagnostic, recordPreparationOutcome, recordRuntimeError,
-  retentionKey, getDiagnosticsRetention, setDiagnosticsRetention, problemPreview, parseUserAgent } from "./diagnostics.mjs";
+  retentionKey, getDiagnosticsRetention, setDiagnosticsRetention, problemPreview, invalidReportEmail,
+  parseUserAgent } from "./diagnostics.mjs";
 import { diagnosticsLabels, reportLabels } from "./locale.mjs";
 import { Statuses } from "./statuses.mjs";
 import { instanceVariantPickers, propertyPicker, VariantInspector } from "./variants.mjs";
@@ -5886,7 +5887,8 @@ class Workspace {
     this.events.emit("motionLabels", motionLabels[code]);
     const log = eventLabels(code);
     this.events.emit("diagnosticsLabels", [diagnosticsLabels[code], log.filterLevel, log.filterAll,
-      log.filterProblems, log.filterCategory, log.allCategories, log.noMatchingEvents, reportLabels[code]].join("|"));
+      log.filterProblems, log.filterCategory, log.allCategories, log.noMatchingEvents, reportLabels[code],
+      log.reportEmail, log.reportEmailHint, log.reportEmailInvalid].join("|"));
     this.refreshDiagnostics();
     this.events.emit("onlineFontLabels", onlineFontLabels[code]);
     this.events.emit("systemFontLabels", systemFontLabels[code]);
@@ -6079,11 +6081,12 @@ class Workspace {
     }
     if (name === "previewReport" && this.reportActivity) {
       const snapshot = this.reportActivity;
+      this.events.emit("reportEmailInvalid", invalidReportEmail(args.email));
       return void snapshot.then(activity => {
         if (this.reportActivity !== snapshot) return;
         const { os, browser } = parseUserAgent(navigator.userAgent, navigator.maxTouchPoints);
         this.events.emit("reportPreview", problemPreview(args.note, args.includeActivity ? activity : null,
-          { app: "web", platform: os, arch: "unknown", browser }));
+          { app: "web", platform: os, arch: "unknown", browser }, args.email));
       });
     }
     if (name === "setOnlineFonts") {

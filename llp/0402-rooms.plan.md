@@ -75,6 +75,7 @@
 | `0402/native-browser-pin-resolution-menu` | With resolved pins visible, either guest can resolve and reopen the same pin from its menu. Peer updates replace the other guest's action and invalidate a held Resolve. Focus and local drafts survive, and both FIGs agree after each edit. (Step 66) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-pin-copy-text` | After a peer resolves or reopens a visible pin, Copy text writes the exact thread body only to the acting guest's clipboard. Both guests keep focus, local drafts and clean history. Both FIGs preserve the comments across each copy round. (Step 67) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-pin-delete` | Cancel and Escape from pin-menu Delete preserve each guest's drafts and saved conversation. With both prompts open, either guest can confirm. Both hosts clear the prompts, pin and Share entry in one revision. Both FIGs retain the thread tombstone and all replies. (Step 68) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
+| `0402/native-browser-pending-delete-replies` | A peer reply keeps pin-menu Delete open on either host. Cancel in Chromium and Escape in AppKit preserve the new reply and local draft. After another reply, confirmation tombstones the latest thread with both replies in both FIGs. (Step 69) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 
 ## Implementation
 
@@ -685,5 +686,13 @@ Step 67 missed a focus loss on Cancel. Step 68 caught that failure
 and lost replies in a deleted pin. Prepared Exact checks and test
 passed. Hostless verify and governs repeated the earlier findings.
 Foreground sheet tracking and shipping Safari remain open.
-Next, post a peer reply while pin-menu Delete is pending and check
-that cancellation and confirmation both preserve it in each FIG.
+
+[Step 69 evidence](../evidence/0402.md#step-69-peer-replies-during-pin-menu-delete)
+shows AppKit and Chromium posting twice each while the other guest
+had Delete open. Dismissal retained the first reply and local draft.
+Confirmation preserved both replies in each saved tombstone.
+Step 68 missed a two-reply limit on deleted layer pins. Step 69
+caught the truncated thread after both live views had converged.
+Foreground sheet tracking and shipping Safari remain open.
+Next, delete a reply from the other guest while pin-menu Delete is
+pending and verify the reply tombstone survives the thread deletion.

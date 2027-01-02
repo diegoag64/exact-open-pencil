@@ -1820,7 +1820,8 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
         equal([undo, redo], [editor.undo.undoLabel, editor.undo.redoLabel]);
         const expected = read(reference);
         const link = [["INSTANCE_SWAP", "Badge"]];
-        const otherLink = moving ? [["INSTANCE_SWAP", "Other"]] : [];
+        const hasOther = moving && !state.deleted;
+        const otherLink = hasOther ? [["INSTANCE_SWAP", "Other"]] : [];
         const otherDefault = state.otherDefault ?? premium.id;
         const pair = [basic.id, moving && !linked ? otherDefault : basic.id];
         const darkChild = moving ? otherDefault : custom.id;
@@ -1828,7 +1829,7 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
         const badges = state.badges ?? [custom.id, assignFirst ? pair[1] : custom.id];
         const lightOther = state.lightOther ?? lightOverride?.id;
         const lightAssignments = [["Badge", custom.id]];
-        if (lightOther) lightAssignments.push(["Other", lightOther]);
+        if (hasOther && lightOther) lightAssignments.push(["Other", lightOther]);
         const children = [pair, pair, badges, [darkChild], [darkChild], [state.darkOverride ?? darkChild]];
         // Import drops a child swap that matches the source. The next default
         // drives that child until FIG import applies the saved assignment again.
@@ -1844,10 +1845,10 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
           ]);
         }
         equal(expected, {
-          properties: moving ? [["Badge", basic.id], ["Other", otherDefault]] : [["Badge", basic.id]],
+          properties: hasOther ? [["Badge", basic.id], ["Other", otherDefault]] : [["Badge", basic.id]],
           links: [link, linked ? link : otherLink, otherLink],
           members: [member.id, current, dark.member.id, dark.member.id],
-          assignments: [[], lightAssignments, [], state.darkOverride ? [["Other", state.darkOverride]] : []],
+          assignments: [[], lightAssignments, [], hasOther && state.darkOverride ? [["Other", state.darkOverride]] : []],
           children: live,
         });
         equal(read(port), expected);
@@ -1930,7 +1931,15 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
           }
           // A new default should reach inherited children without replacing
           // the swaps recorded by the Custom edits in this live session.
-          await changeDefault(before, basic.id);
+          const basicDefault = await changeDefault(before, basic.id);
+          // Deleting Other removes the assignments, but the independent
+          // layer swaps must keep the same children even after FIG import.
+          equal(editor.deleteComponentProperty(set.id, properties(reference)[1].id), true);
+          const remove = { kind: "componentPropertyDelete", id: set.id, propertyId: other.id };
+          equal(send(writer, remove).revision, ++revision);
+          const deleted = { ...basicDefault, deleted: true };
+          await compare(false, deleted);
+          await checkHistory(basicDefault, deleted);
           return;
         }
         await compare(true);
