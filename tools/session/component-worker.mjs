@@ -407,6 +407,26 @@ try {
         disabledAsset: disabled.assets.find(asset => asset.assetKey === "unopened"),
       };
       start();
+      await send("open", { name: "Swap.fig", data: await (await fetch("/swap-bind.fig")).arrayBuffer() });
+      const publisher = state.rows.find(row => row.name === "Card");
+      await select(publisher.id);
+      const [importedSwap] = state.componentPropertyControls.properties;
+      await apply("componentPropertyDelete", { id: publisher.id, propertyId: importedSwap.id });
+      const iconLayer = state.componentPropertyControls.sources.find(source => source.fields.includes("INSTANCE_SWAP"));
+      await apply("componentPropertyExpose", { id: iconLayer.id, field: "INSTANCE_SWAP", name: "Icon" });
+      await select(publisher.id);
+      const workId = state.componentPropertyDefinitions[0].id;
+      const firstSwapFile = await send("publishLibrary");
+      await apply("variableCollectionAdd", { name: "Theme" });
+      const fresh = state.rows.find(row => row.name === "Medium");
+      await apply("componentPropertyDefault", { id: publisher.id, propertyId: workId, value: fresh.id });
+      const beforeSwapPublication = state.revision;
+      const secondSwapFile = await send("publishLibrary");
+      await send("refreshImages");
+      if (state.revision !== beforeSwapPublication || !state.dirty) throw Error("Publishing changed the open editor");
+      publishing.swapId = workId;
+      publishing.swapFiles = [firstSwapFile, secondSwapFile].map(({ data }) => Array.from(data));
+      start();
       await send("new");
       const rasters = new Map();
       const applyVisibility = async (kind, fields) => {
@@ -1010,6 +1030,10 @@ try {
   assert.equal(libraryFlow.reconnectedOnUndo, true);
   assert.equal(libraryFlow.reopenedDisconnected, false);
   const publication = trace.publishing;
+  assert.match(publication.swapId, /^prop:/);
+  for (const [index, bytes] of publication.swapFiles.entries())
+    await writeFile(join(assets, "workspace-swap-" + (index + 1) + ".fig"), Uint8Array.from(bytes));
+  await writeFile(join(assets, "workspace-swap-id.json"), JSON.stringify(publication.swapId));
   assert.deepEqual([publication.wrongRevision, publication.wrongVisit], ["Revision changed", "Page changed"]);
   assert.deepEqual(publication.unchangedPublisher, [true, false]);
   assert.deepEqual(publication.unchangedRepublisher, [true, true]);

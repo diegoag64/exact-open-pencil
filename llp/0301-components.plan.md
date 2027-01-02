@@ -197,4 +197,6 @@ Controls caught skipped edits, lost assignments and swaps, incorrect inherited c
 
 [Step 63 evidence](../evidence/0301.md#step-63-update-button-after-a-local-icon-swap) preserves explicit Icon assignments when a selective Button update replaces the saved property ID. Edited Cards keep Local on both pages while other Cards inherit Fresh. Undo removes the new dependency and Redo restores it. The full `0301/components` claim stays `unmeasured`.
 
-Next, keep the publisher’s Icon identity stable across successive publications of the same unsaved design when adding the first variable collection. Compare deletion and recreation on the same layer. Then check Reset after reopen and how a later default change reaches inherited placements.
+[Step 64 evidence](../evidence/0301.md#step-64-keep-icon-identity-across-local-library-publications) derives the local publication from the live design before FIG assigns new property GUIDs. Adding the first variable collection keeps the continuing Icon assignment through update, history and two FIG saves. Deleting and recreating Icon on the same layer does not carry its assignment to the replacement.
+
+Next, check Reset after reopen and how a later default change reaches inherited placements.
