@@ -1187,16 +1187,15 @@ extension Board {
       try capture(prefix + "-commit")
       func checkHistory(_ revision: Int, _ x: CGFloat, _ y: CGFloat, stoppedCall: String,
                         suffix: String, canUndoReply: Bool = false, redo: String? = "Move") async throws {
+        let earlier = manualMove && (revision == 7 || revision == 11)
         try await wait("history to X \(x) at revision \(revision)") {
           let stopped = client.state?.conversation.first { $0.state == "stopped" }
           return state?.revision == revision && stopped?.calls.first?.state == stoppedCall &&
-            client.state?.canUndo == canUndoReply && !client.acting
+            client.state?.canUndo == canUndoReply && !client.acting &&
+            panel.undo.isHidden == !(canUndoReply || earlier) && (!earlier || panel.undo.title == "Undo #2")
         }
         try checkReply("completed", calls: [canUndoReply ? "committed" : "undone"],
                        canUndo: canUndoReply, stoppedCall: stoppedCall)
-        let earlier = manualMove && (revision == 7 || revision == 11)
-        try expect(panel.undo.isHidden == !(canUndoReply || earlier) && (!earlier || panel.undo.title == "Undo #2"),
-                   "Wrong earlier reply control at revision \(revision)")
         try expect(client.state?.preview == nil && (!canUndoReply || panel.undo.isEnabled),
                    "Unexpected preview or disabled Undo reply at revision \(revision)")
         try await checkTabHistory(tab, document, card, revision, x, y, undo: x == 40 ? undone.undo : "Move",
@@ -1515,10 +1514,11 @@ extension Board {
           labels.append("discarded")
           opens.append(discardedID)
         }
+        let earlier = stopped && calls == firstOnly && x == 180
         try await wait("two moves " + suffix) {
           state?.revision == revision && panel.status.stringValue == (stopped ? "Stopped" : "Completed") && !pair.acting &&
             pair.state?.conversation.map(\.state) == states && pair.state?.conversation[1].calls.map(\.state) == calls &&
-            panel.again.isEnabled &&
+            panel.again.isEnabled && panel.undo.isHidden == !(canUndo || earlier) &&
             pair.state?.canUndo == canUndo && pair.state?.canRestore == canRestore
         }
         if let x, let y {
@@ -1543,7 +1543,6 @@ extension Board {
         try expect(chat === panel && pairBridge.opens == opens &&
                    panel.stop.isHidden && pair.state?.preview == nil,
                    "Wrong reply state after " + suffix)
-        let earlier = stopped && calls == firstOnly && x == 180
         if earlier { try expect(panel.undo.title == "Undo #2", "Wrong earlier Undo after " + suffix) }
         for (button, shown) in [(panel.undo, canUndo || earlier), (panel.restore, canRestore), (panel.again, true)] {
           try expect(button.isHidden == !shown && panel.stops.contains(button) == shown,

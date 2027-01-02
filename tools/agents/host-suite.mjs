@@ -383,6 +383,37 @@ await check(async () => {
   await f.settled(5, "no rollback report");
 });
 
+await check(async () => {
+  const f = fixture(), agent = f.connect();
+  const other = fixture(), separate = other.connect();
+  for (const x of [10, 20]) {
+    await f.host.control("send", "Move");
+    const turn = await agent.turn();
+    assert.equal(turn.open.prompt, "Move");
+    turn.commit("same", f.move(x));
+    turn.done();
+    await f.settled(x / 10, "reused call ID");
+  }
+  await f.host.control("undo");
+  await other.host.control("send", "Read");
+  const isolated = await separate.turn();
+  assert.equal(isolated.open.prompt, "Read");
+  isolated.done();
+  await other.settled(1, "independent document");
+  await f.host.control("send", "Read");
+  const partial = await agent.turn();
+  assert.equal(partial.open.prompt, noted("Read", ["same"]));
+  partial.done();
+  await f.settled(3, "second reply reported");
+  await f.host.control("undo", undefined, f.state.published.undoReplyId);
+  await f.host.control("send", "Read");
+  const earlier = await agent.turn();
+  assert.equal(earlier.open.prompt, noted("Read", ["same"]));
+  earlier.done();
+  await f.settled(4, "first reply reported separately");
+  assert.deepEqual([f.x(), other.x(), other.state.changes], [0, 0, 0]);
+});
+
 async function retryAfterStop(rotate = false) {
   const f = fixture(), agent = f.connect();
   await f.host.control("send", "Move the card");
