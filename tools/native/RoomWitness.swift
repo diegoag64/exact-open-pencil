@@ -25,7 +25,8 @@ extension Board {
   func testSave() { saveCopy() }
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
     if !trial.hasPrefix("native-rooms-interop") && !["native-room-copy.fig", "native-presence-copy.fig",
-         "native-drag-delete.jam", "native-comments-copy.fig", "native-replies-copy.fig", "native-resolution-seed.fig",
+         "native-drag-delete.jam", "native-drop.jam", "native-drop-undo.jam",
+         "native-comments-copy.fig", "native-replies-copy.fig", "native-resolution-seed.fig",
          "native-resolution-resolved.fig", "native-resolution-copy.fig",
          "native-pin-threads-copy.fig", "peer-pin-threads-copy.fig",
          "native-pin-before.fig", "peer-pin-before.fig", "native-pin-delete.fig", "peer-pin-delete.fig",
@@ -2413,6 +2414,55 @@ extension Board {
         state?.rows.first?.y == 30
     }
     print("PASS peer deletion retired the native drag before release and preserved both Undo stacks")
+
+    func expectPosition(_ x: CGFloat, _ y: CGFloat, save name: String? = nil) async throws {
+      try await untilRoom("Both guests expected the drag target at \(x), \(y)") {
+        let seen: Snapshot = try await owner.request(["op": "automationSnapshot"])
+        guard !busy, let state else { return false }
+        return [state, seen].allSatisfy { snapshot in
+          snapshot.rows.count == 1 && snapshot.rows.first?.id == id &&
+            snapshot.rows.first?.x == x && snapshot.rows.first?.y == y
+        }
+      }
+      guard let name else { return }
+      Self.roomSaveName = "native-\(name).jam"
+      saveCopy()
+      try await untilRoom("Native move copy did not save") {
+        !busy && FileManager.default.fileExists(atPath: folder.appendingPathComponent(Self.roomSaveName).path)
+      }
+      let seen: Snapshot = try await owner.request(["op": "automationSnapshot"])
+      let file = ScopedFile(folder.appendingPathComponent("peer-\(name).jam"), access: .create)
+      owner.scopedFiles.grant(file)
+      defer { owner.scopedFiles.revoke(file.id) }
+      let _: Snapshot = try await owner.request(["op": "scopedSave", "id": file.id, "roomId": shared.id,
+                                                 "revision": seen.revision, "visit": seen.visit])
+    }
+    apply(["kind": "select", "ids": [id]])
+    try await untilRoom("Restored layer was not selected") {
+      !busy && state?.selection == [id] && !automationRefreshes.contains(active)
+    }
+    layoutSubtreeIfNeeded()
+    let restored = panes.first ?? singlePane
+    let press = CGPoint(x: restored.origin.x + 80 * restored.scale, y: restored.origin.y + 60 * restored.scale)
+    let drop = CGPoint(x: press.x + 35 * restored.scale, y: press.y + 50 * restored.scale)
+    try roomMouse(.leftMouseDown, at: press)
+    try roomMouse(.leftMouseDragged, at: drop, modifiers: .control)
+    guard moveTarget?.id == id, let landing = preview, let before = state else { throw Failure("No second preview") }
+    _ = try await edit(["kind": "move", "id": id, "x": 20, "y": 115])
+    try await untilRoom("Peer move did not reach the held drag") { automationRefreshes.contains(active) }
+    guard preview == landing else { throw Failure("Peer move displaced the preview") }
+    try roomMouse(.leftMouseUp, at: drop, modifiers: .control)
+    try await expectPosition(75, 80, save: "drop")
+    guard state?.selection == [id], state?.revision == before.revision + 2 else { throw Failure("Unexpected drop state") }
+    apply(["kind": "undo"])
+    try await expectPosition(20, 115, save: "drop-undo")
+    _ = try await edit(["kind": "undo"])
+    try await expectPosition(40, 30)
+    _ = try await edit(["kind": "redo"])
+    try await expectPosition(20, 115)
+    apply(["kind": "redo"])
+    try await expectPosition(75, 80)
+    print("PASS native drop after peer move preserved both positions through Undo and Redo")
   }
 
   private func testRoomsComments(replies: Bool = false, resolution: Bool = false) async throws {
