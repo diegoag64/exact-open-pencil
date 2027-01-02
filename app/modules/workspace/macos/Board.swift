@@ -5389,7 +5389,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         line(in: pane.bounds, dashed: area != nil)
       }
       if !state.tour, index == (state.activePane ?? 0), page == state.page,
-         let preview = engine?.agent.state?.move(on: state) {
+         let preview = engine?.agent.state?.preview(on: state) {
         preview.draw(rows: rows, origin: pane.origin, scale: pane.scale)
       }
       if !state.tour { drawRoomPins(in: pane, index: index, page: page, pan: delta) }

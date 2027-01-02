@@ -913,12 +913,13 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         continue;
       }
     }
-    // Core's hitTestSelectable takes the whole instance body on a plain
-    // click, including transparent padding. Treat it as an opaque hit
-    // target even when the only paint belongs to locked descendants.
-    if (row.nested && frameLibraryInstance(graph, n, graph.pageOf(n.id))) {
+    // Core takes the whole instance on a plain click. On a deep press
+    // only hit geometry under an unpainted instance can stop the search.
+    const framedInstance = row.nested && frameLibraryInstance(graph, n, graph.pageOf(n.id));
+    if (framedInstance) {
       row.hasPaint = true;
-      continue;
+      if (n.fills.some(paintShows) || n.strokes.some(paintShows)) continue;
+      row.clip = clipsChildren(n);
     }
     const artwork = vectorArtworkChildren(graph, n);
     // Reparent preserves the offset from the leading frame. A clipped parent
@@ -955,7 +956,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       hitRows(children, 0, false, world);
       continue;
     }
-    if (clipboardPageGroup(n) || coveredFrame) {
+    if (clipboardPageGroup(n) || coveredFrame || framedInstance) {
       const projected = world || isTransformed(n);
       if (!world && projected) Object.assign(row, projectedBox(n, graph, row));
       row.hidden = row.hidden || !n.visible;
@@ -963,13 +964,14 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         row.clip = clipsChildren(n);
         row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
       }
-      const children = graph.getChildren(n.id).filter(child => child.visible && !child.isMask && !child.internalOnly).map(child => ({
+      const children = graph.getChildren(n.id).filter(child =>
+        child.visible && !child.isMask && !child.internalOnly && !(framedInstance && child.locked)).map(child => ({
         id: child.id, parentId: n.id, name: child.name, type: child.type, nested: true, locked: child.locked,
         x: row.x + child.x, y: row.y + child.y, width: child.width, height: child.height,
       }));
       if (coveredFrame) row.frameCoverage = children;
       else row.coverage = children;
-      hitRows(children, 0, true, projected);
+      hitRows(children, 0, true, projected || framedInstance);
       continue;
     }
     if (n.type === "SECTION") {
@@ -2909,7 +2911,10 @@ export function editRoomComment(room, { op, pageId, visit, x, y, text, threadId,
 export const canRunAutomation = () => !ticket;
 export function agentViews() {
   if (chapters) return null;
-  const agent = agentView ??= session.attach("agent", "move");
+  const agent = agentView ??= session.attach("agent", "geometry");
+  function checkResize(intent) {
+    return withEditTrial(graph.getNode(intent.id), agent.sync(-1).page, intent, checkTrialRaster);
+  }
   function checkMove(intent) {
     const { page } = agent.sync(-1);
     if (!movableNestedFrame(graph, graph.getNode(intent.id), page)) return;
@@ -2924,7 +2929,7 @@ export function agentViews() {
     const parent = graph.getAbsolutePosition(node.parentId);
     return { x: parent.x + intent.x, y: parent.y + intent.y, width: node.width, height: node.height };
   }
-  return { view: { ...agent, checkMove, nestedMoveBounds }, visible: () => view };
+  return { view: { ...agent, checkMove, checkResize, nestedMoveBounds }, visible: () => view };
 }
 
 function checkTrialRaster(preview, node) {
