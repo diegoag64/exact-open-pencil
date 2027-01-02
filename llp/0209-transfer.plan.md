@@ -374,10 +374,15 @@ shapes linked to one local style. Updating the style repaints both
 users through Undo, Redo and FIG reopen. Missing references refuse
 Copy, Cut and Paste before selection or clipboard changes.
 
-Step 53 will compare a local solid paint style shared by one fill
-and one stroke with pinned Core. Verify the common link, stroke
-weight and alignment through Kiwi, style edits, history and FIG reopen.
-Refuse missing stroke references atomically.
+[Step 53 shared fill and stroke](../evidence/0209.md#step-53) keeps
+a fill and a stroke linked to one local solid paint through Kiwi,
+style edits, history and FIG reopen. The stroke keeps its weight,
+alignment, cap, join and dashes. Missing stroke references refuse
+the entire selection.
+
+Step 54 will compare a shared local linear gradient style with pinned
+Core. Verify its stops, transform and editable links through Kiwi,
+style edits, history and FIG reopen. Refuse malformed stops atomically.
 
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
