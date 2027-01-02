@@ -1109,6 +1109,7 @@ def verify_rooms_presence(product, folder, bun, negative, visual_out):
     (folder / "welcome.done").touch()
     fixture = folder / "Presence.fig"
     subprocess.run([bun, "-e", """
+      import { createDocumentGraph } from "@open-pencil/core";
       import { SceneGraph } from "@open-pencil/scene-graph";
       import { figFormat } from "@open-pencil/core/io";
       const graph = new SceneGraph();
@@ -1116,10 +1117,11 @@ def verify_rooms_presence(product, folder, bun, negative, visual_out):
       graph.createNode("RECTANGLE", first.id, { name: "First card", x: 20, y: 20, width: 140, height: 80 });
       graph.createNode("RECTANGLE", second.id, { name: "Review card", x: 20, y: 20, width: 140, height: 80 });
       await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
-      const mixed = new SceneGraph(), page = mixed.getPages()[0].id;
-      mixed.createNode("RECTANGLE", page, { name: "First", x: 40, y: 30, width: 80, height: 60 });
-      mixed.createNode("RECTANGLE", page, { name: "Locked", x: 150, y: 30, width: 50, height: 40, locked: true });
-      mixed.createNode("RECTANGLE", page, { name: "Last", x: 240, y: 30, width: 50, height: 40 });
+      const mixed = createDocumentGraph("board", "light"), page = mixed.getPages()[0].id;
+      const fills = [{ type: "SOLID", color: { r: 0.2, g: 0.4, b: 0.8, a: 1 }, opacity: 1, visible: true }];
+      mixed.createNode("RECTANGLE", page, { name: "First", x: 40, y: 30, width: 80, height: 60, fills });
+      mixed.createNode("RECTANGLE", page, { name: "Locked", x: 150, y: 30, width: 50, height: 40, locked: true, fills });
+      mixed.createNode("RECTANGLE", page, { name: "Last", x: 240, y: 30, width: 50, height: 40, fills });
       await Bun.write(process.argv[2], (await figFormat.writeDocument(mixed)).data);
     """, fixture, folder / "Locked group.jam"], cwd=SOURCE, check=True)
     relay = native_room_relay()

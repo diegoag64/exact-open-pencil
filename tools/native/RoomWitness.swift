@@ -2545,10 +2545,10 @@ extension Board {
     }
     layoutSubtreeIfNeeded()
     let mixedCanvas = panes.first ?? singlePane
-    let press = CGPoint(x: mixedCanvas.origin.x + 80 * mixedCanvas.scale, y: mixedCanvas.origin.y + 60 * mixedCanvas.scale)
-    let drop = CGPoint(x: press.x + 35 * mixedCanvas.scale, y: press.y + 50 * mixedCanvas.scale)
-    try roomMouse(.leftMouseDown, at: press)
-    try roomMouse(.leftMouseDragged, at: drop, modifiers: .control)
+    let mixedPress = CGPoint(x: mixedCanvas.origin.x + 80 * mixedCanvas.scale, y: mixedCanvas.origin.y + 60 * mixedCanvas.scale)
+    let mixedDrop = CGPoint(x: mixedPress.x + 35 * mixedCanvas.scale, y: mixedPress.y + 50 * mixedCanvas.scale)
+    try roomMouse(.leftMouseDown, at: mixedPress)
+    try roomMouse(.leftMouseDragged, at: mixedDrop, modifiers: .control)
     guard preview?.origin == landedA, movable == [mixedIDs[0], mixedIDs[2]] else {
       throw Failure("Missing native movable-subset preview")
     }
@@ -2556,7 +2556,7 @@ extension Board {
     let _: Snapshot = try await mixed.request(["op": "apply", "revision": beforeMove.revision, "visit": beforeMove.visit,
       "requestId": UUID().uuidString, "intent": ["kind": "move", "id": mixedIDs[0], "x": peerA.x, "y": peerA.y]])
     try await untilRoom("Peer move did not reach the held movable subset") { automationRefreshes.contains(active) }
-    try roomMouse(.leftMouseUp, at: drop, modifiers: .control)
+    try roomMouse(.leftMouseUp, at: mixedDrop, modifiers: .control)
     let expected = [landedA, CGPoint(x: 150, y: 30), CGPoint(x: 275, y: 80)]
     try await untilRoom("Native group drop did not move only the movable subset") {
       let seen: Snapshot = try await mixed.request(["op": "automationSnapshot"])

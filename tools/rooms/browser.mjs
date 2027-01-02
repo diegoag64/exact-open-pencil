@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { resolve, sep } from "node:path";
 import { chromium, expect, webkit } from "@playwright/test";
+import { createDocumentGraph } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { readComments, writeComments } from "@open-pencil/scene-graph/comments";
@@ -746,10 +747,11 @@ async function checkRoomDrags(dragger, owner) {
   assert.deepEqual(await history(), { ...returnStart, revision: returnStart.revision + 1 });
   console.log("PASS a zero-distance group drop kept the peer move as the only revision");
 
-  const graph = new SceneGraph(), page = graph.getPages()[0].id;
-  const first = graph.createNode("RECTANGLE", page, { name: "First", x: 40, y: 30, width: 80, height: 60 });
-  const locked = graph.createNode("RECTANGLE", page, { name: "Locked", x: 150, y: 30, width: 50, height: 40, locked: true });
-  const last = graph.createNode("RECTANGLE", page, { name: "Last", x: 240, y: 30, width: 50, height: 40 });
+  const graph = createDocumentGraph("board", "light"), page = graph.getPages()[0].id;
+  const fills = [{ type: "SOLID", color: { r: 0.2, g: 0.4, b: 0.8, a: 1 }, opacity: 1, visible: true }];
+  graph.createNode("RECTANGLE", page, { name: "First", x: 40, y: 30, width: 80, height: 60, fills });
+  graph.createNode("RECTANGLE", page, { name: "Locked", x: 150, y: 30, width: 50, height: 40, locked: true, fills });
+  graph.createNode("RECTANGLE", page, { name: "Last", x: 240, y: 30, width: 50, height: 40, fills });
   const bytes = new Uint8Array((await figFormat.writeDocument(graph)).data);
   await owner.evaluate(data => workspace.open(new File([data], "Locked group.jam")), bytes);
   await button(owner, "Share").click();
@@ -764,7 +766,8 @@ async function checkRoomDrags(dragger, owner) {
   await dragger.evaluate(() => workspace.navigate(0, { x: 80, y: 60, zoom: 1 }));
   await dragger.waitForFunction(() => !workspace.busy);
   const mixed = await rows(dragger);
-  const mixedIds = [first, locked, last].map(node => mixed.find(row => row.name === node.name).id);
+  const mixedIds = ["First", "Locked", "Last"].map(name => mixed.find(row => row.name === name).id);
+  assert.equal(await dragger.evaluate(() => workspace.state.documentKind), "board");
   await apply(dragger, { kind: "select", ids: mixedIds });
   assert.deepEqual(await dragger.evaluate(() => workspace.state.selection), mixedIds);
   const [a, lock, b] = mixedIds;
@@ -776,7 +779,6 @@ async function checkRoomDrags(dragger, owner) {
   await dragger.mouse.down();
   await dragger.keyboard.down("Control");
   await dragger.mouse.move(point[0] + 35, point[1] + 50, { steps: 3 });
-  await dragger.waitForFunction(() => workspace.drag?.group?.size === 2 && workspace.drag.dragStarted);
   assert.deepEqual(await preview(), { captured: true, selection: mixedIds, positions: [[75, 80], [275, 80]] });
   await apply(owner, { kind: "move", id: a, x: 20, y: 115 });
   await dragger.waitForFunction(() => !!workspace.tabs.get(workspace.active).automationRefresh);
