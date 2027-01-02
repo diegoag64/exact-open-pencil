@@ -152,12 +152,19 @@ extension Board {
     }
   }
 
+  func testReportOpened() {
+    guard trial == "welcome-diagnostics-report-snapshot" else { return }
+    Task {
+      try await ScopedFileRecords.shared.recordChatOutcome(.stopped, in: reportActivity)
+    }
+  }
+
   @objc private func refillDiagnostics(_ change: Notification) {
     NotificationCenter.default.removeObserver(self, name: ScopedFileRecords.diagnosticsChanged, object: nil)
     Task {
       let records = ScopedFileRecords.shared
       guard await records.diagnosticsSnapshot().stats?.count == 0 else { return }
-      for _ in 0..<21 { try await records.recordDocumentFailure(.openFIG) }
+      for _ in 0..<21 { try await records.recordDocumentFailure(.openFIG, in: reportActivity) }
     }
   }
 
@@ -700,6 +707,18 @@ extension Board {
       Task {
         do { try await testPagePreparations() }
         catch { print("page preparation failed", error) }
+      }
+      return
+    }
+    if trial.hasPrefix("welcome-diagnostics-report-") {
+      Task {
+        let records = ScopedFileRecords.shared
+        for i in 0..<51 {
+          try await records.recordRuntimeFailure(source: i.isMultiple(of: 2) ? "window" : "rejection",
+                                                 name: "PRIVATE_NAME", code: "22", in: reportActivity)
+        }
+        try await records.recordChatOutcome(.failed, in: ReportActivity())
+        print("report events ready")
       }
       return
     }

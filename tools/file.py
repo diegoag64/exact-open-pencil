@@ -80,13 +80,14 @@ function deleteFromStore(operation: () => Promise<void>) {
 """
         (stage / "recorder.ts").write_text("import { queueDiagnostics } from './settings.js'\n" + recorder)
         shutil.copyfile(ROOT / "engine/diagnostics-settings.mjs", stage / "settings.js")
+        shutil.copyfile(ROOT / "engine/report-preview.mjs", stage / "report-preview.mjs")
         subprocess.run([SOURCE / "node_modules/.bin/esbuild", "--bundle", "--format=esm",
                         "--alias:@/app/document/recovery/session=./error.js",
                         '--define:__OPENPENCIL_APP_VERSION__="Exact port"',
                         "--alias:@=" + str(SOURCE / "src"), "--outfile=" + str(destination)],
                        cwd=stage, check=True, env=dict(os.environ, NODE_PATH=str(SOURCE / "node_modules")),
                        input=(b'export { summarizeDiagnosticEvent } from "./summary.ts";'
-                              b'export { buildReport } from "@/app/reports/build";'
+                              b'export { problemPreview } from "./report-preview.mjs";'
                               b'export { parseUserAgent } from "@/app/shell/support/detect";'
                               b'export const diagnosticMessages = ' + json.dumps(labels).encode() + b';'
                               b'export { recordChatCompleted, recordChatFailed, recordChatStopped } from "./events/ai.ts";'

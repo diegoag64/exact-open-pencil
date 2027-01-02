@@ -952,6 +952,41 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitFallbackStatus("")
   }
 
+  private lazy var problemPreview: JSValue? = {
+    let script = Bundle.main.resourceURL!.appendingPathComponent("Engine.bundle/report.js")
+    guard let source = try? String(contentsOf: script, encoding: .utf8),
+          let context = JSContext() else { return nil }
+    context.evaluateScript(source)
+    return context.objectForKeyedSubscript("Report")?.forProperty("problemPreview")
+  }()
+  private var reportSnapshot: Task<[Data], Never>?
+  private var reportUpdate: Task<Void, Never>?
+
+  private func watchReport(_ shown: Bool) {
+    reportUpdate?.cancel()
+    reportUpdate = nil
+    reportSnapshot?.cancel()
+    reportSnapshot = shown ? board.reportActivity.snapshot() : nil
+  }
+
+  private func previewReport(_ note: String, includeActivity: Bool) {
+    guard let reportSnapshot else { return }
+    reportUpdate?.cancel()
+    reportUpdate = Task { [weak self] in
+      let data = includeActivity ? await reportSnapshot.value : []
+      guard !Task.isCancelled, let self else { return }
+      let events = data.compactMap { try? JSONSerialization.jsonObject(with: $0) }
+      #if arch(arm64)
+      let architecture = "arm64"
+      #else
+      let architecture = "x64"
+      #endif
+      let build = ["app": "desktop", "platform": "macos", "arch": architecture, "browser": "unknown"]
+      let preview = problemPreview?.call(withArguments: [note, events, build])
+      try? emitReportPreview(preview?.isString == true ? preview?.toString() ?? "" : "")
+    }
+  }
+
   private var diagnosticsUpdate: Task<Void, Never>?
   private var displayedRetention: Int?
   private static let diagnosticsPageSize = 20
@@ -1342,7 +1377,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
     diagnosticMessages = module.forProperty("diagnosticMessages")?.forProperty(code.lowercased())?
       .toDictionary() as? [String: String] ?? [:]
     let filters = ["filterLevel", "filterAll", "filterProblems", "filterCategory", "allCategories", "noMatchingEvents"]
-    let labels = [diagnostics.toString() ?? ""] + filters.map { diagnosticMessages[$0] ?? "" }
+    let report = module.forProperty("reportLabels")?.forProperty(code)?.toString() ?? ""
+    let labels = [diagnostics.toString() ?? ""] + filters.map { diagnosticMessages[$0] ?? "" } + [report]
     try? emitDiagnosticsLabels(labels.joined(separator: "|"))
     try? emitFallbackLabels(module.forProperty("fallbackLabels")?.forProperty(code)?.toString() ?? "")
     settingsLanguage = code
@@ -1458,6 +1494,11 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if case .setRecentView(let value) = command { board.setRecentView(value); return }
     if case .setZoomSpeed(let value) = command { board.setZoomSpeed(value); return }
     if case .setMotion(let value) = command { board.setMotion(value); return }
+    if case .watchReport(let shown) = command { watchReport(shown); return }
+    if case .previewReport(let note, let includeActivity) = command {
+      previewReport(note, includeActivity: includeActivity)
+      return
+    }
     if case .watchDiagnostics(let shown) = command {
       let changed = ScopedFileRecords.diagnosticsChanged
       NotificationCenter.default.removeObserver(self, name: changed, object: nil)
@@ -1586,7 +1627,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
         board.toggleMinimap(nil)
         board.window?.makeFirstResponder(board)
       case .toggleUI: board.toggleUI()
-      case .watchReport, .previewReport: break // Web-only local preview
+      case .watchReport, .previewReport: break
       case .setDiagnostics, .setDiagnosticsRetention, .watchDiagnostics, .filterDiagnostics, .inspectDiagnostic, .showMoreDiagnostics, .clearDiagnostics, .downloadFallbacks, .keepFonts, .toggleCanvasAid, .scrollTabs, .setInterfaceScale, .setRecentView, .setZoomSpeed, .setMotion, .setOnlineFonts, .allowSystemFonts, .watchFontCache, .clearFontCache, .setTheme, .setMirror, .setLanguage, .finishWelcome, .setRecentLimit, .rank: break
       case .activate: break
       case .closeTab(let fromMenu):
@@ -1641,6 +1682,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
   override func destroy() {
     stopFallbacks()
     NotificationCenter.default.removeObserver(self)
+    watchReport(false)
     diagnosticsUpdate?.cancel()
     watchingCache = false
     cacheUpdate?.cancel()
