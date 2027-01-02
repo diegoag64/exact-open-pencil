@@ -27887,6 +27887,8 @@ async function updateLibrary(browser, engine) {
     await clickCardPoint(50, 50, card);
     await clickCardPoint(25, 50, tab.locator(".layers button[data-layer]").filter({ hasText: /^Behind$/ }));
     const inherited = tab.locator(".layers button[data-layer]").filter({ hasText: /^Inherited card$/ });
+    await clickCardPoint(31, 242, inherited);
+    await clickCardPoint(50, 50, card);
     await clickCardPoint(50, 206, inherited);
 
     for (const [consumer, publication, framed] of [
