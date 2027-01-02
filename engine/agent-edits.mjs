@@ -217,6 +217,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
           if (!reason) {
             for (const call of turn.report.undone) call.reportedUndone = true;
             for (const call of turn.report.redone) call.reportedUndone = false;
+            turn.report.acknowledged = true;
           }
           finish(turn, reason ?? "completed", reason);
           return !reason;
@@ -267,8 +268,31 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     return view.undoSteps(replySteps(reply(id), visible.sync(-1), "committed"));
   }
 
+  function resend(prompt, id, visible = view) {
+    const last = conversation.at(-1);
+    if (!granted || current || !last || last.id !== id || typeof prompt !== "string" ||
+        !prompt.trim() || prompt.length > maxText || !sameTarget(last.target, visible.sync(-1)) ||
+        !sameTarget(last.target, view.sync(-1))) return Promise.resolve(false);
+
+    // Undo checks the entire suffix. A newer manual edit stays in place.
+    undo(visible, id);
+    conversation.pop();
+    // OpenPencil stores one reported set per earlier reply. Removing the
+    // request that carried it makes the current set due again.
+    if (last.report.acknowledged) {
+      const reported = new Set([...last.report.undone, ...last.report.redone]);
+      for (const turn of conversation) {
+        if (turn.edits.some(call => reported.has(call))) {
+          for (const call of turn.edits) call.reportedUndone = false;
+        }
+      }
+    }
+    return start(prompt.trim());
+  }
+
   return {
     send: prompt => start(prompt),
+    resend,
     undo,
     restore(visible = view, id) {
       return view.redoSteps(replySteps(reply(id), visible.sync(-1), "undone"));

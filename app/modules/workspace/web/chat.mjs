@@ -30,6 +30,7 @@ export function createChatPanel(control) {
     <div class="chat-actions">
       <button class="undo">Undo reply</button>
       <button class="restore">Restore reply</button>
+      <button class="edit">Edit message</button>
       <button class="again">Regenerate</button>
     </div>
     <textarea rows="2" dir="auto" maxlength="65536" aria-label="Message" placeholder="Ask for a change…"></textarea>
@@ -40,28 +41,62 @@ export function createChatPanel(control) {
     </footer>`;
   const find = selector => panel.querySelector(selector);
   const input = find("textarea"), send = find(".send"), stop = find(".stop");
+  const edit = find(".edit"), editor = input.cloneNode();
+  editor.setAttribute("aria-label", "Edit message");
   const again = find(".again"), undo = find(".undo"), restore = find(".restore"), revoke = find(".revoke");
   const log = find(".transcript"), status = find("[role=status]");
-  let state, shownMove, blocked, shownPage;
+  let state, shownMove, blocked, shownPage, editing;
+
+  function setEditing(turn) {
+    if (turn) {
+      editing = turn.id;
+      editor.value = turn.prompt;
+      input.replaceWith(editor);
+    } else {
+      editing = undefined;
+      editor.replaceWith(input);
+      editor.value = "";
+    }
+    edit.textContent = editing ? "Cancel" : "Edit message";
+    send.textContent = editing ? "Resend" : "Send";
+    syncSend();
+  }
 
   function syncSend() {
-    send.disabled = blocked || input.disabled || send.hidden || !input.value.trim();
+    const field = editing ? editor : input;
+    send.disabled = blocked || field.disabled || send.hidden || !field.value.trim() ||
+      field.value.length > field.maxLength || (editing && state.conversation.at(-1).page !== shownPage);
   }
 
   function submit() {
-    if (send.disabled || !control("send", input.value.trim())) return;
+    if (send.disabled) return;
+    if (editing) {
+      if (!control("resend", editor.value.trim(), editing)) return;
+    } else {
+      if (!control("send", input.value.trim())) return;
+      input.value = "";
+      input.focus();
+    }
     blocked = true;
-    input.value = "";
     syncSend();
-    input.focus();
   }
-  input.oninput = syncSend;
-  input.onkeydown = event => {
+  input.oninput = editor.oninput = syncSend;
+  input.onkeydown = editor.onkeydown = event => {
+    if (editing && event.key === "Escape" && !event.isComposing) {
+      event.preventDefault();
+      edit.click();
+      return;
+    }
     if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
     event.preventDefault();
     if (!event.repeat) submit();
   };
   send.onclick = submit;
+  edit.onclick = () => {
+    setEditing(editing ? null : state.conversation.at(-1));
+    again.disabled = Boolean(editing) || blocked || state.conversation.at(-1).page !== shownPage;
+    (editing ? editor : input).focus();
+  };
   stop.onclick = () => control("stop");
   revoke.onclick = () => control("revoke");
   again.onclick = () => control("regenerate");
@@ -96,13 +131,21 @@ export function createChatPanel(control) {
       shownPage = page;
     }
     status.textContent = !granted ? "Access revoked" : last ? label(last.state) : "Ready";
-    input.disabled = revoke.hidden = !granted;
+    input.disabled = editor.disabled = revoke.hidden = !granted;
+    if (editing && (!granted || last?.id !== editing)) {
+      const focused = editor.matches(":focus") || send.matches(":focus");
+      setEditing(null);
+      if (focused) input.focus();
+    }
     stop.hidden = !streaming;
     send.hidden = streaming || !granted;
     again.hidden = !granted || !last || streaming;
     undo.hidden = again.hidden || !snapshot.canUndo;
     restore.hidden = again.hidden || !snapshot.canRestore;
-    again.disabled = undo.disabled = restore.disabled = busy || !samePage;
+    edit.hidden = again.hidden;
+    edit.disabled = !editing && (busy || !samePage);
+    undo.disabled = restore.disabled = busy || !samePage;
+    again.disabled = Boolean(editing) || busy || !samePage;
     blocked = busy;
     syncSend();
   }

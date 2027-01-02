@@ -1465,6 +1465,84 @@ async function run(engine, origin) {
     await expect(x).toHaveValue("180");
     console.log("Undo reported once, Restore reported before the follow-up move and user prompts stayed clean");
 
+    async function verifyResend() {
+      await byId("tabbar-new").click();
+      const edited = await design();
+      await attach("edit", edited.id);
+      const note = marker + "The user undid these edits of yours. What they created or changed is back to how it was " +
+        "before them, whatever their results say:\n- move (one)";
+      await prompt.fill("Move card");
+      await button("Send").click();
+      const original = await turn("edit");
+      await original.commit("one", move(edited, 180));
+      await original.done();
+      await settled(edited.id, 1);
+      await button("Undo reply").click();
+      await checkRevision(3);
+      await prompt.fill("Read");
+      await button("Send").click();
+      const read = await turn("edit");
+      assert.equal(read.open.prompt, "Read" + note);
+      await read.done();
+      await settled(edited.id, 2);
+      await prompt.fill("Keep draft");
+      const editor = chat.getByRole("textbox", { name: "Edit message", exact: true });
+      await button("Edit message").click();
+      await expect(editor).toBeFocused();
+      await expect(editor).toHaveValue("Read");
+      await editor.fill("  ");
+      await expect(button("Resend")).toBeDisabled();
+      await editor.press("Escape");
+      await expect(editor).toBeHidden();
+      await expect(prompt).toHaveValue("Keep draft");
+      await expect(prompt).toBeFocused();
+      async function resend(message, revision, position) {
+        const previous = (await state(edited.id)).conversation.at(-1);
+        await button("Edit message").click();
+        await expect(editor).toHaveValue(previous.prompt);
+        await expect(button("Regenerate")).toBeDisabled();
+        await editor.fill(message);
+        if (revision === 4) {
+          await shot("edit-message");
+          await editor.press("Enter");
+        } else await button("Resend").click();
+        const response = await turn("edit");
+        assert.equal(response.open.prompt, message + note);
+        await checkRevision(revision - 1);
+        await expect(button("Edit message")).toBeHidden();
+        await response.commit("replacement", move(edited, position));
+        await response.done();
+        await settled(edited.id, 2);
+        await checkRevision(revision);
+        await expect(x).toHaveValue(String(position));
+        await expect(prompt).toHaveValue("Keep draft");
+        const turns = (await state(edited.id)).conversation;
+        assert.deepEqual(turns.map(turn => turn.prompt), ["Move card", message]);
+        assert.notEqual(turns[1].id, previous.id);
+        await expect(latest).toContainText(message);
+        await expect(chat).not.toContainText("Document changes since");
+      }
+      await resend("Move farther", 4, 224);
+      await resend("Move right", 6, 320);
+      await shot("edit-replaced");
+      await button("Undo reply").click();
+      await checkRevision(7);
+      await expect(x).toHaveValue("40");
+      await button("Restore reply").click();
+      await checkRevision(8);
+      await expect(x).toHaveValue("320");
+      await x.fill("96");
+      await x.press("Enter");
+      await checkRevision(9);
+      await resend("Move back", 10, 288);
+      await button("Undo reply").click();
+      await checkRevision(11);
+      await expect(x).toHaveValue("96");
+      await shot("edit-manual");
+      console.log("Edited latest prompt, rebuilt Undo note, kept draft and preserved the manual edit at X 96");
+    }
+    await verifyResend();
+
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");
   } finally {

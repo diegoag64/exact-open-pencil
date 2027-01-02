@@ -49,6 +49,8 @@ final class AgentChat: NSView, NSTextViewDelegate {
         else if !event.isARepeat { chat?.submit() }
       case 53 where chat?.stop.isHidden == false:
         chat?.stop.performClick(nil)
+      case 53 where chat?.editing != nil:
+        chat?.edit.performClick(nil)
       default: super.keyDown(with: event)
       }
     }
@@ -70,13 +72,17 @@ final class AgentChat: NSView, NSTextViewDelegate {
   private let history = Transcript.scrollableTextView()
   lazy var transcript = history.documentView as! Transcript
   private let editor = NSScrollView()
-  let input = Composer()
+  private let draft = Composer()
+  private let replacement = Composer()
+  private var editing: String?
+  var input: Composer { editing == nil ? draft : replacement }
   let send = Button(title: "Send", target: nil, action: nil)
   let stop = Button(title: "Stop", target: nil, action: nil)
   let revoke = Button(title: "Revoke access", target: nil, action: nil)
   let undo = Button(title: "Undo reply", target: nil, action: nil)
   let restore = Button(title: "Restore reply", target: nil, action: nil)
   let again = Button(title: "Regenerate", target: nil, action: nil)
+  let edit = Button(title: "Edit message", target: nil, action: nil)
   private var pending = false
   private var failed = false
   override var isFlipped: Bool { true }
@@ -84,7 +90,7 @@ final class AgentChat: NSView, NSTextViewDelegate {
   var stops: [NSView] {
     var views: [NSView] = [transcript]
     if input.isEditable { views.append(input) }
-    for button in [send, stop, undo, restore, again, revoke] where !button.isHidden && button.isEnabled {
+    for button in [send, stop, undo, restore, edit, again, revoke] where !button.isHidden && button.isEnabled {
       views.append(button)
     }
     return views
@@ -112,18 +118,21 @@ final class AgentChat: NSView, NSTextViewDelegate {
     editor.borderType = .bezelBorder
     editor.hasVerticalScroller = true
     editor.autohidesScrollers = true
-    input.chat = self
-    input.isRichText = false
-    input.allowsUndo = true
-    input.font = .systemFont(ofSize: 13)
-    input.textContainerInset = NSSize(width: 2, height: 5)
-    input.autoresizingMask = [.width]
-    input.frame.size = editor.contentSize
-    input.delegate = self
-    input.setAccessibilityLabel("Message")
+    for field in [draft, replacement] {
+      field.chat = self
+      field.isRichText = false
+      field.allowsUndo = true
+      field.font = .systemFont(ofSize: 13)
+      field.textContainerInset = NSSize(width: 2, height: 5)
+      field.autoresizingMask = [.width]
+      field.frame.size = editor.contentSize
+      field.delegate = self
+    }
+    draft.setAccessibilityLabel("Message")
+    replacement.setAccessibilityLabel("Edit message")
     editor.documentView = input
     for view in [heading, status, history, editor] as [NSView] { addSubview(view) }
-    for button in [send, stop, revoke, undo, restore, again] {
+    for button in [send, stop, revoke, undo, restore, again, edit] {
       button.chat = self
       button.controlSize = .small
       button.bezelStyle = .rounded
@@ -149,18 +158,34 @@ final class AgentChat: NSView, NSTextViewDelegate {
 
   private func syncSend() {
     send.isEnabled = !pending && board?.busy == false && !send.isHidden &&
+      (editing == nil || agent?.state?.conversation.last?.page == board?.state?.page) &&
       !prompt.isEmpty && input.string.utf16.count <= 65536
+  }
+
+  private func setEditing(_ turn: AgentState.Turn?) {
+    let focused = window?.firstResponder === input
+    editing = turn?.id
+    replacement.string = turn?.prompt ?? ""
+    replacement.undoManager?.removeAllActions()
+    editor.documentView = input
+    edit.title = editing == nil ? "Edit message" : "Cancel"
+    send.title = editing == nil ? "Send" : "Resend"
+    if focused { window?.makeFirstResponder(input) }
   }
 
   private func submit() {
     guard send.isEnabled, !input.hasMarkedText() else { return }
-    perform("send", draft: input.string)
+    perform(editing == nil ? "send" : "resend", draft: input.string, replyId: editing)
   }
 
   @objc private func press(_ sender: NSButton) {
     guard sender.isEnabled, !sender.isHidden else { return }
     switch sender {
     case send: submit()
+    case edit:
+      setEditing(editing == nil ? agent?.state?.conversation.last : nil)
+      syncControls()
+      window?.makeFirstResponder(input)
     case stop: perform("stop")
     case revoke: perform("revoke")
     case undo: perform("undo", replyId: undo.replyId)
@@ -179,7 +204,7 @@ final class AgentChat: NSView, NSTextViewDelegate {
     Task { @MainActor in
       do {
         try await agent.control(action, prompt: message, replyId: replyId)
-        if let draft, input.string == draft {
+        if action == "send", let draft, input.string == draft {
           input.string = ""
           input.undoManager?.removeAllActions()
         }
@@ -200,6 +225,7 @@ final class AgentChat: NSView, NSTextViewDelegate {
     guard let snapshot = agent?.state, let document = board?.state else { return }
     let last = snapshot.conversation.last
     let streaming = last?.state == "streaming"
+    if let editing, !snapshot.granted || editing != last?.id { setEditing(nil) }
     status.stringValue = failed ? "Action failed" : !snapshot.granted ? "Access revoked" :
       last.map { label($0.state) } ?? "Ready"
     input.isEditable = snapshot.granted
@@ -227,11 +253,14 @@ final class AgentChat: NSView, NSTextViewDelegate {
     historyAction(restore, "Restore", snapshot.restoreReplyId)
     // A partially undone reply can offer both directions.
     let both = !undo.isHidden && !restore.isHidden
-    history.frame.size.height = both ? 74 : 100
+    history.frame.size.height = again.isHidden ? 100 : 74
+    edit.frame = CGRect(x: both ? 84 : -3, y: 102, width: both ? 91 : 178, height: 26)
     undo.frame.origin.y = both ? 102 : 128
     again.frame.origin.x = restore.isHidden ? 84 : 90
     again.frame.size.width = restore.isHidden ? 91 : 85
-    again.isEnabled = !pending && board?.busy == false && last?.page == document.page
+    edit.isHidden = again.isHidden
+    edit.isEnabled = !pending && (editing != nil || (board?.busy == false && last?.page == document.page))
+    again.isEnabled = editing == nil && !pending && board?.busy == false && last?.page == document.page
     syncSend()
   }
 
