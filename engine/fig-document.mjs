@@ -582,10 +582,11 @@ function frameShape(node) {
   return !node.internalOnly && !node.isMask && (node.type === "RECTANGLE" || node.type === "BOOLEAN_OPERATION");
 }
 
-function supportedCardChildren(children, auto, nestedFrames = false) {
+// Selection can descend into more layouts than whole-frame dragging supports.
+function supportedCardChildren(children, selectionPage) {
   return children.every(c => !c.internalOnly && !c.isMask &&
-    (auto ? (c.type === "RECTANGLE" || (c.type === "TEXT" && !c.skew) ||
-      (nestedFrames && simpleFrame(c))) : frameShape(c)));
+    (c.type === "RECTANGLE" || (c.type === "TEXT" && !c.skew) ||
+      (selectionPage && (simpleFrame(c) || frameLibraryInstance(graph, c, selectionPage)))));
 }
 
 function canvasSpacingFrame(node, page) {
@@ -674,7 +675,7 @@ function canvasPaddingMarks(node) {
 function movableFrame(node, scene) {
   return wholePageFrame(node, scene) || (node?.visible && !node.locked &&
     node.layoutMode !== "NONE" && simpleFrame(node) && scene.getNode(node.parentId)?.type === "CANVAS" &&
-    supportedCardChildren(scene.getChildren(node.id), true));
+    supportedCardChildren(scene.getChildren(node.id)));
 }
 
 function shapeFrame(node, scene) {
@@ -999,7 +1000,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       const children = graph.getChildren(n.id);
       const hasVector = !auto && plainFrame(n) && children.some(clipboardFrameVector);
       const hasLibraryInstance = !auto && children.some(c => frameLibraryInstance(graph, c, n.parentId));
-      const contents = auto ? (supportedCardChildren(children, true, true) ? children : []) : children.filter(c =>
+      const contents = auto ? (supportedCardChildren(children, n.parentId) ? children : []) : children.filter(c =>
         frameShape(c) || frameLibraryInstance(graph, c, n.parentId) || (plainFrame(n) && clipboardFrameChild(c)) ||
         (plainFrame(n) && c.type === "TEXT" && !c.skew && !c.isMask && !c.internalOnly) ||
         (hasLibraryInstance && simpleFrame(c) && !c.childIds.length && c.layoutMode === "NONE") ||

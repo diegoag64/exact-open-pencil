@@ -78,7 +78,8 @@ export function plainFrame(frame) {
 export function frameLibraryInstance(graph, node, page) {
   if (node.type !== "INSTANCE" || node.isMask || node.internalOnly || isTransformed(node)) return false;
   const frame = graph.getNode(node.parentId);
-  return frame?.type === "FRAME" && frame.parentId === page && frame.layoutMode === "NONE" &&
+  return frame?.type === "FRAME" && frame.parentId === page &&
+    (frame.layoutMode === "NONE" || frame.layoutMode === "HORIZONTAL") &&
     !frame.isMask && !frame.internalOnly && !isTransformed(frame) && !!libraryIdentityForComponent(graph, node.componentId);
 }
 

@@ -27912,10 +27912,12 @@ async function updateLibrary(browser, engine) {
     if (engine === "chromium" && process.env.PENCIL_COMMAND_PADDING_PNG)
       await tab.screenshot({ path: process.env.PENCIL_COMMAND_PADDING_PNG });
 
-    for (const [consumer, publication, framed] of [
-      ["library-swap.fig", "cards-v2.fig", false],
-      ["framed-swap.fig", "framed-v2.fig", true],
+    for (const [consumer, publication, placement] of [
+      ["library-swap.fig", "cards-v2.fig", "page"],
+      ["framed-swap.fig", "framed-v2.fig", "plain"],
+      ["horizontal-swap.fig", "horizontal-v2.fig", "horizontal"],
     ]) {
+      const framed = placement !== "page";
       await choose(tab.getByTestId("open"), "open-fig-file", consumer);
       await ready(0);
       await expect(tab.getByTestId("document")).toContainText(consumer);
@@ -27927,8 +27929,22 @@ async function updateLibrary(browser, engine) {
           return ["Edited card", "Inherited card"].map(name => rows.find(row => row.name === name).width);
         }, framed);
         assert.deepEqual(dimensions, [width, width]);
-        if (framed) {
+        if (placement === "horizontal") {
+          const boxes = await tab.evaluate(() => ["Editable frame", "Locked frame"].map(name => {
+            const frame = window.libraryProjection.find(row => row.name === name);
+            return [frame.width, frame.height, ...frame.contents.map(child =>
+              [child.name, child.x - frame.x, child.y - frame.y, child.width, child.height])];
+          }));
+          assert.deepEqual(boxes, [
+            [width + 56, 124, ["Edited card", 12, 12, width, 100], ["Marker", width + 24, 12, 20, 100]],
+            [256, 124, ["Inherited card", 12, 12, width, 100], ["Fixed marker", width + 24, 12, 20, 100]],
+          ]);
+          const marker = tab.locator(".layers button[data-layer]").filter({ hasText: /^Marker$/ });
+          await clickCardPoint(width + 34, 60, marker);
+        }
+        if (placement === "plain")
           await expect(tab.locator(".layers button[data-layer]").filter({ hasText: /^Spacer$/ })).toBeVisible();
+        if (framed) {
           await inherited.click();
           await expect(icon).toHaveAccessibleName("Icon Inherited");
           await expect(icon).toBeDisabled();
@@ -27939,7 +27955,10 @@ async function updateLibrary(browser, engine) {
         await expect(icon).toBeEnabled();
         await expect(icon.locator("option:checked")).toHaveText("Local");
       };
-      if (framed) {
+      if (placement === "horizontal") {
+        await expect(card).toBeVisible();
+        await clickCardPoint(25, 50, card);
+      } else if (framed) {
         // Click the painted edge above Behind, outside the nested Button.
         await expect(card).toBeVisible();
         await clickCardPoint(25, 50, card);
@@ -27967,7 +27986,8 @@ async function updateLibrary(browser, engine) {
       await checkCards(184);
       await reopen(4, engine + "-updated-" + consumer);
       await checkCards(184);
-      const capturePath = framed ? process.env.PENCIL_FRAMED_SWAP_PNG : process.env.PENCIL_LIBRARY_SWAP_PNG;
+      const capturePath = placement === "horizontal" ? process.env.PENCIL_HORIZONTAL_SWAP_PNG :
+        framed ? process.env.PENCIL_FRAMED_SWAP_PNG : process.env.PENCIL_LIBRARY_SWAP_PNG;
       if (engine === "chromium" && capturePath) {
         await icon.scrollIntoViewIfNeeded();
         await tab.screenshot({ path: capturePath });

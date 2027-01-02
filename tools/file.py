@@ -891,6 +891,9 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, aurora_photo=
         subprocess.run([bun, "-e", (ROOT / "tools/session/library-swap.mjs").read_text(),
                         str(capture / "framed-swap.fig"), str(capture / "framed-v2.fig"), "framed",
                         str(capture / "framed-clear.fig")], cwd=SOURCE, check=True)
+        subprocess.run([bun, "-e", (ROOT / "tools/session/library-swap.mjs").read_text(),
+                        str(capture / "horizontal-swap.fig"), str(capture / "horizontal-v2.fig"), "horizontal"],
+                       cwd=SOURCE, check=True)
         text_fixture = (ROOT / "tools/session/component-text.mjs").read_text()
         subprocess.run([bun, "-e", text_fixture, "", str(capture / "bound-text.fig")], cwd=SOURCE, check=True)
         subprocess.run([bun, "-e", text_fixture, "", str(capture / "link-text.fig"), "unlinked"], cwd=SOURCE, check=True)
