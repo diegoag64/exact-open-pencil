@@ -171,7 +171,8 @@ try {
   else if (mode === "--boolean") await verifyBoolean();
   else if (mode === "--strokes") await verifyStrokes();
   else if (mode === "--effect-dependencies") await verifyEffect("drop-shadow", true);
-  else if (["--fill-style", "--stroke-style", "--gradient-style", "--radial-style"].includes(mode)) await verifyFillStyle();
+  else if (["--fill-style", "--stroke-style", "--gradient-style", "--radial-style",
+    "--angular-style", "--rotated-angular-style"].includes(mode)) await verifyFillStyle();
   else if (mode === "--bound-foreground-blur") await verifyEffect("foreground-blur");
   else if (mode === "--bound-background-blur") await verifyEffect("background-blur");
   else if (mode === "--bound-progressive-background-blur") await verifyEffect("progressive-background-blur");
@@ -1000,8 +1001,37 @@ try {
   }
 
   async function verifyFillStyle() {
-    const stroke = mode === "--stroke-style", radial = mode === "--radial-style";
-    const gradient = radial || mode === "--gradient-style";
+    const stroke = mode === "--stroke-style";
+    const red = [255, 0, 0, 255], blue = [0, 0, 255, 255], white = [255, 255, 255, 255];
+    const green = [0, 255, 0, 255];
+    // Straddle the starting ray below and above the center before and after a half-turn.
+    const seam = [[46, 90], [54, 90], [46, 10], [54, 10]];
+    const gradient = {
+      "--gradient-style": {
+        type: "GRADIENT_LINEAR",
+        transform: { m00: 2, m01: 0, m02: -0.25, m10: 0, m11: 1, m12: 0 },
+        points: [[10, 50], [37, 50], [65, 50]],
+        ramp: [red, green, blue],
+      },
+      "--radial-style": {
+        type: "GRADIENT_RADIAL",
+        transform: { m00: 1, m01: 0, m02: 0.125, m10: 0, m11: 2, m12: -0.25 },
+        points: [[37, 37], [62, 37], [91, 37], [37, 50], [37, 65]],
+        ramp: [red, green, blue, green, blue],
+      },
+      "--angular-style": {
+        type: "GRADIENT_ANGULAR",
+        transform: { m00: 0, m01: 1, m02: 0, m10: -1, m11: 0, m12: 1 },
+        points: seam,
+        ramp: [red, blue, green, green],
+      },
+      "--rotated-angular-style": {
+        type: "GRADIENT_ANGULAR",
+        transform: { m00: 0, m01: -1, m02: 1, m10: 1, m11: 0, m12: 0 },
+        points: seam,
+        ramp: [green, green, blue, red],
+      },
+    }[mode];
     const input = resolve(".parity/brand.fig");
     execFileSync(process.env.BUN || "bun", ["-e", `
       import { figFormat } from "@open-pencil/core/io";
@@ -1009,18 +1039,19 @@ try {
       const graph = new SceneGraph();
       const [page] = graph.getPages();
       const fills = [{ type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, visible: true, opacity: 1 }];
-      if (${gradient}) {
+      const gradient = ${JSON.stringify(gradient)};
+      if (gradient) {
         const red = fills[0].color, green = { ...red, r: 0, g: 1 }, blue = { ...red, r: 0, b: 1 };
         fills[0] = {
-          ...fills[0], type: ${radial} ? "GRADIENT_RADIAL" : "GRADIENT_LINEAR", gradientStops: [
+          ...fills[0], type: gradient.type, gradientStops: [
             { position: 0, color: red },
-            ...(${radial} ? [{ position: 0.125, color: red }] : []),
+            ...(gradient.type !== "GRADIENT_LINEAR" ? [{ position: 0.125, color: red }] : []),
             { position: 0.375, color: green },
-            { position: 0.625, color: green }, { position: 1, color: blue },
+            { position: 0.625, color: green },
+            ...(gradient.type === "GRADIENT_ANGULAR" ? [{ position: 0.875, color: blue }] : []),
+            { position: 1, color: blue },
           ],
-          gradientTransform: ${radial}
-            ? { m00: 1, m01: 0, m02: 0.125, m10: 0, m11: 2, m12: -0.25 }
-            : { m00: 2, m01: 0, m02: -0.25, m10: 0, m11: 1, m12: 0 },
+          gradientTransform: gradient.transform,
         };
       }
       const style = graph.createNode("RECTANGLE", page.id, {
@@ -1034,16 +1065,14 @@ try {
         strokes: [{ ...fills[0], weight: 12, align: "INSIDE" }], strokeStyleId: style.source.id,
       } : shared;
       graph.createNode("RECTANGLE", page.id, { name: "Peer", x: 140, ...peer });
-      if (!${gradient}) graph.createVariable("Blue", "COLOR", graph.createCollection("Palette").id, { r: 0, g: 0, b: 1, a: 1 });
+      if (!gradient) graph.createVariable("Blue", "COLOR", graph.createCollection("Palette").id, { r: 0, g: 0, b: 1, a: 1 });
       await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
     `, input], { cwd: source, stdio: "inherit" });
     await drop([{ name: "Brand.fig", bytes: await readFile(input, "base64") }]);
     await page.locator("#workspace-tabs").getByRole("button", { name: /^Brand\.fig/ }).waitFor();
     const initial = await snapshot(0);
-    // Sample the radial center and the middle and outside of each unequal axis.
-    const rampPoints = radial ? [[37, 37], [62, 37], [91, 37], [37, 50], [37, 65]] : [[10, 50], [37, 50], [65, 50]];
     const samples = gradient
-      ? [0, 140].flatMap(offset => rampPoints.map(([x, y]) => [x + offset, y]))
+      ? [0, 140].flatMap(offset => gradient.points.map(([x, y]) => [x + offset, y]))
       : (stroke ? [50, 141, 151, 152, 190] : [50, 190]).map(x => [x, 50]);
     const colors = () => canvas.evaluate((element, samples) => {
       const ctx = element.getContext("2d");
@@ -1052,11 +1081,8 @@ try {
         return [...ctx.getImageData(Math.round(spot.x), Math.round(spot.y), 1, 1).data];
       });
     }, samples);
-    const red = [255, 0, 0, 255], blue = [0, 0, 255, 255], white = [255, 255, 255, 255];
-    const green = [0, 255, 0, 255];
-    const ramp = radial ? [red, green, blue, green, blue] : [red, green, blue];
     const solid = (fill, peer) => stroke ? [fill, peer, peer, white, white] : [fill, peer];
-    const original = gradient ? [...ramp, ...ramp] : solid(red, red);
+    const original = gradient ? [...gradient.ramp, ...gradient.ramp] : solid(red, red);
     const check = expected => expect.poll(colors).toEqual(expected);
     await check(original);
     await canvas.press(mod + "+a");
