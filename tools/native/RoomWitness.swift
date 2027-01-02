@@ -4021,6 +4021,49 @@ extension Board {
     }
     print("PASS native pin Copy text kept exact bodies, focus and drafts through peer changes")
 
+    _ = try await waitForMarker("browser-delete-held.txt")
+    try dispatch(openMenu("Resolve"))
+    try await checkMenu("menu-pending-browser-resolved", resolved: true)
+    try dispatch(openMenu("Reopen"))
+    try await checkMenu("menu-pending-browser-reopened", resolved: false)
+
+    let showResolved = try button("room-show-resolved")
+    showResolved.performClick(nil)
+    let lateDelete = try askPinDelete(updated)
+    guard let alert = pinDeletion?.alert, !showResolvedRoomComments, let beforeResolve = revision
+    else { throw Failure("Missing native Delete with resolved pins hidden") }
+    try writeMarker("native-delete-held.txt")
+    try await untilRoom("Missing browser Resolve during native Delete") {
+      !busy && state?.revision == beforeResolve + 1 && state?.dirty == true &&
+        room?.comments?.threads.first?.resolved == true
+    }
+    let hiddenPins = roomPins(in: singlePane, index: 0, page: updated.pageId, pan: .zero)
+    guard pinDeletion == nil, window.firstResponder === self, selectedRoomPin == nil,
+          hiddenPins.pins.isEmpty, hiddenPins.counts.isEmpty, listedRoomComments == [folio],
+          !list.string.contains(updated.text), picker.indexOfSelectedItem == 0,
+          reply.isHiddenOrHasHiddenAncestor, composer.stringValue == "Native page draft"
+    else { throw Failure("Peer Resolve left native Delete or its target active, or lost focus or draft") }
+    try await save("menu-pending-native-resolved", capturePNG: true)
+    try await untilRoom("Missing browser Reopen after native Delete") {
+      !busy && state?.revision == beforeResolve + 2 && state?.dirty == true &&
+        room?.comments?.threads == [updated, folio]
+    }
+    // Keep the weakly captured alert alive so a late response tests invalidation.
+    withExtendedLifetime(alert) { lateDelete(.alertSecondButtonReturn) }
+    guard !busy, pinDeletion == nil, let reopened = state, reopened.revision == beforeResolve + 2,
+          reopened.visit == visit, reopened.page == updated.pageId, reopened.selection.isEmpty,
+          reopened.paneCameras == [PaneCamera(x: layer.x, y: layer.y, zoom: 1.5)],
+          reopened.undo == clean.undo, reopened.redo == clean.redo, listedRoomComments == [updated, folio]
+    else { throw Failure("Late native Delete changed the reopened thread, view or history") }
+    try await chooseRoomThread(updated.text, picker: picker)
+    guard selectedRoomPin?.thread == updated.id, let editor = reply.currentEditor() as? NSTextView,
+          window.firstResponder === editor, editor.string == "Keep native reply",
+          composer.stringValue == "Native page draft"
+    else { throw Failure("Reopened native pin lost Reply focus or drafts") }
+    try await save("menu-pending-native-reopened", capturePNG: true)
+    showResolved.performClick(nil)
+    print("PASS native invalidated pending Delete across peer Resolve and Reopen")
+
     func deletePin(_ target: RoomComment, actor: String, pageDraft: String, replyDraft: String) async throws {
       let stage = "menu-delete-" + actor
       let remaining = actor == "browser" ? [folio] : []

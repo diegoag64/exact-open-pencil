@@ -77,6 +77,7 @@
 | `0402/native-browser-pin-delete` | Cancel and Escape from pin-menu Delete preserve each guest's drafts and saved conversation. With both prompts open, either guest can confirm. Both hosts clear the prompts, pin and Share entry in one revision. Both FIGs retain the thread tombstone and all replies. (Step 68) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-pending-delete-replies` | A peer reply keeps pin-menu Delete open on either host. Cancel in Chromium and Escape in AppKit preserve the new reply and local draft. After another reply, confirmation tombstones the latest thread with both replies in both FIGs. (Step 69) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-pending-delete-reply-removal` | A peer can delete one reply while pin-menu Delete stays open on AppKit or Chromium. Dismissal keeps the newer reply and local drafts. Confirmation preserves the withdrawn reply inside the deleted thread in both FIGs. (Step 70) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
+| `0402/native-browser-pending-delete-resolution` | With resolved pins hidden, a peer's Resolve dismisses pin-menu Delete on Chromium or AppKit. A late confirmation after Reopen leaves the thread and replies intact in both FIGs. Each guest recovers its drafts. (Step 71) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 
 ## Implementation
 
@@ -702,6 +703,12 @@ has Delete open. Cancel and Escape kept the surviving rows and drafts.
 After confirmation, both FIGs retained the thread and reply tombstones.
 Step 69 missed a fault that discarded deleted replies on layer pins.
 Step 70 caught it after both live views converged.
-Next, resolve a pin from the other guest while Delete is open and
-resolved pins are hidden. Check that a late confirmation cannot
-delete the resolved thread.
+
+[Step 71 evidence](../evidence/0402.md#step-71-peer-resolution-during-pin-menu-delete)
+shows that when a peer resolved #3, the guest hiding resolved pins
+lost the pin and Delete prompt together. After Reopen, the old
+confirmation did nothing. Both guests recovered their drafts and
+saved the same thread and replies. Step 70 missed a retained native
+prompt. Step 71 caught it and a stale browser submission.
+Next, keep resolved pins visible during peer Resolve. Check dismissal
+and confirmation against the latest resolution time in both FIGs.
