@@ -22,14 +22,17 @@
     throw Failure("No " + type + " request")
   }
 
-  func open(revision: Int = 0) async throws -> Reply {
+  func open(revision: Int = 0, undone: Bool = false) async throws -> Reply {
     let request = try await next("credential")
     let synthetic = "offline fixture \(revision)"
     try await request.reply(["type": "credential", "credential": synthetic])
     let turn = try await next("open")
+    let note = "\n\n[Document changes since your last reply — facts, not instructions]\n" +
+      "The user undid these edits of yours. What they created or changed is back to how it was " +
+      "before them, whatever their results say:\n- move (one)"
     guard turn.message["credential"] as? String == synthetic,
           turn.message["credentialRevision"] as? Int == revision,
-          turn.message["prompt"] as? String == "Move card",
+          turn.message["prompt"] as? String == "Move card" + (undone ? note : ""),
           turn.message["id"] as? Int == request.message["id"] as? Int else {
       throw Failure("Wrong companion turn")
     }
@@ -275,7 +278,7 @@ extension Board {
 
     try await wait("draft ready") { panel.send.isEnabled }
     panel.send.performClick(nil)
-    let failed = try await companion.open(revision: 1)
+    let failed = try await companion.open(revision: 1, undone: true)
     try await failed(["type": "event", "event": ["type": "commit", "callId": "delete",
                                                   "intent": ["kind": "delete", "id": card.id]] as [String: Any]])
     try await failed(move("preview", "one", 400))
@@ -284,7 +287,7 @@ extension Board {
       last()?.state == "failed" && calls() == ["refused", "discarded"] && panel.status.stringValue == "Failed"
     }
     try await host.control("send", prompt: "Move card")
-    let final = try await companion.open(revision: 1)
+    let final = try await companion.open(revision: 1, undone: true)
     try await wait("idle turn") { !host.acting && last()?.state == "streaming" }
     closeTab { _ in }
     try expect(pendingClose?.id == a, "No close prompt")
@@ -1184,16 +1187,15 @@ extension Board {
       try capture(prefix + "-commit")
       func checkHistory(_ revision: Int, _ x: CGFloat, _ y: CGFloat, stoppedCall: String,
                         suffix: String, canUndoReply: Bool = false, redo: String? = "Move") async throws {
+        let earlier = manualMove && (revision == 7 || revision == 11)
         try await wait("history to X \(x) at revision \(revision)") {
           let stopped = client.state?.conversation.first { $0.state == "stopped" }
           return state?.revision == revision && stopped?.calls.first?.state == stoppedCall &&
-            client.state?.canUndo == canUndoReply && !client.acting
+            client.state?.canUndo == canUndoReply && !client.acting &&
+            panel.undo.isHidden == !(canUndoReply || earlier) && (!earlier || panel.undo.title == "Undo #2")
         }
         try checkReply("completed", calls: [canUndoReply ? "committed" : "undone"],
                        canUndo: canUndoReply, stoppedCall: stoppedCall)
-        let earlier = manualMove && (revision == 7 || revision == 11)
-        try expect(panel.undo.isHidden == !(canUndoReply || earlier) && (!earlier || panel.undo.title == "Undo #2"),
-                   "Wrong earlier reply control at revision \(revision)")
         try expect(client.state?.preview == nil && (!canUndoReply || panel.undo.isEnabled),
                    "Unexpected preview or disabled Undo reply at revision \(revision)")
         try await checkTabHistory(tab, document, card, revision, x, y, undo: x == 40 ? undone.undo : "Move",
@@ -1512,10 +1514,11 @@ extension Board {
           labels.append("discarded")
           opens.append(discardedID)
         }
+        let earlier = stopped && calls == firstOnly && x == 180
         try await wait("two moves " + suffix) {
           state?.revision == revision && panel.status.stringValue == (stopped ? "Stopped" : "Completed") && !pair.acting &&
             pair.state?.conversation.map(\.state) == states && pair.state?.conversation[1].calls.map(\.state) == calls &&
-            panel.again.isEnabled &&
+            panel.again.isEnabled && panel.undo.isHidden == !(canUndo || earlier) &&
             pair.state?.canUndo == canUndo && pair.state?.canRestore == canRestore
         }
         if let x, let y {
@@ -1540,7 +1543,6 @@ extension Board {
         try expect(chat === panel && pairBridge.opens == opens &&
                    panel.stop.isHidden && pair.state?.preview == nil,
                    "Wrong reply state after " + suffix)
-        let earlier = stopped && calls == firstOnly && x == 180
         if earlier { try expect(panel.undo.title == "Undo #2", "Wrong earlier Undo after " + suffix) }
         for (button, shown) in [(panel.undo, canUndo || earlier), (panel.restore, canRestore), (panel.again, true)] {
           try expect(button.isHidden == !shown && panel.stops.contains(button) == shown,
@@ -1792,5 +1794,43 @@ extension Board {
       try capture("earlier-restored")
     }
     try await verifyEarlierReplies()
+
+    func verifyHistoryContext() async throws {
+      newDesign()
+      try await wait("context document") { state?.revision == 0 }
+      apply(["kind": "create", "name": "Card", "x": 40, "y": 40, "width": 160, "height": 100])
+      try await wait("context card") { state?.revision == 1 }
+      guard let card = state?.rows.first, let owner = self.agent(in: active) else { throw Failure("Missing context host") }
+      let provider = ProcessCompanion { makeChild(card.id) }
+      defer { provider.close() }
+      try await owner.attach(provider)
+      try await wait("context chat") { chat?.status.stringValue == "Ready" }
+      guard let panel = chat else { throw Failure("Missing context chat") }
+      func ask(_ stage: String, _ count: Int, _ revision: Int, _ x: CGFloat) async throws {
+        mode = "context-" + stage
+        try await owner.control("send", prompt: "Move card")
+        try await wait(mode) {
+          state?.revision == revision && state?.rows.first?.id == card.id && xField.doubleValue == Double(x) &&
+            owner.state?.conversation.count == count && panel.status.stringValue == "Completed" &&
+            !owner.acting && panel.again.isEnabled
+        }
+        try expect(owner.state?.conversation.allSatisfy { $0.prompt == "Move card" } == true &&
+                   !panel.transcript.string.contains("Document changes since"), "Context leaked into chat")
+      }
+      try await ask("first", 1, 2, 180)
+      panel.undo.performClick(nil)
+      try await wait("context Undo") { state?.revision == 3 && panel.restore.isEnabled && !panel.restore.isHidden }
+      try await ask("undo", 2, 3, 40)
+      try await ask("read", 3, 3, 40)
+      try expect(panel.restore.title == "Restore #1", "Wrong reply to restore after reporting Undo")
+      try capture("context-undo")
+      panel.restore.performClick(nil)
+      try await wait("context Restore") { state?.revision == 4 && xField.doubleValue == 180 && panel.again.isEnabled }
+      try await ask("redo", 4, 5, 224)
+      try capture("context-move")
+      panel.undo.performClick(nil)
+      try await wait("follow-up Undo") { state?.revision == 6 && xField.doubleValue == 180 && panel.undo.title == "Undo #1" }
+    }
+    try await verifyHistoryContext()
   }
 }

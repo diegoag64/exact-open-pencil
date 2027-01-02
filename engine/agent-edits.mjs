@@ -1,3 +1,4 @@
+import { appendUndoneCallsContext } from "agent-context";
 import { redactText } from "./redact.mjs";
 
 const stopped = Symbol();
@@ -104,7 +105,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
       // Stop or disconnect during validation cancels the call before execution.
       if (current !== turn) return;
     }
-    const call = prior ?? { requestId: crypto.randomUUID(), tool: "move" };
+    const call = prior ?? { requestId: crypto.randomUUID(), tool: "move", toolCallId: callId };
     turn.calls.set(callId, call);
     const state = view.sync(-1);
     const reason = scope(turn, state);
@@ -151,14 +152,43 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     return { failed: call.state === "refused" };
   }
 
-  function send(prompt) {
+  function historyChanges() {
+    const changes = { undone: [], redone: [] };
+    for (const turn of conversation) {
+      if (turn.replaced) continue;
+      for (const call of turn.edits) {
+        const undone = callState(call) === "undone";
+        if (undone === Boolean(call.reportedUndone)) continue;
+        if (undone) changes.undone.push(call);
+        else changes.redone.push(call);
+      }
+    }
+    return changes;
+  }
+
+  function modelPrompt(turn) {
+    // The companion supplies IDs. Keep references on one line and avoid
+    // echoing credentials to the next provider.
+    function reference({ tool, toolCallId }) {
+      const id = /^[\w.:-]+$/.test(toolCallId) ? safeText(toolCallId) : "[redacted]";
+      return { tool, toolCallId: id };
+    }
+    return appendUndoneCallsContext(turn.prompt, {
+      undone: turn.report.undone.map(reference),
+      redone: turn.report.redone.map(reference),
+    });
+  }
+
+  function start(prompt, replacing) {
     if (typeof prompt !== "string" || !prompt || prompt.length > maxText) throw new TypeError("Invalid agent prompt");
     if (!granted || current) return Promise.resolve(false);
     const target = view.sync(-1);
     if (target.reason) return Promise.resolve(false);
     const controller = new AbortController();
+    // Regenerate replays the user request, including its original note.
+    const report = replacing ? replacing.report : historyChanges();
     const turn = { id: crypto.randomUUID(), target, controller, signal: controller.signal, state: "streaming",
-      calls: new Map(), edits: [], prompt, text: "" };
+      calls: new Map(), edits: [], prompt, report, text: "" };
     remember(conversation, turn);
     current = turn;
     return run(turn, credentialRevision);
@@ -173,7 +203,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
       if (credential === stopped || signal.aborted) return false;
       if (typeof credential === "string" && credential) secrets.add(credential);
       const stream = await untilStop(signal, () => openStream({
-        credential, credentialRevision: revision, prompt: turn.prompt, signal,
+        credential, credentialRevision: revision, prompt: modelPrompt(turn), signal,
       }));
       if (stream === stopped || signal.aborted) return false;
       iterator = stream[Symbol.asyncIterator]();
@@ -183,6 +213,11 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
         if (next.done) {
           exhausted = true;
           const reason = scope(turn, view.sync(-1));
+          // Acknowledge the snapshot sent, even if document Undo ran mid-stream.
+          if (!reason) {
+            for (const call of turn.report.undone) call.reportedUndone = true;
+            for (const call of turn.report.redone) call.reportedUndone = false;
+          }
           finish(turn, reason ?? "completed", reason);
           return !reason;
         }
@@ -233,15 +268,19 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
   }
 
   return {
-    send, undo,
+    send: prompt => start(prompt),
+    undo,
     restore(visible = view, id) {
       return view.redoSteps(replySteps(reply(id), visible.sync(-1), "undone"));
     },
     regenerate() {
       if (!granted || current || !conversation.length) return Promise.resolve(false);
-      const { prompt } = conversation.at(-1);
+      const last = conversation.at(-1);
       undo();
-      return send(prompt);
+      // A manual edit can block rollback. Keep tracking any surviving reply,
+      // but omit a fully reverted reply even if the user undid it earlier.
+      last.replaced = last.edits.every(call => callState(call) === "undone");
+      return start(last.prompt, last);
     },
     stop() {
       if (current) finish(current, "stopped");
