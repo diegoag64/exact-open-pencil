@@ -580,6 +580,13 @@ async function checkRoomCursor(host, guest) {
   });
   await expect.poll(location).toEqual({ ...expected, dx: 64, dy: -40 });
   await host.evaluate(() => workspace.navigate(0, { x: 80, y: 60, zoom: 1 }));
+  await host.mouse.move(x + 16, y - 10);
+  await host.mouse.down({ button: "middle" });
+  await host.mouse.move(x + 56, y + 10);
+  await host.keyboard.press("Escape");
+  await host.waitForFunction(() => !workspace.drag);
+  await host.mouse.up({ button: "middle" });
+  await expect.poll(location).toEqual({ ...expected, dx: 144, dy: 0 });
   await guest.evaluate(() => workspace.command("splitRight"));
   await expect(cursor).toHaveCount(2);
   await guest.evaluate(() => workspace.command("nextPage"));

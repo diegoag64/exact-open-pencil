@@ -3949,15 +3949,23 @@ class Workspace {
         if (pen || pathEdit || spacingEditor) this.paint();
         return;
       }
-      const { canvas, pointer, mapPane } = this.drag;
+      const { canvas, pointer, mapPane, pan, startX, startY } = this.drag;
       const capture = mapPane?.map ?? canvas;
       if (mapPane?.overview) delete mapPane.overview.grab;
-      if (this.drag.pan || this.drag.guideAxis || this.drag.resizeDraft || this.drag.canvasSpacing) canvas.style.cursor = "";
+      if (pan || this.drag.guideAxis || this.drag.resizeDraft || this.drag.canvasSpacing) canvas.style.cursor = "";
       this.drag.canvasSpacing?.preview?.raster?.bitmap.close();
       this.drag.nestedMove?.preview?.raster?.bitmap.close();
       this.drag.zoomTool?.cancel();
       this.drag = null;
       if (pointer !== undefined && capture.hasPointerCapture(pointer)) capture.releasePointerCapture(pointer);
+      if (pan && !mapPane && pointer !== undefined && this.tabs.get(this.active)?.room?.cursor?.point) {
+        // The pointer stays at the last client position when the camera snaps back.
+        const rect = canvas.getBoundingClientRect();
+        const offsetX = pan.left + startX - rect.left, offsetY = pan.top + startY - rect.top;
+        const inside = offsetX >= 0 && offsetX < rect.width && offsetY >= 0 && offsetY < rect.height;
+        const pane = this.panes[this.state.activePane ?? 0];
+        if (pane.canvas === canvas) this.publishRoomCursor(pane, inside ? { offsetX, offsetY } : null);
+      }
       this.paint();
     };
     this.cancelHiddenMove = () => {
@@ -15017,7 +15025,7 @@ class Workspace {
     };
     c.onpointermove = (e) => {
       if (this.behaviourPreview?.canvas === c) return;
-      // Project this sample through the pan it produces, not the preceding frame.
+      // Project this sample through the pan it produces.
       const drag = this.drag;
       if (drag?.pan && drag.canvas === c && drag.pointer === e.pointerId) {
         drag.pan.left = e.clientX - drag.startX;
