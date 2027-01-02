@@ -276,8 +276,10 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     regenerate() {
       if (!granted || current || !conversation.length) return Promise.resolve(false);
       const last = conversation.at(-1);
-      // A blocked rollback leaves the reply in history for later user edits.
-      last.replaced = undo();
+      undo();
+      // A manual edit can block rollback. Keep tracking any surviving reply,
+      // but omit a fully reverted reply even if the user undid it earlier.
+      last.replaced = last.edits.every(call => callState(call) === "undone");
       return start(last.prompt, last);
     },
     stop() {
