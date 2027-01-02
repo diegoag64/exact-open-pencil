@@ -1795,7 +1795,7 @@ extension Board {
     }
     try await verifyEarlierReplies()
 
-    func verifyHistoryContext() async throws {
+    func verifyHistoryContext(edit: Bool = false) async throws {
       newDesign()
       try await wait("context document") { state?.revision == 0 }
       apply(["kind": "create", "name": "Card", "x": 40, "y": 40, "width": 160, "height": 100])
@@ -1821,6 +1821,56 @@ extension Board {
       panel.undo.performClick(nil)
       try await wait("context Undo") { state?.revision == 3 && panel.restore.isEnabled && !panel.restore.isHidden }
       try await ask("undo", 2, 3, 40)
+      if edit {
+        panel.input.insertText("Keep draft", replacementRange: .init(location: 0, length: 0))
+        try expect(panel.stops.contains(panel.edit) && !panel.edit.frame.intersects(panel.restore.frame),
+                   "Edit message is inaccessible")
+        panel.edit.performClick(nil)
+        try expect(window.firstResponder === panel.input && panel.input.accessibilityLabel() == "Edit message" &&
+                   panel.input.string == "Move card" && panel.send.title == "Resend", "Missing prompt editor")
+        panel.input.selectAll(nil)
+        panel.input.insertText(" ", replacementRange: panel.input.selectedRange())
+        try expect(!panel.send.isEnabled, "Blank resend enabled")
+        press(53)
+        try expect(panel.input.string == "Keep draft" && panel.send.title == "Send", "Cancel lost the draft")
+        func resend(_ stage: String, _ message: String, _ revision: Int, _ x: Int) async throws {
+          let previous = owner.state?.conversation.last
+          panel.edit.performClick(nil)
+          try expect(panel.input.string == previous?.prompt && !panel.again.isEnabled, "Wrong prompt for editing")
+          if stage == "manual" {
+            panel.input.insertText(" left", replacementRange: .init(location: panel.input.string.utf16.count, length: 0))
+            try expect(!panel.send.isEnabled && panel.status.stringValue == "Replace [redacted]",
+                       "Resend accepted a redacted placeholder")
+          }
+          panel.input.selectAll(nil)
+          panel.input.insertText(message, replacementRange: panel.input.selectedRange())
+          if stage == "first" { try capture("edit-message") }
+          mode = "edit-" + stage
+          panel.send.performClick(nil)
+          try await wait(mode) {
+            state?.revision == revision && xField.doubleValue == Double(x) && panel.again.isEnabled &&
+              owner.state?.conversation.last?.state == "completed" && !owner.acting
+          }
+          let visible = stage == "again" ? "Move [redacted]" : message
+          try expect(owner.state?.conversation.map(\.prompt) == ["Move card", visible] &&
+                     owner.state?.conversation.last?.id != previous?.id && panel.input.string == "Keep draft" &&
+                     !panel.transcript.string.contains("Document changes since"), "Wrong replacement or draft")
+        }
+        try await resend("first", "Move farther", 4, 224)
+        try await resend("again", "Move token-blue", 6, 320)
+        try capture("edit-replaced")
+        panel.undo.performClick(nil)
+        try await wait("replacement Undo") { state?.revision == 7 && xField.doubleValue == 40 && panel.restore.isEnabled }
+        panel.restore.performClick(nil)
+        try await wait("replacement Restore") { state?.revision == 8 && xField.doubleValue == 320 && panel.edit.isEnabled }
+        try editCardX("96", id: card.id)
+        try await wait("manual edit before resend") { state?.revision == 9 && panel.undo.isHidden && panel.edit.isEnabled }
+        try await resend("manual", "Move back", 10, 288)
+        panel.undo.performClick(nil)
+        try await wait("manual move preserved") { state?.revision == 11 && xField.doubleValue == 96 && panel.undo.isHidden }
+        try capture("edit-manual")
+        return
+      }
       try await ask("read", 3, 3, 40)
       try expect(panel.restore.title == "Restore #1", "Wrong reply to restore after reporting Undo")
       try capture("context-undo")
@@ -1832,5 +1882,6 @@ extension Board {
       try await wait("follow-up Undo") { state?.revision == 6 && xField.doubleValue == 180 && panel.undo.title == "Undo #1" }
     }
     try await verifyHistoryContext()
+    try await verifyHistoryContext(edit: true)
   }
 }
