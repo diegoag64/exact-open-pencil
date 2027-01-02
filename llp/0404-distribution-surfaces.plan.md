@@ -51,6 +51,7 @@
 | `0404/native-tool-diagnostics` | AppKit records a committed move and a no-op as info, refusals and network errors as warnings and internal errors as errors. Settings shows only classified fields across relaunch. Previews, duplicate deliveries, reply undo and restore, stale replies and calls during opt-out add nothing. The synthetic HTTP sink stays silent. (Step 37) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/web-report-preview` | Web Settings previews a local problem note with the latest 50 retained synthetic runtime errors from this window at open, oldest first. Exclusion omits activity, Cancel and Escape discard the draft, and a fresh preview respects a clear in another window. Error text, stacks and identifiers stay out of the preview and the sink stays silent. (Step 38) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/native-report-preview` | AppKit Settings previews the latest 50 retained runtime errors from this window at open, oldest first, with only their source attribute. Exclusion omits activity. Cancel and Escape discard the draft and return focus. Clear and relaunch prevent stale activity on reopening. The native request sink stays silent. (Step 39) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
+| `0404/web-report-contact` | The local web preview omits blank contact, includes a trimmed valid address and suppresses invalid drafts. Clearing the field removes the address. Cancel, Escape and reload discard it. The diagnostic log and request sink receive no contact. (Step 40) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -454,7 +455,12 @@ IDs when the preview opens. The replay compares synthetic events
 with the JSON, excludes later and other recorders' events, checks
 focus and discards drafts across cancellation, clear and relaunch.
 
-Next open step (Step 40) is optional contact in the web preview.
-Compare blank, malformed and valid synthetic addresses against
-the pinned report dialog. Check reset, cancellation and the silent
-sink with only reserved example addresses.
+Step 40, [Optional web report contact](../evidence/0404.md#step-40-optional-web-report-contact),
+compares the local email field with the pinned dialog and builder.
+The web replay checks the syntax warning and the 254-character
+boundary independently. It clears contact, cancels drafts, clears
+the log in another window and reloads with the request sink silent.
+
+Next open step (Step 41) is optional contact in the AppKit preview.
+Compare the same synthetic drafts in the background package and
+verify cancellation, Clear, relaunch and the silent native sink.

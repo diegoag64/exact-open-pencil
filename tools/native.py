@@ -87,7 +87,8 @@ def package(work, out, test, scoped_files=False, automation=False, vectors=False
                     "--bundle", "--format=iife", "--global-name=Report",
                     "--alias:@=" + str(SOURCE / "src"),
                     "--banner:js=class TextEncoder { encode(s) { return { byteLength: unescape(encodeURIComponent(s)).length }; } }",
-                    "--outfile=" + str(assets / "report.js")], check=True)
+                    "--outfile=" + str(assets / "report.js")], check=True,
+                   env=dict(os.environ, NODE_PATH=str(SOURCE / "node_modules")))
     room_keys = {"share", "shareThisFile", "copyLink", "leaveRoom", "join", "pasteRoomLinkOrId",
                  "roomLink", "joiningTitle", "invalidRoomLink", "sharedFile",
                  "inThisRoom", "yourName", "enterYourName", "follow", "followingPerson", "stopFollowing"}
@@ -1708,7 +1709,7 @@ def verify_agents(product, folder, visual_out):
                  "agent-pair-resend-preview.png", "agent-pair-resend-commit.png", "agent-pair-resend-undo.png",
                  *(f"agent-pair-{timing}-{stage}.png"
                    for timing in ("cancel", "between", "after", "post-undo", "two-undos", "three-undos", "four-undos",
-                                  "recreated", "reedited")
+                                  "recreated", "reedited", "reedited-undo")
                    for stage in ("committed", "partial", "edited", "edit-undo", "lookup", "stopped",
                                  "waiting", "late", "preview", "cancelled", "delivered", "first-redo", "edit-redo")),
                  "agent-pair-after-manual-undo.png", "agent-pair-post-undo-manual-undo.png",
@@ -1720,9 +1721,10 @@ def verify_agents(product, folder, visual_out):
                    for timing in ("three-undos", "four-undos", "recreated")
                    for stage in ("initial-undo", "initial-redo")),
                  *(f"agent-pair-{timing}-{stage}.png"
-                   for timing in ("four-undos", "recreated", "reedited")
+                   for timing in ("four-undos", "recreated", "reedited", "reedited-undo")
                    for stage in ("creation-undo", "creation-redo")),
-                 *(f"agent-pair-reedited-{stage}.png"
+                 *(f"agent-pair-{timing}-{stage}.png"
+                   for timing in ("reedited", "reedited-undo")
                    for stage in ("manual-undo", "first-undo", "initial-undo", "fresh", "fresh-undo", "fresh-redo"))):
         assert (folder / name).stat().st_size > 0
         if visual_out:

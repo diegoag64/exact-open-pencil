@@ -452,8 +452,8 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       const property = moved ? "Other" : "Badge";
       const lightAssignments = other ? [["Badge", "Custom"], ["Other", other]] : [["Badge", "Custom"]];
       assert.deepEqual(result, {
-        defaults: [["Badge", "Basic"], ["Other", otherDefault]],
-        links: [["Badge"], [property], ["Other"]],
+        defaults: card?.deleted ? [["Badge", "Basic"]] : [["Badge", "Basic"], ["Other", otherDefault]],
+        links: card?.deleted ? [["Badge"], [], []] : [["Badge"], [property], ["Other"]],
         states: ["Light", state, "Dark", "Dark"],
         assignments: [[], lightAssignments, [], darkOverride ? [["Other", darkOverride]] : []],
         children: [pair, [otherDefault], pair, badges, [otherDefault], [card?.darkChild ?? darkOverride ?? otherDefault]],
@@ -577,7 +577,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
           await tab.screenshot({ path });
         }
       };
-      const changeDefault = async (before, after, revision, name, capturePath, customChoices) => {
+      const changeDefault = async (before, after, revision, customChoices) => {
         // After importing the matching default, Basic remains assigned in
         // the inspector while the children follow the source until reopen.
         const followsDefault = before === "Basic";
@@ -597,18 +597,22 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
           await select("Cards");
           await capture(process.env.PENCIL_AFTER_CUSTOM_LIVE_PNG);
         }
-        await reopen(revision + 2, name + "-" + (other ?? "inherited"));
-        await checkDefault(after, false, customChoices ? 0 : undefined, customChoices);
+        return revision + 2;
+      };
+      const changeAndReopen = async (before, after, revision, name, capturePath) => {
+        const redone = await changeDefault(before, after, revision);
+        await reopen(redone, name + "-" + (other ?? "inherited"));
+        await checkDefault(after);
         await capture(capturePath);
       };
       await checkDefault("Premium");
-      await changeDefault("Premium", "Custom", 2, "default",
+      await changeAndReopen("Premium", "Custom", 2, "default",
         other ? process.env.PENCIL_DEFAULT_EXPLICIT_PNG : process.env.PENCIL_DEFAULT_INHERITED_PNG);
       // After reopen, the explicit Basic choices must still be overrides
       // even though every layer bound to Other shows the same component.
-      await changeDefault("Custom", "Basic", 1, "matched",
+      await changeAndReopen("Custom", "Basic", 1, "matched",
         other ? process.env.PENCIL_MATCHED_EXPLICIT_PNG : process.env.PENCIL_MATCHED_INHERITED_PNG);
-      await changeDefault("Basic", "Premium", 1, "changed-again",
+      await changeAndReopen("Basic", "Premium", 1, "changed-again",
         other ? process.env.PENCIL_AGAIN_EXPLICIT_PNG : process.env.PENCIL_AGAIN_INHERITED_PNG);
       await tab.getByTestId("close").click();
 
@@ -666,8 +670,48 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       // live cards before opening either saved version.
       const customCopy = "custom-" + (other ?? "inherited");
       await saveCopy(revision, customCopy);
-      await changeDefault("Premium", "Basic", revision + 1, "after-custom",
-        other ? process.env.PENCIL_AFTER_CUSTOM_REOPEN_PNG : process.env.PENCIL_AFTER_CUSTOM_INHERITED_PNG, choices);
+      revision = await changeDefault("Premium", "Basic", revision + 1, choices);
+      const basicCopy = "after-custom-" + (other ?? "inherited");
+      await saveCopy(revision, basicCopy);
+
+      // Remove both Other bindings while the new swaps are still live.
+      // The Custom children now depend on layer overrides alone.
+      const checkDeleted = async resetCount => {
+        await checkMove(true, {
+          deleted: true, resetCount, otherDefault: "Basic",
+          badges: ["Custom", choices.light ?? "Basic"], darkChild: choices.dark,
+        });
+        await select("Cards");
+        await expect(otherPicker).toHaveCount(0);
+        await expect(shared).toHaveAccessibleName("Badge Default");
+        await expect(shared.locator("option:checked")).toHaveText("Basic");
+        for (const card of cardNames) {
+          await select(card);
+          await expect(otherPicker).toHaveCount(0);
+        }
+        await select("Light explicit");
+        await expect(shared).toHaveAccessibleName("Badge Override");
+        await expect(shared.locator("option:checked")).toHaveText("Custom");
+      };
+      await select("Cards");
+      await swaps.getByRole("button", { name: "Delete property: Other", exact: true }).click();
+      await ready(++revision);
+      await checkDeleted(cardNames.length);
+      await tab.getByTestId("undo").click();
+      await ready(++revision);
+      await checkDefault("Basic", false, cardNames.length, choices);
+      if (other) await capture(process.env.PENCIL_DELETE_OTHER_UNDO_PNG);
+      await tab.getByTestId("redo").click();
+      await ready(++revision);
+      await checkDeleted(cardNames.length);
+      if (other) await capture(process.env.PENCIL_DELETE_OTHER_REDO_PNG);
+      await reopen(revision, "deleted-other-" + (other ?? "inherited"));
+      await checkDeleted(0);
+      await capture(other ? process.env.PENCIL_DELETE_OTHER_REOPEN_PNG : process.env.PENCIL_DELETE_OTHER_INHERITED_PNG);
+      await tab.getByTestId("close").click();
+      await open(copyName(basicCopy));
+      await checkDefault("Basic", false, 0, choices);
+      await capture(other ? process.env.PENCIL_AFTER_CUSTOM_REOPEN_PNG : process.env.PENCIL_AFTER_CUSTOM_INHERITED_PNG);
       await tab.getByTestId("close").click();
       await open(copyName(customCopy));
       await checkDefault("Premium", false, 0, choices);
@@ -678,7 +722,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       if (other) await capture(process.env.PENCIL_RESET_REOPEN_PNG);
       await tab.getByTestId("close").click();
     }
-    console.log("Passed moved swaps, Reset, Other default after Custom, history and FIG reopen", engine, browser.version());
+    console.log("Passed moved swaps, Reset, Other default and deletion after Custom, history and FIG reopen", engine, browser.version());
 
     await open(copyName("shared-swap"));
     const switched = {};
