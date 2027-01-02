@@ -27993,6 +27993,36 @@ async function updateLibrary(browser, engine) {
         await icon.scrollIntoViewIfNeeded();
         await tab.screenshot({ path: capturePath });
       }
+      if (placement === "horizontal") {
+        await tab.locator("canvas[tabindex]:visible").press("PageDown");
+        await tab.locator("#page").filter({ hasText: "Later" }).waitFor();
+        await ready(0);
+        const editable = tab.locator(".layers button[data-layer]").filter({ hasText: /^Later editable$/ });
+        const locked = tab.locator(".layers button[data-layer]").filter({ hasText: /^Later locked$/ });
+        await expect(editable).toBeVisible();
+        const rows = await tab.evaluate(() => window.libraryProjection.filter(row => row.name === "Editable frame")
+          .map(row => [row.width, row.contents[0].width, row.contents[1].x - row.x]));
+        assert.deepEqual(rows, [[240, 184, 208], [240, 184, 208]]);
+        await locked.click();
+        await expect(icon).toBeDisabled();
+        await expect(icon.locator("option:checked")).toHaveText("Original");
+        await editable.click();
+        await expect(icon).toBeEnabled();
+        await icon.selectOption({ label: "Local" });
+        await ready(1);
+        await expect(icon.locator("option:checked")).toHaveText("Local");
+        if (engine === "chromium" && process.env.PENCIL_LATER_SWAP_PNG)
+          await tab.screenshot({ path: process.env.PENCIL_LATER_SWAP_PNG });
+        await reopen(1, engine + "-later-edited.fig");
+        await tab.locator("canvas[tabindex]:visible").press("PageDown");
+        await tab.locator("#page").filter({ hasText: "Later" }).waitFor();
+        await editable.click();
+        await expect(icon).toBeEnabled();
+        await expect(icon.locator("option:checked")).toHaveText("Local");
+        await locked.click();
+        await expect(icon).toBeDisabled();
+        await expect(icon.locator("option:checked")).toHaveText("Original");
+      }
       console.log("Passed exposed local swap through selective library update, history and FIG reopen", consumer, engine, browser.version());
     }
 

@@ -1815,7 +1815,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       // Keep only metadata in the retry cache. Sync pulls the new page's rows.
       return metadata(view);
     }
-    const library = libraryEdits.has(kind) ? planLibraryEdit(graph, intent) : null;
+    const library = libraryEdits.has(kind) ? planLibraryEdit(graph, intent, loadPage) : null;
     const settingEdit = kind === "exportSetting" && planExportSettingEdit(graph, exportSettings(view), intent);
     const error = library ? library.reason : settingEdit ? settingEdit.reason : validate(page, intent, view.selection);
     if (error) return refuse(error);
