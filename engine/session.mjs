@@ -2530,7 +2530,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       undoSteps: ids => applySteps("undo", ids),
       redoSteps: ids => applySteps("redo", ids),
       apply: (message, renderContext) => apply(view, message, undefined, renderContext),
-      canMove: id => active() && !specWork && allowed(view, "move") && !moveError(view.page, id, view.selection),
+      movePosition(id) {
+        if (!active() || specWork || !allowed(view, "move") || moveError(view.page, id, view.selection)) return null;
+        const { x, y } = graph.getNode(id);
+        return { x, y };
+      },
       cardBounds(id) {
         if (!active() || specWork || !allowed(view, "resize")) return null;
         const node = graph.getNode(id);
