@@ -24,7 +24,7 @@
 <rect x="1094" y="146" width="314" height="40" fill="#555"/>
 <text x="1251" y="174" font-size="23" text-anchor="middle" font-weight="600">linked evidence</text>
 <rect x="1408" y="146" width="244" height="40" fill="#497ee8"/>
-<text x="1530" y="174" font-size="23" text-anchor="middle" font-weight="600">1,528 references</text>
+<text x="1530" y="174" font-size="23" text-anchor="middle" font-weight="600">1,529 references</text>
 <text x="32" y="265" font-size="27" >Verified properties*: 88.46% (138/156)</text>
 <text x="32" y="315" font-size="27" >Local editor: 75.00% (21/28)</text>
 <g transform="translate(27 332)">
@@ -120,18 +120,18 @@
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Variables</text>
 </g>
 <g transform="translate(1015 542)">
+<title>Agents · Active · 0.00% (0/1) · 50 links</title>
+<rect width="255" height="126" fill="#72767e"/>
+<rect width="255" height="0" fill="#509c4c"/>
+<rect width="255" height="126" fill="url(#grid7)"/>
+<text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Agents</text>
+</g>
+<g transform="translate(1015 672)">
 <title>Motion · Active · 0.00% (0/1) · 49 links</title>
 <rect width="255" height="126" fill="#72767e"/>
 <rect width="255" height="0" fill="#509c4c"/>
 <rect width="255" height="126" fill="url(#grid7)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Motion</text>
-</g>
-<g transform="translate(1015 672)">
-<title>Agents · Active · 0.00% (0/1) · 49 links</title>
-<rect width="255" height="126" fill="#72767e"/>
-<rect width="255" height="0" fill="#509c4c"/>
-<rect width="255" height="126" fill="url(#grid7)"/>
-<text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Agents</text>
 </g>
 <g transform="translate(1274 332)">
 <title>Diagnostics · Active · 97.67% (42/43) · 42 links</title>
