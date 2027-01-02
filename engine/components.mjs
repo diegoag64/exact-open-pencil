@@ -222,7 +222,7 @@ function planLibraryInsert(graph, { libraryId, revision, assetKey, x, y }) {
   return { source };
 }
 
-export function planLibraryEdit(graph, intent) {
+export function planLibraryEdit(graph, intent, loadPage) {
   const { kind, libraryId, revision, assetKeys, expectedRevisionId } = intent;
   if (kind === "libraryInsert") return planLibraryInsert(graph, intent);
   const binding = graph.enabledLibraries.get(libraryId);
@@ -288,7 +288,10 @@ export function planLibraryEdit(graph, intent) {
   }
   try {
     const selected = definitions.filter(node => keys.has(node.librarySource.identity.assetKey));
-    return { source, keys, pages: pendingComponentPages(graph, selected) };
+    // A page first loaded at export misses component sync and parent reflow.
+    // Import its placements before the raster trial and outside the undo entry.
+    for (const page of pendingComponentPages(graph, selected)) loadPage(page.id);
+    return { source, keys, definitions, selected };
   } catch {
     return { reason: "page-load" };
   }

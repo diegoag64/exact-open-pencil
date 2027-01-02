@@ -2,7 +2,7 @@ import { createDocumentGraph, createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
 import { materializeLibraryAsset, publishLibraryInDocument } from "@open-pencil/core/library";
 
-export async function librarySwapFixture({ framed = false, transparent = false, horizontal = false } = {}) {
+export async function librarySwapFixture({ framed = false, transparent = false, horizontal = false, wide = false } = {}) {
   const library = createDocumentGraph("design", "light");
   const [page] = library.getPages();
   const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
@@ -87,6 +87,11 @@ export async function librarySwapFixture({ framed = false, transparent = false, 
   place(container, "Later card", 0);
   if (horizontal) {
     place(later, "Later editable", 180);
+    if (wide) {
+      // Fits at 8180, but a 40-unit Card update would exceed the raster budget.
+      const row = consumer.getChildren(later.id)[1];
+      consumer.updateNode(row.id, { paddingRight: 7992, width: 8180 });
+    }
     place(later, "Later locked", 336, false, true);
     const other = consumer.addPage("Unrelated");
     consumer.createNode("RECTANGLE", other.id, { name: "Untouched", width: 24, height: 16 });
@@ -101,8 +106,9 @@ export async function librarySwapFixture({ framed = false, transparent = false, 
 }
 
 if (import.meta.main) {
-  const horizontal = process.argv[3] === "horizontal";
-  const { consumer, publication } = await librarySwapFixture({ framed: horizontal || process.argv[3] === "framed", horizontal });
+  const wide = process.argv[3] === "wide";
+  const horizontal = wide || process.argv[3] === "horizontal";
+  const { consumer, publication } = await librarySwapFixture({ framed: horizontal || process.argv[3] === "framed", horizontal, wide });
   await Bun.write(process.argv[1], consumer);
   await Bun.write(process.argv[2], publication);
   if (process.argv[4]) {

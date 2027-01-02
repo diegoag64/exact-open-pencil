@@ -193,6 +193,6 @@ Controls caught skipped edits, lost assignments and swaps, incorrect inherited c
 
 [Step 61 evidence](../evidence/0301.md#step-61-selective-card-update-in-horizontal-auto-layout) enables selecting library Cards in horizontal page frames. On loaded pages the marker moves by 40 units with the Card, the hugging frame grows to 240 and the fixed frame stays at 256. Undo, Redo and FIG reopen match Core and keep the exposed swap.
 
-[Step 62 evidence](../evidence/0301.md#step-62-selective-update-on-an-unvisited-page) shows how export could save a wider Card inside a stale frame and write a lock onto an editable placement. Loading dependent pages before the update preserves sibling positions, frame sizing and explicit locks through history and two FIG saves. The current selection stays on the first page.
+[Step 62 evidence](../evidence/0301.md#step-62-selective-update-on-an-unvisited-page) shows how export could save a wider Card inside a stale frame and write a lock onto an editable placement. Loading dependent pages before the update preserves sibling positions, frame sizing and explicit locks through history and two FIG saves. The current selection stays on the first page. The workspace refuses an update that would make Later exceed its raster limit.
 
 Next, update the nested Button alone after a local Icon swap. Change Button’s default Icon in the publication and check explicit and inherited Icons on both pages, including a new dependency, Undo, Redo and FIG reopen.

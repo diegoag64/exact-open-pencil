@@ -1815,19 +1815,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       // Keep only metadata in the retry cache. Sync pulls the new page's rows.
       return metadata(view);
     }
-    const library = libraryEdits.has(kind) ? planLibraryEdit(graph, intent) : null;
+    const library = libraryEdits.has(kind) ? planLibraryEdit(graph, intent, loadPage) : null;
     const settingEdit = kind === "exportSetting" && planExportSettingEdit(graph, exportSettings(view), intent);
     const error = library ? library.reason : settingEdit ? settingEdit.reason : validate(page, intent, view.selection);
     if (error) return refuse(error);
-    // A page first loaded at export misses component sync and parent reflow.
-    // Import its instances before the update, outside the undo entry.
-    if (kind === "libraryUpdate") {
-      try {
-        for (const target of library.pages) loadPage(target.id);
-      } catch {
-        return refuse("page-load");
-      }
-    }
     const listEdit = kind === "boardListShorthand" && graph.documentKind === "board"
       ? boardListShorthand(graph.getNode(id), intent.caret) : null;
     if (kind === "boardListShorthand" && !listEdit) return metadata(view);
