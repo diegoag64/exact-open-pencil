@@ -15429,7 +15429,7 @@ class Workspace {
         return this.navigate(index, camera, pan);
       }
       if (dragStarted) {
-        if (duplicate && !dx && !dy) return this.paint();
+        if ((duplicate || drag.boardGroup) && !dx && !dy) return this.paint();
         const move = moveIntent(drag, duplicate);
         if (drag.boardGroup && !duplicate) {
           const { origins, ...group } = drag.boardGroup;

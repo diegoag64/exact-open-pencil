@@ -727,6 +727,23 @@ async function checkRoomDrags(dragger, owner) {
   await dragger.keyboard.up("Control");
   await both(editedDrop);
   console.log("PASS the group drop kept the inspector-edited preview after a peer move");
+
+  await dragger.mouse.move(x + 70, y + 80);
+  await dragger.mouse.down();
+  await dragger.keyboard.down("Control");
+  await dragger.mouse.move(x + 105, y + 130, { steps: 3 });
+  await dragger.waitForFunction(() => workspace.drag?.group?.size === 2 && workspace.drag.dragStarted);
+  const returnStart = await history();
+  await apply(owner, { kind: "move", id, x: 20, y: 115 });
+  await dragger.waitForFunction(() => !!workspace.tabs.get(workspace.active).automationRefresh);
+  await dragger.mouse.move(x + 70, y + 80, { steps: 3 });
+  assert.deepEqual(await preview(), editedPreview);
+  await dragger.mouse.up();
+  await dragger.keyboard.up("Control");
+  const returnPeer = editedDrop.map(row => row.id === id ? { ...row, x: 20, y: 115 } : row);
+  await both(returnPeer);
+  assert.deepEqual(await history(), { ...returnStart, revision: returnStart.revision + 1 });
+  console.log("PASS a zero-distance group drop kept the peer move as the only revision");
 }
 
 async function checkRoomCursor(host, guest, layerId, moveLayer) {
