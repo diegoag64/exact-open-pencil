@@ -1226,6 +1226,11 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
           const stored = JSON.parse(entry.value);
           if (stage.startsWith("menu-copy-")) storedComments.set(side, stored);
           if (stage.startsWith("menu-copied-")) assert.deepEqual(stored, storedComments.get(side), name);
+          if (stage.startsWith("menu-pending-") && stage.endsWith("-reopened")) {
+            const before = storedComments.get(side);
+            assert.deepEqual(stored, before.with(2, { ...before[2], updatedAt: threads[2].updatedAt }), name);
+            storedComments.set(side, stored);
+          }
           if (stage.startsWith("menu-delete-")) {
             if (stage.endsWith("-cancel")) assert.deepEqual(stored, storedComments.get(side), name);
             else storedComments.set(side, stored);
@@ -1433,7 +1438,7 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
       console.log("PASS four mixed FIGs kept all comments through hidden visits and showing pins");
       let lastUpdate = removed.updatedAt;
       let prior = filtered;
-      for (const actor of ["native", "browser", "copy"]) {
+      for (const actor of ["native", "browser", "copy", "pending-browser", "pending-native"]) {
         for (const resolved of [true, false]) {
           const stage = "menu-" + actor + (resolved ? "-resolved" : "-reopened");
           const threads = await numberedPair(stage);
@@ -1441,16 +1446,17 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
           assert.ok(updatedAt > lastUpdate, stage);
           const target = { ...filtered[2], resolved, resolvedAt: resolved ? updatedAt : null, updatedAt };
           assert.deepEqual(threads, filtered.with(2, target), stage);
+          prior = threads;
           if (actor === "copy") {
             const after = resolved ? "menu-copied-resolved" : "menu-copied-reopened";
-            prior = await numberedPair(after);
-            assert.deepEqual(prior, threads, after);
+            assert.deepEqual(await numberedPair(after), threads, after);
           }
           lastUpdate = updatedAt;
         }
       }
       console.log("PASS eight mixed pin menu FIGs changed only #3 resolution and timestamps");
       console.log("PASS eight mixed Copy text FIGs preserved all comments before and after copying");
+      console.log("PASS eight mixed FIGs preserved #3 through pending Delete, peer Resolve and Reopen");
       for (const [actor, index] of [["browser", 2], ["native", 4]]) {
         const stage = "menu-delete-" + actor;
         assert.deepEqual(await numberedPair(stage + "-cancel"), prior, stage + "-cancel");
@@ -1528,6 +1534,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                       "pages-hidden", "pages-shown", "menu-native-resolved", "menu-native-reopened",
                       "menu-browser-resolved", "menu-browser-reopened",
                       "menu-copy-resolved", "menu-copy-reopened", "menu-copied-resolved", "menu-copied-reopened",
+                      *(f"menu-pending-{actor}-{state}" for actor in ("browser", "native")
+                        for state in ("resolved", "reopened")),
                       "menu-delete-browser-cancel", "menu-delete-browser", "menu-delete-native-cancel", "menu-delete-native",
                       *(f"menu-reply-{actor}-{outcome}{suffix}" for actor in ("browser", "native")
                         for outcome in ("cancel", "confirm") for suffix in ("-extra", "", "-removed"))]
@@ -1558,6 +1566,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                     capture = visual_out / f"0402-step64-{side}-{stage}.png"
                 elif stage.startswith("menu-cop"):
                     capture = visual_out / f"0402-step67-{side}-{stage}.png"
+                elif stage.startswith("menu-pending-"):
+                    capture = visual_out / f"0402-step71-{side}-{stage}.png"
                 elif stage.startswith("menu-delete-"):
                     capture = visual_out / f"0402-step68-{side}-{stage}.png"
                 elif stage.startswith("menu-reply-"):
