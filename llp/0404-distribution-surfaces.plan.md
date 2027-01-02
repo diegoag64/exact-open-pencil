@@ -49,6 +49,7 @@
 | `0404/native-chat-outcomes` | With recording enabled, Stop and completion each add one local AI info row in Settings. Stop has empty attributes and completion has a null finish reason. Repeated snapshots, late replies, opt-out across relaunch and teardown add nothing. The synthetic HTTP sink stays silent. (Step 35) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/web-tool-diagnostics` | Web Settings records each executed move once. Success and no change are info, refusals and network failures are warnings, and internal failures are errors. Private fields, previews, duplicate commits, undo, restore and calls while disabled across windows and reload add no data. The workspace sink stays silent. (Step 36) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/native-tool-diagnostics` | AppKit records a committed move and a no-op as info, refusals and network errors as warnings and internal errors as errors. Settings shows only classified fields across relaunch. Previews, duplicate deliveries, reply undo and restore, stale replies and calls during opt-out add nothing. The synthetic HTTP sink stays silent. (Step 37) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
+| `0404/web-report-preview` | Web Settings previews a local problem note with the latest 50 retained synthetic runtime errors from this window at open, oldest first. Exclusion omits activity, Cancel and Escape discard the draft, and a fresh preview respects a clear in another window. Error text, stacks and identifiers stay out of the preview and the sink stays silent. (Step 38) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -436,7 +437,16 @@ malformed, duplicated, missing and private fields. Both headless
 browsers and Exact Contract, web, macOS and test passed. Hostless
 verify and governs reproduced Step 36's findings.
 
-Next open step (Step 38) is the local web report preview. Compare
-the pinned report dialog's recent activity selection with Step 2's
-consent inventory. Check inclusion, exclusion, cancel and privacy
-with synthetic local events and a silent request sink.
+Step 38, [Local web report preview](../evidence/0404.md#step-38-local-web-report-preview),
+adds a problem draft to Settings beside the local diagnostics log.
+The pinned report builder validates the note and selects the newest
+50 events from the opening snapshot. The web adapter keeps only
+classified fields and checks that the log still contains each event.
+The baseline had no preview. The replay checks inclusion, exclusion,
+cancel, reopen, opt-out and cross-window clearing against Step 2's
+silent sink. Hostless verify and governs retain Step 37's findings.
+
+Next open step (Step 39) is the local AppKit report preview. Use
+synthetic background events to compare the opening snapshot, activity
+toggle and cancellation with Step 38. Check that clearing a log
+and relaunching cannot bring events back into a draft.

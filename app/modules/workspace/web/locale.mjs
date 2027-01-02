@@ -1814,6 +1814,21 @@ const themeOptions = {
 export const themeLabels = Object.fromEntries(Object.entries(themeOptions).map(([code, options]) =>
   [code, options + "|" + scaleLabels[code][1]]));
 
+export const reportLabels = {
+  "en": "Local report preview|What happened?|Include recent activity",
+  "ar": "معاينة التقرير المحلي|ماذا حدث؟|تضمين النشاط الأخير",
+  "de": "Lokale Berichtsvorschau|Was ist passiert?|Letzte Aktivität einbeziehen",
+  "es": "Vista previa del informe local|¿Qué ha pasado?|Incluir la actividad reciente",
+  "fr": "Aperçu du rapport local|Que s’est-il passé ?|Inclure l’activité récente",
+  "it": "Anteprima del rapporto locale|Cosa è successo?|Includi l’attività recente",
+  "ja": "ローカルレポートのプレビュー|何が起きましたか？|最近のアクティビティを含める",
+  "ko": "로컬 보고서 미리보기|어떤 문제가 발생했습니까?|최근 활동 포함",
+  "pl": "Podgląd raportu lokalnego|Co się stało?|Dołącz ostatnią aktywność",
+  "pt-BR": "Prévia do relatório local|O que aconteceu?|Incluir atividade recente",
+  "ru": "Предпросмотр локального отчёта|Что случилось?|Приложить недавнюю активность",
+  "zh-CN": "本地报告预览|发生了什么？|包含最近的活动",
+};
+
 export const diagnosticsLabels = {
   "en": "Local diagnostics|Keep recent technical events on this device.|Clear diagnostics|This removes locally stored diagnostic events from this device.|Clear|Diagnostics cleared.|Could not clear diagnostics. Try again.|Diagnostics retention|Keep up to this many recent events locally.|Custom…|Enter a whole number from 50 to 20000.|Older events could not be removed.|Retry|{count} events · {size} KB|Document operation failed|{shown} of {total}|Show more",
   "ar": "التشخيصات المحلية|الاحتفاظ بالأحداث التقنية الأخيرة على هذا الجهاز.|مسح التشخيصات|يؤدي هذا إلى إزالة أحداث التشخيص المخزّنة محليًا من هذا الجهاز.|مسح|تم مسح التشخيصات.|تعذّر مسح التشخيصات. أعد المحاولة.|مدة الاحتفاظ بالتشخيصات|الاحتفاظ محليًا بهذا العدد كحد أقصى من الأحداث الأخيرة.|مخصّص…|أدخل عددًا صحيحًا من 50 إلى 20000.|تعذّر حذف الأحداث القديمة.|إعادة المحاولة|{count} حدث · {size} كيلوبايت|فشلت عملية المستند|{shown} من {total}|عرض المزيد",
