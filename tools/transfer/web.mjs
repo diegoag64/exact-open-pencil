@@ -171,7 +171,8 @@ try {
   else if (mode === "--boolean") await verifyBoolean();
   else if (mode === "--strokes") await verifyStrokes();
   else if (mode === "--effect-dependencies") await verifyEffect("drop-shadow", true);
-  else if (mode === "--layered-linear-style") await verifyLayeredLinear();
+  else if (mode === "--layered-linear-style") await verifyLayeredGradient("linear");
+  else if (mode === "--layered-radial-style") await verifyLayeredGradient("radial");
   else if (["--fill-style", "--layered-style", "--stroke-style", "--gradient-style", "--radial-style",
     "--angular-style", "--rotated-angular-style", "--diamond-style", "--skewed-diamond-style"].includes(mode))
     await verifyFillStyle();
@@ -1002,11 +1003,11 @@ try {
     console.log(`PASS shipped Chromium ${kind.replace("-", " ")} Copy/Cut/Paste, Undo/Redo and sampled effect pixels`);
   }
 
-  async function verifyLayeredLinear() {
+  async function verifyLayeredGradient(kind) {
     const variants = ["Initial", "Edited"];
     const inputs = variants.map(name => resolve(".parity/" + name + ".fig"));
-    const fixture = fileURLToPath(new URL("./layered-linear.mjs", import.meta.url));
-    const { points, replays } = JSON.parse(execFileSync(process.env.BUN || "bun", [fixture, ...inputs], {
+    const fixture = fileURLToPath(new URL("./layered-gradient.mjs", import.meta.url));
+    const { points, replays } = JSON.parse(execFileSync(process.env.BUN || "bun", [fixture, kind, ...inputs], {
       encoding: "utf8", env: { ...process.env, NODE_PATH: source + "/node_modules" },
     }));
     const picker = page.locator('select[data-style-kind="fill"] option:checked');
@@ -1062,7 +1063,7 @@ try {
       }
     }
     assert.deepEqual(errors, []);
-    console.log("PASS shared layered linear pixels matched Core within 1 RGB level and exact alpha on both cards",
+    console.log(`PASS shared layered ${kind} pixels matched Core within 1 RGB level and exact alpha on both cards`,
       "before Cut, after Paste and FIG reopen",
       JSON.stringify(replays));
   }
