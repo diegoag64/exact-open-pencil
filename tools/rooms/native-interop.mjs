@@ -1043,6 +1043,14 @@ try {
     return [Math.round((tip.x - box.x - pane.left) / pane.scale),
       Math.round((tip.y - box.y - pane.top) / pane.scale)];
   })).toEqual([56, 140]);
+  const nativeBorder = page.locator(".room-selections path");
+  await expect(nativeBorder).toHaveCount(1);
+  await expect.poll(() => nativeBorder.evaluate(mark => {
+    const pane = workspace.panes[0], box = pane.canvas.getBoundingClientRect();
+    const border = mark.getBoundingClientRect();
+    return [border.x - box.x - pane.left, border.y - box.y - pane.top, border.width, border.height]
+      .map(value => Math.round(value / pane.scale));
+  })).toEqual([16, 110, 80, 60]);
   console.error("PASS native Share link joined by browser and bidirectional live edits converged");
 
   if (negativeControl) {
@@ -1076,7 +1084,8 @@ try {
     await page.waitForFunction(() =>
       window.interruptedRoomPeer.connectionState === "closed" && !window.connectedRoomLink(), null, { timeout });
     await expect(nativeCursor).toHaveCount(0);
-    console.error("PASS AppKit cursor at native layer center cleared on WebRTC disconnect");
+    await expect(nativeBorder).toHaveCount(0);
+    console.error("PASS AppKit cursor and selection border cleared on WebRTC disconnect");
     await writeMarker("partitioned.txt");
 
     await page.evaluate(() => workspace.apply({ kind: "create", name: "Browser offline layer", x: 120, y: 190, width: 80, height: 60 }));

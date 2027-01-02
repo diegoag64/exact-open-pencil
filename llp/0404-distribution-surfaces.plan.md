@@ -56,6 +56,7 @@
 | `0404/web-export-report` | After a failed SVG download, the web report includes only the classified failure as activity. Exclusion removes it. Cancel preserves the unsaved selection. Retry and a fresh export from the reopened FIG produce identical SVGs. The workspace request sink stays silent. (Step 42) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/native-export-report` | After an SVG destination conflict the AppKit preview shows only the classified failure as activity. Exclusion removes it. Cancel and retry preserve the dirty selection, history and original destination. Reopening the saved FIG and exporting the layer reproduces the retry SVG. The native request sink stays silent. (Step 43) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/web-import-report` | A valid SVG followed by a malformed SVG in one web drop leaves the unsaved selection intact. Activity shows only the classified failure and can be excluded. After Cancel, one undo and redo restore the prior edit. The reopened FIG exports its triangle. The workspace request sink stays silent. (Step 44) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
+| `0404/native-import-report` | A valid SVG followed by a malformed SVG in one AppKit drop leaves the dirty selection and history intact. The report shows only the classified failure as activity. Exclusion removes it. After Cancel, undo and redo, the reopened FIG exports the same SVG as before the drop. The native request sink stays silent. (Step 45) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -486,7 +487,12 @@ private artwork and filenames. Cancel preserves the selection.
 Undo removes the prior edit and redo restores it. After reload
 the saved FIG exports the original orange triangle.
 
-Next open step (Step 45) is a failed SVG import into a dirty
-AppKit design. Check the report in the edited window, cancel,
-undo and redo the prior edit, then reopen the FIG on relaunch
-and check for partial imports and lost artwork.
+Step 45, [AppKit report after a failed SVG import](../evidence/0404.md#step-45-appkit-report-after-a-failed-svg-import),
+checks the same batch and activity in the edited window. Cancel
+preserves the dirty selection. Undo and redo restore the original
+layer ID and position. After relaunch the saved FIG reproduces
+the SVG exported before the rejected drop.
+
+Next open step (Step 46) is a failed web FIG save with a full
+local store. Check report privacy, cancel, verify the unsaved
+edit and its history, then retry and reopen the saved artwork.

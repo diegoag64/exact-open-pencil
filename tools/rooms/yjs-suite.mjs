@@ -201,11 +201,23 @@ test("Exact and reference peers converge after concurrent offline edits and repl
   assert.deepEqual(state(remote), state(source), "undo diverged the peers");
 
   exactRoom.setGuestName("Transient Exact Guest");
+  const selection = [named(source, "Left").id, named(source, "Photo").id];
+  exactRoom.setViewport({ x: 0, y: 0, zoom: 1 }, page, { selection });
   exactRoom.setCursor({ x: 3, y: 4 }, page);
   peer.collab.awareness.setLocalStateField("user", { name: "Transient Reference Guest" });
+  peer.collab.awareness.setLocalStateField("cursor", { x: 17, y: 27, pageId: page });
+  peer.collab.awareness.setLocalStateField("selection", selection);
   await f.relay.settle();
-  const seen = [...peer.collab.awareness.getStates().values()].map(value => value.user?.name);
-  assert.ok(seen.includes("Transient Exact Guest"), "live presence must reach the peer");
+  const seen = [...peer.collab.awareness.getStates().values()].find(value => value.user?.name === "Transient Exact Guest");
+  assert.deepEqual(seen?.selection, selection);
+  assert.deepEqual(exactRoom.getPeers()[0].presence.selection, selection);
+  for (const invalid of ["all", [selection[0], 42], ["x".repeat(65)], Array(257).fill(selection[0])]) {
+    peer.collab.awareness.setLocalStateField("selection", invalid);
+    await f.relay.settle();
+    const { presence } = exactRoom.getPeers()[0];
+    assert.equal(presence.selection, undefined);
+    assert.deepEqual(presence.cursor, { x: 17, y: 27 });
+  }
   assert.equal(await exactRoom.joinVoice(), false);
   assert.equal(exactRoom.getVoiceState().status, "denied");
   const persisted = Buffer.from(Y.encodeStateAsUpdate(peer.collab.ydoc)).toString("latin1");
@@ -381,13 +393,17 @@ test("guest presence and following are transient and stop on navigation or depar
   assert.deepEqual(remote.getLocalPresence(), presence);
   assert.equal(room.followPeer(peerId), true);
   assert.deepEqual(follows, [{ peerId, pageId, viewport }]);
+  const selection = [named(source, "Left").id];
+  remote.setViewport(viewport, pageId, { selection });
   remote.setCursor({ x: 1, y: 2 }, pageId);
   await f.relay.settle();
+  assert.deepEqual(room.getPeers()[0].presence.selection, selection);
   assert.equal(follows.length, 1);
   remote.setViewport(viewport, other);
   await f.relay.settle();
   assert.deepEqual(follows.at(-1), { peerId, pageId: other, viewport });
   assert.equal(remote.getLocalPresence().cursor, null);
+  assert.equal(room.getPeers()[0].presence.selection, undefined);
   assert.equal(remote.setViewport({ ...viewport, zoom: 0 }, other), false);
   room.setViewport(viewport, other, { localInteraction: false });
   assert.equal(room.getFollowingPeerId(), peerId);

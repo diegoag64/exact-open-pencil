@@ -355,11 +355,11 @@ actor ScopedFileRecords {
         if knownReasons.contains(reason) { return row(.chatCompleted(reason), "finishReason: \(reason)") }
         return row(.chatCompleted(""), "category: ai · level: info")
       case ("ai", _, "tool.completed"):
-        if attributes["tool"] as? String == "move" {
-          guard let move = MoveDiagnostic(level: level, attributes: attributes) else { return nil }
-          var fields = "tool: move · durationMs: \(move.durationMs) · mutates: true · failed: \(move.failed)"
-          if let errorName = move.errorName { fields += " · errorName: \(errorName)" }
-          return row(.tool("move", move.durationMs, failed: move.failed), fields)
+        if let tool = attributes["tool"] as? String, EditDiagnostic.tools.contains(tool) {
+          guard let edit = EditDiagnostic(level: level, attributes: attributes) else { return nil }
+          var fields = "tool: \(tool) · durationMs: \(edit.durationMs) · mutates: true · failed: \(edit.failed)"
+          if let errorName = edit.errorName { fields += " · errorName: \(errorName)" }
+          return row(.tool(tool, edit.durationMs, failed: edit.failed), fields)
         }
         guard level == "warning", let failed = attributes["failed"] as? NSNumber, CFGetTypeID(failed) == CFBooleanGetTypeID(),
               failed.boolValue else { return nil }
@@ -435,14 +435,16 @@ actor ScopedFileRecords {
 
   // Validate the same closed set at the WebKit boundary and on log read.
   // A failed fetch and an internal fault can both be TypeError.
-  struct MoveDiagnostic: Sendable {
+  struct EditDiagnostic: Sendable {
+    static let tools = ["move", "resize"]
+    let tool: String
     let level: String
     let durationMs: Int
     let errorName: String?
     var failed: Bool { level != "info" }
 
     init?(level: String, attributes: [String: Any]) {
-      guard attributes["tool"] as? String == "move",
+      guard let tool = attributes["tool"] as? String, Self.tools.contains(tool),
             let ms = attributes["durationMs"] as? NSNumber, CFGetTypeID(ms) != CFBooleanGetTypeID(),
             let duration = Int(exactly: ms.doubleValue), duration >= 0,
             let mutates = attributes["mutates"] as? NSNumber, CFGetTypeID(mutates) == CFBooleanGetTypeID(), mutates.boolValue,
@@ -457,17 +459,18 @@ actor ScopedFileRecords {
       default: return nil
       }
       self.level = level
+      self.tool = tool
       durationMs = duration
       errorName = name
     }
   }
 
-  func recordMove(_ move: MoveDiagnostic, in activity: ReportActivity) async throws {
+  func recordEdit(_ edit: EditDiagnostic, in activity: ReportActivity) async throws {
     var attributes: [String: Any] = [
-      "tool": "move", "durationMs": move.durationMs, "mutates": true, "failed": move.failed
+      "tool": edit.tool, "durationMs": edit.durationMs, "mutates": true, "failed": edit.failed
     ]
-    attributes["errorName"] = move.errorName
-    try await appendDiagnostic(activity, category: "ai", name: "tool.completed", level: move.level, attributes: attributes)
+    attributes["errorName"] = edit.errorName
+    try await appendDiagnostic(activity, category: "ai", name: "tool.completed", level: edit.level, attributes: attributes)
   }
 
   enum ChatOutcome: String, Sendable { case stopped, completed, failed }

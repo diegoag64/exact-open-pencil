@@ -276,6 +276,10 @@ roster["drawing-view"].view = class extends Workspace {
     window.testAttachAgent = (id, port) => this.attachAgentPort(id, port);
     window.testAgentControl = (id, action, prompt) => this.agentControl(id, action, prompt);
     window.testAgentState = id => this.tabs.get(id)?.agent;
+    window.testAgentBox = id => {
+      const { x, y, width, height } = this.tabs.get(id).state.rows[0];
+      return [x, y, width, height];
+    };
     window.testAutomationProjection = id => {
       const { revision, undo, redo, rows } = this.tabs.get(id).state;
       return { revision, undo, redo, rows: rows.map(({ id, x, y }) => ({ id, x, y })) };

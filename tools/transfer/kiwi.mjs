@@ -2272,23 +2272,28 @@ async function importedEffectRefusal() {
   console.log("PASS imported FIG repeats, blur, texture, effect style and binding refuse Copy/Cut atomically and survive FIG reopen");
 }
 
-async function localFillStyle({ line, gradient = false } = {}) {
+async function localFillStyle({ line, gradient } = {}) {
   const graph = new SceneGraph();
   const [page] = graph.getPages();
   const red = { type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, visible: true, opacity: 1 };
   const blue = { ...red, color: { r: 0, g: 0, b: 1, a: 1 } };
+  const radial = gradient === "GRADIENT_RADIAL";
   const initial = gradient ? {
-    type: "GRADIENT_LINEAR", color: BLACK, visible: true, opacity: 0.75,
+    type: gradient, color: BLACK, visible: true, opacity: 0.75,
     gradientStops: [
       { position: 0, color: red.color },
       { position: 0.375, color: { r: 0, g: 1, b: 0, a: 0.5 } },
       { position: 1, color: blue.color },
     ],
-    gradientTransform: { m00: 0.75, m01: 0.125, m02: 0.25, m10: -0.25, m11: 1, m12: 0 },
+    gradientTransform: radial
+      ? { m00: 1, m01: 0, m02: 0.125, m10: 0, m11: 2, m12: -0.25 }
+      : { m00: 0.75, m01: 0.125, m02: 0.25, m10: -0.25, m11: 1, m12: 0 },
   } : red;
   const edited = gradient ? {
     ...initial, gradientStops: [initial.gradientStops[0], { position: 0.625, color: BLACK }, initial.gradientStops[2]],
-    gradientTransform: { ...initial.gradientTransform, m02: 0.125 },
+    gradientTransform: radial
+      ? { m00: 2, m01: 0, m02: -0.5, m10: 0, m11: 1, m12: -0.125 }
+      : { ...initial.gradientTransform, m02: 0.125 },
   } : blue;
   const style = graph.createNode("RECTANGLE", page.id, {
     name: "Brand", symbolDescription: "Card color", sharedStyleType: "FILL", internalOnly: true, fills: [initial],
@@ -2396,7 +2401,7 @@ async function localFillStyle({ line, gradient = false } = {}) {
         const nodes = structuredClone(reference.nodes);
         for (const node of nodes) {
           for (const paint of [...(node.fillPaints ?? []), ...(node.strokePaints ?? [])]) {
-            if (paint.type === "GRADIENT_LINEAR") delete paint.color;
+            if (paint.type === gradient) delete paint.color;
           }
         }
         const payload = encodeFigmaClipboard(nodes, reference.blobs, 41);
@@ -2441,6 +2446,10 @@ async function localFillStyle({ line, gradient = false } = {}) {
       }
       if (gradient) {
         graph.updateNode(cards[0].id, { fills: [{ ...initial, gradientStops: [] }] });
+        await refuseSelection("MALFORMED_PAYLOAD");
+        const gradientTransform = { ...initial.gradientTransform };
+        delete gradientTransform.m12;
+        graph.updateNode(cards[0].id, { fills: [{ ...initial, gradientTransform }] });
         await refuseSelection("MALFORMED_PAYLOAD");
         graph.updateNode(cards[0].id, { fills: [initial] });
       }
@@ -4070,12 +4079,13 @@ await pasteInPlaceOutsideFrame();
 await pasteInPlaceAtFrameEdge();
 await pastePageContainers();
 await localFillStyle();
-await localFillStyle({ gradient: true });
-for (const align of ["INSIDE", "CENTER", "OUTSIDE"]) {
-  const line = { weight: 12, align, cap: "ROUND", join: "BEVEL", dashPattern: [24, 8] };
-  await localFillStyle({ line });
-  if (align === "INSIDE") await localFillStyle({ line, gradient: true });
+const insideLine = { weight: 12, align: "INSIDE", cap: "ROUND", join: "BEVEL", dashPattern: [24, 8] };
+for (const gradient of ["GRADIENT_LINEAR", "GRADIENT_RADIAL"]) {
+  await localFillStyle({ gradient });
+  await localFillStyle({ gradient, line: insideLine });
 }
+for (const align of ["INSIDE", "CENTER", "OUTSIDE"])
+  await localFillStyle({ line: { ...insideLine, align } });
 await effectDependencyIsolation();
 await effectRadiusBindings("DROP_SHADOW", "INNER_SHADOW");
 await effectRadiusBindings("FOREGROUND_BLUR", "FOREGROUND_BLUR");

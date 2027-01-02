@@ -1303,8 +1303,8 @@ struct CanvasTransferReply: Decodable {
     } else if message.name == "agentTool" {
       guard engine.diagnosticsEnabled?() == true, let body = message.body as? [String: Any],
             let level = body["level"] as? String, let attributes = body["attributes"] as? [String: Any],
-            let move = ScopedFileRecords.MoveDiagnostic(level: level, attributes: attributes) else { return }
-      Task { try? await ScopedFileRecords.shared.recordMove(move, in: engine.reportActivity) }
+            let edit = ScopedFileRecords.EditDiagnostic(level: level, attributes: attributes) else { return }
+      Task { try? await ScopedFileRecords.shared.recordEdit(edit, in: engine.reportActivity) }
     } else {
       // Snapshots repeat, including after opt-in. Count only the transition out of streaming.
       let wasStreaming = engine.agent.state?.conversation.last?.state == "streaming"
@@ -1325,6 +1325,7 @@ struct RoomPeer: Decodable, Equatable {
     let pageId: String?
     let cursor: Point?
     let viewport: PaneCamera?
+    let selection: [String]?
     let color: DecorationColor?
   }
 
