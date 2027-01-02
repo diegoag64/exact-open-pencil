@@ -27884,8 +27884,11 @@ async function updateLibrary(browser, engine) {
     await choose(tab.getByTestId("open"), "open-fig-file", "framed-clear.fig");
     await ready(0);
     await expect(card).toBeVisible();
-    await clickCardPoint(50, 50, card);
-    await clickCardPoint(25, 50, tab.locator(".layers button[data-layer]").filter({ hasText: /^Behind$/ }));
+    const behind = tab.locator(".layers button[data-layer]").filter({ hasText: /^Behind$/ });
+    for (const [x, y] of [[50, 50], [25, 50], [25, 61]]) {
+      await clickCardPoint(6, 50, behind);
+      await clickCardPoint(x, y, card);
+    }
     const inherited = tab.locator(".layers button[data-layer]").filter({ hasText: /^Inherited card$/ });
     await clickCardPoint(31, 242, inherited);
     await clickCardPoint(50, 50, card);

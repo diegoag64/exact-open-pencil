@@ -3475,6 +3475,15 @@ export async function libraryComponentArchiveCase(equal, ids, send) {
   await librarySwapUpdateCase(equal, send, false);
   await librarySwapUpdateCase(equal, send, true);
   const { openArchive } = await import("../../engine/archive.mjs");
+  const clear = await openArchive((await librarySwapFixture({ framed: true, transparent: true })).consumer);
+  try {
+    const [page] = clear.graph.getPages();
+    const points = [[6, 50], [50, 50], [25, 50], [25, 61], [31, 242], [50, 206]];
+    equal(points.map(([x, y]) => clear.graph.hitTestSelectable(x, y, page.id, new Set())?.name),
+      ["Behind", "Edited card", "Edited card", "Edited card", "Inherited card", "Inherited card"]);
+  } finally {
+    clear.close();
+  }
   const { graph: library, first, second } = nestedFixture(ids);
   const libraryId = "components";
   const primary = "primary", secondary = "secondary";

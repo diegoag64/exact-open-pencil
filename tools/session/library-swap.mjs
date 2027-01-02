@@ -28,10 +28,13 @@ export async function librarySwapFixture({ framed = false, transparent = false }
   const action = library.createInstance(button.id, card.id, { x: 22, y: 22 });
   library.updateNode(action.id, { name: "Action", isExposedInstance: true });
   if (transparent) {
-    library.createNode("FRAME", card.id, {
+    const inset = library.createNode("FRAME", card.id, {
       name: "Inset", layoutPositioning: "ABSOLUTE", x: 2, y: 24, width: 14, height: 32, fills: [],
     });
-    library.createNode("RECTANGLE", card.id, {
+    library.createNode("RECTANGLE", inset.id, {
+      name: "Locked shape", width: 14, height: 18, locked: true, fills: fill(0, 0, 0),
+    });
+    library.createNode("ELLIPSE", card.id, {
       name: "Border", layoutPositioning: "ABSOLUTE", x: 6, y: 62, width: 10, height: 24, fills: [],
       strokes: [{ ...fill(0, 0, 0)[0], weight: 6, align: "OUTSIDE" }],
     });
@@ -49,7 +52,7 @@ export async function librarySwapFixture({ framed = false, transparent = false }
       fills: fill(1, 1, 1),
     });
     if (name === "Edited card" || (transparent && control)) consumer.createNode("RECTANGLE", frame.id, {
-      name: control ? "Backing" : "Behind", x: 20, y: 32, width: 50, height: 70, fills: fill(1, 0, 0),
+      name: control ? "Backing" : "Behind", x: 2, y: 32, width: 68, height: 70, fills: fill(1, 0, 0),
     });
     consumer.createInstance(componentId, frame.id, { name, x: 12, y: 12 });
     if (control) consumer.createNode("FRAME", frame.id, {

@@ -811,31 +811,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (container(n) && !n.visible) row.hidden = true;
     if (container(n)) row.frame = true;
     row.type = n.type;
-    if (n.type === "INSTANCE") {
-      row.componentId = n.componentId;
-      // Auto-layout instances skip the plain-frame traversal. A clear
-      // placement owns its visible children, including locked library
-      // copies, but the gaps between them can reveal a sibling behind it.
-      if (row.nested && n.layoutMode !== "NONE") {
-        row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
-        if (!row.hasPaint) {
-          const children = graph.getChildren(n.id)
-            .filter(child => child.visible && child.opacity > 0 && !child.isMask && !child.internalOnly)
-            .map(child => ({
-              id: child.id, parentId: n.id, name: child.name, nested: true,
-              x: row.x + child.x, y: row.y + child.y, width: child.width, height: child.height,
-            }));
-          // Use the same paint and stroke hit geometry as other coverage
-          // rows, without making instance children selectable.
-          hitRows(children, 0, true, true);
-          if (root) row.coverage = children;
-          else {
-            row.clip = clipsChildren(n);
-            row.frameCoverage = children;
-          }
-        }
-      }
-    }
+    if (n.type === "INSTANCE") row.componentId = n.componentId;
     if (movableFrame(n, graph) || (row.nested && movableNestedFrame(graph, n, graph.pageOf(n.id))))
       row.movableFrame = true;
     if (row.nested && row.movableFrame) row.moveOrigin = { x: n.x, y: n.y };
@@ -936,6 +912,13 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         row.ownsGaps = true;
         continue;
       }
+    }
+    // Core's hitTestSelectable takes the whole instance body on a plain
+    // click, including transparent padding. Treat it as an opaque hit
+    // target even when the only paint belongs to locked descendants.
+    if (row.nested && frameLibraryInstance(graph, n, graph.pageOf(n.id))) {
+      row.hasPaint = true;
+      continue;
     }
     const artwork = vectorArtworkChildren(graph, n);
     // Reparent preserves the offset from the leading frame. A clipped parent
