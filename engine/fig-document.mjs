@@ -50,9 +50,9 @@ import { populateAllFigPages } from "@open-pencil/core/io/formats/fig";
 import { flowGaps, gapTick, layOutPreparedText } from "@open-pencil/core/layout";
 import { drawPresentation, placeSlide } from "@open-pencil/core/present";
 import {
-  createLibraryUpdatePreview, findLibraryDefinition, publishLibraryInDocument, readPublishedLibraryRevision,
-  readSourceLibraryPublication, serializeLibraryRevision, validateLibraryRevision, writeSourceLibraryPublication,
+  createLibraryUpdatePreview, findLibraryDefinition, readPublishedLibraryRevision, serializeLibraryRevision,
 } from "@open-pencil/core/library";
+import { applyPublicationKeys, publishLocalLibrary } from "./library-publication.mjs";
 import { renderToBytes } from "raster-surface";
 import { prepareSelectionRenderGraph } from "raster-selection";
 import { exportBounds, renderNodesToImage, withHeadlessExport } from "@open-pencil/core/io/formats/raster";
@@ -2568,37 +2568,15 @@ async function textPoint({ id, x, y, op, text, changes, word, check }, page) {
   });
 }
 
-async function serialize() {
+async function serialize(keys) {
   const write = archive?.save ?? (async () => saveFigGrids(graph, await figFormat.writeDocument(graph)));
   const restore = [];
   try {
+    if (keys) applyPublicationKeys(graph, keys, restore);
     separateEffectFrames(restore);
     return (await writeExportSettingsFig(graph, write)).data;
   } finally {
     for (const undo of restore.reverse()) undo();
-  }
-}
-
-async function publishLocalLibrary() {
-  // A publication is a download, not an overwrite or a save acknowledgement.
-  const file = await openArchive(await serialize());
-  try {
-    populateAllFigPages(file.graph);
-    const previous = lastPublication ?? readSourceLibraryPublication(file.graph);
-    if (lastPublication) writeSourceLibraryPublication(file.graph, lastPublication);
-    const revision = await publishLibraryInDocument(file.graph, {
-      libraryId: previous?.libraryId ?? crypto.randomUUID(),
-      name: previous?.name ?? (documentName.trim() || "Untitled"),
-    });
-    const { manifest } = revision;
-    if (!manifest.assets.length) throw Error("empty-library");
-    await validateLibraryRevision(revision);
-    const { data } = await writeExportSettingsFig(file.graph, file.save);
-    const { libraryId, revisionId, name } = manifest;
-    lastPublication = { libraryId, revisionId, name };
-    return { data, manifest };
-  } finally {
-    file.close();
   }
 }
 
@@ -3596,7 +3574,9 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   if (message.op === "refreshImages") return projection();
   if (message.op === "publishLibrary") {
     if (!session || chapters) throw Error("Unsupported action");
-    return publishLocalLibrary();
+    const { data, manifest, keys } = await publishLocalLibrary(graph, serialize, documentName, lastPublication);
+    lastPublication = { manifest, keys };
+    return { data, manifest };
   }
   if (message.op === "inspectLibrary") {
     if (!session || chapters) throw Error("Unsupported action");

@@ -30,6 +30,7 @@ import {
   slotOwner, slotPropertyId, slotScope,
 } from "@open-pencil/scene-graph/slots";
 import { generatedFrameOwner } from "@open-pencil/scene-graph/generated";
+import { publishedSwapIds } from "./library-publication.mjs";
 import { layerDependencies } from "@open-pencil/scene-graph/transfer";
 import * as v from "valibot";
 import { pendingComponentPages, pendingSwapChoices, resolveFigComponent } from "./archive.mjs";
@@ -311,7 +312,7 @@ function librarySwaps(graph, owner) {
     const layers = componentPropertySources(graph, owner.id, def.id).map(({ node }) => node.id);
     swaps.set(def.name, { id: def.id, layers });
   }
-  return { ids: new Set(properties.map(def => def.id)), swaps };
+  return { ids: new Set(properties.map(def => def.id)), swaps, published: publishedSwapIds(owner) };
 }
 
 function moveSwapAssignment(graph, instance, from, to) {
@@ -334,6 +335,8 @@ function updateDefinitions(graph, source, keys, selected) {
       const next = current.swaps.get(name);
       if (!next || current.ids.has(old.id) || before.ids.has(next.id)) continue;
       if (!/^0:\d+$/.test(old.id) || !next.id.startsWith("prop:")) continue;
+      // A workspace publication carries the authored ID across FIG's consumer-side rekeying.
+      if ((before.published || current.published) && before.published?.[name] !== next.id) continue;
       if (!next.layers.some(id => old.layers.includes(id))) continue;
       for (const component of components) {
         for (const instance of graph.getInstances(component.id))
