@@ -4,7 +4,10 @@ import { execFileSync } from "node:child_process";
 import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { checkReferenceChat, exerciseChat } from "./diagnostics/chat.mjs";
-import { checkReferenceDocuments, exerciseDocuments, exerciseEditReport, referenceDocumentReport } from "./diagnostics/documents.mjs";
+import {
+  checkReferenceDocuments, exerciseDocuments, exerciseEditReport, exerciseOpenReport,
+  referenceDocumentReport, referenceOpenReports,
+} from "./diagnostics/documents.mjs";
 import { checkReferencePreparations, exercisePreparations } from "./diagnostics/preparation.mjs";
 import { checkReferenceReport, exerciseReport } from "./diagnostics/report.mjs";
 import { exerciseRuntime, exerciseWorkspace, longEvent, mixedEvents, runtimeBurst, checkRuntime } from "./diagnostics/workspace.mjs";
@@ -339,10 +342,12 @@ for (const engine of [chromium, webkit]) {
     const exportReport = await referenceDocumentReport(report.page, "export");
     const importReport = await referenceDocumentReport(report.page, "import");
     const saveReport = await referenceDocumentReport(report.page, "save");
+    const openReports = await referenceOpenReports(report.page);
     assert.deepEqual(report.requests, []);
     assert.deepEqual(report.errors, []);
     await report.page.close();
     console.log("PASS reference report snapshot, activity selection and reopening");
+    console.log("PASS pinned failed-open report activities and all duration buckets");
     const reference = await localPage(browser, dev);
     assert.equal(await reference.page.evaluate(() => fixture.diagnosticsEnabled.value), true);
     for (const enabled of [false, true]) {
@@ -407,6 +412,29 @@ for (const engine of [chromium, webkit]) {
       const documentContext = () => engine.launchPersistentContext("", {
         headless: true, serviceWorkers: "block", locale: "en-US", userAgent: browserAgent(engine),
       });
+      const runOpenReport = async (capture, fault) => {
+        const edits = await documentContext();
+        try {
+          const sink = await installSink(edits, publication);
+          await exerciseOpenReport(edits, origin, expect, openReports, capture, fault);
+          assert.deepEqual(sink, { requests: [], errors: [] }, "The workspace request sink was not silent");
+        } finally {
+          await edits.close();
+        }
+      };
+      await runOpenReport(engine === chromium && process.env.PENCIL_OPEN_REPORT_PNG);
+      console.log("PASS failed FIG open preserves the dirty design, selection, history and draft; private report and recovery (0 requests, 0 page errors)");
+      if (engine === chromium && process.argv.includes("--open-report-controls")) {
+        for (const [fault, rejection] of [
+          ["lost-draft", /The draft changed after the failed open/],
+          ["missing-activity", /Included report activity differs from the pinned preview/],
+          ["private-activity", /Private content in the local log/],
+          ["stray-request", /The workspace request sink was not silent/],
+        ]) {
+          await assert.rejects(runOpenReport(undefined, fault), rejection);
+          console.log("PASS failed-open fault control:", fault);
+        }
+      }
       for (const [operation, reference, capture] of [
         ["import", importReport, process.env.PENCIL_IMPORT_REPORT_PNG],
         ["save", saveReport, process.env.PENCIL_SAVE_REPORT_PNG],

@@ -59,6 +59,7 @@
 | `0404/native-import-report` | A valid SVG followed by a malformed SVG in one AppKit drop leaves the dirty selection and history intact. The report shows only the classified failure as activity. Exclusion removes it. After Cancel, undo and redo, the reopened FIG exports the same SVG as before the drop. The native request sink stays silent. (Step 45) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/web-save-report` | When storage rejects web Save Copy, the recovery draft survives and no copy appears. Only the classified FIG failure appears as activity and exclusion removes it. Cancel preserves the dirty selection and history. After undo and redo, retry clears the draft and the reopened copy exports the triangle. The workspace request sink stays silent. (Step 46) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/native-save-report` | A refused AppKit FIG save preserves the destination and dirty edit. The report includes only the classified failure as activity. Exclusion and opt-out omit it. Cancel restores focus and preserves the recovery draft and history. After undo and redo, retry clears the draft and the reopened copy exports the original SVG. The native sink stays silent. (Step 47) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
+| `0404/web-open-report` | A failed web FIG picker open and report cancellation preserve the active dirty design, selection, history and byte-identical draft. Only classified preparation and document failures appear as activity; exclusion omits them. Undo and redo still work and reloading recovers the unsaved artwork without a saved copy. The workspace request sink stays silent. (Step 48) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace --open-report-controls` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -506,6 +507,12 @@ records the failure in the edited window. Cancel preserves the
 draft bytes. After undo and redo, retry leaves the conflicting
 destination intact and the reopened copy reproduces the SVG.
 
-Next open step (Step 48) is a failed web FIG open alongside an
-unsaved design. Check report activity, privacy, cancellation and
-the original edit's history and recovery.
+Step 48, [Web report after a failed FIG open](../evidence/0404.md#step-48-web-report-after-a-failed-fig-open),
+checks the malformed picker open beside a dirty design. Both failure
+events are classified. Report cancellation preserves the live edit and
+its draft; undo and redo still work, and reloading restores the artwork
+without a saved copy.
+
+Next open step (Step 49) is the corresponding failed AppKit FIG open
+alongside an unsaved design, using a background window and scoped
+synthetic input.

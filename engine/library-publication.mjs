@@ -15,6 +15,15 @@ const publishedSwaps = jsonPluginDataField("exactPublishedSwaps", "content", v.r
 
 export const publishedSwapIds = node => readPluginData(node.pluginData, publishedSwaps);
 
+function authoredSwapIds(node, existing) {
+  const properties = node.componentPropertyDefinitions;
+  return Object.fromEntries(properties.flatMap(({ id, name, type }) => {
+    if (type !== "INSTANCE_SWAP" || properties.filter(other => other.name === name).length !== 1) return [];
+    const authored = id.startsWith("prop:") ? id : /^0:\d+$/.test(id) && existing?.[name];
+    return authored ? [[name, authored]] : [];
+  }));
+}
+
 export function applyPublicationKeys(graph, keys, restore) {
   for (const [id, componentKey] of keys) {
     const node = graph.getNode(id);
@@ -36,13 +45,15 @@ export async function publishLocalLibrary(graph, serialize, documentName, lastPu
   }
   const keys = new Map(ensureLibraryAssetKeys(draft).flatMap(({ nodeId, assetKey }) =>
     draft.getNode(nodeId).componentKey === assetKey ? [[nodeId, assetKey]] : []));
+  const swapIds = new Map();
   for (const node of draft.getAllNodes()) {
     if (node.librarySource?.readOnly || (node.type !== "COMPONENT" && node.type !== "COMPONENT_SET")) continue;
-    const properties = node.componentPropertyDefinitions;
-    const swaps = properties.filter(def => def.type === "INSTANCE_SWAP" &&
-      properties.filter(other => other.name === def.name).length === 1);
-    if (swaps.length) node.pluginData = withPluginData(node.pluginData, publishedSwaps,
-      Object.fromEntries(swaps.map(def => [def.name, def.id])));
+    const existing = publishedSwapIds(node);
+    const authored = authoredSwapIds(node, existing);
+    const marker = Object.keys(authored).length ? authored : undefined;
+    if (!existing && !marker) continue;
+    node.pluginData = withPluginData(node.pluginData, publishedSwaps, marker);
+    swapIds.set(node.id, marker);
   }
   const revision = await createLibraryRevision({
     graph: draft,
@@ -56,7 +67,8 @@ export async function publishLocalLibrary(graph, serialize, documentName, lastPu
   const file = await openArchive(await serialize(keys));
   try {
     populateAllFigPages(file.graph);
-    const writtenKeys = new Set(publishableLibraryRoots(file.graph).map(node => node.componentKey));
+    const writtenKeys = new Map(publishableLibraryRoots(file.graph)
+      .filter(node => node.componentKey).map(node => [node.componentKey, node]));
     for (const [id, componentKey] of keys) {
       if (writtenKeys.has(componentKey)) continue;
       const former = draft.getNode(id);
@@ -64,6 +76,14 @@ export async function publishLocalLibrary(graph, serialize, documentName, lastPu
       if (!node || node.type !== former.type || node.name !== former.name)
         throw Error("Missing published asset in FIG download");
       file.graph.updateNode(node.id, { componentKey });
+      writtenKeys.set(componentKey, node);
+    }
+    for (const [id, marker] of swapIds) {
+      const former = draft.getNode(id);
+      const node = writtenKeys.get(keys.get(id)) ?? file.graph.getNode(former.source.id ?? id);
+      if (!node || node.type !== former.type || node.name !== former.name)
+        throw Error("Missing published swap owner in FIG download");
+      file.graph.updateNode(node.id, { pluginData: withPluginData(node.pluginData, publishedSwaps, marker) });
     }
     keepLibraryPublication(file.graph, revision);
     const { data } = await writeExportSettingsFig(file.graph, file.save);

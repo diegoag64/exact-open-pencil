@@ -334,9 +334,12 @@ function updateDefinitions(graph, source, keys, selected) {
     for (const [name, old] of before.swaps) {
       const next = current.swaps.get(name);
       if (!next || current.ids.has(old.id) || before.ids.has(next.id)) continue;
-      if (!/^0:\d+$/.test(old.id) || !next.id.startsWith("prop:")) continue;
-      // A workspace publication carries the authored ID across FIG's consumer-side rekeying.
-      if ((before.published || current.published) && before.published?.[name] !== next.id) continue;
+      if (!/^0:\d+$/.test(old.id)) continue;
+      const authored = before.published?.[name];
+      const continues = authored && authored === current.published?.[name];
+      const legacyBridge = next.id.startsWith("prop:") &&
+        (!(before.published || current.published) || authored === next.id);
+      if (!continues && !legacyBridge) continue;
       if (!next.layers.some(id => old.layers.includes(id))) continue;
       for (const component of components) {
         for (const instance of graph.getInstances(component.id))
