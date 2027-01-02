@@ -16,7 +16,7 @@ import { createChatPanel, drawAgentPreview } from "./chat.mjs";
 import { watchUpdates } from "./updates.mjs";
 import { diagnostics, diagnosticMessages, summarizeDiagnosticEvent, diagnosticsChanges, diagnosticsKey, diagnosticsState, setDiagnostics, recordDocumentFailure,
   recordChatCompleted, recordChatFailed, recordChatStopped, recordDiagnostic, recordPreparationOutcome, recordRuntimeError,
-  retentionKey, getDiagnosticsRetention, setDiagnosticsRetention, buildReport, parseUserAgent } from "./diagnostics.mjs";
+  retentionKey, getDiagnosticsRetention, setDiagnosticsRetention, problemPreview, parseUserAgent } from "./diagnostics.mjs";
 import { diagnosticsLabels, reportLabels } from "./locale.mjs";
 import { Statuses } from "./statuses.mjs";
 import { instanceVariantPickers, propertyPicker, VariantInspector } from "./variants.mjs";
@@ -1426,37 +1426,13 @@ function recordRuntimeFailure(event) {
 
 const diagnosticsPageSize = 20;
 
-// Only this window's recorder can supply report activity. Project the fields
-// classified by our producers. Even scrubbed runtime text can quote user data.
 async function recentReportActivity() {
   const recent = diagnostics.recent();
   if (!recent.length) return [];
   // A different window can clear or prune the shared log without changing
   // this window's in-memory recorder. Only use the store for membership.
   const retained = new Set((await diagnostics.list()).map(event => event.id));
-  const fields = new Map([
-    ["runtime.error", ["source"]],
-    ["document.operation.failed", ["operation", "format", "errorName", "errorCode", "retryable"]],
-    ["editor.preparation.finished", ["kind", "outcome", "cancellationReason", "failureCode", "terminalPhase", "durationBucket"]],
-    ["chat.stopped", []],
-    ["chat.completed", ["finishReason"]],
-    ["chat.failed", ["errorName", "errorCode"]],
-    ["tool.completed", ["tool", "durationMs", "mutates", "failed", "errorName"]],
-  ]);
-  return recent.filter(event => retained.has(event.id) && fields.has(event.name)).map(event => ({
-    name: event.name, category: event.category, level: event.level, timestamp: event.timestamp,
-    attributes: Object.fromEntries(Object.entries(event.attributes)
-      .filter(([key]) => fields.get(event.name).includes(key))),
-  }));
-}
-
-function problemPreview(note, activity) {
-  const { os, browser } = parseUserAgent(navigator.userAgent, navigator.maxTouchPoints);
-  const report = buildReport({ exceptions: null, note, email: "", activity, attachments: [] }, {
-    build: { app: "web", version: "0.0.0-exact", platform: os, arch: "unknown", browser },
-    installId: null,
-  });
-  return report ? JSON.stringify(report, null, 2) : "";
+  return recent.filter(event => retained.has(event.id));
 }
 
 function eventLabels(language) {
@@ -6105,7 +6081,9 @@ class Workspace {
       const snapshot = this.reportActivity;
       return void snapshot.then(activity => {
         if (this.reportActivity !== snapshot) return;
-        this.events.emit("reportPreview", problemPreview(args.note, args.includeActivity ? activity : null));
+        const { os, browser } = parseUserAgent(navigator.userAgent, navigator.maxTouchPoints);
+        this.events.emit("reportPreview", problemPreview(args.note, args.includeActivity ? activity : null,
+          { app: "web", platform: os, arch: "unknown", browser }));
       });
     }
     if (name === "setOnlineFonts") {

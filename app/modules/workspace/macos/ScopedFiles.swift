@@ -113,6 +113,24 @@ struct FIGPreparation: Sendable {
   var cancellationReason: String? { outcome == .cancelled ? "tab-closed" : nil }
 }
 
+// A board shares this history across its document engines. Never hydrate it
+// from disk, where events from other windows and earlier launches coexist.
+@MainActor final class ReportActivity {
+  private var recent: [(id: String, event: Data)] = []
+
+  func record(id: String, event: Data) {
+    recent.insert((id, event), at: 0)
+    if recent.count > 50 { recent.removeLast() }
+  }
+
+  func snapshot() -> Task<[Data], Never> {
+    Task { [recent] in
+      guard !recent.isEmpty, let retained = try? await ScopedFileRecords.shared.retainedDiagnosticIDs() else { return [] }
+      return recent.filter { retained.contains($0.id) }.map(\.event)
+    }
+  }
+}
+
 actor ScopedFileRecords {
   struct Draft: Codable, Sendable {
     let id: String
@@ -384,8 +402,12 @@ actor ScopedFileRecords {
     try delete(diagnosticsLog)
   }
 
-  func recordFIGPreparation(_ result: FIGPreparation) async throws {
-    try await appendDiagnostic(category: "document", name: "editor.preparation.finished", level: result.level,
+  func retainedDiagnosticIDs() throws -> Set<String> {
+    try Set(readDiagnostics().compactMap { $0["id"] as? String })
+  }
+
+  func recordFIGPreparation(_ result: FIGPreparation, in activity: ReportActivity) async throws {
+    try await appendDiagnostic(activity, category: "document", name: "editor.preparation.finished", level: result.level,
                                attributes: [
       "kind": result.kind.rawValue, "outcome": result.outcome.rawValue,
       "terminalPhase": result.phase.rawValue, "durationBucket": result.bucket.rawValue,
@@ -398,14 +420,14 @@ actor ScopedFileRecords {
     case openFIG, drop(svg: Bool), exportSVG
   }
 
-  func recordDocumentFailure(_ failure: DocumentFailure) async throws {
+  func recordDocumentFailure(_ failure: DocumentFailure, in activity: ReportActivity) async throws {
     // The engine bridge provides error text, not a trusted name or code.
     let (operation, format) = switch failure {
     case .openFIG: ("open", "fig")
     case .drop(let svg): ("import", svg ? "svg" : "unknown")
     case .exportSVG: ("export", "svg")
     }
-    try await appendDiagnostic(category: "document", name: "document.operation.failed", attributes: [
+    try await appendDiagnostic(activity, category: "document", name: "document.operation.failed", attributes: [
       "operation": operation, "format": format, "errorName": "Error",
       "errorCode": NSNull(), "retryable": NSNull()
     ])
@@ -440,51 +462,55 @@ actor ScopedFileRecords {
     }
   }
 
-  func recordMove(_ move: MoveDiagnostic) async throws {
+  func recordMove(_ move: MoveDiagnostic, in activity: ReportActivity) async throws {
     var attributes: [String: Any] = [
       "tool": "move", "durationMs": move.durationMs, "mutates": true, "failed": move.failed
     ]
     attributes["errorName"] = move.errorName
-    try await appendDiagnostic(category: "ai", name: "tool.completed", level: move.level, attributes: attributes)
+    try await appendDiagnostic(activity, category: "ai", name: "tool.completed", level: move.level, attributes: attributes)
   }
 
   enum ChatOutcome: String, Sendable { case stopped, completed, failed }
 
-  func recordChatOutcome(_ outcome: ChatOutcome) async throws {
+  func recordChatOutcome(_ outcome: ChatOutcome, in activity: ReportActivity) async throws {
     // The companion protocol supplies no trusted finish reason or error details.
     switch outcome {
     case .stopped:
-      try await appendDiagnostic(category: "ai", name: "chat.stopped", level: "info", attributes: [:])
+      try await appendDiagnostic(activity, category: "ai", name: "chat.stopped", level: "info", attributes: [:])
     case .completed:
-      try await appendDiagnostic(category: "ai", name: "chat.completed", level: "info",
+      try await appendDiagnostic(activity, category: "ai", name: "chat.completed", level: "info",
                                  attributes: ["finishReason": NSNull()])
     case .failed:
-      try await appendDiagnostic(category: "ai", name: "chat.failed", attributes: [
+      try await appendDiagnostic(activity, category: "ai", name: "chat.failed", attributes: [
         "errorName": "AgentTurnError", "errorCode": NSNull(), "message": NSNull(), "stack": NSNull()
       ])
     }
   }
 
-  func recordRuntimeFailure(source: String, name: String, code: String?) async throws {
+  func recordRuntimeFailure(source: String, name: String, code: String?, in activity: ReportActivity) async throws {
     guard ["window", "rejection"].contains(source) else { return }
     let number = code.flatMap(Int.init).flatMap { (0...25).contains($0) ? String($0) : nil }
-    try await appendDiagnostic(category: "runtime", name: "runtime.error", attributes: [
+    try await appendDiagnostic(activity, category: "runtime", name: "runtime.error", attributes: [
       "source": source, "errorName": Self.knownErrorNames.contains(name) ? name : "Error",
       "errorCode": number as Any? ?? NSNull()
     ])
   }
 
   // Serialize the read and atomic replacement across windows.
-  private func appendDiagnostic(category: String, name: String, level: String = "error",
+  private func appendDiagnostic(_ activity: ReportActivity, category: String, name: String, level: String = "error",
                                 attributes: [String: Any]) async throws {
     var events = try readDiagnostics()
-    events.append([
-      "id": UUID().uuidString.lowercased(),
+    let id = UUID().uuidString.lowercased()
+    let event: [String: Any] = [
+      "id": id,
       "timestamp": Int64(Date().timeIntervalSince1970 * 1000),
       "category": category, "level": level, "name": name, "attributes": attributes
-    ])
+    ]
+    let data = try JSONSerialization.data(withJSONObject: event)
+    events.append(event)
     try writeDiagnostics(events, limit: diagnosticsRetention())
     await MainActor.run {
+      activity.record(id: id, event: data)
       NotificationCenter.default.post(name: Self.diagnosticsChanged, object: nil)
     }
   }

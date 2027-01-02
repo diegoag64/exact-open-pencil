@@ -279,6 +279,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
   }
   // Only an absent local preference defaults on. Sharing has separate consent.
   private let diagnosticsKey = "open-pencil:diagnostics-enabled"
+  let reportActivity = ReportActivity()
   private var diagnosticsSince = ContinuousClock.now
   var diagnosticsEnabled: Bool {
     get {
@@ -5860,7 +5861,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     guard diagnosticsEnabled else { return }
     let result = FIGPreparation(kind: current.kind, phase: current.phase, outcome: outcome,
                                 bucket: .init(current.start.duration(to: .now)))
-    Task { try? await ScopedFileRecords.shared.recordFIGPreparation(result) }
+    Task { [reportActivity] in try? await ScopedFileRecords.shared.recordFIGPreparation(result, in: reportActivity) }
   }
 
   private func load(_ path: URL?, name: String, tour: Bool = false, board: Bool = false) {
@@ -5912,7 +5913,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       finishFIGPreparation(.failed)
       // Recovered drafts and FigJam share this engine path with local FIG files.
       if !closed, path?.pathExtension.lowercased() == "fig", diagnosticsEnabled {
-        try? await ScopedFileRecords.shared.recordDocumentFailure(.openFIG)
+        try? await ScopedFileRecords.shared.recordDocumentFailure(.openFIG, in: reportActivity)
       }
       throw error
     }
@@ -5980,6 +5981,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
 
   private func documentEngine() -> Engine {
     let target = Engine()
+    target.reportActivity = reportActivity
     target.diagnosticsEnabled = { [weak self] in
       guard let self, !closed else { return false }
       return diagnosticsEnabled
@@ -6184,7 +6186,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         if active == owner, self.engine === engine, diagnosticsEnabled {
           // Non-media companions go to Open separately but belong to the same drop.
           let svg = opening.isEmpty && files.allSatisfy { ["svg", "svgz"].contains($0.pathExtension.lowercased()) }
-          try? await ScopedFileRecords.shared.recordDocumentFailure(.drop(svg: svg))
+          try? await ScopedFileRecords.shared.recordDocumentFailure(.drop(svg: svg), in: reportActivity)
         }
         throw error
       } catch where imageCrop != nil {
@@ -6519,7 +6521,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         try await ScopedFileRecords.shared.replace(ScopedFile(url, access: .create), expected: nil, bytes: file.data)
       } catch {
         if !closed, svgExportContext == context, self.engine === engine, diagnosticsEnabled {
-          try? await ScopedFileRecords.shared.recordDocumentFailure(.exportSVG)
+          try? await ScopedFileRecords.shared.recordDocumentFailure(.exportSVG, in: reportActivity)
         }
         throw error
       }

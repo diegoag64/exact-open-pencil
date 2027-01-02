@@ -1883,7 +1883,8 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
         equal(editor.setComponentPropertyDefault(set.id, properties(reference)[1].id, value), true);
         const change = { kind: "componentPropertyDefault", id: set.id, propertyId: other.id, value };
         equal(send(writer, change).revision, ++revision);
-        const after = { ...before, otherDefault: value, badges: [custom.id, lightOverride?.id ?? value] };
+        const lightOther = before.lightOther ?? lightOverride?.id ?? value;
+        const after = { ...before, otherDefault: value, badges: [custom.id, lightOther] };
         await compare(false, after);
         await checkHistory(before, after);
         return after;
@@ -1927,6 +1928,9 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
             await checkHistory(before, after);
             before = after;
           }
+          // A new default should reach inherited children without replacing
+          // the swaps recorded by the Custom edits in this live session.
+          await changeDefault(before, basic.id);
           return;
         }
         await compare(true);

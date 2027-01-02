@@ -1099,14 +1099,19 @@ async function stopRegeneration() {
   const lookup = await pendingRegeneration(pair, [undonePair]);
   const baseline = f.canvas.sync(-1);
   const stopped = { state: "stopped", calls: [] };
-  let creationUndone = false;
+  let selected = true;
+  function reselect() {
+    pair.edit({ kind: "select", ids: [f.id] });
+    selected = true;
+    assert.deepEqual(f.canvas.sync(-1).selection, [f.id]);
+  }
   function checkStopped(revision, x, step, calls, later = []) {
     const snapshot = f.canvas.sync(-1);
     const card = snapshot.rows.find(row => row.id === f.id);
     assert.deepEqual([snapshot.revision, card?.x, f.canvas.undoStep()], [revision, x, step]);
     // Redo of creation restores the card without restoring its selection.
-    if (x === undefined) creationUndone = true;
-    if (creationUndone) assert.deepEqual(snapshot.selection, []);
+    if (x === undefined) selected = false;
+    assert.deepEqual(snapshot.selection, selected ? [f.id] : []);
     assert.deepEqual(f.turns(), [{ ...undonePair, calls }, stopped, ...later]);
     const { canUndo, canRestore, preview } = f.state.published;
     assert.deepEqual([canUndo, canRestore, preview, f.state.changes], [false, false, null, 3]);
@@ -1116,7 +1121,7 @@ async function stopRegeneration() {
   assert.equal((await agent.next("abort")).id, lookup.id);
   checkStopped(8, 5, manual, undonePair.calls);
   assert.ok(f.canvas.ownsRedoPrefix([first, replacement]));
-  return { ...pair, lookup, baseline, stopped, checkStopped };
+  return { ...pair, lookup, baseline, stopped, checkStopped, reselect };
 }
 
 function checkBothUndone(pair, later, revision) {
@@ -1237,7 +1242,36 @@ async function stopFreshPreview(deliveryRevision) {
     checkManualUndo();
     await redoReplacement(pair, discarded, 12);
   }
-  if (deliveryRevision >= 12) {
+  async function editRecreatedCard() {
+    pair.reselect();
+    pair.edit(f.move(25));
+    await f.host.control("snapshot");
+    const fresh = f.canvas.undoStep();
+    assert.ok(fresh && ![pair.creation, manual, first, pair.second, replacement].includes(fresh));
+    const edited = f.canvas.sync(-1);
+    function checkEdit(revision) {
+      checkStopped(revision, 25, fresh, undonePair.calls, discarded);
+      assert.ok(f.canvas.ownsUndoSuffix([pair.creation, fresh]));
+      const { rows, redo } = f.canvas.sync(-1);
+      assert.deepEqual(rows, edited.rows);
+      assert.equal(redo, null);
+    }
+    checkEdit(16);
+    await deliver();
+    checkEdit(16);
+    pair.edit({ kind: "undo" });
+    await f.host.control("snapshot");
+    checkStopped(17, 0, pair.creation, undonePair.calls, discarded);
+    const { rows, undo, redo } = f.canvas.sync(-1);
+    assert.deepEqual([rows, undo, redo], [pair.initialRows, "Create rectangle", "Move"]);
+    assert.ok(f.canvas.ownsRedoPrefix([fresh]));
+    // Consume the new move to expose any old branch hidden behind it.
+    pair.edit({ kind: "redo" });
+    await f.host.control("snapshot");
+    checkEdit(18);
+  }
+
+  async function undoFirstReply() {
     pair.edit({ kind: "undo" });
     await f.host.control("snapshot");
     checkBothUndone(pair, discarded, 12);
@@ -1275,6 +1309,7 @@ async function stopFreshPreview(deliveryRevision) {
         await f.host.control("snapshot");
         revision = 15;
         checkInitialPosition(revision);
+        if (deliveryRevision === 16) return editRecreatedCard();
       }
       if (deliveryRevision === revision) {
         await deliver();
@@ -1287,6 +1322,7 @@ async function stopFreshPreview(deliveryRevision) {
     await redoFirstAfterStop(pair, discarded, revision + 1);
     await redoReplacement(pair, discarded, revision + 2);
   }
+  if (deliveryRevision >= 12) await undoFirstReply();
   assert.deepEqual(agent.received.map(message => message.type), [...resendMessages, "abort"]);
 }
 
@@ -1298,6 +1334,7 @@ await check(() => stopFreshPreview(12));
 await check(() => stopFreshPreview(13));
 await check(() => stopFreshPreview(14));
 await check(() => stopFreshPreview(15));
+await check(() => stopFreshPreview(16));
 
 for (const port of open) port.close();
 console.log("Agent host wiring checks passed:", checks);

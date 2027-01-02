@@ -1260,7 +1260,8 @@ struct CanvasTransferReply: Decodable {
       Task {
         guard engine.diagnosticsEnabled?() == true else { return replyHandler(false, nil) }
         do {
-          try await ScopedFileRecords.shared.recordRuntimeFailure(source: source, name: name, code: code)
+          try await ScopedFileRecords.shared.recordRuntimeFailure(source: source, name: name, code: code,
+                                                                  in: engine.reportActivity)
           replyHandler(true, nil)
         } catch { replyHandler(false, nil) }
       }
@@ -1297,7 +1298,7 @@ struct CanvasTransferReply: Decodable {
       guard engine.diagnosticsEnabled?() == true, let body = message.body as? [String: Any],
             let level = body["level"] as? String, let attributes = body["attributes"] as? [String: Any],
             let move = ScopedFileRecords.MoveDiagnostic(level: level, attributes: attributes) else { return }
-      Task { try? await ScopedFileRecords.shared.recordMove(move) }
+      Task { try? await ScopedFileRecords.shared.recordMove(move, in: engine.reportActivity) }
     } else {
       // Snapshots repeat, including after opt-in. Count only the transition out of streaming.
       let wasStreaming = engine.agent.state?.conversation.last?.state == "streaming"
@@ -1305,7 +1306,7 @@ struct CanvasTransferReply: Decodable {
       if wasStreaming, engine.diagnosticsEnabled?() == true,
          let state = engine.agent.state?.conversation.last?.state,
          let outcome = ScopedFileRecords.ChatOutcome(rawValue: state) {
-        Task { try? await ScopedFileRecords.shared.recordChatOutcome(outcome) }
+        Task { try? await ScopedFileRecords.shared.recordChatOutcome(outcome, in: engine.reportActivity) }
       }
     }
   }
@@ -1365,6 +1366,7 @@ struct RoomStatus: Decodable, Equatable {
   private var ready: CheckedContinuation<Void, Error>?
   var onAutomationConsent: (@MainActor ([String: Any], @escaping ([String: Any]) -> Void) -> Void)?
   var onAutomationChanged: (@MainActor () -> Void)?
+  var reportActivity = ReportActivity()
   var diagnosticsEnabled: (@MainActor () -> Bool)?
   var onFIGPhase: (@MainActor (FIGPreparation.Phase) -> Void)?
   var onRoomDocumentChanged: (@MainActor () -> Void)?
