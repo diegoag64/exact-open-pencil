@@ -363,9 +363,16 @@ keeps the end radius editable through Kiwi, mode changes and FIG reopen.
 The start radius and both offsets survive. Packaged Chromium matches
 Core at both ramp endpoints before and after an edit.
 
-Step 51 will compare progressive foreground blur with pinned Core
-through Kiwi, Cut, Paste and FIG reopen. Sample the layer edge at both
-ramp endpoints and check that the background stays sharp.
+[Step 51 progressive foreground blur](../evidence/0209.md#step-51)
+preserves the layer's ramp, effect order and local end-radius bindings
+through Kiwi, Cut, Paste, mode changes and FIG reopen. Packaged Chromium
+matches Core at both ends of the layer edge and across the background
+under the translucent fill.
+
+Step 52 will compare two shapes sharing one local solid fill style
+through Kiwi, Paste, a style edit, Undo, Redo and FIG reopen. Check
+both users against pinned Core and refuse unresolved style references
+before changing the selection or clipboard.
 
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
