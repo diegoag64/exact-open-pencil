@@ -27,6 +27,7 @@ import { instanceLayerId, overridePathKey, overrideTarget, parseInstanceLayerId,
   setLayerOverride } from "@open-pencil/scene-graph/instances";
 import { createDefaultNode, createDefaultSourceMetadata } from "@open-pencil/scene-graph/node-defaults";
 import { internalCanvas, newSharedStyleId, sharedStylePatch } from "@open-pencil/scene-graph/shared-styles";
+import { STROKE_LINE_KEYS } from "@open-pencil/scene-graph/strokes";
 import { OPEN_PENCIL_PLUGIN_DATA, OPEN_PENCIL_PLUGIN_ID, readPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { POINT_COUNT_RANGE } from "@open-pencil/scene-graph/polygon";
 import { copyVariableTables, layerDependencies, libraryModeOf, matchLibraryResources,
@@ -451,10 +452,18 @@ function validateSourceEffects(node, graph) {
   }
 }
 
-function solidStylePaints(fills) {
+// Both links point to FILL definitions. Stroke geometry belongs to the layer.
+const paintStyles = [
+  { kind: "fill", link: "fillStyleId", paints: "fills", wireId: "styleIdForFill", wirePaints: "fillPaints",
+    keys: wirePaintKeys },
+  { kind: "stroke", link: "strokeStyleId", paints: "strokes", wireId: "styleIdForStrokeFill", wirePaints: "strokePaints",
+    keys: new Set([...wirePaintKeys, ...STROKE_LINE_KEYS]) },
+];
+
+function solidStylePaints(fills, keys = wirePaintKeys) {
   if (fills?.length !== 1 || fills[0].type !== "SOLID" || fills[0].colorVar != null ||
       (fills[0].blendMode != null && fills[0].blendMode !== "NORMAL") ||
-      Object.keys(fills[0]).some(key => !wirePaintKeys.has(key) && fills[0][key] != null)) throw unsupportedFill();
+      Object.keys(fills[0]).some(key => !keys.has(key) && fills[0][key] != null)) throw unsupportedFill();
   return [{ ...paint(fills[0]), blendMode: "NORMAL" }];
 }
 
@@ -462,7 +471,7 @@ function localStyle(node, id, graph, effectVariables) {
   if (node?.sharedStyleType === "FILL") {
     const raw = effectiveFigmaRawNodeFields(node);
     if (node.type !== "RECTANGLE" || node.childIds.length || raw.key != null ||
-        node.fillStyleId != null || styleReference(raw.styleIdForFill, unsupportedFill) ||
+        paintStyles.some(({ link, wireId }) => node[link] != null || styleReference(raw[wireId], unsupportedFill)) ||
         bindingFields.some(key => Object.keys(node[key]).length)) throw unsupportedFill();
     if (raw.fillPaints) solidStylePaints(raw.fillPaints);
     return { name: node.name, symbolDescription: node.symbolDescription, internalOnly: true, sharedStyleType: "FILL",
@@ -513,10 +522,11 @@ function validateWireStyles(nodeChanges) {
   const pending = [...nodeChanges];
   while (pending.length) {
     const change = pending.pop();
-    const fill = styleReference(change.styleIdForFill, unsupportedFill);
-    if (fill) {
+    for (const { wireId, wirePaints } of paintStyles) {
+      const fill = styleReference(change[wireId], unsupportedFill);
+      if (!fill) continue;
       if (definitions.get(fill)?.styleType !== "FILL" || change.styleType || !change.guid) throw unsupportedFill();
-      if (change.fillPaints?.length) solidStylePaints(change.fillPaints);
+      if (change[wirePaints]?.length) solidStylePaints(change[wirePaints]);
     }
     const reference = styleReference(change.styleIdForEffect, unsupportedEffect);
     if (reference && (definitions.get(reference)?.styleType !== "EFFECT" || change.styleType || !change.guid))
@@ -653,7 +663,7 @@ function layer(node) {
     ...fields(node, ["variableBindingScales"], recordOf(Number.isFinite)),
   };
   if (node.effectStyleId != null) result.effectStyleId = node.effectStyleId;
-  if (node.fillStyleId != null) result.fillStyleId = node.fillStyleId;
+  for (const { link } of paintStyles) if (node[link] != null) result[link] = node[link];
   validateEffectFields(node);
   if (node.effects !== undefined) {
     const effects = clipboardEffects(node.effects, false, node.boundVariables);
@@ -764,12 +774,13 @@ function validateEffectBindings(node, graph, effectVariables) {
 function capture(node, graph, effectVariables) {
   validateSourceEffects(node, graph);
   const raw = effectiveFigmaRawNodeFields(node);
-  const fill = styleReference(raw.styleIdForFill, unsupportedFill);
-  if (fill && fill !== node.fillStyleId) throw unsupportedFill();
-  if (node.fillStyleId != null) {
-    const style = graph.getSharedStyleNode(node.fillStyleId, "FILL");
-    if (!style || Object.keys(node.boundVariables).some(field => field.startsWith("fills/")) ||
-        !isEqual(solidStylePaints(node.fills), solidStylePaints(style.fills))) throw unsupportedFill();
+  for (const { link, paints, wireId, keys } of paintStyles) {
+    const reference = styleReference(raw[wireId], unsupportedFill);
+    if (reference && reference !== node[link]) throw unsupportedFill();
+    if (node[link] == null) continue;
+    const style = graph.getSharedStyleNode(node[link], "FILL");
+    if (!style || Object.keys(node.boundVariables).some(field => field.startsWith(paints + "/")) ||
+        !isEqual(solidStylePaints(node[paints], keys), solidStylePaints(style.fills))) throw unsupportedFill();
   }
   if (node.effectStyleId != null) {
     const style = graph.getSharedStyleNode(node.effectStyleId, "EFFECT");
@@ -1092,8 +1103,10 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     const { graph, sources } = fragment;
     for (const change of message.nodeChanges) {
       const node = graph.getNode(sources.get(guidToString(change.guid)));
-      const fill = styleReference(change.styleIdForFill, unsupportedFill);
-      if (fill && node?.fillStyleId !== fill) throw unsupportedFill();
+      for (const { wireId, link } of paintStyles) {
+        const fill = styleReference(change[wireId], unsupportedFill);
+        if (fill && node?.[link] !== fill) throw unsupportedFill();
+      }
       const reference = styleReference(change.styleIdForEffect, unsupportedEffect);
       if (reference && node?.effectStyleId !== reference) throw unsupportedEffect();
       validateEffectAliases(change.effects, node, graph);
@@ -1569,9 +1582,10 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       for (const { type, props, parent } of created.values()) {
         if (type === "INSTANCE" && created.get(props.componentId)?.type !== "COMPONENT") throw bad();
         resources?.remap(props, parent === page);
-        if (props.fillStyleId != null) {
-          const style = resolveStyle(props.fillStyleId, "FILL");
-          Object.assign(props, sharedStylePatch(graph, "fill", props, style.source.id, style));
+        for (const { link, kind } of paintStyles) {
+          if (props[link] == null) continue;
+          const style = resolveStyle(props[link], "FILL");
+          Object.assign(props, sharedStylePatch(graph, kind, props, style.source.id, style));
         }
         if (props.effectStyleId == null) continue;
         const style = resolveStyle(props.effectStyleId, "EFFECT");
