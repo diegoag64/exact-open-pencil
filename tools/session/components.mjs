@@ -3374,6 +3374,7 @@ async function librarySwapUpdateCase(equal, send, framed) {
     const [first, second, local] = graph.getChildren(page.id);
     const edited = placedCard(graph, first);
     const inherited = placedCard(graph, second);
+    if (framed) equal(graph.hitTestDeep(25, 61, page.id, 3.5)?.id, edited.id);
     const [action] = exposedInstances(graph, edited);
     const [property] = componentPropertyDefinitions(graph, action);
     const [original] = graph.getChildren(action.id);
@@ -3481,6 +3482,9 @@ export async function libraryComponentArchiveCase(equal, ids, send) {
     const points = [[6, 50], [50, 50], [25, 50], [25, 61], [31, 242], [50, 206]];
     equal(points.map(([x, y]) => clear.graph.hitTestSelectable(x, y, page.id, new Set())?.name),
       ["Behind", "Edited card", "Edited card", "Edited card", "Inherited card", "Inherited card"]);
+    const padding = [[25, 61], [25, 217], [50, 50], [50, 206], [120, 61]];
+    equal(padding.map(([x, y]) => clear.graph.hitTestDeep(x, y, page.id, 3.5)?.name),
+      ["Behind", "Backing", "Behind", "Backing", "Editable frame"]);
   } finally {
     clear.close();
   }
