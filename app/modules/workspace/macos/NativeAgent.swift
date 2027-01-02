@@ -7,6 +7,7 @@ struct AgentState: Decodable {
       let reason: String?
     }
     let id, page, prompt, text, state: String
+    let promptRedacted: Bool
     let calls: [Call]
   }
   struct Preview: Decodable {

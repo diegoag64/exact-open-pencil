@@ -134,6 +134,9 @@ export function createAgentHost({ view, visible, enqueue, ready, publish, change
     regenerate() {
       if (ready()) follow(owner.regenerate());
     },
+    resend(prompt, replyId) {
+      if (ready() && port) follow(owner.resend(prompt, replyId, visible()));
+    },
     undo(_, replyId) {
       if (ready()) owner.undo(visible(), replyId);
     },

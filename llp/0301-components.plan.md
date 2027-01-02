@@ -187,4 +187,6 @@ Controls caught skipped edits, lost assignments and swaps, incorrect inherited c
 
 [Step 58 evidence](../evidence/0301.md#step-58-selective-card-update-after-a-local-exposed-swap) restores editability to unlocked page-level library instances after FIG import. A local Icon swap survives a selective Card update, Undo, Redo and FIG reopen. The Card source follows the update while Button and Original keep their prior identities. The explicitly locked and later-page controls keep Original. The full `0301/components` claim stays `unmeasured`.
 
-Next, check the same exposed swap and selective Card update inside a consumer frame. Compare unlocked and locked containers through Undo, Redo and FIG reopen.
+[Step 59 evidence](../evidence/0301.md#step-59-library-cards-in-locked-and-unlocked-frames) opens library Cards in plain consumer frames from Layers. The unlocked frame allows an exposed Icon swap. The locked frame allows inspection and blocks the edit. Both Cards receive a selective update and retain their respective icons through Undo, Redo and FIG reopen. The full `0301/components` claim stays `unmeasured`.
+
+Next, repeat the swap and selective Card update in a horizontal auto-layout frame. Check sibling positions and frame sizing as the Card grows, through Undo, Redo and FIG reopen.

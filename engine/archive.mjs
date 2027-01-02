@@ -83,7 +83,9 @@ function restoreImportedFields(graph, bytes) {
   let placements;
   function restore(node) {
     if (node.type !== "INSTANCE" || !node.locked || node.instanceOverrides.self.has("locked")) return;
-    const page = graph.getNode(node.parentId);
+    // Frame locks restrict edits through the ancestor chain. Keep them
+    // separate from the placement's own lock and stop at definition boundaries.
+    const page = graph.closest(node.parentId, parent => parent.type !== "FRAME" || parent.internalOnly);
     const component = graph.getNode(node.componentId);
     if (page?.type !== "CANVAS" || page.internalOnly || !component?.locked ||
         !libraryIdentityForComponent(graph, node.componentId)) return;
@@ -92,9 +94,7 @@ function restoreImportedFields(graph, bytes) {
     if (targets && !targets.includes(component.source.id || component.id) && !targets.includes(component.overrideKey))
       node.locked = false;
   }
-  for (const page of graph.getPages()) {
-    for (const node of graph.getChildren(page.id)) restore(node);
-  }
+  for (const node of graph.getAllNodes()) restore(node);
   const stopLocks = graph.observeNodeChanges({
     before() {},
     created(node) {

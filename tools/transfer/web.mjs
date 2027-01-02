@@ -171,7 +171,7 @@ try {
   else if (mode === "--boolean") await verifyBoolean();
   else if (mode === "--strokes") await verifyStrokes();
   else if (mode === "--effect-dependencies") await verifyEffect("drop-shadow", true);
-  else if (mode === "--fill-style" || mode === "--stroke-style") await verifyFillStyle(mode === "--stroke-style");
+  else if (["--fill-style", "--stroke-style", "--gradient-style"].includes(mode)) await verifyFillStyle();
   else if (mode === "--bound-foreground-blur") await verifyEffect("foreground-blur");
   else if (mode === "--bound-background-blur") await verifyEffect("background-blur");
   else if (mode === "--bound-progressive-background-blur") await verifyEffect("progressive-background-blur");
@@ -999,7 +999,8 @@ try {
     console.log(`PASS shipped Chromium ${kind.replace("-", " ")} Copy/Cut/Paste, Undo/Redo and sampled effect pixels`);
   }
 
-  async function verifyFillStyle(stroke) {
+  async function verifyFillStyle() {
+    const stroke = mode === "--stroke-style", gradient = mode === "--gradient-style";
     const input = resolve(".parity/brand.fig");
     execFileSync(process.env.BUN || "bun", ["-e", `
       import { figFormat } from "@open-pencil/core/io";
@@ -1007,6 +1008,16 @@ try {
       const graph = new SceneGraph();
       const [page] = graph.getPages();
       const fills = [{ type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, visible: true, opacity: 1 }];
+      if (${gradient}) {
+        const red = fills[0].color, green = { ...red, r: 0, g: 1 }, blue = { ...red, r: 0, b: 1 };
+        fills[0] = {
+          ...fills[0], type: "GRADIENT_LINEAR", gradientStops: [
+            { position: 0, color: red }, { position: 0.375, color: green },
+            { position: 0.625, color: green }, { position: 1, color: blue },
+          ],
+          gradientTransform: { m00: 2, m01: 0, m02: -0.25, m10: 0, m11: 1, m12: 0 },
+        };
+      }
       const style = graph.createNode("RECTANGLE", page.id, {
         name: "Brand", sharedStyleType: "FILL", internalOnly: true, fills,
       });
@@ -1018,23 +1029,26 @@ try {
         strokes: [{ ...fills[0], weight: 12, align: "INSIDE" }], strokeStyleId: style.source.id,
       } : shared;
       graph.createNode("RECTANGLE", page.id, { name: "Peer", x: 140, ...peer });
-      graph.createVariable("Blue", "COLOR", graph.createCollection("Palette").id, { r: 0, g: 0, b: 1, a: 1 });
+      if (!${gradient}) graph.createVariable("Blue", "COLOR", graph.createCollection("Palette").id, { r: 0, g: 0, b: 1, a: 1 });
       await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
     `, input], { cwd: source, stdio: "inherit" });
     await drop([{ name: "Brand.fig", bytes: await readFile(input, "base64") }]);
     await page.locator("#workspace-tabs").getByRole("button", { name: /^Brand\.fig/ }).waitFor();
     const initial = await snapshot(0);
+    const samples = gradient ? [10, 37, 65, 150, 177, 205] : stroke ? [50, 141, 151, 152, 190] : [50, 190];
     const colors = () => canvas.evaluate((element, samples) => {
       const ctx = element.getContext("2d");
       return samples.map(x => {
         const spot = new DOMPoint(x, 50).matrixTransform(ctx.getTransform());
         return [...ctx.getImageData(Math.round(spot.x), Math.round(spot.y), 1, 1).data];
       });
-    }, stroke ? [50, 141, 151, 152, 190] : [50, 190]);
+    }, samples);
     const red = [255, 0, 0, 255], blue = [0, 0, 255, 255], white = [255, 255, 255, 255];
-    const check = (fill, peer) => expect.poll(colors).toEqual(stroke
-      ? [fill, peer, peer, white, white] : [fill, peer]);
-    await check(red, red);
+    const ramp = [red, [0, 255, 0, 255], blue];
+    const solid = (fill, peer) => stroke ? [fill, peer, peer, white, white] : [fill, peer];
+    const original = gradient ? [...ramp, ...ramp] : solid(red, red);
+    const check = expected => expect.poll(colors).toEqual(expected);
+    await check(original);
     await canvas.press(mod + "+a");
     await expect(board).toHaveAttribute("data-selection", initial.children);
     await canvas.press(mod + "+x");
@@ -1045,7 +1059,7 @@ try {
     assert.equal(cards.length, 2);
     assert.notEqual(pasted.selection, initial.children);
     await canvas.press("Escape");
-    await check(red, red);
+    await check(original);
     const section = page.locator('div[data-style-kind="fill"]');
     const picker = section.locator("select");
     for (const id of cards.toReversed()) {
@@ -1054,24 +1068,41 @@ try {
       const kind = stroke && id === cards[1] ? "stroke" : "fill";
       await expect(page.locator(`select[data-style-kind="${kind}"] option:checked`)).toHaveText("Brand");
     }
-    const binding = page.locator('.variable-bindings select[data-field="fills/0/color"]');
-    const variable = await binding.locator("option").filter({ hasText: "Blue" }).getAttribute("value");
-    await binding.selectOption(variable);
-    await snapshot(3);
-    await check(blue, red);
-    await section.getByRole("button", { name: "Update style" }).click();
-    await snapshot(4);
-    await check(blue, blue);
-    await canvas.press(mod + "+z");
-    await snapshot(5);
-    await check(blue, red);
-    await canvas.press(mod + "+Shift+z");
-    await snapshot(6);
-    await check(blue, blue);
+    if (gradient) {
+      const name = section.locator("form.style-management input");
+      await name.fill("Spectrum");
+      await name.press("Enter");
+      await snapshot(3);
+      await page.locator(`button[data-layer="${cards[1]}"]`).click();
+      const selected = picker.locator("option:checked");
+      await expect(selected).toHaveText("Spectrum");
+      await canvas.press(mod + "+z");
+      await snapshot(4);
+      await expect(selected).toHaveText("Brand");
+      await canvas.press(mod + "+Shift+z");
+      await snapshot(5);
+      await expect(selected).toHaveText("Spectrum");
+      await check(original);
+    } else {
+      const binding = page.locator('.variable-bindings select[data-field="fills/0/color"]');
+      const variable = await binding.locator("option").filter({ hasText: "Blue" }).getAttribute("value");
+      await binding.selectOption(variable);
+      await snapshot(3);
+      await check(solid(blue, red));
+      await section.getByRole("button", { name: "Update style" }).click();
+      await snapshot(4);
+      await check(solid(blue, blue));
+      await canvas.press(mod + "+z");
+      await snapshot(5);
+      await check(solid(blue, red));
+      await canvas.press(mod + "+Shift+z");
+      await snapshot(6);
+      await check(solid(blue, blue));
+    }
     await picker.scrollIntoViewIfNeeded();
     await page.screenshot({ path: proof, animations: "disabled" });
     assert.deepEqual(errors, []);
-    console.log("PASS pasted cards share one editable paint style through Update style and Undo/Redo", mode);
+    console.log("PASS shared paint style pixels, edit and Undo/Redo", mode);
   }
 
   async function verifyBoolean() {
