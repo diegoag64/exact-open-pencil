@@ -171,6 +171,7 @@ try {
   else if (mode === "--boolean") await verifyBoolean();
   else if (mode === "--strokes") await verifyStrokes();
   else if (mode === "--effect-dependencies") await verifyEffect("drop-shadow", true);
+  else if (mode === "--bound-foreground-blur") await verifyEffect("foreground-blur");
   else if (["--effect-style", "--shadow-radius", "--scaled-shadow-radius", "--shadow-offsets", "--shadow-spread",
     "--shadow-color", "--bound-effect-style"].includes(mode))
     await verifyEffect("drop-shadow");
@@ -633,11 +634,14 @@ try {
   async function verifyEffect(kind, refuseDependencies = false) {
     const styled = mode === "--effect-style" || mode === "--bound-effect-style";
     const scale = mode === "--scaled-shadow-radius" ? 4 : 1;
-    const bound = mode === "--shadow-radius" || scale !== 1;
+    const bound = mode === "--shadow-radius" || scale !== 1 || mode === "--bound-foreground-blur";
     const offsets = mode === "--shadow-offsets";
     const spread = mode === "--shadow-spread";
     const color = mode === "--shadow-color" || mode === "--bound-effect-style";
     const inner = kind === "inner-shadow", blur = kind === "foreground-blur";
+    const initialRadius = blur ? 16 : 4 / scale;
+    const editedRadius = blur ? 40 : 32 / scale;
+    const radiusName = blur ? "Blur radius" : "Shadow radius";
     const progressive = kind === "progressive-background-blur";
     const glass = kind === "glass";
     const noise = kind === "noise";
@@ -689,7 +693,7 @@ try {
             endOffset: { x: 0.5, y: 0.75 } } } : {}) }],
       });
       if (${bound}) {
-        const radius = graph.createVariable("Shadow radius", "FLOAT", graph.createCollection("Elevation").id, ${4 / scale});
+        const radius = graph.createVariable("${radiusName}", "FLOAT", graph.createCollection("Elevation").id, ${initialRadius});
         graph.bindVariable(subject.id, "effects/0/radius", radius.id);
         if (${scale} !== 1) graph.updateNode(subject.id, {
           variableBindingScales: { "effects/0/radius": ${scale} },
@@ -869,23 +873,24 @@ try {
         Math.max(br, bg, bb) - Math.min(br, bg, bb) < 8];
     }, [Number(x), Number(y), inner, blur])).toEqual([true, true, true]);
     if (bound) {
-      const halo = () => canvas.evaluate((element, [x, y]) => {
+      const halo = () => canvas.evaluate((element, [x, y, blur]) => {
         const ctx = element.getContext("2d");
-        const point = new DOMPoint(x + 174, y + 70).matrixTransform(ctx.getTransform());
-        const [r, g, , a] = ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data;
-        return (r - g) * a / 255;
-      }, [Number(x), Number(y)]);
+        const sample = blur ? new DOMPoint(x - 20, y + 50) : new DOMPoint(x + 174, y + 70);
+        const point = sample.matrixTransform(ctx.getTransform());
+        const [r, g, b, a] = ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data;
+        return (blur ? b - r : r - g) * a / 255;
+      }, [Number(x), Number(y), blur]);
       await expect.poll(halo).toBeLessThan(8);
       await layer(replacement).click();
       const value = page.locator(".variable-values input[data-variable-id][data-mode-id]:not(.variable-formula)");
-      await expect(value).toHaveValue(String(4 / scale));
-      await value.fill(String(32 / scale));
+      await expect(value).toHaveValue(String(initialRadius));
+      await value.fill(String(editedRadius));
       await value.blur();
       await snapshot(5);
-      await expect(value).toHaveValue(String(32 / scale));
+      await expect(value).toHaveValue(String(editedRadius));
       await expect.poll(halo).toBeGreaterThan(24);
       await value.scrollIntoViewIfNeeded();
-      console.log(`PASS pasted Shadow radius edits from ${4 / scale} to ${32 / scale} with a ${scale}× halo`);
+      console.log(`PASS pasted ${radiusName} edits from ${initialRadius} to ${editedRadius} with a ${scale}× halo`);
     }
     const shadowPixels = (points, green = false) => canvas.evaluate((element, [x, y, points, green]) => {
       const ctx = element.getContext("2d");
