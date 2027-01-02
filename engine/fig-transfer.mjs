@@ -461,8 +461,11 @@ const paintStyles = [
 ];
 
 function stylePaints(fills, keys = wirePaintKeys) {
-  if (fills?.length !== 1) throw unsupportedFill();
-  const [fill] = fills;
+  if (!fills?.length || (fills.length > 1 && fills.some(fill => fill.type !== "SOLID"))) throw unsupportedFill();
+  return fills.map(fill => stylePaint(fill, keys));
+}
+
+function stylePaint(fill, keys) {
   const gradient = gradients.has(fill.type);
   if ((!gradient && fill.type !== "SOLID") || fill.colorVar != null ||
       (fill.blendMode != null && fill.blendMode !== "NORMAL")) throw unsupportedFill();
@@ -473,7 +476,7 @@ function stylePaints(fills, keys = wirePaintKeys) {
   const result = paint(fill);
   if (gradient && result.gradientStops.some(stop =>
       !unitFloat(stop.position) || !colorKeys.every(key => unitFloat(stop.color[key])))) throw bad();
-  return [{ ...result, blendMode: "NORMAL" }];
+  return { ...result, blendMode: "NORMAL" };
 }
 
 function validateWireStylePaints(fills) {

@@ -199,6 +199,125 @@ await check(async () => {
 
 await check(async () => {
   const f = fixture("geometry"), agent = f.connect();
+  const update = { kind: "update_node", id: f.id, x: 96, y: 120, width: 200, height: 60 };
+  const box = () => {
+    const { revision, rows: [{ x, y, width, height }] } = f.canvas.sync(-1);
+    return [revision, x, y, width, height];
+  };
+  await f.host.control("send", "Move and resize in one update");
+  const turn = await agent.turn();
+  turn.preview("box", update);
+  await until(() => f.turns()[0].calls.length, "combined preview");
+  assert.deepEqual(f.state.published.preview?.bounds, { x: 96, y: 120, width: 200, height: 60 });
+  assert.deepEqual(box(), [1, 0, 0, 20, 10]);
+  turn.commit("box", update);
+  turn.commit("box", update);
+  turn.done();
+  await f.settled(1, "combined commit");
+  assert.deepEqual(box(), [2, 96, 120, 200, 60]);
+  assert.deepEqual(f.state.tools, [{ tool: "update_node", failed: false }]);
+  const step = f.canvas.undoStep();
+  await f.host.control("undo");
+  assert.deepEqual(box(), [3, 0, 0, 20, 10]);
+  await f.host.control("send", "Check rollback");
+  const follow = await agent.turn();
+  assert.match(follow.open.prompt, /- update_node \(box\)/);
+  follow.done();
+  await f.settled(2, "combined context");
+  await f.host.control("restore", undefined, f.state.published.conversation[0].id);
+  assert.deepEqual(box(), [4, 96, 120, 200, 60]);
+  assert.equal(f.canvas.undoStep(), step);
+});
+
+await check(async () => {
+  const f = fixture("geometry"), agent = f.connect();
+  const frame = f.graph.createNode("FRAME", f.first, { x: 24, y: 8, width: 120, height: 80 });
+  const target = { kind: "update_node", id: frame.id };
+  const first = { ...target, x: 0, height: 60 };
+  const second = { ...target, y: -2.5, width: 200 };
+  const box = () => [frame.x, frame.y, frame.width, frame.height];
+  await f.host.control("send", "Update pairs");
+  const turn = await agent.turn();
+  turn.preview("second", second);
+  await until(() => f.turns()[0].calls.length, "partial update");
+  assert.deepEqual(f.state.published.preview?.bounds, { x: 24, y: -2.5, width: 200, height: 80 });
+  turn.commit("first", first);
+  turn.commit("second", second);
+  turn.commit("first", first);
+  turn.commit("same", second);
+  turn.commit("first", { ...first, x: 10 });
+  await f.settled(1, "conflicting position");
+  assert.deepEqual(f.turns(), [{ state: "failed", calls: ["committed", "committed", "unchanged"] }]);
+  assert.deepEqual(f.state.published.diagnostics, ["call_conflict"]);
+  assert.deepEqual(box(), [0, -2.5, 200, 60]);
+  await f.host.control("undo");
+  assert.deepEqual(box(), [24, 8, 120, 80]);
+  await f.host.control("restore");
+  assert.deepEqual(box(), [0, -2.5, 200, 60]);
+});
+
+await check(async () => {
+  const f = fixture("geometry"), agent = f.connect();
+  const target = { kind: "update_node", id: f.id };
+  const update = { ...target, x: 96, width: 200 };
+  await f.host.control("send", "Reject the whole update");
+  const turn = await agent.turn();
+  turn.preview("stale", update);
+  await until(() => f.state.published.preview, "before manual move");
+  f.canvas.apply(f.canvas.request(f.move(48)));
+  turn.commit("stale", update);
+  turn.preview("bad", { ...update, y: null });
+  await until(() => f.turns()[0].calls.length === 2, "invalid combined preview");
+  assert.equal(f.state.published.preview, null);
+  const invalid = [{ x: 10 }, { width: 80 }, { ...update, x: null }, { ...update, y: "80" },
+    { ...update, x: Infinity }, { ...update, y: -1_000_001 }, { ...update, width: 0 },
+    { ...update, height: 4097 }, { ...update, height: null }, { ...update, opacity: 0.5 }];
+  for (const [index, fields] of invalid.entries()) turn.commit(String(index), { ...target, ...fields });
+  turn.commit("missing", { ...update, id: "missing" });
+  turn.done();
+  await f.settled(1, "invalid updates");
+  assert.deepEqual(f.turns()[0].calls,
+    ["refused:stale", "refused:invalid", ...invalid.map(() => "refused:invalid"), "refused:unknown-layer"]);
+  const { revision, rows: [card] } = f.canvas.sync(-1);
+  assert.deepEqual([revision, card.x, card.width, card.height], [2, 48, 20, 10]);
+  assert.equal(f.state.published.canUndo, false);
+});
+
+await check(async () => {
+  const f = fixture("geometry"), agent = f.connect();
+  const frame = f.graph.createNode("FRAME", f.first, { x: 40, width: 120, height: 80,
+    librarySource: { readOnly: true, sourceNodeId: "source",
+      identity: { libraryId: "library", assetKey: "card", revisionId: "v1" } } });
+  const update = { kind: "update_node", id: frame.id, x: 96, width: 200 };
+  await f.host.control("send", "Move a read-only card");
+  const turn = await agent.turn();
+  turn.preview("box", update);
+  await until(() => f.turns()[0].calls.length, "read-only update");
+  assert.equal(f.state.published.preview, null);
+  turn.commit("box", update);
+  turn.done();
+  await f.settled(1, "read-only refusal");
+  assert.deepEqual(f.turns()[0].calls, ["refused:unknown-layer"]);
+  assert.deepEqual([frame.x, frame.width, f.canvas.sync(-1).revision], [40, 120, 1]);
+});
+
+await check(async () => {
+  const f = fixture(), agent = f.connect();
+  const update = { kind: "update_node", id: f.id, x: 96, width: 200 };
+  await f.host.control("send", "Move-only access");
+  const turn = await agent.turn();
+  turn.preview("box", update);
+  await until(() => f.turns()[0].calls.length, "forbidden preview");
+  assert.equal(f.state.published.preview, null);
+  turn.commit("box", update);
+  turn.done();
+  await f.settled(1, "forbidden update");
+  assert.deepEqual(f.turns()[0].calls, ["refused:forbidden"]);
+  assert.equal(f.canvas.sync(-1).revision, 1);
+});
+
+await check(async () => {
+  const f = fixture("geometry"), agent = f.connect();
   const resize = { kind: "resize", id: f.id, width: 200, height: 60 };
   function box() {
     const { revision, rows: [{ x, y, width, height }] } = f.canvas.sync(-1);

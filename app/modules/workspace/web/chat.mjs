@@ -178,7 +178,9 @@ function reply(turn, intent) {
     add(label(call.tool) + " · " + label(call.state) + reason, "call");
   }
   if (undone && committed) add(`${undone} of ${undone + committed} changes undone`, "call");
-  if (intent?.kind === "resize") add(`Preview ${intent.width} × ${intent.height}`, "preview");
+  if (intent?.kind === "update_node")
+    add(`Preview ${intent.width} × ${intent.height} at X ${intent.x}, Y ${intent.y}`, "preview");
+  else if (intent?.kind === "resize") add(`Preview ${intent.width} × ${intent.height}`, "preview");
   else if (intent) add("Preview at X " + intent.x + ", Y " + intent.y, "preview");
   if (turn.state !== "completed" && turn.state !== "streaming") add(label(turn.state), "call");
   return item;

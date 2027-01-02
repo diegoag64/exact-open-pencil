@@ -195,4 +195,6 @@ Controls caught skipped edits, lost assignments and swaps, incorrect inherited c
 
 [Step 62 evidence](../evidence/0301.md#step-62-selective-update-on-an-unvisited-page) shows how export could save a wider Card inside a stale frame and write a lock onto an editable placement. Loading dependent pages before the update preserves sibling positions, frame sizing and explicit locks through history and two FIG saves. The current selection stays on the first page. The workspace refuses an update that would make Later exceed its raster limit.
 
-Next, update the nested Button alone after a local Icon swap. Change Button’s default Icon in the publication and check explicit and inherited Icons on both pages, including a new dependency, Undo, Redo and FIG reopen.
+[Step 63 evidence](../evidence/0301.md#step-63-update-button-after-a-local-icon-swap) preserves explicit Icon assignments when a selective Button update replaces the saved property ID. Edited Cards keep Local on both pages while other Cards inherit Fresh. Undo removes the new dependency and Redo restores it. The full `0301/components` claim stays `unmeasured`.
+
+Next, keep the publisher’s Icon identity stable across successive publications of the same unsaved design when adding the first variable collection. Compare deletion and recreation on the same layer. Then check Reset after reopen and how a later default change reaches inherited placements.

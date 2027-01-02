@@ -179,9 +179,19 @@ export async function exerciseOpenReport(context, origin, expect, references, ca
   await expect(layers).toHaveText(artwork);
   const tabId = await tabs.and(page.locator('[aria-pressed="true"]')).getAttribute("data-testid");
   const layerId = await layer.getAttribute("data-layer");
+  const draftKey = JSON.stringify(["draft", tabId.slice(4)]);
+  const readDraft = async () => (await storedEdits(page)).drafts.find(draft => draft.key === draftKey);
+  const draftChanged = async previous => {
+    const draft = await readDraft();
+    return !!draft && !Buffer.from(draft.bytes).equals(Buffer.from(previous.bytes));
+  };
+  await expect.poll(readDraft).toBeDefined();
+  const artworkDraft = await readDraft();
   await expect(design).toHaveAttribute("aria-busy", "false");
   await page.getByRole("button", { name: /rectangle/i }).first().click();
   await expect(design).toHaveAttribute("data-revision", "2");
+  await expect.poll(() => draftChanged(artworkDraft)).toBe(true);
+  const rectangleDraft = await readDraft();
   await page.getByTestId("undo").click();
   await expect(design).toHaveAttribute("data-revision", "3");
   await layer.click();
@@ -202,10 +212,10 @@ export async function exerciseOpenReport(context, origin, expect, references, ca
     await expect(design).toHaveAttribute("data-redo", "Create rectangle");
   };
   await checkEdit();
-  const draftKey = JSON.stringify(["draft", tabId.slice(4)]);
-  await expect.poll(async () => (await storedEdits(page)).drafts.map(draft => draft.key)).toEqual([draftKey]);
+  await expect.poll(() => draftChanged(rectangleDraft)).toBe(true);
   const pending = await storedEdits(page);
   assert.deepEqual(pending.copies, []);
+  assert.deepEqual(pending.drafts.map(draft => draft.key), [draftKey]);
   assert.deepEqual(pending.drafts[0].bytes.slice(0, 4), [80, 75, 3, 4]);
 
   await failedOpen(page);

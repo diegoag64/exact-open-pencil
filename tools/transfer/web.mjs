@@ -171,7 +171,7 @@ try {
   else if (mode === "--boolean") await verifyBoolean();
   else if (mode === "--strokes") await verifyStrokes();
   else if (mode === "--effect-dependencies") await verifyEffect("drop-shadow", true);
-  else if (["--fill-style", "--stroke-style", "--gradient-style", "--radial-style",
+  else if (["--fill-style", "--layered-style", "--stroke-style", "--gradient-style", "--radial-style",
     "--angular-style", "--rotated-angular-style", "--diamond-style", "--skewed-diamond-style"].includes(mode))
     await verifyFillStyle();
   else if (mode === "--bound-foreground-blur") await verifyEffect("foreground-blur");
@@ -1003,6 +1003,7 @@ try {
 
   async function verifyFillStyle() {
     const stroke = mode === "--stroke-style";
+    const layered = mode === "--layered-style";
     const red = [255, 0, 0, 255], blue = [0, 0, 255, 255], white = [255, 255, 255, 255];
     const green = [0, 255, 0, 255];
     // Straddle the starting ray below and above the center before and after a half-turn.
@@ -1054,6 +1055,7 @@ try {
       const graph = new SceneGraph();
       const [page] = graph.getPages();
       const fills = [{ type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, visible: true, opacity: 1 }];
+      if (${layered}) fills.push({ ...fills[0], color: { r: 0, g: 1, b: 0, a: 1 }, opacity: 0.25 });
       const gradient = ${JSON.stringify(gradient)};
       if (gradient) {
         const red = fills[0].color, green = { ...red, r: 0, g: 1 }, blue = { ...red, r: 0, b: 1 };
@@ -1097,7 +1099,10 @@ try {
       });
     }, samples);
     const solid = (fill, peer) => stroke ? [fill, peer, peer, white, white] : [fill, peer];
-    const original = gradient ? [...gradient.ramp, ...gradient.ramp] : solid(red, red);
+    // The workspace binds paint zero. Core draws the quarter-opacity green paint above it.
+    const before = layered ? [191, 64, 0, 255] : red;
+    const after = layered ? [0, 64, 191, 255] : blue;
+    const original = gradient ? [...gradient.ramp, ...gradient.ramp] : solid(before, before);
     const check = expected => expect.poll(colors).toEqual(expected);
     await check(original);
     await canvas.press(mod + "+a");
@@ -1139,19 +1144,35 @@ try {
       const variable = await binding.locator("option").filter({ hasText: "Blue" }).getAttribute("value");
       await binding.selectOption(variable);
       await snapshot(3);
-      await check(solid(blue, red));
+      await check(solid(after, before));
       await section.getByRole("button", { name: "Update style" }).click();
       await snapshot(4);
-      await check(solid(blue, blue));
+      await check(solid(after, after));
       await canvas.press(mod + "+z");
       await snapshot(5);
-      await check(solid(blue, red));
+      await check(solid(after, before));
       await canvas.press(mod + "+Shift+z");
       await snapshot(6);
-      await check(solid(blue, blue));
+      await check(solid(after, after));
     }
     await picker.scrollIntoViewIfNeeded();
     await page.screenshot({ path: proof, animations: "disabled" });
+    if (layered) {
+      await page.getByTestId("save").click();
+      await expect(board).toHaveAttribute("data-saved", "6");
+      const pending = page.waitForEvent("download");
+      await page.getByRole("link", { name: "Download FIG" }).click();
+      await drop([{ name: "Layered.fig", bytes: await readFile(await (await pending).path(), "base64") }]);
+      await page.locator("#workspace-tabs").getByRole("button", { name: /^Layered\.fig/ }).waitFor();
+      const ids = (await snapshot(0)).children.split(",");
+      assert.equal(ids.length, 2);
+      await check([after, after]);
+      for (const id of ids) {
+        await page.locator(`button[data-layer="${id}"]`).click();
+        await expect(board).toHaveAttribute("data-selection", id);
+        await expect(picker.locator("option:checked")).toHaveText("Brand");
+      }
+    }
     assert.deepEqual(errors, []);
     console.log("PASS shared paint style pixels, edit and Undo/Redo", mode);
   }
