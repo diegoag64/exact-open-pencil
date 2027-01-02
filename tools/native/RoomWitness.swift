@@ -25,7 +25,7 @@ extension Board {
   func testSave() { saveCopy() }
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
     if !trial.hasPrefix("native-rooms-interop") && !["native-room-copy.fig", "native-presence-copy.fig",
-         "native-comments-copy.fig", "native-replies-copy.fig", "native-resolution-seed.fig",
+         "native-drag-delete.jam", "native-comments-copy.fig", "native-replies-copy.fig", "native-resolution-seed.fig",
          "native-resolution-resolved.fig", "native-resolution-copy.fig",
          "native-pin-threads-copy.fig", "peer-pin-threads-copy.fig",
          "native-pin-before.fig", "peer-pin-before.fig", "native-pin-delete.fig", "peer-pin-delete.fig",
@@ -1841,7 +1841,7 @@ extension Board {
     }
     var moved = false
     let changed = native.onRoomDocumentChanged
-    native.onRoomDocumentChanged = { moved = true; changed?() }
+    native.onRoomDocumentChanged = { ids in moved = true; changed?(ids) }
     defer { native.onRoomDocumentChanged = changed }
     let y = layer.box.minY + 1
     peer.apply(["kind": "move", "id": layer.id, "x": layer.box.minX, "y": y])
@@ -2350,6 +2350,69 @@ extension Board {
       !busy && state?.dirty == false && FileManager.default.fileExists(atPath: copy.path)
     }
     print("PASS native presence cleared and scoped FIG saved without document or history changes")
+
+    let owner = Engine()
+    defer { owner.close() }
+    try await owner.start()
+    func edit(_ intent: [String: Any]) async throws -> Snapshot {
+      let current: Snapshot = try await owner.request(["op": "automationSnapshot"])
+      return try await owner.request(["op": "apply", "intent": intent, "revision": current.revision,
+                                      "visit": current.visit, "requestId": UUID().uuidString])
+    }
+    let _: Snapshot = try await owner.request(["op": "new", "documentKind": "board"])
+    let board = try await edit(["kind": "create", "name": "Drag target", "x": 40, "y": 30,
+                                "width": 80, "height": 60])
+    owner.room = try await owner.request(["op": "roomAttach", "seed": true])
+    guard let id = board.rows.first?.id, let shared = owner.room,
+          let link = find(controls, "room-input") as? NSTextField else { throw Failure("Missing drag fixture") }
+    link.stringValue = shared.link
+    try button("room-join").performClick(nil)
+    try await untilRoom("Native guest did not join drag fixture") {
+      !busy && room?.id == shared.id && state?.rows.first?.id == id
+    }
+    apply(["kind": "create", "name": "Local Undo witness", "x": 180, "y": 30, "width": 50, "height": 40])
+    try await untilRoom("Missing native Undo witness") {
+      let seen: Snapshot = try await owner.request(["op": "automationSnapshot"])
+      return !busy && state?.rows.count == 2 && seen.rows.count == 2
+    }
+    apply(["kind": "select", "ids": [id]])
+    try await untilRoom("Missing selected drag target") { !busy && state?.selection == [id] }
+    layoutSubtreeIfNeeded()
+    let canvas = panes.first ?? singlePane
+    let down = CGPoint(x: canvas.origin.x + 80 * canvas.scale, y: canvas.origin.y + 60 * canvas.scale)
+    let moved = CGPoint(x: down.x + 35, y: down.y + 50)
+    try roomMouse(.leftMouseDown, at: down)
+    try roomMouse(.leftMouseDragged, at: moved)
+    guard moveTarget?.id == id, preview != nil, let held = state else { throw Failure("No native move preview") }
+    let removed = try await edit(["kind": "delete", "id": id])
+    try await untilRoom("Native move survived peer deletion") {
+      !busy && start == nil && preview == nil && moveTarget == nil && state?.selection == [] &&
+        state?.rows.map(\.name) == ["Local Undo witness"]
+    }
+    try roomMouse(.leftMouseUp, at: moved)
+    guard !busy, state?.revision == held.revision + 1, state?.undo == held.undo,
+          state?.redo == held.redo else { throw Failure("Stale native release changed history") }
+    Self.roomSaveName = "native-drag-delete.jam"
+    saveCopy()
+    try await untilRoom("Native drag copy did not save") {
+      !busy && FileManager.default.fileExists(atPath: folder.appendingPathComponent(Self.roomSaveName).path)
+    }
+    let grant = ScopedFile(folder.appendingPathComponent("peer-drag-delete.jam"), access: .create)
+    owner.scopedFiles.grant(grant)
+    defer { owner.scopedFiles.revoke(grant.id) }
+    let _: Snapshot = try await owner.request(["op": "scopedSave", "id": grant.id, "roomId": shared.id,
+                                               "revision": removed.revision, "visit": removed.visit])
+    apply(["kind": "undo"])
+    try await untilRoom("Native Undo did not remove only the local witness") {
+      let seen: Snapshot = try await owner.request(["op": "automationSnapshot"])
+      return !busy && state?.rows.isEmpty == true && seen.rows.isEmpty
+    }
+    _ = try await edit(["kind": "undo"])
+    try await untilRoom("Owner Undo did not restore the original layer") {
+      !busy && state?.rows.count == 1 && state?.rows.first?.id == id && state?.rows.first?.x == 40 &&
+        state?.rows.first?.y == 30
+    }
+    print("PASS peer deletion retired the native drag before release and preserved both Undo stacks")
   }
 
   private func testRoomsComments(replies: Bool = false, resolution: Bool = false) async throws {
@@ -3131,9 +3194,9 @@ extension Board {
       native.witnessNativeReply = nil
       let notify = native.onRoomDocumentChanged
       var arrived = false
-      native.onRoomDocumentChanged = {
+      native.onRoomDocumentChanged = { ids in
         arrived = true
-        notify?()
+        notify?(ids)
       }
       defer { native.onRoomDocumentChanged = notify }
       do {

@@ -2277,23 +2277,18 @@ async function localFillStyle({ line, gradient } = {}) {
   const [page] = graph.getPages();
   const red = { type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, visible: true, opacity: 1 };
   const blue = { ...red, color: { r: 0, g: 0, b: 1, a: 1 } };
-  const radial = gradient === "GRADIENT_RADIAL";
   const initial = gradient ? {
-    type: gradient, color: BLACK, visible: true, opacity: 0.75,
+    type: gradient.type, color: BLACK, visible: true, opacity: 0.75,
     gradientStops: [
       { position: 0, color: red.color },
       { position: 0.375, color: { r: 0, g: 1, b: 0, a: 0.5 } },
       { position: 1, color: blue.color },
     ],
-    gradientTransform: radial
-      ? { m00: 1, m01: 0, m02: 0.125, m10: 0, m11: 2, m12: -0.25 }
-      : { m00: 0.75, m01: 0.125, m02: 0.25, m10: -0.25, m11: 1, m12: 0 },
+    gradientTransform: gradient.initial,
   } : red;
   const edited = gradient ? {
     ...initial, gradientStops: [initial.gradientStops[0], { position: 0.625, color: BLACK }, initial.gradientStops[2]],
-    gradientTransform: radial
-      ? { m00: 2, m01: 0, m02: -0.5, m10: 0, m11: 1, m12: -0.125 }
-      : { ...initial.gradientTransform, m02: 0.125 },
+    gradientTransform: gradient.edited,
   } : blue;
   const style = graph.createNode("RECTANGLE", page.id, {
     name: "Brand", symbolDescription: "Card color", sharedStyleType: "FILL", internalOnly: true, fills: [initial],
@@ -2401,7 +2396,7 @@ async function localFillStyle({ line, gradient } = {}) {
         const nodes = structuredClone(reference.nodes);
         for (const node of nodes) {
           for (const paint of [...(node.fillPaints ?? []), ...(node.strokePaints ?? [])]) {
-            if (paint.type === gradient) delete paint.color;
+            if (paint.type === gradient.type) delete paint.color;
           }
         }
         const payload = encodeFigmaClipboard(nodes, reference.blobs, 41);
@@ -4080,7 +4075,23 @@ await pasteInPlaceAtFrameEdge();
 await pastePageContainers();
 await localFillStyle();
 const insideLine = { weight: 12, align: "INSIDE", cap: "ROUND", join: "BEVEL", dashPattern: [24, 8] };
-for (const gradient of ["GRADIENT_LINEAR", "GRADIENT_RADIAL"]) {
+for (const gradient of [
+  {
+    type: "GRADIENT_LINEAR",
+    initial: { m00: 0.75, m01: 0.125, m02: 0.25, m10: -0.25, m11: 1, m12: 0 },
+    edited: { m00: 0.75, m01: 0.125, m02: 0.125, m10: -0.25, m11: 1, m12: 0 },
+  },
+  {
+    type: "GRADIENT_RADIAL",
+    initial: { m00: 1, m01: 0, m02: 0.125, m10: 0, m11: 2, m12: -0.25 },
+    edited: { m00: 2, m01: 0, m02: -0.5, m10: 0, m11: 1, m12: -0.125 },
+  },
+  {
+    type: "GRADIENT_ANGULAR",
+    initial: { m00: 0, m01: 1, m02: 0, m10: -1, m11: 0, m12: 1 },
+    edited: { m00: 0, m01: -1, m02: 1, m10: 1, m11: 0, m12: 0 },
+  },
+]) {
   await localFillStyle({ gradient });
   await localFillStyle({ gradient, line: insideLine });
 }

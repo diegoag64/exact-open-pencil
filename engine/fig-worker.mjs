@@ -48,10 +48,10 @@ function attachRoom(module, { roomId, seed, guestName }, port) {
   const session = module.automationSession();
   if (!session || !port || activeRoom) throw Error("Cannot attach room to this document");
   const binding = { publish, documentChanged, includeComments: true };
-  function documentChanged() {
+  function documentChanged(deletedIds = []) {
     if (activeRoom !== binding) return;
     binding.includeComments = true;
-    self.postMessage({ roomChanged: true });
+    self.postMessage({ roomChanged: true, deletedIds });
     publish();
   }
   function publish() {

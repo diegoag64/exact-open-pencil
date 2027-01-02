@@ -1131,6 +1131,17 @@ def verify_rooms_presence(product, folder, bun, negative, visual_out):
         assert "FAIL native rooms: peer awareness did not reach native" in output, output
         raise SystemExit("Negative control: peer awareness did not reach native")
     assert "PASS native presence cleared and scoped FIG saved without document or history changes" in output, output
+    assert "PASS peer deletion retired the native drag before release and preserved both Undo stacks" in output, output
+    subprocess.run([bun, "-e", """
+      import assert from "node:assert/strict";
+      import { parseFigFile } from "@open-pencil/core/io/formats/fig";
+      for (const file of process.argv.slice(1)) {
+        const graph = await parseFigFile(await Bun.file(file).arrayBuffer());
+        const rows = graph.getChildren(graph.getPages()[0].id);
+        assert.deepEqual(rows.map(({name, x, y}) => [name, x, y]), [["Local Undo witness", 180, 30]]);
+      }
+      console.log("PASS native and peer FIGs after release contain only the local witness");
+    """, folder / "native-drag-delete.jam", folder / "peer-drag-delete.jam"], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { parseFigBuffer } from "@open-pencil/fig";
@@ -1677,6 +1688,8 @@ def verify_agents(product, folder, visual_out):
                  "agent-context-undo.png", "agent-context-move.png",
                  "agent-edit-message.png", "agent-edit-replaced.png", "agent-edit-manual.png",
                  "agent-resize-preview.png", "agent-resize-commit.png", "agent-resize-undo.png", "agent-resize-redo.png",
+                 "agent-width-preview.png", "agent-height-preview.png", "agent-dimensions-commit.png",
+                 "agent-dimensions-undo.png", "agent-dimensions-restore.png",
                  "agent-process.png", "agent-exit.png", "agent-retry.png",
                  "agent-partial.png", "agent-partial-exit.png", "agent-parked-retry.png",
                  "agent-parked-undo.png", "agent-manual-partial.png", "agent-manual-partial-exit.png",

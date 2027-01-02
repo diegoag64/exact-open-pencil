@@ -26,14 +26,20 @@ def wait_for(path):
         time.sleep(0.02)
 
 
-if mode == "resize":
-    assert request == {"prompt": "Wider"}
-    intent = {"kind": "resize", "id": card, "width": 200, "height": 60}
-    for action in ("preview", "commit", "commit"):
-        event = {"type": action, "callId": "size", "intent": intent}
-        print(json.dumps({"type": "event", "event": event}), flush=True)
-        if action == "preview":
-            wait_for("resize.ready")
+if mode in ("resize", "dimensions"):
+    if mode == "dimensions":
+        assert request == {"prompt": "Set width to 200, then height to 60"}
+        calls = [("width", {"width": 200}), ("height", {"height": 60})]
+    else:
+        assert request == {"prompt": "Wider"}
+        calls = [("resize", {"width": 200, "height": 60})]
+    for name, dimensions in calls:
+        intent = {"kind": "resize", "id": card, **dimensions}
+        for action in ("preview", "commit", "commit"):
+            event = {"type": action, "callId": name, "intent": intent}
+            print(json.dumps({"type": "event", "event": event}), flush=True)
+            if action == "preview":
+                wait_for(name + ".ready")
     print('{"type":"done"}', flush=True)
     sys.exit()
 

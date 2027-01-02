@@ -1291,7 +1291,9 @@ struct CanvasTransferReply: Decodable {
     if message.name == "roomChanged" {
       guard let body = message.body as? [String: Any], let id = body["id"] as? String,
             engine.room?.id == id else { return }
-      if body["documentChanged"] as? Bool == true { engine.onRoomDocumentChanged?() }
+      if body["documentChanged"] as? Bool == true {
+        engine.onRoomDocumentChanged?(body["deletedIds"] as? [String] ?? [])
+      }
       else if body["left"] as? Bool == true { engine.room = nil }
       else if let data = try? JSONSerialization.data(withJSONObject: body),
               var status = try? JSONDecoder().decode(RoomStatus.self, from: data) {
@@ -1376,7 +1378,7 @@ struct RoomStatus: Decodable, Equatable {
   var reportActivity = ReportActivity()
   var diagnosticsEnabled: (@MainActor () -> Bool)?
   var onFIGPhase: (@MainActor (FIGPreparation.Phase) -> Void)?
-  var onRoomDocumentChanged: (@MainActor () -> Void)?
+  var onRoomDocumentChanged: (@MainActor ([String]) -> Void)?
   var onRoomChanged: (@MainActor () -> Void)?
   var room: RoomStatus? {
     didSet { if oldValue != room { onRoomChanged?() } }

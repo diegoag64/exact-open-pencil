@@ -233,6 +233,19 @@ export async function exerciseRuntime(context, origin, expect, capture) {
   assert.equal(custom.stack, Array(25).fill("frame").join("\n"));
 }
 
+export async function failSaveCopy(page) {
+  await page.evaluate(() => {
+    const add = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function (...args) {
+      if (this.name !== "copies") return add.apply(this, args);
+      IDBObjectStore.prototype.add = add;
+      throw new DOMException("PRIVATE_WRITE", "QuotaExceededError");
+    };
+  });
+  await page.getByTestId("save").click();
+  await page.locator("output.error").filter({ hasText: "PRIVATE_WRITE" }).waitFor();
+}
+
 async function savedCopy(page) {
   return page.evaluate(async () => {
     const file = await new Promise((resolve, reject) => {
@@ -519,16 +532,7 @@ export async function exerciseWorkspace(context, origin, expect, capture, retent
   await expect(toggle(settings)).toHaveAttribute("aria-pressed", "true");
   await page.getByTestId("home-new-design").click();
   await page.locator('[data-revision="0"][aria-busy="false"]').waitFor();
-  await page.evaluate(() => {
-    const add = IDBObjectStore.prototype.add;
-    IDBObjectStore.prototype.add = function (...args) {
-      if (this.name !== "copies") return add.apply(this, args);
-      IDBObjectStore.prototype.add = add;
-      throw new DOMException("PRIVATE_WRITE", "QuotaExceededError");
-    };
-  });
-  await page.getByTestId("save").click();
-  await page.locator("output.error").filter({ hasText: "PRIVATE_WRITE" }).waitFor();
+  await failSaveCopy(page);
   await expect.poll(() => events(page)).toHaveLength(3);
   const resumed = await events(page);
   assert.deepEqual(resumed.slice(0, 2), first);
