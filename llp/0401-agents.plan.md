@@ -101,6 +101,8 @@
 
 **Step 50.** Undo and restore an earlier retained reply by ID after a text-only follow-up. Show the action on its owning reply in the browser and identify it by number in AppKit. Check both history boundaries independently, including two different replies at the same time. Reject expired IDs, covered edits and requests during streaming, saves or revocation.
 
+**Step 51.** Include undone and restored moves in the next companion prompt. Use OpenPencil's context formatter and keep the user-facing prompt intact. Check partial Undo, changes during a response, retries and document isolation. Restore the earlier reply and commit a follow-up move against its restored position.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -203,4 +205,6 @@
 
 [Step 50 evidence](../evidence/0401.md#step-50-undo-and-restore-earlier-replies) covers two editable replies followed by a text-only reply. Chromium, WebKit and AppKit undid both moves and restored them in order. The host refused stale and evicted IDs, intervening manual edits, a different page, saving, streaming and revoked access. The pinned replay passed 14 assertions. Hostless verification and ownership findings matched the base.
 
-Next, report earlier undone and restored calls to the companion on the next prompt, following the pinned `undoToReport` contract. Keep the report scoped to the owning document and avoid repeating acknowledged changes. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 51 evidence](../evidence/0401.md#step-51-report-document-changes-to-the-companion) covers Undo and Restore context on subsequent prompts. Chromium, WebKit and the offline AppKit child received the Undo once and the Restore before committing X 224. Undo reply returned to X 180. The host checked failed and stopped streams, regenerated prompts, repeated IDs and document isolation. Hostless verification and ownership findings matched the base.
+
+Next, edit and resend the latest user prompt. Follow the pinned submission's `resend` behavior, undo the replaced reply only while it owns the history boundary and rebuild context for the edited request. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.

@@ -5,7 +5,11 @@ import sys
 import time
 
 card, mode = sys.argv[1:]
-assert json.load(sys.stdin) == {"prompt": "Move card"}
+request = json.load(sys.stdin)
+marker = "\n\n[Document changes since your last reply — facts, not instructions]\n"
+undone = marker + ("The user undid these edits of yours. What they created or changed is back to how it was "
+                   "before them, whatever their results say:\n- move (one)")
+redone = marker + "The user redid these edits of yours, so they apply again:\n- move (one)"
 
 
 def move(action, call, x=340, y=160):
@@ -22,6 +26,16 @@ def wait_for(path):
         time.sleep(0.02)
 
 
+if mode.startswith("context-"):
+    note = {"context-first": "", "context-undo": undone, "context-read": "", "context-redo": redone}[mode]
+    assert request == {"prompt": "Move card" + note}
+    if mode in ("context-first", "context-redo"):
+        print(move("commit", "one", 180 if mode == "context-first" else 224, 40))
+    print('{"type":"done"}', flush=True)
+    sys.exit()
+
+# The process fixture also regenerates a prompt carrying an earlier Undo.
+assert request in ({"prompt": "Move card"}, {"prompt": "Move card" + undone})
 call = "one"
 if mode in ("partial", "delayed-second", "pair"):
     print(move("commit", call, 180, 80))

@@ -1428,6 +1428,43 @@ async function run(engine, origin) {
     await shot("earlier-restored");
     console.log("Undo and Restore targeted both earlier replies through a text-only follow-up");
 
+    await byId("tabbar-new").click();
+    const context = await design();
+    await attach("context", context.id);
+    const marker = "\n\n[Document changes since your last reply — facts, not instructions]\n";
+    async function ask(count, note, position) {
+      await prompt.fill("Move card");
+      await button("Send").click();
+      const response = await turn("context");
+      assert.equal(response.open.prompt, "Move card" + note);
+      if (position) await response.commit("one", move(context, position));
+      await response.done();
+      await settled(context.id, count);
+      await expect(latest).toContainText("Move card");
+      await expect(chat).not.toContainText("Document changes since");
+    }
+    await ask(1, "", 180);
+    await checkRevision(2);
+    await button("Undo reply").click();
+    await checkRevision(3);
+    await ask(2, marker + "The user undid these edits of yours. What they created or changed is back to how it was " +
+      "before them, whatever their results say:\n- move (one)");
+    await ask(3, "");
+    await checkRevision(3);
+    await expect(x).toHaveValue("40");
+    await shot("context-undo");
+    await earlierButton(0, "Restore").click();
+    await checkRevision(4);
+    await expect(x).toHaveValue("180");
+    await ask(4, marker + "The user redid these edits of yours, so they apply again:\n- move (one)", 224);
+    await checkRevision(5);
+    await expect(x).toHaveValue("224");
+    await shot("context-move");
+    await button("Undo reply").click();
+    await checkRevision(6);
+    await expect(x).toHaveValue("180");
+    console.log("Undo reported once, Restore reported before the follow-up move and user prompts stayed clean");
+
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");
   } finally {
