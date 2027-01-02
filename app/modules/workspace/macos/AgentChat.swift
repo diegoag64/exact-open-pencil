@@ -297,8 +297,12 @@ final class AgentChat: NSView, NSTextViewDelegate {
     }
     if let preview = snapshot.preview(on: document) {
       func number(_ value: CGFloat) -> NSNumber { NSNumber(value: Double(value)) }
-      if preview.intent.kind == "resize", let bounds = preview.bounds {
-        line("Preview \(number(bounds.width)) × \(number(bounds.height))", .systemPurple, weight: .medium)
+      if ["resize", "update_node"].contains(preview.intent.kind), let bounds = preview.bounds {
+        var text = "Preview \(number(bounds.width)) × \(number(bounds.height))"
+        if preview.intent.kind == "update_node" {
+          text += " at X \(number(bounds.x)), Y \(number(bounds.y))"
+        }
+        line(text, .systemPurple, weight: .medium)
       } else {
         line("Preview at X \(number(preview.intent.x)), Y \(number(preview.intent.y))", .systemPurple, weight: .medium)
       }

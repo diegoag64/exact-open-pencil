@@ -1691,6 +1691,8 @@ def verify_agents(product, folder, visual_out):
                  "agent-resize-preview.png", "agent-resize-commit.png", "agent-resize-undo.png", "agent-resize-redo.png",
                  "agent-width-preview.png", "agent-height-preview.png", "agent-dimensions-commit.png",
                  "agent-dimensions-undo.png", "agent-dimensions-restore.png",
+                 "agent-combined-preview.png", "agent-combined-commit.png",
+                 "agent-combined-undo.png", "agent-combined-restore.png",
                  "agent-x-preview.png", "agent-y-preview.png", "agent-axes-commit.png",
                  "agent-axes-undo.png", "agent-axes-restore.png",
                  "agent-process.png", "agent-exit.png", "agent-retry.png",
