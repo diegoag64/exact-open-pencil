@@ -4045,20 +4045,69 @@ extension Board {
       else { throw Failure("Native pin dismissal edited the thread or lost Reply: " + stage) }
       try await save(stage + "-cancel", capturePNG: true)
 
-      let answer = try askPinDelete(target)
+      // The deleting guest must still be answering the original alert after each peer edit.
+      let deleting = actor == "native"
+      let author = deleting ? "Browser Indigo" : "Native Amber"
+      var current = target
+      var answer: ((NSApplication.ModalResponse) -> Void)?
+      for outcome in ["cancel", "confirm"] {
+        let step = "menu-reply-" + actor + "-" + outcome
+        let text = author + " before " + outcome
+        guard let previous = revision else { throw Failure("Missing revision before " + step) }
+        if deleting {
+          answer = try askPinDelete(current)
+          try writeMarker(step + "-open.txt")
+        } else {
+          _ = try await waitForMarker(step + "-open.txt")
+          guard window.makeFirstResponder(reply), let editor = reply.currentEditor() as? NSTextView
+          else { throw Failure("Missing Reply editor: " + step) }
+          editor.insertText(text, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+          try button("room-reply-send").performClick(nil)
+        }
+        try await untilRoom("Missing peer reply: " + step) {
+          !busy && state?.revision == previous + 1 && state?.dirty == true &&
+            roomComments.first?.replies.count == current.replies.count + 1 &&
+            (deleting || reply.stringValue.isEmpty)
+        }
+        guard let changed = roomComments.first, changed.id == current.id, let posted = changed.replies.last,
+              !posted.id.isEmpty, posted.author == author, posted.text == text,
+              changed.replies == current.replies + [posted]
+        else { throw Failure("Wrong peer reply: " + step) }
+        current = changed
+        if deleting {
+          let id = try await waitForMarker(step + "-id.txt")
+          guard posted.id == id, pinDeletion?.target.pin.thread == current.id, let answer
+          else { throw Failure("Peer reply lost the native prompt or changed identity: " + step) }
+          if outcome == "cancel" {
+            try escapePinDelete(answer)
+            try checkView()
+          }
+        } else {
+          try writeMarker(step + "-id.txt", posted.id)
+        }
+        guard !busy, state?.revision == previous + 1, state?.dirty == true,
+              selectedRoomPin?.thread == current.id, listedRoomComments == [current] + remaining,
+              list.string.contains(text), reply.stringValue == (deleting ? replyDraft : ""),
+              composer.stringValue == pageDraft
+        else { throw Failure("Native Delete lost reply or drafts: " + step) }
+        try await save(step, capturePNG: true)
+      }
+
+      if actor == "browser" { answer = try askPinDelete(current) }
+      guard let answer, let saved = revision else { throw Failure("Missing pending Delete: " + stage) }
       _ = try await waitForMarker("browser-" + stage + "-pending.txt")
       guard pinDeletion?.target.pin.thread == target.id else { throw Failure("Lost native prompt: " + stage) }
       try writeMarker("native-" + stage + "-pending.txt")
       if actor == "native" { answer(.alertSecondButtonReturn) }
       try await untilRoom("Missing native pin deletion: " + stage) {
-        !busy && state?.dirty == true && state?.revision == before.revision + 1 &&
+        !busy && state?.dirty == true && state?.revision == saved + 1 &&
           pinDeletion == nil && room?.comments?.threads == remaining
       }
       // Late sheet completion after peer deletion must not target a surviving thread.
       answer(.alertSecondButtonReturn)
       try checkView()
       let marks = roomPins(in: singlePane, index: 0, page: target.pageId, pan: .zero)
-      guard !busy, state?.revision == before.revision + 1, marks.pins.isEmpty, marks.counts.isEmpty,
+      guard !busy, state?.revision == saved + 1, marks.pins.isEmpty, marks.counts.isEmpty,
             selectedRoomPin == nil, listedRoomComments == remaining, !list.string.contains(target.text),
             picker.indexOfSelectedItem == 0, reply.isHiddenOrHasHiddenAncestor
       else { throw Failure("Native pin Delete left stale controls: " + stage) }
