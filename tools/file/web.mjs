@@ -27871,45 +27871,59 @@ async function updateLibrary(browser, engine) {
     console.log("Passed workspace Libraries: open, preview, selective update, undo/redo, disconnect and FIG reopen",
       engine, browser.version());
 
-    await choose(tab.getByTestId("open"), "open-fig-file", "library-swap.fig");
-    await ready(0);
-    const card = tab.locator(".layers button[data-layer]").filter({ hasText: /^Edited card$/ });
-    const icon = tab.getByRole("region", { name: "Nested instances" })
-      .getByRole("combobox", { name: /^Icon/ });
-    const checkCards = async width => {
-      const dimensions = await tab.evaluate(() => ["Edited card", "Inherited card"].map(name =>
-        window.libraryProjection.find(row => row.name === name).width));
-      assert.deepEqual(dimensions, [width, width]);
+    for (const [consumer, publication, framed] of [
+      ["library-swap.fig", "cards-v2.fig", false],
+      ["framed-swap.fig", "framed-v2.fig", true],
+    ]) {
+      await choose(tab.getByTestId("open"), "open-fig-file", consumer);
+      await ready(0);
+      const card = tab.locator(".layers button[data-layer]").filter({ hasText: /^Edited card$/ });
+      const icon = tab.getByRole("region", { name: "Nested instances" })
+        .getByRole("combobox", { name: /^Icon/ });
+      const checkCards = async width => {
+        const dimensions = await tab.evaluate(framed => {
+          const rows = framed ? window.libraryProjection.flatMap(row => row.contents ?? row.parts ?? []) : window.libraryProjection;
+          return ["Edited card", "Inherited card"].map(name => rows.find(row => row.name === name).width);
+        }, framed);
+        assert.deepEqual(dimensions, [width, width]);
+        if (framed) {
+          await tab.locator(".layers button[data-layer]").filter({ hasText: /^Inherited card$/ }).click();
+          await expect(icon).toHaveAccessibleName("Icon Inherited");
+          await expect(icon).toBeDisabled();
+          await expect(icon.locator("option:checked")).toHaveText("Original");
+        }
+        await card.click();
+        await expect(icon).toHaveAccessibleName("Icon Override");
+        await expect(icon).toBeEnabled();
+        await expect(icon.locator("option:checked")).toHaveText("Local");
+      };
       await card.click();
-      await expect(icon).toHaveAccessibleName("Icon Override");
-      await expect(icon).toBeEnabled();
-      await expect(icon.locator("option:checked")).toHaveText("Local");
-    };
-    await card.click();
-    await expect(icon).toHaveAccessibleName("Icon Inherited");
-    await expect(icon.locator("option:checked")).toHaveText("Original");
-    await icon.selectOption({ label: "Local" });
-    await ready(1);
-    await checkCards(144);
-    await choose(check, "library-file", "cards-v2.fig");
-    await panel.getByRole("checkbox", { name: /^Button \(Modified/ }).uncheck();
-    await expect(panel.getByRole("checkbox", { name: /^Card \(Modified/ })).toBeChecked();
-    await update.click();
-    await ready(2);
-    await checkCards(184);
-    await tab.getByTestId("undo").click();
-    await ready(3);
-    await checkCards(144);
-    await tab.getByTestId("redo").click();
-    await ready(4);
-    await checkCards(184);
-    await reopen(4, engine + "-updated-cards.fig");
-    await checkCards(184);
-    if (engine === "chromium" && process.env.PENCIL_LIBRARY_SWAP_PNG) {
-      await icon.scrollIntoViewIfNeeded();
-      await tab.screenshot({ path: process.env.PENCIL_LIBRARY_SWAP_PNG });
+      await expect(icon).toHaveAccessibleName("Icon Inherited");
+      await expect(icon.locator("option:checked")).toHaveText("Original");
+      await icon.selectOption({ label: "Local" });
+      await ready(1);
+      await checkCards(144);
+      await choose(check, "library-file", publication);
+      await panel.getByRole("checkbox", { name: /^Button \(Modified/ }).uncheck();
+      await expect(panel.getByRole("checkbox", { name: /^Card \(Modified/ })).toBeChecked();
+      await update.click();
+      await ready(2);
+      await checkCards(184);
+      await tab.getByTestId("undo").click();
+      await ready(3);
+      await checkCards(144);
+      await tab.getByTestId("redo").click();
+      await ready(4);
+      await checkCards(184);
+      await reopen(4, engine + "-updated-" + consumer);
+      await checkCards(184);
+      const capturePath = framed ? process.env.PENCIL_FRAMED_SWAP_PNG : process.env.PENCIL_LIBRARY_SWAP_PNG;
+      if (engine === "chromium" && capturePath) {
+        await icon.scrollIntoViewIfNeeded();
+        await tab.screenshot({ path: capturePath });
+      }
+      console.log("Passed exposed local swap through selective library update, history and FIG reopen", consumer, engine, browser.version());
     }
-    console.log("Passed exposed local swap through selective library update, history and FIG reopen", engine, browser.version());
 
     await choose(tab.getByTestId("open"), "open-fig-file", "library-plain.fig");
     await ready(0);

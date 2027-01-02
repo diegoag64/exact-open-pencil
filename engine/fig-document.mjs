@@ -77,7 +77,7 @@ import { deckRowTargets, deckSlideEditorRows, deckSlideTarget, emptyDeckTarget, 
 import { editableImageFillIndex, figTransferDocument, imageCropWindow, isClipboardShape } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
-import { childOrderParent, movableNestedFrame, movableNestedRectangle, nestedSizingParent, plainFrame, resizableLayer, selectionTranslation, transformedSection } from "./session.mjs";
+import { childOrderParent, frameLibraryInstance, movableNestedFrame, movableNestedRectangle, nestedSizingParent, plainFrame, resizableLayer, selectionTranslation, transformedSection } from "./session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
 import { layerSharedStyles } from "./styles.mjs";
@@ -990,7 +990,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       const children = graph.getChildren(n.id);
       const hasVector = !auto && plainFrame(n) && children.some(clipboardFrameVector);
       const contents = auto ? (supportedCardChildren(children, true, true) ? children : []) : children.filter(c =>
-        frameShape(c) || (plainFrame(n) && clipboardFrameChild(c)) ||
+        frameShape(c) || frameLibraryInstance(graph, c, n.parentId) || (plainFrame(n) && clipboardFrameChild(c)) ||
         (plainFrame(n) && c.type === "TEXT" && !c.skew && !c.isMask && !c.internalOnly) ||
         (c.type === "FRAME" && vectorArtworkChildren(graph, c)));
       if (contents.length && (contents.length === children.length || hasVector || (!auto && contents.some(clipboardPageGroup)))) {
@@ -1023,6 +1023,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       // Keep deeper or unsupported subtrees atomic.
       const enclosing = root ?? n;
       const supportedChild = c => !c.isMask && !c.internalOnly && (frameShape(c) ||
+        (!row.nested && frameLibraryInstance(graph, c, n.parentId)) ||
         (!row.nested && plainFrame(n) && clipboardFrameChild(c)) ||
         (c.type === "FRAME" && vectorArtworkChildren(graph, c)) ||
         (c.type === "TEXT" && !c.skew && (sectionDepth || (!row.nested && simpleFrame(n)))) ||

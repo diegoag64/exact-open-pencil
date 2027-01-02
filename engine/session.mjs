@@ -20,6 +20,7 @@ import {
   numberStyleChanges, numberStyleOf, withFeatures,
 } from "../node_modules/@open-pencil/vue/src/controls/typography/features.ts";
 import { isEqual } from "es-toolkit/predicate";
+import { libraryIdentityForComponent } from "@open-pencil/core/library";
 import { exportAssets, planExportSettingEdit, projectExportSettings } from "./export.mjs";
 import { appendStyleRun, characterOverrides, paragraphIndexAt, paragraphStyleAt, paragraphStylesInRange, paragraphStylesWithoutSpacing, sharedParagraphSpacing, TEXT_PARAGRAPH_SPACING_FIELDS, withIndentation, withListType, withParagraphSpacing } from "@open-pencil/scene-graph/text";
 import { SceneGraph } from "@open-pencil/scene-graph";
@@ -70,6 +71,15 @@ const selectableFrameShapes = new Set(["BOOLEAN_OPERATION", "ELLIPSE", "GROUP", 
 export function plainFrame(frame) {
   return frame?.type === "FRAME" && frame.visible && !frame.locked &&
     !frame.isMask && !frame.internalOnly && frame.layoutMode === "NONE" && !isTransformed(frame);
+}
+
+// Layers can inspect a library placement in a locked frame, too.
+// The property edit still checks every ancestor's lock.
+export function frameLibraryInstance(graph, node, page) {
+  if (node.type !== "INSTANCE" || node.isMask || node.internalOnly || isTransformed(node)) return false;
+  const frame = graph.getNode(node.parentId);
+  return frame?.type === "FRAME" && frame.parentId === page && frame.layoutMode === "NONE" &&
+    !frame.isMask && !frame.internalOnly && !isTransformed(frame) && !!libraryIdentityForComponent(graph, node.componentId);
 }
 
 function plainFrameAncestry(graph, parentId, page) {
@@ -902,8 +912,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     const node = graph.getNode(id);
     if (!node || node.internalOnly) return false;
     if (node.parentId === page) return true;
-    // Add instance selects the new child. Only the slot's own children are editable here.
     if (node.type === "INSTANCE") {
+      if (frameLibraryInstance(graph, node, page)) return true;
+      // Add instance selects the new child. Only the slot's own children are editable here.
       const scope = slotScope(graph, node.parentId);
       if (scope.kind === "slot" && scope.instance.parentId === page && scope.frame.id === node.parentId &&
           ownsSlotContent(graph, scope.frame) && !graph.closest(id, layer => layer.internalOnly)) return true;

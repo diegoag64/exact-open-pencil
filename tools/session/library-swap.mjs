@@ -2,7 +2,7 @@ import { createDocumentGraph, createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
 import { materializeLibraryAsset, publishLibraryInDocument } from "@open-pencil/core/library";
 
-export async function librarySwapFixture() {
+export async function librarySwapFixture({ framed = false } = {}) {
   const library = createDocumentGraph("design", "light");
   const [page] = library.getPages();
   const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
@@ -28,13 +28,22 @@ export async function librarySwapFixture() {
   const consumer = createDocumentGraph("design", "light");
   const [target] = consumer.getPages();
   const { componentId } = materializeLibraryAsset(consumer, v1, "card");
-  consumer.createInstance(componentId, target.id, { name: "Edited card", x: 0, y: 0 });
-  consumer.createInstance(componentId, target.id, { name: "Inherited card", x: 0, y: 120, locked: true });
+  const place = (parent, name, y, locked = false) => {
+    if (!framed) return consumer.createInstance(componentId, parent.id, { name, x: 0, y, locked });
+    const frame = consumer.createNode("FRAME", parent.id, {
+      name: locked ? "Locked frame" : "Editable frame", x: 0, y, width: 208, height: 124, locked,
+      fills: fill(1, 1, 1),
+    });
+    return consumer.createInstance(componentId, frame.id, { name, x: 12, y: 12 });
+  };
+  place(target, "Edited card", 0);
+  place(target, "Inherited card", framed ? 156 : 120, true);
   consumer.createNode("COMPONENT", target.id, {
     ...mark, name: "Local", x: 240, y: 34, fills: fill(0.92, 0.26, 0.06),
   });
   const later = consumer.addPage("Later");
-  consumer.createInstance(componentId, later.id, { name: "Later card", x: 0, y: 0 });
+  const container = framed ? consumer.createNode("FRAME", later.id, { name: "Outer", width: 240, height: 160 }) : later;
+  place(container, "Later card", 0);
   library.updateNode(card.id, { width: 184, fills: fill(0.4, 0.84, 0.66) });
   library.updateNode(button.id, { width: 120 });
   await publish();
@@ -45,7 +54,7 @@ export async function librarySwapFixture() {
 }
 
 if (import.meta.main) {
-  const { consumer, publication } = await librarySwapFixture();
+  const { consumer, publication } = await librarySwapFixture({ framed: process.argv[3] === "framed" });
   await Bun.write(process.argv[1], consumer);
   await Bun.write(process.argv[2], publication);
 }

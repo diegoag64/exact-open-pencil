@@ -24,7 +24,7 @@
 <rect x="1094" y="146" width="314" height="40" fill="#555"/>
 <text x="1251" y="174" font-size="23" text-anchor="middle" font-weight="600">linked evidence</text>
 <rect x="1408" y="146" width="244" height="40" fill="#497ee8"/>
-<text x="1530" y="174" font-size="23" text-anchor="middle" font-weight="600">1,536 references</text>
+<text x="1530" y="174" font-size="23" text-anchor="middle" font-weight="600">1,537 references</text>
 <text x="32" y="265" font-size="27" >Verified properties*: 88.75% (142/160)</text>
 <text x="32" y="315" font-size="27" >Local editor: 75.00% (21/28)</text>
 <g transform="translate(27 332)">
@@ -100,37 +100,37 @@
 <text x="878" y="315" font-size="27" >Design systems &amp; integrations: 95.08% (116/122)</text>
 <g transform="translate(873 332)">
 <title>Rooms · Active · 100.00% (68/68) · 71 links</title>
-<rect width="218" height="209" fill="#72767e"/>
-<rect width="218" height="209" fill="#509c4c"/>
-<rect width="218" height="209" fill="url(#grid5)"/>
+<rect width="217" height="210" fill="#72767e"/>
+<rect width="217" height="210" fill="#509c4c"/>
+<rect width="217" height="210" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Rooms</text>
 </g>
-<g transform="translate(1095 332)">
-<title>Components · Active · 0.00% (0/1) · 58 links</title>
-<rect width="178" height="209" fill="#72767e"/>
-<rect width="178" height="0" fill="#509c4c"/>
-<rect width="178" height="209" fill="url(#grid5)"/>
+<g transform="translate(1094 332)">
+<title>Components · Active · 0.00% (0/1) · 59 links</title>
+<rect width="179" height="210" fill="#72767e"/>
+<rect width="179" height="0" fill="#509c4c"/>
+<rect width="179" height="210" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Components</text>
 </g>
-<g transform="translate(873 545)">
+<g transform="translate(873 546)">
 <title>Variables · Active · 100.00% (1/1) · 55 links</title>
-<rect width="139" height="253" fill="#72767e"/>
-<rect width="139" height="253" fill="#509c4c"/>
-<rect width="139" height="253" fill="url(#grid5)"/>
+<rect width="139" height="252" fill="#72767e"/>
+<rect width="139" height="252" fill="#509c4c"/>
+<rect width="139" height="252" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Variables</text>
 </g>
-<g transform="translate(1016 545)">
+<g transform="translate(1016 546)">
 <title>Agents · Active · 0.00% (0/1) · 50 links</title>
-<rect width="126" height="253" fill="#72767e"/>
+<rect width="126" height="252" fill="#72767e"/>
 <rect width="126" height="0" fill="#509c4c"/>
-<rect width="126" height="253" fill="url(#grid5)"/>
+<rect width="126" height="252" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Agents</text>
 </g>
-<g transform="translate(1146 545)">
+<g transform="translate(1146 546)">
 <title>Motion · Active · 0.00% (0/1) · 49 links</title>
-<rect width="127" height="253" fill="#72767e"/>
+<rect width="127" height="252" fill="#72767e"/>
 <rect width="127" height="0" fill="#509c4c"/>
-<rect width="127" height="253" fill="url(#grid5)"/>
+<rect width="127" height="252" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Motion</text>
 </g>
 <g transform="translate(1277 332)">

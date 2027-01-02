@@ -3326,6 +3326,11 @@ async function librarySwapCase(equal, ids, send) {
   }
 }
 
+function placedCard(design, node) {
+  while (node.type === "FRAME") [node] = design.getChildren(node.id);
+  return node;
+}
+
 async function checkDeferredLibraryLock(equal, consumer) {
   const { openArchive } = await import("../../engine/archive.mjs");
   const buffer = consumer.slice().buffer;
@@ -3342,7 +3347,7 @@ async function checkDeferredLibraryLock(equal, consumer) {
     equal(file.pending(later.id), true);
     file.load(later.id);
     for (const design of [await parseFigFile(data), file.graph]) {
-      const [card] = design.getChildren(later.id);
+      const card = placedCard(design, design.getChildren(later.id)[0]);
       equal([card.locked, card.instanceOverrides.self.get("locked")], [true, true]);
     }
   } finally {
@@ -3350,9 +3355,9 @@ async function checkDeferredLibraryLock(equal, consumer) {
   }
 }
 
-async function librarySwapUpdateCase(equal, send) {
+async function librarySwapUpdateCase(equal, send, framed) {
   const { openArchive } = await import("../../engine/archive.mjs");
-  const { consumer, publication } = await librarySwapFixture();
+  const { consumer, publication } = await librarySwapFixture({ framed });
   await checkDeferredLibraryLock(equal, consumer);
   const revision = await readPublishedLibraryRevision(await parseFigFile(publication));
   const reference = await parseFigFile(consumer);
@@ -3363,7 +3368,9 @@ async function librarySwapUpdateCase(equal, send) {
   try {
     const writer = session.attach("writer");
     const [page, later] = graph.getPages();
-    const [edited, inherited, local] = graph.getChildren(page.id);
+    const [first, second, local] = graph.getChildren(page.id);
+    const edited = placedCard(graph, first);
+    const inherited = placedCard(graph, second);
     const [action] = exposedInstances(graph, edited);
     const [property] = componentPropertyDefinitions(graph, action);
     const [original] = graph.getChildren(action.id);
@@ -3382,7 +3389,7 @@ async function librarySwapUpdateCase(equal, send) {
     }, ...initial.slice(1)];
     equal(file.pending(later.id), true);
     file.load(later.id);
-    const [third] = graph.getChildren(later.id);
+    const third = placedCard(graph, graph.getChildren(later.id)[0]);
     const cards = [edited.id, inherited.id, third.id];
     const read = design => cards.map(id => {
       const card = design.getNode(id);
@@ -3392,8 +3399,16 @@ async function librarySwapUpdateCase(equal, send) {
         button.componentPropertyAssignments, icon.componentId];
     });
     const checkLocks = design => {
-      equal(cards.map(id => design.getNode(id).locked), [false, true, false]);
+      equal(cards.map(id => design.getNode(id).locked), [false, !framed, false]);
       equal(definitions.map(id => design.getNode(id).locked), [true, true, true]);
+    };
+    const checkFrames = design => {
+      if (!framed) return;
+      const parents = cards.map(id => design.getNode(design.getNode(id).parentId));
+      equal(parents.map(frame => [frame.type, frame.name, frame.locked]), [
+        ["FRAME", "Editable frame", false], ["FRAME", "Locked frame", true], ["FRAME", "Editable frame", false],
+      ]);
+      equal(design.getNode(parents[2].parentId).name, "Outer");
     };
     const compare = async changed => {
       editor.flushComponentSync();
@@ -3407,6 +3422,7 @@ async function librarySwapUpdateCase(equal, send) {
         copy.load(later.id);
         for (const design of [reference, graph, reopened, copy.graph]) {
           equal(read(design), expected);
+          checkFrames(design);
           equal(design.getNode(local.id)?.name, "Local");
           equal(sources(design), changed ? updated : initial);
           equal(design.enabledLibraries.get(libraryId).revisionId, expectedRevisionId);
@@ -3420,7 +3436,16 @@ async function librarySwapUpdateCase(equal, send) {
     checkLocks(graph);
     const swap = { kind: "instancePropertySet", id: action.id, propertyId: property.id, value: local.id };
     const [locked] = exposedInstances(graph, inherited);
+    if (framed) {
+      send(writer, { kind: "select", ids: [inherited.id] });
+      equal(writer.snapshot().selection, [inherited.id]);
+      equal(writer.apply(writer.request({ kind: "duplicate", id: inherited.id, x: 20, y: 20 })).reason, "locked");
+    }
     equal(writer.apply(writer.request({ ...swap, id: locked.id })).reason, "invalid");
+    if (framed) {
+      send(writer, { kind: "select", ids: [edited.id] });
+      equal(writer.snapshot().selection, [edited.id]);
+    }
     editor.setInstanceComponentProperty(action.id, property.id, local.id);
     equal(send(writer, swap).revision, 1);
     await compare(false);
@@ -3444,7 +3469,8 @@ async function librarySwapUpdateCase(equal, send) {
 
 export async function libraryComponentArchiveCase(equal, ids, send) {
   await librarySwapCase(equal, ids, send);
-  await librarySwapUpdateCase(equal, send);
+  await librarySwapUpdateCase(equal, send, false);
+  await librarySwapUpdateCase(equal, send, true);
   const { openArchive } = await import("../../engine/archive.mjs");
   const { graph: library, first, second } = nestedFixture(ids);
   const libraryId = "components";
