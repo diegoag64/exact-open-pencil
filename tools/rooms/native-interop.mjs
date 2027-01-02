@@ -831,7 +831,7 @@ async function checkConversation(page, panel) {
         await card.getByRole("button", { name: "Post reply" }).click();
       }
       const id = deleting ? await waitForMarker(step + "-id.txt") : expect.any(String);
-      const expected = { ...current, replies: [...current.replies, { id, author, text }] };
+      const expected = { ...current, resolved: false, replies: [...current.replies, { id, author, text }] };
       const edited = { ...before, revision: revision + 1, dirty: true };
       await expect.poll(snapshot, { message: step, timeout }).toEqual({ ...edited, comments: [expected, ...remaining] });
       current = (await snapshot()).comments[0];
@@ -883,6 +883,38 @@ async function checkConversation(page, panel) {
         workspace.roomDraftKey())), pageText);
       assert.deepEqual(await snapshot(), edited, step);
       await save(step + "-removed", true);
+
+      // The next reply reopens the first resolution. Delete must retain the second.
+      const visible = "menu-visible-" + actor + "-" + outcome;
+      if (deleting) {
+        if (outcome === "cancel") await askDelete(pin);
+        await expect(cancel).toBeFocused();
+        await writeMarker(visible + "-open.txt");
+      } else {
+        await waitForMarker(visible + "-open.txt");
+        await card.getByRole("button", { name: "Resolve", exact: true }).click();
+      }
+      current = { ...current, resolved: true };
+      const resolved = { ...edited, revision: revision + 1, comments: [current, ...remaining] };
+      await expect.poll(snapshot, { message: visible, timeout }).toEqual(resolved);
+      if (deleting) {
+        await expect(cancel).toBeFocused();
+        if (outcome === "cancel") {
+          await cancel.click();
+          await expect(dialog).toHaveCount(0);
+          await expect(pin).toBeFocused();
+        }
+      }
+      await expect(pin).toHaveAttribute("data-resolved", "");
+      await expect(pin).toHaveAttribute("aria-expanded", "true");
+      await expect(card.getByRole("button", { name: "Reopen", exact: true })).toBeVisible();
+      await expect(rows).toHaveCount(current.replies.length);
+      await expect(rows.last()).toHaveAttribute("data-reply", kept.id);
+      await expect(draft).toHaveValue(deleting ? replyText : "");
+      assert.equal(await page.evaluate(() => workspace.tabs.get(workspace.active).room.drafts.get(
+        workspace.roomDraftKey())), pageText);
+      assert.deepEqual(await snapshot(), resolved, visible);
+      await save(visible, true);
     }
 
     if (actor === "native") await askDelete(pin);

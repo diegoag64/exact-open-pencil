@@ -600,6 +600,36 @@ extension Board {
     print("chat diagnostics settled")
   }
 
+  private func testExportReport() async throws {
+    if trial.hasSuffix("-reopen") {
+      open(folder.appendingPathComponent("closed.fig"))
+      try await settle()
+      guard let layer = state?.rows.first, layer.name == "PRIVATE_LAYER",
+            layer.selectionRows.contains(where: { $0.name == "PRIVATE_CONTENT" }),
+            state?.dirty == false else { throw Failure("Missing saved SVG layer") }
+      apply(["kind": "select", "ids": [layer.id]])
+      try await settle()
+      try await captureSVGExport(to: folder.appendingPathComponent("reopened.svg"))
+      print("export report reopened")
+      return
+    }
+    newDesign()
+    try await settle()
+    let drag = transferDrag(["PRIVATE_LAYER.svg"])
+    defer { drag.draggingPasteboard.releaseGlobally() }
+    let pane = singlePane.bounds
+    drag.draggingLocation = convert(CGPoint(x: pane.midX, y: pane.midY), to: nil)
+    guard draggingEntered(drag) == .copy, performDragOperation(drag) else { throw Failure("Rejected report SVG") }
+    try await settle()
+    guard state?.selected?.name == "PRIVATE_LAYER", state?.dirty == true,
+          state?.undo == "Drop files" else { throw Failure("Missing selected SVG: " + notice.stringValue) }
+    record("before-conflict")
+    try await captureSVGExport(to: folder.appendingPathComponent("PRIVATE_EXISTING.svg"))
+    guard svgExportSuggestion == "PRIVATE_LAYER.svg", notice.stringValue == ScopedFileError.conflict.localizedDescription
+      else { throw Failure("Expected SVG conflict: " + notice.stringValue) }
+    record("after-conflict")
+  }
+
   private func testDocumentFailures() async throws {
     let resume = trial.hasSuffix("-resume")
     guard diagnosticsEnabled == !resume else { throw Failure("Document recording preference") }
@@ -680,6 +710,13 @@ extension Board {
   }
 
   func testOpen() {
+    if trial.hasPrefix("welcome-diagnostics-export-report-") {
+      Task {
+        do { try await testExportReport() }
+        catch { print("export report failed", error) }
+      }
+      return
+    }
     if trial.hasPrefix("welcome-diagnostics-chat-") {
       Task {
         do { try await testChatDiagnostics() }
@@ -10752,6 +10789,20 @@ extension Board {
   }
 
   func testSave() {
+    if trial == "welcome-diagnostics-export-report-retry" {
+      Task {
+        do {
+          record("after-cancel")
+          try await captureSVGExport(to: folder.appendingPathComponent("retry.svg"))
+          record("after-retry")
+          saveCopy()
+          try await settle()
+          guard state?.dirty == false else { throw Failure("Failed to save after export retry") }
+          print("export report saved")
+        } catch { print("export report failed", error) }
+      }
+      return
+    }
     if trial == "shortcuts" {
       requests.append("save")
       saveCopy()
