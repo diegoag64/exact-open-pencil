@@ -3315,7 +3315,15 @@ extension Board {
     try await untilRoom("Native live edit did not commit") {
       !busy && state?.rows.contains { $0.name == "Native live edit" && $0.x == 16 } == true
     }
-    try writeMarker("native-live.txt")
+    layoutSubtreeIfNeeded()
+    let pane = panes.first ?? singlePane
+    let point = CGPoint(x: pane.origin.x + 56 * pane.scale, y: pane.origin.y + 140 * pane.scale)
+    guard pane.bounds.contains(point), let cursorWindow = window,
+          let event = NSEvent.mouseEvent(with: .mouseMoved, location: convert(point, to: nil),
+            modifierFlags: [], timestamp: 0, windowNumber: cursorWindow.windowNumber, context: nil,
+            eventNumber: 1, clickCount: 0, pressure: 0) else { throw Failure("Missing native room cursor") }
+    mouseMoved(with: event)
+    try writeMarker("native-live.txt", share.guestName)
 
     if trial.hasSuffix("negative") {
       _ = try await waitForMarker("negative-sent.txt")
