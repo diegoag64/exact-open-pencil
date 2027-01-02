@@ -1,0 +1,51 @@
+import { createDocumentGraph, createEditor } from "@open-pencil/core";
+import { figFormat } from "@open-pencil/core/io";
+import { materializeLibraryAsset, publishLibraryInDocument } from "@open-pencil/core/library";
+
+export async function librarySwapFixture() {
+  const library = createDocumentGraph("design", "light");
+  const [page] = library.getPages();
+  const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
+  const mark = { width: 32, height: 32, cornerRadius: 16 };
+  const icon = library.createNode("COMPONENT", page.id, {
+    ...mark, name: "Original", componentKey: "original", fills: fill(0.12, 0.32, 0.86),
+  });
+  const button = library.createNode("COMPONENT", page.id, {
+    name: "Button", componentKey: "button", width: 100, height: 56, cornerRadius: 10, fills: fill(1, 1, 1),
+  });
+  const layer = library.createInstance(icon.id, button.id, { x: 34, y: 12 });
+  const editor = createEditor({ graph: library });
+  editor.exposeComponentProperty(layer.id, "INSTANCE_SWAP", "Icon");
+  editor.flushComponentSync();
+  editor.dispose();
+  const card = library.createNode("COMPONENT", page.id, {
+    name: "Card", componentKey: "card", width: 144, height: 100, cornerRadius: 16, fills: fill(0.7, 0.8, 1),
+  });
+  const action = library.createInstance(button.id, card.id, { x: 22, y: 22 });
+  library.updateNode(action.id, { name: "Action", isExposedInstance: true });
+  const publish = () => publishLibraryInDocument(library, { libraryId: "cards", name: "Cards" });
+  const v1 = await publish();
+  const consumer = createDocumentGraph("design", "light");
+  const [target] = consumer.getPages();
+  const { componentId } = materializeLibraryAsset(consumer, v1, "card");
+  consumer.createInstance(componentId, target.id, { name: "Edited card", x: 0, y: 0 });
+  consumer.createInstance(componentId, target.id, { name: "Inherited card", x: 0, y: 120, locked: true });
+  consumer.createNode("COMPONENT", target.id, {
+    ...mark, name: "Local", x: 240, y: 34, fills: fill(0.92, 0.26, 0.06),
+  });
+  const later = consumer.addPage("Later");
+  consumer.createInstance(componentId, later.id, { name: "Later card", x: 0, y: 0 });
+  library.updateNode(card.id, { width: 184, fills: fill(0.4, 0.84, 0.66) });
+  library.updateNode(button.id, { width: 120 });
+  await publish();
+  return {
+    consumer: (await figFormat.writeDocument(consumer)).data,
+    publication: (await figFormat.writeDocument(library)).data,
+  };
+}
+
+if (import.meta.main) {
+  const { consumer, publication } = await librarySwapFixture();
+  await Bun.write(process.argv[1], consumer);
+  await Bun.write(process.argv[2], publication);
+}

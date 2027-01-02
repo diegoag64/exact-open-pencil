@@ -6,6 +6,7 @@ import { parseFigBuffer, patchFigArchive, readStreamBytes } from "@open-pencil/f
 import { stringToGuid } from "@open-pencil/kiwi/fig/guid";
 import {
   materializeLibraryAsset, publishLibraryInDocument, readPublishedLibraryRevision, serializeLibraryRevision,
+  updateLibraryDefinitions,
 } from "@open-pencil/core/library";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { componentPropertyDefinitions, createComponentPropertyId, exposedInstances } from "@open-pencil/scene-graph/components";
@@ -14,6 +15,7 @@ import { clearSlotContent, instanceSlotFrames, slotPropertyId, slotScope } from 
 import { projectPropertyControls } from "../../engine/components.mjs";
 import { receive } from "../../engine/projection.mjs";
 import { bindDocument, replay } from "../../engine/session.mjs";
+import { librarySwapFixture } from "./library-swap.mjs";
 
 const make = (name, shape = "RECTANGLE") => ({ kind: "create", name, shape, x: 16, y: 20, width: 80, height: 60 });
 const choose = (...ids) => ({ kind: "select", ids });
@@ -3324,8 +3326,100 @@ async function librarySwapCase(equal, ids, send) {
   }
 }
 
+async function librarySwapUpdateCase(equal, send) {
+  const { openArchive } = await import("../../engine/archive.mjs");
+  const { consumer, publication } = await librarySwapFixture();
+  const revision = await readPublishedLibraryRevision(await parseFigFile(publication));
+  const reference = await parseFigFile(consumer);
+  const editor = createEditor({ graph: reference });
+  const file = await openArchive(consumer);
+  const { graph } = file;
+  const session = bindDocument("selective library swap", graph);
+  try {
+    const writer = session.attach("writer");
+    const [page, later] = graph.getPages();
+    const [edited, inherited, local] = graph.getChildren(page.id);
+    const [action] = exposedInstances(graph, edited);
+    const [property] = componentPropertyDefinitions(graph, action);
+    const [original] = graph.getChildren(action.id);
+    const originalId = original.componentId;
+    const cardId = edited.componentId, buttonId = action.componentId;
+    const definitions = [cardId, buttonId, originalId];
+    const sources = design => definitions.map(id => design.getNode(id).librarySource);
+    const initial = sources(reference);
+    equal(initial.map(source => source.identity.assetKey), ["card", "button", "original"]);
+    const expectedRevisionId = initial[0].identity.revisionId;
+    const { revisionId, libraryId } = revision.manifest;
+    const asset = revision.manifest.assets.find(item => item.key === "card");
+    const updated = [{
+      identity: { libraryId, assetKey: "card", revisionId },
+      sourceNodeId: asset.sourceId, readOnly: true, contentHash: asset.contentHash,
+    }, ...initial.slice(1)];
+    equal(file.pending(later.id), true);
+    file.load(later.id);
+    const [third] = graph.getChildren(later.id);
+    const cards = [edited.id, inherited.id, third.id];
+    const read = design => cards.map(id => {
+      const card = design.getNode(id);
+      const [button] = exposedInstances(design, card);
+      const [icon] = design.getChildren(button.id);
+      return [card.componentId, card.width, button.componentId, button.width,
+        button.componentPropertyAssignments, icon.componentId];
+    });
+    const checkLocks = design => {
+      equal(cards.map(id => design.getNode(id).locked), [false, true, false]);
+      equal(definitions.map(id => design.getNode(id).locked), [true, true, true]);
+    };
+    const compare = async changed => {
+      editor.flushComponentSync();
+      const { undo, redo } = writer.snapshot();
+      equal([undo, redo], [editor.undo.undoLabel, editor.undo.redoLabel]);
+      const expected = cards.map(id => [cardId, changed ? 184 : 144, buttonId, 100,
+        id === edited.id ? { [property.id]: local.id } : {}, id === edited.id ? local.id : originalId]);
+      const reopened = await parseFigFile((await figFormat.writeDocument(reference)).data);
+      const copy = await openArchive((await file.save()).data);
+      try {
+        copy.load(later.id);
+        for (const design of [reference, graph, reopened, copy.graph]) {
+          equal(read(design), expected);
+          equal(design.getNode(local.id)?.name, "Local");
+          equal(sources(design), changed ? updated : initial);
+          equal(design.enabledLibraries.get(libraryId).revisionId, expectedRevisionId);
+        }
+        checkLocks(graph);
+        checkLocks(copy.graph);
+      } finally {
+        copy.close();
+      }
+    };
+    checkLocks(graph);
+    const swap = { kind: "instancePropertySet", id: action.id, propertyId: property.id, value: local.id };
+    const [locked] = exposedInstances(graph, inherited);
+    equal(writer.apply(writer.request({ ...swap, id: locked.id })).reason, "invalid");
+    editor.setInstanceComponentProperty(action.id, property.id, local.id);
+    equal(send(writer, swap).revision, 1);
+    await compare(false);
+    editor.recordEdit({ label: "Update library assets", selection: "keep" }, () =>
+      editor.updateEnabledLibraries(() => updateLibraryDefinitions(reference, revision, { assetKeys: new Set(["card"]) })));
+    equal(send(writer, { type: "libraryUpdate", libraryId, revision, assetKeys: ["card"], expectedRevisionId }).revision, 2);
+    await compare(true);
+    editor.undo.undo();
+    equal(send(writer, undo).revision, 3);
+    await compare(false);
+    editor.undo.redo();
+    equal(send(writer, redo).revision, 4);
+    await compare(true);
+  } finally {
+    session.close();
+    file.close();
+    editor.dispose();
+    editor.releaseGraphResources();
+  }
+}
+
 export async function libraryComponentArchiveCase(equal, ids, send) {
   await librarySwapCase(equal, ids, send);
+  await librarySwapUpdateCase(equal, send);
   const { openArchive } = await import("../../engine/archive.mjs");
   const { graph: library, first, second } = nestedFixture(ids);
   const libraryId = "components";

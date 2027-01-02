@@ -5,6 +5,7 @@ import { shapedAdvancesSync } from "../node_modules/@open-pencil/core/dist/text/
 import { isTransformed } from "@open-pencil/scene-graph/coordinate";
 import { canCreateInstance } from "@open-pencil/scene-graph/instances";
 import { getPageColor } from "@open-pencil/core/figma-api";
+import { libraryIdentityForComponent } from "@open-pencil/core/library";
 import { figFormat } from "@open-pencil/core/io";
 import {
   documentThumbnailSubject, isFigPagePending, madeDuplicateResourcesLocal, parseFigFile,
@@ -40,6 +41,46 @@ export function resolveFigComponent(graph, id, swapParents) {
 
 export function pendingSwapChoices(graph, parents) {
   return componentReaders.get(graph)?.choices(parents) ?? [];
+}
+
+// Core copies the protected definition's lock onto placed library instances
+// when reading FIG. Only an instance's own lock should block local edits.
+function unlockedInstances(bytes) {
+  const { nodeChanges } = parseFigBuffer(bytes.buffer, undefined, {
+    NodeChange: ["guid", "type", "phase", "locked"], Message: ["nodeChanges"],
+  });
+  const unlocked = new Set();
+  for (const record of nodeChanges) {
+    if (record.type === "INSTANCE" && record.guid && !record.locked && record.phase !== "REMOVED")
+      unlocked.add(guidToString(record.guid));
+  }
+  return unlocked;
+}
+
+function restoreImportedFields(graph, bytes) {
+  const stopGrids = restoreFigGrids(graph, bytes);
+  let unlocked;
+  function restore(node) {
+    if (node.type !== "INSTANCE" || !node.locked || node.instanceOverrides.self.has("locked")) return;
+    const page = graph.getNode(node.parentId);
+    if (page?.type !== "CANVAS" || page.internalOnly || !graph.getNode(node.componentId)?.locked ||
+        !libraryIdentityForComponent(graph, node.componentId)) return;
+    unlocked ??= unlockedInstances(bytes);
+    if (unlocked.has(node.source.id || node.id)) node.locked = false;
+  }
+  for (const page of graph.getPages()) {
+    for (const node of graph.getChildren(page.id)) restore(node);
+  }
+  const stopLocks = graph.observeNodeChanges({
+    before() {},
+    created(node) {
+      if (graph.isApplyingImportedState) restore(node);
+    },
+  });
+  return () => {
+    stopLocks();
+    stopGrids();
+  };
 }
 
 // Keep only symbol dependencies after scanning. The picker must not import
@@ -280,7 +321,7 @@ async function restoreBaselines(graph, original, written = []) {
   for (const id of written) if (late.has(id)) owners.add(id);
   if (owners.size) {
     const source = await parseFigFile(original, { populate: "first-page" });
-    const stopGrids = restoreFigGrids(source, original);
+    const stopRestore = restoreImportedFields(source, original);
     try {
       const snapshots = new Map();
       for (const id of owners) {
@@ -315,7 +356,7 @@ async function restoreBaselines(graph, original, written = []) {
       for (const [id, node] of snapshots) baseline.before.set(id, node);
       for (const id of owners) late.delete(id);
     } finally {
-      stopGrids();
+      stopRestore();
       stopFigReaderWorker(source);
     }
   }
@@ -555,7 +596,7 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
   const graph = await parseFigFile(bytes, {
     populate: "first-page", signal, onPages: pages => { manifest = pages; },
   });
-  const stopGrids = restoreFigGrids(graph, bytes);
+  const stopRestore = restoreImportedFields(graph, bytes);
   let index;
   componentReaders.set(graph, {
     resolve(id, swapParents) {
@@ -619,7 +660,7 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
     },
     save: () => saveDocument(graph, bytes, metadata, background, written),
     close() {
-      stopGrids();
+      stopRestore();
       componentReaders.delete(graph);
       stopFigReaderWorker(graph);
     },
