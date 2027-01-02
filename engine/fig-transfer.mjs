@@ -345,7 +345,7 @@ function clipboardEffect(effect, wire, boundRadius) {
   const noise = type === "NOISE";
   const texture = wire ? effect.type === "GRAIN" : type === "TEXTURE";
   const uniformBlur = blur && effect.blurOpType === "NORMAL";
-  const progressive = type === "BACKGROUND_BLUR" &&
+  const progressive = blur &&
     (wire ? effect.blurOpType === "PROGRESSIVE" : effect.progressive !== undefined);
   if ((!blur && !glass && !noise && !texture && !shadowTypes.has(type)) || Object.keys(effect).some(key =>
     !effectKeys.has(key) && !(key === "blurOpType" && uniformBlur) &&

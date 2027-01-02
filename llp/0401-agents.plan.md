@@ -97,6 +97,8 @@
 
 **Step 48.** Reselect the recreated card and move it to X 224 before the stopped X 340 commit arrives. Require a revision 16 receipt, the new move on Undo and empty Redo. Undo to X 40 and redo only the new move. Keep both earlier calls undone and the stopped move discarded.
 
+**Step 49.** Undo the recreated card's new X 224 move before releasing the stopped X 340 commit. Require a revision 17 receipt, the selected card at X 40, the original creation ID on Undo and the new move ID on Redo. Redo to X 224 and require empty Redo with both earlier calls undone and the retry discarded.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -195,4 +197,6 @@
 
 [Step 48 evidence](../evidence/0401.md#step-48-edit-the-recreated-card-before-delivery) covers replacing all three pending moves with a new inspector edit. Chromium, WebKit and background AppKit kept identical captures across delivery at X 224. Only that move returned after Undo to X 40. The host caught 13 faults that passed Step 47. Chromium rejected a revision 15 receipt. Exact host checks passed. Hostless verification and ownership findings matched the base.
 
-Next, undo the new move before delivery. Verify the stopped commit leaves the selected card at X 40 and preserves only the new move for Redo. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 49 evidence](../evidence/0401.md#step-49-deliver-after-undoing-the-new-move) covers the new move as the only Redo. Chromium, WebKit and background AppKit kept identical captures of the selected card at X 40 across delivery. Redo restored X 224 and exhausted the stack. The host caught 13 faults that passed Step 48. Chromium rejected a revision 16 receipt. Exact host checks passed. Hostless verification and ownership findings matched the base.
+
+Next, redo the new move before delivery. Check that delivery at revision 18 keeps X 224 and the same move ID, then undo to X 40 with only that move on Redo. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
