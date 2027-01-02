@@ -1826,19 +1826,22 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
         const darkChild = moving ? otherDefault : custom.id;
         const current = state.member ?? member.id;
         const badges = state.badges ?? [custom.id, assignFirst ? pair[1] : custom.id];
+        const lightOther = state.lightOther ?? lightOverride?.id;
         const lightAssignments = [["Badge", custom.id]];
-        if (lightOverride) lightAssignments.push(["Other", lightOverride.id]);
+        if (lightOther) lightAssignments.push(["Other", lightOther]);
         const children = [pair, pair, badges, [darkChild], [darkChild], [state.darkOverride ?? darkChild]];
         // Import drops a child swap that matches the source. The next default
         // drives that child until FIG import applies the saved assignment again.
         const live = children.slice();
         if (matched) {
-          if (lightOverride === basic) live[2] = [custom.id, otherDefault];
-          live[5] = [otherDefault];
+          if (lightOther === basic.id) live[2] = [custom.id, otherDefault];
+          if (state.darkOverride === basic.id) live[5] = [otherDefault];
           equal(instances.map(node => overrides(reference, node).name),
             instances.map((_, index) => index >= (state.resetCount ?? 0)));
-          equal(overrides(reference).swaps, [true, destination === "Special"]);
-          equal(overrides(reference, dark.explicit).swaps, [false]);
+          equal(instances.map(node => overrides(reference, node).swaps), [
+            [false, false], [true, !!lightOther && lightOther !== basic.id],
+            [false], [state.darkOverride !== basic.id],
+          ]);
         }
         equal(expected, {
           properties: moving ? [["Badge", basic.id], ["Other", otherDefault]] : [["Badge", basic.id]],
@@ -1858,8 +1861,10 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
           equal(read(reopened), saved);
           equal(read(copy), saved);
           if (matched || otherDefault === basic.id) {
-            equal(overrides(reopened).swaps, [true, !!lightOverride && lightOverride.id !== otherDefault]);
-            equal(overrides(reopened, dark.explicit).swaps, [otherDefault !== basic.id]);
+            equal(instances.map(node => overrides(reopened, node).swaps), [
+              [false, false], [true, !!lightOther && lightOther !== otherDefault],
+              [false], [state.darkOverride !== otherDefault],
+            ]);
           }
           for (const instance of instances) equal(overrides(copy, instance), overrides(reopened, instance));
           equal(childIds(copy), childIds(reopened));
@@ -1904,6 +1909,20 @@ export async function sharedSwapBindingArchiveCase(equal, ids, send, destination
             resetInstance(instance);
             equal(editor.undo.undoLabel, "Reset instance");
             const after = { ...before, resetCount: index + 1 };
+            await compare(false, after);
+            await checkHistory(before, after);
+            before = after;
+          }
+          // Edit only explicit Basic assignments while their children still
+          // show Premium. Undo must restore that mismatch until FIG import.
+          const targets = lightOverride === basic ? [explicit, dark.explicit] : [dark.explicit];
+          for (const instance of targets) {
+            editor.setInstanceComponentProperty(instance.id, properties(reference)[1].id, custom.id);
+            const change = { kind: "instancePropertySet", id: instance.id, propertyId: other.id, value: custom.id };
+            equal(send(writer, change).revision, ++revision);
+            const after = instance === explicit
+              ? { ...before, lightOther: custom.id, badges: [custom.id, custom.id] }
+              : { ...before, darkOverride: custom.id };
             await compare(false, after);
             await checkHistory(before, after);
             before = after;

@@ -175,4 +175,8 @@ Controls caught a skipped edit, missing assignments and incorrect children both 
 
 Controls caught a skipped Reset, incorrect assignments and children, and lost name overrides on Undo. Chromium and WebKit passed both paths. The Chromium captures before Reset and after Redo are identical. Packaged Exact and eight background AppKit shape checks passed with fresh folders per launch. Hostless findings persist. Native component editing and live Figma remain open. The full `0301/components` claim stays `unmeasured`.
 
-Next, after Reset and before reopening, change Other Override from Basic to Custom on Light and Dark. Compare assignments, children and swap overrides with Core through Undo, Redo and FIG reopen, keeping inherited cards as controls.
+[Step 54 evidence](../evidence/0301.md#step-54-change-other-override-after-reset) follows Other Override from Basic to Custom after Reset on Light and Dark. The edited child immediately shows Custom. Undo restores the Basic assignment with a Premium child and no swap override. Reopening Undo shows Basic again. Redo and its FIG copy keep Custom while inherited cards stay Premium. All 24 paths match pinned Core.
+
+Controls caught skipped edits, lost assignments and swaps, incorrect inherited children and incorrect history and FIG results. The full `0301/components` claim stays `unmeasured`.
+
+Next, change Other Default from Premium to Basic after the Custom edits and before reopening. Compare both variants’ explicit and inherited children, assignments and swap overrides with Core through Undo, Redo and FIG reopen.
