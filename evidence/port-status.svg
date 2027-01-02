@@ -24,28 +24,28 @@
 <rect x="1094" y="146" width="314" height="40" fill="#555"/>
 <text x="1251" y="174" font-size="23" text-anchor="middle" font-weight="600">linked evidence</text>
 <rect x="1408" y="146" width="244" height="40" fill="#497ee8"/>
-<text x="1530" y="174" font-size="23" text-anchor="middle" font-weight="600">1,546 references</text>
+<text x="1530" y="174" font-size="23" text-anchor="middle" font-weight="600">1,547 references</text>
 <text x="32" y="265" font-size="27" >Verified properties*: 89.02% (146/164)</text>
 <text x="32" y="315" font-size="27" >Local editor: 75.00% (21/28)</text>
 <g transform="translate(27 332)">
 <title>Text · Active · 0.00% (0/1) · 331 links</title>
-<rect width="392" height="246" fill="#72767e"/>
-<rect width="392" height="0" fill="#509c4c"/>
-<rect width="392" height="246" fill="url(#grid3)"/>
+<rect width="391" height="246" fill="#72767e"/>
+<rect width="391" height="0" fill="#509c4c"/>
+<rect width="391" height="246" fill="url(#grid3)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Text</text>
 </g>
 <g transform="translate(27 582)">
 <title>Viewport · Complete · 100.00% (1/1) · 292 links</title>
-<rect width="392" height="216" fill="#72767e"/>
-<rect width="392" height="216" fill="#509c4c"/>
-<rect width="392" height="216" fill="url(#grid3)"/>
+<rect width="391" height="216" fill="#72767e"/>
+<rect width="391" height="216" fill="#509c4c"/>
+<rect width="391" height="216" fill="url(#grid3)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Viewport</text>
 </g>
-<g transform="translate(423 332)">
+<g transform="translate(422 332)">
 <title>Workspace · Active · 0.00% (0/1) · 208 links</title>
-<rect width="234" height="256" fill="#72767e"/>
-<rect width="234" height="0" fill="#509c4c"/>
-<rect width="234" height="256" fill="url(#grid5)"/>
+<rect width="235" height="256" fill="#72767e"/>
+<rect width="235" height="0" fill="#509c4c"/>
+<rect width="235" height="256" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Workspace</text>
 </g>
 <g transform="translate(661 332)">
@@ -55,25 +55,25 @@
 <rect width="192" height="256" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Paint</text>
 </g>
-<g transform="translate(423 592)">
-<title>Clipboard · Active · 0.00% (0/1) · 55 links</title>
-<rect width="217" height="71" fill="#72767e"/>
-<rect width="217" height="0" fill="#509c4c"/>
-<rect width="217" height="71" fill="url(#grid5)"/>
+<g transform="translate(422 592)">
+<title>Clipboard · Active · 0.00% (0/1) · 56 links</title>
+<rect width="218" height="71" fill="#72767e"/>
+<rect width="218" height="0" fill="#509c4c"/>
+<rect width="218" height="71" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Clipboard</text>
 </g>
-<g transform="translate(423 667)">
+<g transform="translate(422 667)">
 <title>Layout · Active · 0.00% (0/1) · 43 links</title>
-<rect width="217" height="64" fill="#72767e"/>
-<rect width="217" height="0" fill="#509c4c"/>
-<rect width="217" height="64" fill="url(#grid5)"/>
+<rect width="218" height="64" fill="#72767e"/>
+<rect width="218" height="0" fill="#509c4c"/>
+<rect width="218" height="64" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Layout</text>
 </g>
-<g transform="translate(423 735)">
+<g transform="translate(422 735)">
 <title>Authoring · Planned · 80.00% (4/5) · 27 links</title>
-<rect width="217" height="63" fill="#72767e"/>
-<rect width="217" height="50" fill="#509c4c"/>
-<rect width="217" height="63" fill="url(#grid5)"/>
+<rect width="218" height="63" fill="#72767e"/>
+<rect width="218" height="50" fill="#509c4c"/>
+<rect width="218" height="63" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Authoring</text>
 </g>
 <g transform="translate(644 592)">
