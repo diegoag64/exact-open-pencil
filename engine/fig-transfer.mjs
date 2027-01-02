@@ -462,8 +462,9 @@ const paintStyles = [
 
 function stylePaints(fills, keys = wirePaintKeys) {
   if (!fills?.length) throw unsupportedFill();
-  const layeredLinear = fills.length === 2 && fills[0].type === "SOLID" && fills[1].type === "GRADIENT_LINEAR";
-  if (fills.length > 1 && !layeredLinear && fills.some(fill => fill.type !== "SOLID")) throw unsupportedFill();
+  const layeredGradient = fills.length === 2 && fills[0].type === "SOLID" &&
+    ["GRADIENT_LINEAR", "GRADIENT_RADIAL"].includes(fills[1].type);
+  if (fills.length > 1 && !layeredGradient && fills.some(fill => fill.type !== "SOLID")) throw unsupportedFill();
   return fills.map(fill => stylePaint(fill, keys));
 }
 
