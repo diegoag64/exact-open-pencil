@@ -14341,10 +14341,11 @@ class Workspace {
       vectorizeMenu.style.top = Math.max(4, Math.min(clientY, innerHeight - vectorizeMenu.offsetHeight - 4)) + "px";
       convert.focus({ preventScroll: true });
     };
-    const beginMove = (e, hit, activate, origin = hit, reorderDraft, snapParent) => {
+    const beginMove = (e, hit, activate, origin = hit, reorderDraft, snapParent, position) => {
       c.setPointerCapture(e.pointerId);
       const drag = this.drag = { ...origin, origin, touch: e.pointerType === "touch",
         canvas: c, startX: e.clientX, startY: e.clientY, pointer: e.pointerId };
+      if (position) drag.position = position;
       if (reorderDraft) drag.reorderDraft = reorderDraft;
       if (snapParent) {
         drag.snapParent = snapParent.id;
@@ -14380,7 +14381,9 @@ class Workspace {
         if (origins.every(row => row && !row.nested)) {
           const { doc, incarnation } = this.state;
           drag.boardGroup = { tab, room: tab.room, doc, incarnation, page: page.page, pane: index, visit,
-            selection: ids, origins };
+            selection: ids, origins: origins.map(row => ({
+              id: row.id, x: row.x + positionOffset(row, position, "x"), y: row.y + positionOffset(row, position, "y"),
+            })) };
         }
       }
       drag.canDuplicate = e.pointerType === "mouse" && hit.duplicable && ids.length === 1;
@@ -14930,8 +14933,7 @@ class Workspace {
             hit?.positionable && prior.includes(hit.id)) {
           if (snapParent || (!prior.some(id => parentOf(page.rows, id)) &&
               !page.rows.some(row => row.frame && !row.locked && !row.movableFrame && prior.includes(row.id)))) {
-            beginMove(e, hit, false, hit, undefined, snapParent);
-            this.drag.position = position;
+            beginMove(e, hit, false, hit, undefined, snapParent, position);
             return;
           }
         }

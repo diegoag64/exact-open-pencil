@@ -707,6 +707,26 @@ async function checkRoomDrags(dragger, owner) {
   assert.deepEqual(rejected, Array(3).fill("Invalid selection placement"));
   await both(groupDrop);
   console.log("PASS the group drop kept both absolute landings, rejected invalid placements and preserved peer history in both boards");
+
+  const groupY = dragger.getByLabel("Y", { exact: true });
+  await groupY.fill("60");
+  await dragger.mouse.move(x + 35, y + 50);
+  await dragger.mouse.down();
+  await dragger.keyboard.down("Control");
+  await dragger.mouse.move(x + 70, y + 100, { steps: 3 });
+  await dragger.waitForFunction(() => workspace.drag?.group?.size === 2 && workspace.drag.dragStarted);
+  const edited = groupDrop.map(row => ({ ...row, y: 60 }));
+  await both(edited);
+  const editedDrop = edited.map(row => ({ ...row, x: row.x + 35, y: row.y + 50 }));
+  const editedPreview = { ...heldGroup, positions: editedDrop.map(row => [row.x, row.y]) };
+  assert.deepEqual(await preview(), editedPreview);
+  await apply(owner, { kind: "move", id, x: 20, y: 115 });
+  await dragger.waitForFunction(() => !!workspace.tabs.get(workspace.active).automationRefresh);
+  assert.deepEqual(await preview(), editedPreview);
+  await dragger.mouse.up();
+  await dragger.keyboard.up("Control");
+  await both(editedDrop);
+  console.log("PASS the group drop kept the inspector-edited preview after a peer move");
 }
 
 async function checkRoomCursor(host, guest, layerId, moveLayer) {
