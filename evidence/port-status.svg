@@ -24,7 +24,7 @@
 <rect x="1094" y="146" width="314" height="40" fill="#555"/>
 <text x="1251" y="174" font-size="23" text-anchor="middle" font-weight="600">linked evidence</text>
 <rect x="1408" y="146" width="244" height="40" fill="#497ee8"/>
-<text x="1530" y="174" font-size="23" text-anchor="middle" font-weight="600">1,560 references</text>
+<text x="1530" y="174" font-size="23" text-anchor="middle" font-weight="600">1,561 references</text>
 <text x="32" y="265" font-size="27" >Verified properties*: 89.41% (152/170)</text>
 <text x="32" y="315" font-size="27" >Local editor: 75.00% (21/28)</text>
 <g transform="translate(27 332)">
@@ -100,16 +100,16 @@
 <text x="878" y="315" font-size="27" >Design systems &amp; integrations: 95.45% (126/132)</text>
 <g transform="translate(873 332)">
 <title>Rooms · Active · 100.00% (73/73) · 76 links</title>
-<rect width="224" height="214" fill="#72767e"/>
-<rect width="224" height="214" fill="#509c4c"/>
-<rect width="224" height="214" fill="url(#grid5)"/>
+<rect width="222" height="214" fill="#72767e"/>
+<rect width="222" height="214" fill="#509c4c"/>
+<rect width="222" height="214" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Rooms</text>
 </g>
-<g transform="translate(1101 332)">
-<title>Components · Active · 0.00% (0/1) · 62 links</title>
-<rect width="182" height="214" fill="#72767e"/>
-<rect width="182" height="0" fill="#509c4c"/>
-<rect width="182" height="214" fill="url(#grid5)"/>
+<g transform="translate(1099 332)">
+<title>Components · Active · 0.00% (0/1) · 63 links</title>
+<rect width="184" height="214" fill="#72767e"/>
+<rect width="184" height="0" fill="#509c4c"/>
+<rect width="184" height="214" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Components</text>
 </g>
 <g transform="translate(873 550)">
