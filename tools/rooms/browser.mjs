@@ -692,7 +692,7 @@ async function checkRoomDrags(dragger, owner) {
   await apply(dragger, { kind: "redo" });
   await both(groupDrop, true);
 
-  const rejected = await dragger.evaluate(async targets => {
+  const rejectPlacements = targets => dragger.evaluate(async targets => {
     const { revision, visit } = workspace.state;
     return Promise.all(targets.map(async targets => {
       try {
@@ -703,7 +703,8 @@ async function checkRoomDrags(dragger, owner) {
         return error.message;
       }
     }));
-  }, [[], [...groupDrop].reverse(), [{ ...groupDrop[0], x: null }, groupDrop[1]]]);
+  }, targets);
+  const rejected = await rejectPlacements([[], [...groupDrop].reverse(), [{ ...groupDrop[0], x: null }, groupDrop[1]]]);
   assert.deepEqual(rejected, Array(3).fill("Invalid selection placement"));
   await both(groupDrop);
   console.log("PASS the group drop kept both absolute landings, rejected invalid placements and preserved peer history in both boards");
@@ -744,6 +745,51 @@ async function checkRoomDrags(dragger, owner) {
   await both(returnPeer);
   assert.deepEqual(await history(), { ...returnStart, revision: returnStart.revision + 1 });
   console.log("PASS a zero-distance group drop kept the peer move as the only revision");
+
+  const graph = new SceneGraph(), page = graph.getPages()[0].id;
+  const first = graph.createNode("RECTANGLE", page, { name: "First", x: 40, y: 30, width: 80, height: 60 });
+  const locked = graph.createNode("RECTANGLE", page, { name: "Locked", x: 150, y: 30, width: 50, height: 40, locked: true });
+  const last = graph.createNode("RECTANGLE", page, { name: "Last", x: 240, y: 30, width: 50, height: 40 });
+  const bytes = new Uint8Array((await figFormat.writeDocument(graph)).data);
+  await owner.evaluate(data => workspace.open(new File([data], "Locked group.jam")), bytes);
+  await button(owner, "Share").click();
+  const lockedLink = await owner.getByRole("textbox", { name: "Room link", exact: true }).inputValue();
+  await button(owner, "Share").click();
+  await dragger.evaluate(() => workspace.open());
+  await button(dragger, "Join").click();
+  await join.getByRole("textbox", { name: "Room link or ID" }).fill(lockedLink);
+  await button(join, "Join room").click();
+  await dragger.waitForFunction(() => !workspace.busy && workspace.state.rows.some(row => row.name === "Locked"));
+  await button(dragger, "Share").click();
+  await dragger.evaluate(() => workspace.navigate(0, { x: 80, y: 60, zoom: 1 }));
+  await dragger.waitForFunction(() => !workspace.busy);
+  const mixed = await rows(dragger);
+  const mixedIds = [first, locked, last].map(node => mixed.find(row => row.name === node.name).id);
+  await apply(dragger, { kind: "select", ids: mixedIds });
+  assert.deepEqual(await dragger.evaluate(() => workspace.state.selection), mixedIds);
+  const [a, lock, b] = mixedIds;
+  const point = await dragger.evaluate(() => {
+    const pane = workspace.panes[0], box = pane.canvas.getBoundingClientRect();
+    return [box.x + pane.left + 80 * pane.scale, box.y + pane.top + 60 * pane.scale];
+  });
+  await dragger.mouse.move(...point);
+  await dragger.mouse.down();
+  await dragger.keyboard.down("Control");
+  await dragger.mouse.move(point[0] + 35, point[1] + 50, { steps: 3 });
+  await dragger.waitForFunction(() => workspace.drag?.group?.size === 2 && workspace.drag.dragStarted);
+  assert.deepEqual(await preview(), { captured: true, selection: mixedIds, positions: [[75, 80], [275, 80]] });
+  await apply(owner, { kind: "move", id: a, x: 20, y: 115 });
+  await dragger.waitForFunction(() => !!workspace.tabs.get(workspace.active).automationRefresh);
+  await dragger.mouse.up();
+  await dragger.keyboard.up("Control");
+  const mixedDrop = mixed.map(row => row.id === lock ? row : { ...row, x: row.x + 35, y: row.y + 50 });
+  await both(mixedDrop, true);
+  assert.deepEqual(await dragger.evaluate(() => workspace.state.selection), mixedIds);
+  assert.deepEqual(await rejectPlacements([[mixedDrop.find(row => row.id === b)], mixedDrop]),
+    Array(2).fill("Invalid selection placement"));
+  await apply(dragger, { kind: "undo" });
+  await both(mixed.map(row => row.id === a ? { ...row, x: 20, y: 115 } : row));
+  console.log("PASS the room group drop moved the ordered movable subset and left the locked layer unchanged");
 }
 
 async function checkRoomCursor(host, guest, layerId, moveLayer) {

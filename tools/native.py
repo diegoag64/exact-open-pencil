@@ -1116,7 +1116,12 @@ def verify_rooms_presence(product, folder, bun, negative, visual_out):
       graph.createNode("RECTANGLE", first.id, { name: "First card", x: 20, y: 20, width: 140, height: 80 });
       graph.createNode("RECTANGLE", second.id, { name: "Review card", x: 20, y: 20, width: 140, height: 80 });
       await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
-    """, fixture], cwd=SOURCE, check=True)
+      const mixed = new SceneGraph(), page = mixed.getPages()[0].id;
+      mixed.createNode("RECTANGLE", page, { name: "First", x: 40, y: 30, width: 80, height: 60 });
+      mixed.createNode("RECTANGLE", page, { name: "Locked", x: 150, y: 30, width: 50, height: 40, locked: true });
+      mixed.createNode("RECTANGLE", page, { name: "Last", x: 240, y: 30, width: 50, height: 40 });
+      await Bun.write(process.argv[2], (await figFormat.writeDocument(mixed)).data);
+    """, fixture, folder / "Locked group.jam"], cwd=SOURCE, check=True)
     relay = native_room_relay()
     try:
         environment = json.loads(relay.stdout.readline())
@@ -1134,6 +1139,7 @@ def verify_rooms_presence(product, folder, bun, negative, visual_out):
     assert "PASS peer deletion retired the native drag before release and preserved both Undo stacks" in output, output
     assert "PASS native drop after peer move preserved both positions through Undo and Redo" in output, output
     assert "PASS native group drop kept both absolute landings and preserved peer history through Undo and Redo" in output, output
+    assert "PASS native room group drop moved the ordered movable subset and left the locked layer unchanged" in output, output
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { parseFigFile } from "@open-pencil/core/io/formats/fig";

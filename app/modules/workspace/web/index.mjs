@@ -8696,10 +8696,12 @@ class Workspace {
           this.state.page === page && this.state.visit === visit &&
           (this.state.activePane ?? 0) === pane && this.state.selection.length === selection.length &&
           this.state.selection.every((id, i) => id === selection[i]);
-        if (!current() || targets.length !== selection.length) return;
+        if (!current() || !targets.length) return;
         await this.applyProjection(null, { op: "automationSnapshot" });
-        if (!current() || !targets.every(({ id }) => this.state.rows.some(row =>
-          row.id === id && !row.nested && !row.locked && !row.hidden && (!row.frame || row.movableFrame)))) return;
+        if (!current()) return;
+        const movable = selection.filter(id => this.state.rows.some(row => row.id === id &&
+          !row.nested && !row.locked && !row.hidden && (!row.frame || row.movableFrame)));
+        if (movable.length !== targets.length || !movable.every((id, i) => id === targets[i].id)) return;
         intent = { kind: "placeSelection", targets };
       }
     }
@@ -14381,7 +14383,7 @@ class Workspace {
         if (origins.every(row => row && !row.nested)) {
           const { doc, incarnation } = this.state;
           drag.boardGroup = { tab, room: tab.room, doc, incarnation, page: page.page, pane: index, visit,
-            selection: ids, origins: origins.map(row => ({
+            selection: ids, origins: origins.filter(row => !row.hidden).map(row => ({
               id: row.id, x: row.x + positionOffset(row, position, "x"), y: row.y + positionOffset(row, position, "y"),
             })) };
         }

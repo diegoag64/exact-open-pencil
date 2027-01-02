@@ -9332,7 +9332,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       let locked = Set(candidates.filter { $0.locked == true }.map(\.id))
       movable = moveSelection.filter { !locked.contains($0) }
       if !nested, state.boardMode, room != nil, moveSelection.count > 1 {
-        boardGroupOrigins = Dictionary(uniqueKeysWithValues: candidates.filter { movable.contains($0.id) }
+        boardGroupOrigins = Dictionary(uniqueKeysWithValues: candidates.filter { movable.contains($0.id) && $0.hidden != true }
           .map { ($0.id, CGPoint(x: $0.x, y: $0.y)) })
       }
       movePane = index
@@ -9817,22 +9817,24 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       if !duplicate, row.nested != true, selected.count > 1, !ids.isEmpty,
          let before = self.state, before.boardMode, let roomID, self.room?.id == roomID, self.active == tab,
          self.automationRefreshes.contains(self.active), let engine = self.engine {
-        guard ids == selected else { return }
         let targets: [[String: Any]] = ids.compactMap { id in
           guard let origin = origins[id] else { return nil }
           return ["id": id, "x": origin.x + (box.minX - row.x), "y": origin.y + (box.minY - row.y)]
         }
-        guard targets.count == ids.count else { return }
+        let targetIDs = ids.filter { origins[$0] != nil }
+        guard !targets.isEmpty else { return }
         self.run { [self] in
           let next: Snapshot = try await engine.request(["op": "automationSnapshot"])
           guard !closed, active == tab, self.engine === engine, room?.id == roomID else { return }
           try show(next)
           guard next.boardMode, next.doc == before.doc, next.incarnation == before.incarnation,
                 next.page == before.page, next.visit == before.visit,
-                next.activePane == before.activePane, next.selection == selected, ids.allSatisfy({ id in
-                  next.rows.contains { $0.id == id && $0.nested != true && $0.locked != true &&
-                    $0.hidden != true && ($0.frame != true || $0.movableFrame == true) }
-                }) else { return }
+                next.activePane == before.activePane, next.selection == selected else { return }
+          let currentMovable = selected.filter { id in
+            next.rows.contains { $0.id == id && $0.nested != true && $0.locked != true &&
+              $0.hidden != true && ($0.frame != true || $0.movableFrame == true) }
+          }
+          guard currentMovable == targetIDs else { return }
           try await submit(["kind": "placeSelection", "targets": targets])
         }
       } else if row.nested == true || selected.count > 1 {

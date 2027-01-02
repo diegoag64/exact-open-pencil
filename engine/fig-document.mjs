@@ -3740,10 +3740,10 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   }
   if (intent.kind === "placeSelection") {
     const { targets } = intent;
-    const nodes = current.selection.map(id => graph.getNode(id));
-    if (current.documentKind !== "board" || nodes.length < 2 ||
+    const nodes = current.selection.map(id => graph.getNode(id)).filter(node =>
+      node?.parentId === current.page && node.visible && canNudge(node, current.page));
+    if (current.documentKind !== "board" || current.selection.length < 2 || !nodes.length ||
         !Array.isArray(targets) || targets.length !== nodes.length || !nodes.every((node, i) =>
-          node?.parentId === current.page && node.visible && canNudge(node, current.page) &&
           targets[i]?.id === node.id && Number.isFinite(targets[i].x) && Number.isFinite(targets[i].y)))
       throw Error("Invalid selection placement");
     intent = { kind: "batch", items: targets.map(({ id, x, y }) => ({ kind: "move", id, x, y })) };
