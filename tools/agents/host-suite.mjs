@@ -239,6 +239,41 @@ await check(async () => {
 
 await check(async () => {
   const f = fixture(), agent = f.connect();
+  await f.host.control("send", "Move on the first page");
+  const move = await agent.turn();
+  move.commit("one", f.move(10));
+  move.done();
+  await f.settled(1, "first page move");
+  const id = f.state.published.undoReplyId;
+  f.show(f.other);
+  await f.host.control("send", "Describe the second page");
+  const describe = await agent.turn();
+  describe.say("Empty page");
+  describe.done();
+  await f.settled(2, "second page text");
+  const other = f.canvas.sync(-1);
+  assert.equal(f.state.published.undoReplyId, null);
+  await f.host.control("undo", undefined, id);
+  assert.deepEqual(f.canvas.sync(-1), other);
+  f.show(f.first);
+  await f.host.control("snapshot");
+  assert.equal(f.state.published.undoReplyId, id);
+  await f.host.control("undo", undefined, id);
+  assert.equal(f.x(), 0);
+  f.show(f.other);
+  await f.host.control("restore", undefined, id);
+  assert.equal(f.state.published.restoreReplyId, null);
+  assert.deepEqual(f.canvas.sync(-1).rows, other.rows);
+  f.show(f.first);
+  await f.host.control("snapshot");
+  assert.equal(f.state.published.restoreReplyId, id);
+  await f.host.control("restore", undefined, id);
+  assert.equal(f.x(), 10);
+  assert.equal(f.state.changes, 3);
+});
+
+await check(async () => {
+  const f = fixture(), agent = f.connect();
   let evicted;
   for (let index = 1; index <= 9; index++) {
     await f.host.control("send", "Move card");

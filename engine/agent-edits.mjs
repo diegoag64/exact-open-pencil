@@ -215,8 +215,10 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     return call.undoState?.() === "undone" ? "undone" : call.state;
   }
 
-  function replySteps(turn, live, state) {
-    if (!granted || current || !turn || !sameTarget(turn.target, live)) return [];
+  // The provider stays on its last prompt's page. History belongs to the
+  // document, but a reply action is available only on that reply's page.
+  function replySteps(turn, shown, state) {
+    if (!granted || current || !turn || !sameTarget(turn.target, shown)) return [];
     return turn.edits.filter(call => callState(call) === state).map(call => call.step);
   }
 
@@ -227,15 +229,13 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
   }
 
   function undo(visible = view, id) {
-    const live = view.sync(-1);
-    return sameTarget(live, visible.sync(-1)) && view.undoSteps(replySteps(reply(id), live, "committed"));
+    return view.undoSteps(replySteps(reply(id), visible.sync(-1), "committed"));
   }
 
   return {
     send, undo,
     restore(visible = view, id) {
-      const live = view.sync(-1);
-      return sameTarget(live, visible.sync(-1)) && view.redoSteps(replySteps(reply(id), live, "undone"));
+      return view.redoSteps(replySteps(reply(id), visible.sync(-1), "undone"));
     },
     regenerate() {
       if (!granted || current || !conversation.length) return Promise.resolve(false);
@@ -255,15 +255,16 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     },
     snapshot(visible = view) {
       const live = view.sync(-1);
-      const preview = current && !scope(current, live) && sameTarget(live, visible.sync(-1))
+      const shown = visible === view ? live : visible.sync(-1);
+      const preview = current && !scope(current, live) && sameTarget(live, shown)
         ? [...current.calls.values()].findLast(call =>
             call.state === "preview" && call.preview?.revision === live.revision)?.preview
         : null;
       // Only one reply can own each history boundary. They can differ.
       const undoReplyId = conversation.findLast(turn =>
-        view.ownsUndoSuffix(replySteps(turn, live, "committed")))?.id ?? null;
+        view.ownsUndoSuffix(replySteps(turn, shown, "committed")))?.id ?? null;
       const restoreReplyId = conversation.findLast(turn =>
-        view.ownsRedoPrefix(replySteps(turn, live, "undone")))?.id ?? null;
+        view.ownsRedoPrefix(replySteps(turn, shown, "undone")))?.id ?? null;
       const last = conversation.at(-1);
       return {
         granted,
