@@ -1,6 +1,7 @@
 """Package the offline macOS provider and replay the first exchange."""
 import argparse
 import base64
+from datetime import datetime, timezone
 import file as web
 import hashlib
 import json
@@ -80,6 +81,13 @@ def package(work, out, test, scoped_files=False, automation=False, vectors=False
     for cursor in ("hand", "hand-grab", "zoom-in", "zoom-out"):
         shutil.copy(SOURCE / "packages/vue/src/shared/assets/cursors" / (cursor + ".svg"), assets)
     web.bundle_palette(assets / "palette.js", native=True)
+    # JavaScriptCore has no TextEncoder. The report builder only reads
+    # encode(JSON.stringify(...)).byteLength to enforce the UTF-8 limit.
+    subprocess.run([SOURCE / "node_modules/.bin/esbuild", ROOT / "engine/report-preview.mjs",
+                    "--bundle", "--format=iife", "--global-name=Report",
+                    "--alias:@=" + str(SOURCE / "src"),
+                    "--banner:js=class TextEncoder { encode(s) { return { byteLength: unescape(encodeURIComponent(s)).length }; } }",
+                    "--outfile=" + str(assets / "report.js")], check=True)
     room_keys = {"share", "shareThisFile", "copyLink", "leaveRoom", "join", "pasteRoomLinkOrId",
                  "roomLink", "joiningTitle", "invalidRoomLink", "sharedFile",
                  "inThisRoom", "yourName", "enterYourName", "follow", "followingPerson", "stopFollowing"}
@@ -453,6 +461,8 @@ window.exchange = async message => {
         if "func testDiagnosticFields(" in witness_source:
             provider_text = provider_text.replace("emitDiagnosticFields(row.fields)",
                                                   "emitDiagnosticFields(board.testDiagnosticFields(row.fields))")
+            provider_text = provider_text.replace("watchReport(shown); return",
+                                                  "watchReport(shown); if shown { board.testReportOpened() }; return")
         if negative_control and agents:
             hook = "self?.refreshExternal(tabId, target: target)"
             assert board.read_text().count(hook) == 1
@@ -4207,7 +4217,7 @@ def verify_limit_tabs(product, folder):
     (work / "welcome.done").touch()
     (work / "language.txt").write_text("en")
     # Native popup buttons may be skipped when Full Keyboard Access is off.
-    buttons = ["settings-diagnostics", "settings-clear-diagnostics", "settings-online-fonts",
+    buttons = ["settings-diagnostics", "settings-clear-diagnostics", "settings-report", "settings-online-fonts",
                "settings-clear-fonts", "settings-fallbacks"]
     limits = ["limit-10", "limit-25", "limit-50", "limit-100", "custom-limit"]
     order = ["settings-theme", "settings-motion", buttons[0], "settings-diagnostics-retention",
@@ -4451,8 +4461,17 @@ def verify_runtime_diagnostics(product, folder, visual_out=None):
     def replay(name, enabled):
         started = time.time_ns() // 1_000_000
         trial = "welcome-diagnostics-runtime-" + name
-        output = launch(product, work, trial, "press:open;wait:4000")
+        preview = "press:settings-open;wait:500;press:settings-report;wait:400;type:report-note:Burst;wait:400"
+        output = launch(product, work, trial, "press:open;wait:4000;press:home;wait:550;" + preview)
         assert "unexpected diagnostics request" not in output and "runtime burst " in output, trial
+        texts = json.loads((work / (trial + ".json")).read_text())["texts"]
+        report, = [json.loads(text) for text in texts if text.startswith("{")]
+        assert report["note"] == "Burst" and "PRIVATE_" not in json.dumps(report), trial
+        if enabled:
+            assert [step["attributes"] for step in report["steps"]] == [
+                {"source": source} for _, source, _ in expected], trial
+        else:
+            assert "steps" not in report, trial
         status = json.loads(output.split("runtime burst ", 1)[1].splitlines()[0])
         logs = list(work.glob("*/storage-v1/diagnostics.json"))
         assert len(logs) == 1, f"{trial}: expected one local diagnostics log"
@@ -4901,7 +4920,75 @@ def verify_chat_diagnostics(product, folder, visual_out=None):
     print("Passed native move diagnostics, duplicate calls, exceptions, reply undo and restore")
 
 
+def verify_report_preview(product, folder, visual_out=None):
+    work = folder / "report"
+    work.mkdir()
+    (work / "welcome.done").touch()
+    (work / "language.txt").write_text("en")
+    show = "press:settings-open;wait:500"
+    begin = ";press:settings-report;wait:400"
+    note = ";type:report-note:  Example problem  ;wait:400"
+    toggle = ";press:report-activity;wait:300"
+    cancel = ";press:report-cancel;wait:300"
+    clear = ";press:settings-clear-diagnostics;wait:300;press:confirm-diagnostics;wait:600"
+    body = {"kind": "problem", "app": "desktop", "version": "0.0.0-exact", "platform": "macos",
+            "arch": "arm64" if os.uname().machine == "arm64" else "x64", "browser": "unknown",
+            "note": "Example problem"}
+
+    def replay(name, actions, *, seed=False, closed=False):
+        trial = "welcome-diagnostics-report-" + name
+        script = ("press:open;wait:1800;" if seed else "") + show + actions
+        output = launch(product, work, trial, script, "light")
+        assert "unexpected diagnostics request" not in output, trial
+        assert ("report events ready" in output) == seed, trial
+        probe = json.loads((work / (trial + ".json")).read_text())
+        assert probe["dialogs_open"] == (1 if closed else 2), trial
+        if closed:
+            assert probe["focused_test_id"] == "settings-report", trial
+        texts = probe["texts"]
+        if name in ("blank", "discard"):
+            assert probe["focused_test_id"] == "report-note", trial
+        if closed or name in ("blank", "discard"):
+            assert not any("Example problem" in text for text in texts), trial
+        assert ("✓  Include recent activity" in texts) == (name != "excluded"), trial
+        assert not any("PRIVATE_" in text for text in texts), trial
+        previews = [json.loads(text) for text in texts if text.startswith("{")]
+        assert len(previews) <= 1, trial
+        return previews[0] if previews else None
+
+    assert replay("blank", begin) is None
+    preview = replay("snapshot", begin + note + toggle + toggle, seed=True)
+    log, = work.glob("*/storage-v1/diagnostics.json")
+    stored = json.loads(log.read_bytes())
+    # 51 window events, a different window's event and a same-window event after open.
+    assert len(stored) == 53 and [event["name"] for event in stored[-2:]] == ["chat.failed", "chat.stopped"]
+    steps = []
+    for event in stored[1:51]:
+        timestamp = datetime.fromtimestamp(event["timestamp"] / 1000, timezone.utc)
+        steps.append({"timestamp": timestamp.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                      "level": "error", "category": "runtime", "name": "runtime.error",
+                      "attributes": {"source": event["attributes"]["source"]}})
+    assert preview == {**body, "steps": steps}, "report snapshot or privacy"
+    assert replay("relaunch", begin + note) == body
+    assert json.loads(log.read_bytes()) == stored
+    assert replay("excluded", begin + note + toggle, seed=True) == body
+    assert replay("cancel", begin + note + toggle + cancel, closed=True) is None
+    assert replay("escape", begin + note + ";key:\x1b:53;wait:400", closed=True) is None
+    assert replay("discard", begin + note + cancel + begin) is None
+    reopened = replay("restore", begin + note + toggle + cancel + begin + note, seed=True)
+    assert len(reopened["steps"]) == 50
+    assert replay("clear", begin + note + cancel + clear + begin + note, seed=True) == body
+    assert not log.exists()
+    assert replay("cleared-relaunch", begin + note) == body
+    assert not log.exists()
+    if visual_out:
+        visual_out.mkdir(parents=True, exist_ok=True)
+        shutil.copy(work / "welcome-diagnostics-report-snapshot-host.png", visual_out / "0404-native-report.png")
+    print("Passed native report snapshot, privacy, exclusion, cancellation, clear, relaunch and silent sink")
+
+
 def verify_diagnostics(product, folder, visual_out=None):
+    verify_report_preview(product, folder, visual_out)
     verify_chat_diagnostics(product, folder, visual_out)
     verify_document_failures(product, folder, visual_out)
     verify_fig_preparations(product, folder, visual_out)
@@ -5384,7 +5471,9 @@ def verify_settings(product, folder):
         preset = json.loads((folder / (trial + ".json")).read_text())
         assert preset["is_dark"] == (appearance == "dark") and preset["dialogs_open"] == 1
         assert "Home and New tabs · Limit 25" in preset["texts"]
-        assert [t.split() for t in preset["texts"] if "✓" in t] == [["✓", "Local", "diagnostics"], ["✓", "25"]]
+        # The probe includes text in the closed local report dialog.
+        assert [t for t in preset["texts"] if "✓" in t] == [
+            "✓  Local diagnostics", "✓  25", "✓  Include recent activity"]
         launch(product, folder, trial + "-invalid",
                "press:settings-open;wait:400;type:custom-limit:1001;press:app-settings-done;wait:400", appearance)
         invalid = json.loads((folder / (trial + "-invalid.json")).read_text())
@@ -5395,7 +5484,7 @@ def verify_settings(product, folder):
            "press:settings-open;wait:400;type:custom-limit:37;press:app-settings-done;wait:400")
     custom = json.loads((folder / "welcome-limit-custom.json").read_text())
     assert custom["dialogs_open"] == 0 and (folder / "limit.txt").read_text() == "37"
-    assert [t for t in custom["texts"] if "✓" in t] == ["✓  Local diagnostics"]
+    assert [t for t in custom["texts"] if "✓" in t] == ["✓  Local diagnostics", "✓  Include recent activity"]
     launch(product, folder, "welcome-limit-reset", "press:settings-open;wait:400;press:reset-limit;wait:300")
     assert (folder / "limit.txt").read_text() == "10"
 
