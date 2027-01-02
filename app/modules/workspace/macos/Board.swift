@@ -6050,7 +6050,13 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
     target.onAutomationChanged = { [weak self, weak target] in
       if let target { self?.refreshExternal(tabId, target: target) }
     }
-    target.onRoomDocumentChanged = target.onAutomationChanged
+    target.onRoomDocumentChanged = { [weak self, weak target] deletedIds in
+      guard let self, let target else { return }
+      if engine === target, moveTarget != nil, !Set(moveSelection).isDisjoint(with: deletedIds) {
+        cancelOperation(nil)
+      }
+      refreshExternal(tabId, target: target)
+    }
     target.onRoomChanged = { [weak self, weak target] in
       if let self, let target, engine === target {
         roomPresenceChanged()

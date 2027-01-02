@@ -1594,6 +1594,50 @@ async function run(engine, origin) {
     }
     await verifyResize();
 
+    async function verifyDimensions() {
+      await byId("tabbar-new").click();
+      const tab = await design();
+      await attach("dimensions", tab.id);
+      const box = () => page.evaluate(id => window.testAgentBox(id), tab.id);
+      await prompt.fill("Set width to 200, then height to 60");
+      await button("Send").click();
+      const response = await turn("dimensions");
+      const width = { kind: "resize", id: tab.layer, width: 200 };
+      const height = { kind: "resize", id: tab.layer, height: 60 };
+      await response.preview("width", width);
+      await expect(chat).toContainText("Preview 200 × 80");
+      await expect.poll(previewPixels).toBeGreaterThan(100);
+      await checkRevision(1);
+      assert.deepEqual(await box(), [40, 40, 120, 80]);
+      await shot("width-preview");
+      await response.commit("width", width);
+      await response.commit("width", width);
+      await response.preview("height", height);
+      await expect(chat).toContainText("Preview 200 × 60");
+      await expect.poll(previewPixels).toBeGreaterThan(100);
+      await checkRevision(2);
+      assert.deepEqual(await box(), [40, 40, 200, 80]);
+      await shot("height-preview");
+      await response.commit("height", height);
+      await response.commit("height", height);
+      await response.done();
+      assert.deepEqual(await settled(tab.id, 1), [{ state: "completed", calls: ["committed", "committed"] }]);
+      await checkRevision(3);
+      await expect.poll(previewPixels).toBe(0);
+      assert.deepEqual(await box(), [40, 40, 200, 60]);
+      await shot("dimensions-commit");
+      await button("Undo reply").click();
+      await checkRevision(5);
+      assert.deepEqual(await box(), [40, 40, 120, 80]);
+      await shot("dimensions-undo");
+      await button("Restore reply").click();
+      await checkRevision(7);
+      assert.deepEqual(await box(), [40, 40, 200, 60]);
+      await shot("dimensions-restore");
+      console.log("Width then height in one reply, grouped Undo and Restore");
+    }
+    await verifyDimensions();
+
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");
   } finally {

@@ -7460,7 +7460,12 @@ class Workspace {
       room.dispose = attachWindowRoomTransport(port1, joinRoom, roomId);
       room.listener = ({ data }) => {
         if (this.closed || tab.room !== room) return;
-        if (data.roomChanged) this.refreshAutomationTab(id, tab);
+        if (data.roomChanged) {
+          const drag = this.drag;
+          if (this.active === id && drag?.origin &&
+              data.deletedIds.some(layer => layer === drag.id || drag.group?.has(layer))) this.cancelMove();
+          this.refreshAutomationTab(id, tab);
+        }
         if (data.roomViewport) {
           room.followViewport = data.roomViewport;
           this.refreshAutomationTab(id, tab, true);

@@ -165,13 +165,22 @@ export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMi
     });
     room.ydoc.on("beforeTransaction", transaction => {
       // The initial guest document is its clean baseline.
-      if (!transaction.local && available()) transaction.meta.set(document, true);
+      if (!transaction.local && available()) {
+        // Hosts normally defer snapshots while dragging. Report lost targets
+        // with the notification so a move can release capture immediately.
+        const deleted = new Set();
+        const stop = document.editor.onEditorEvent("node:deleted", id => deleted.add(id));
+        transaction.meta.set(document, { deleted, stop });
+      }
     });
     room.ydoc.on("afterTransaction", transaction => {
+      const changes = transaction.meta.get(document);
+      changes?.stop();
       if (!left && !transaction.local && transaction.changed.size) {
         loadGeneration++;
         document.adopt({ changed: transaction.meta.has(document) });
-        onDocumentChange?.();
+        const deletedIds = changes ? [...changes.deleted].filter(id => !document.editor.graph.getNode(id)) : [];
+        onDocumentChange?.(deletedIds);
       }
     });
     connection.connect();

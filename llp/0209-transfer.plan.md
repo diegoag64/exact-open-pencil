@@ -390,9 +390,14 @@ an off-center ellipse and its stop colors editable through Kiwi,
 history and FIG reopen. Chromium samples both axes. An incomplete
 transform refuses Copy and Cut before either user changes.
 
-Step 56 will compare a shared angular gradient with pinned Core.
-Check the starting ray and sweep direction on both sides of the
-seam through Paste, style rotation, Undo, Redo and FIG reopen.
+[Step 56 shared angular gradient](../evidence/0209.md#step-56) keeps
+one editable sweep on two fills or a fill and a stroke. A half-turn
+moves the seam through style edits, history and FIG reopen. Chromium
+checks both sides of each starting ray after Paste in Place.
+
+Step 57 will compare a shared diamond gradient with pinned Core.
+Sample the axes and diagonals to distinguish straight contours from
+a radial fill. Check a skew edit through history, Cut, Paste and FIG reopen.
 
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
