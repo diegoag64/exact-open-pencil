@@ -460,11 +460,29 @@ const paintStyles = [
     keys: new Set([...wirePaintKeys, ...STROKE_LINE_KEYS]) },
 ];
 
-function solidStylePaints(fills, keys = wirePaintKeys) {
-  if (fills?.length !== 1 || fills[0].type !== "SOLID" || fills[0].colorVar != null ||
-      (fills[0].blendMode != null && fills[0].blendMode !== "NORMAL") ||
-      Object.keys(fills[0]).some(key => !keys.has(key) && fills[0][key] != null)) throw unsupportedFill();
-  return [{ ...paint(fills[0]), blendMode: "NORMAL" }];
+function stylePaints(fills, keys = wirePaintKeys) {
+  if (fills?.length !== 1) throw unsupportedFill();
+  const [fill] = fills;
+  const linear = fill.type === "GRADIENT_LINEAR";
+  if ((!linear && fill.type !== "SOLID") || fill.colorVar != null ||
+      (fill.blendMode != null && fill.blendMode !== "NORMAL")) throw unsupportedFill();
+  for (const key of Object.keys(fill)) {
+    if (linear && (key === "gradientStops" || key === "gradientTransform")) continue;
+    if (!keys.has(key) && fill[key] != null) throw unsupportedFill();
+  }
+  const result = paint(fill);
+  if (linear && result.gradientStops.some(stop =>
+      !unitFloat(stop.position) || !colorKeys.every(key => unitFloat(stop.color[key])))) throw bad();
+  return [{ ...result, blendMode: "NORMAL" }];
+}
+
+function validateWireStylePaints(fills) {
+  if (fills?.length === 1 && fills[0].type === "GRADIENT_LINEAR") {
+    const { stops, transform, ...fill } = fills[0];
+    stylePaints([{ ...fill, gradientStops: stops, gradientTransform: transform }]);
+  } else {
+    stylePaints(fills);
+  }
 }
 
 function localStyle(node, id, graph, effectVariables) {
@@ -473,9 +491,9 @@ function localStyle(node, id, graph, effectVariables) {
     if (node.type !== "RECTANGLE" || node.childIds.length || raw.key != null ||
         paintStyles.some(({ link, wireId }) => node[link] != null || styleReference(raw[wireId], unsupportedFill)) ||
         bindingFields.some(key => Object.keys(node[key]).length)) throw unsupportedFill();
-    if (raw.fillPaints) solidStylePaints(raw.fillPaints);
+    if (raw.fillPaints) validateWireStylePaints(raw.fillPaints);
     return { name: node.name, symbolDescription: node.symbolDescription, internalOnly: true, sharedStyleType: "FILL",
-      fills: solidStylePaints(node.fills), source: { ...createDefaultSourceMetadata(), id } };
+      fills: stylePaints(node.fills), source: { ...createDefaultSourceMetadata(), id } };
   }
   if (node?.sharedStyleType !== "EFFECT" || node.type !== "RECTANGLE" || node.childIds.length ||
       node.effectStyleId != null || effectiveFigmaRawNodeFields(node).key != null ||
@@ -515,7 +533,7 @@ function validateWireStyles(nodeChanges) {
     if (change.styleType !== "EFFECT" && change.styleType !== "FILL") continue;
     if (change.key != null || change.type !== "RECTANGLE")
       throw change.styleType === "FILL" ? unsupportedFill() : unsupportedEffect();
-    if (change.styleType === "FILL") solidStylePaints(change.fillPaints);
+    if (change.styleType === "FILL") validateWireStylePaints(change.fillPaints);
     if (definitions.has(guidToString(change.guid))) throw bad();
     definitions.set(guidToString(change.guid), change);
   }
@@ -526,7 +544,7 @@ function validateWireStyles(nodeChanges) {
       const fill = styleReference(change[wireId], unsupportedFill);
       if (!fill) continue;
       if (definitions.get(fill)?.styleType !== "FILL" || change.styleType || !change.guid) throw unsupportedFill();
-      if (change[wirePaints]?.length) solidStylePaints(change[wirePaints]);
+      if (change[wirePaints]?.length) validateWireStylePaints(change[wirePaints]);
     }
     const reference = styleReference(change.styleIdForEffect, unsupportedEffect);
     if (reference && (definitions.get(reference)?.styleType !== "EFFECT" || change.styleType || !change.guid))
@@ -780,7 +798,7 @@ function capture(node, graph, effectVariables) {
     if (node[link] == null) continue;
     const style = graph.getSharedStyleNode(node[link], "FILL");
     if (!style || Object.keys(node.boundVariables).some(field => field.startsWith(paints + "/")) ||
-        !isEqual(solidStylePaints(node[paints], keys), solidStylePaints(style.fills))) throw unsupportedFill();
+        !isEqual(stylePaints(node[paints], keys), stylePaints(style.fills))) throw unsupportedFill();
   }
   if (node.effectStyleId != null) {
     const style = graph.getSharedStyleNode(node.effectStyleId, "EFFECT");
