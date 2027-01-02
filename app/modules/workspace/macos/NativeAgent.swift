@@ -6,7 +6,7 @@ struct AgentState: Decodable {
       let tool, state: String
       let reason: String?
     }
-    let page, prompt, text, state: String
+    let id, page, prompt, text, state: String
     let calls: [Call]
   }
   struct Preview: Decodable {
@@ -22,6 +22,7 @@ struct AgentState: Decodable {
     let revision: Int
   }
   let granted, canUndo, canRestore: Bool
+  let undoReplyId, restoreReplyId: String?
   let conversation: [Turn]
   let preview: Preview?
 
@@ -172,10 +173,10 @@ struct AgentState: Decodable {
     }
   }
 
-  func control(_ action: String, prompt: String = "") async throws {
+  func control(_ action: String, prompt: String = "", replyId: String? = nil) async throws {
     guard let web, companion != nil else { throw Failure("Agent unavailable") }
-    _ = try await web.callAsyncJavaScript("await window.agentControl(action, prompt)",
-                                         arguments: ["action": action, "prompt": prompt],
+    _ = try await web.callAsyncJavaScript("await window.agentControl(action, prompt, replyId ?? undefined)",
+                                         arguments: ["action": action, "prompt": prompt, "replyId": (replyId as Any?) ?? NSNull()],
                                          in: nil, contentWorld: .page)
   }
 

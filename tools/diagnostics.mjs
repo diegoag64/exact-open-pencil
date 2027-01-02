@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { checkReferenceChat, exerciseChat } from "./diagnostics/chat.mjs";
-import { checkReferenceDocuments, exerciseDocuments } from "./diagnostics/documents.mjs";
+import { checkReferenceDocuments, exerciseDocuments, referenceExportReport } from "./diagnostics/documents.mjs";
 import { checkReferencePreparations, exercisePreparations } from "./diagnostics/preparation.mjs";
 import { checkReferenceReport, exerciseReport } from "./diagnostics/report.mjs";
 import { exerciseRuntime, exerciseWorkspace, longEvent, mixedEvents, runtimeBurst, checkRuntime } from "./diagnostics/workspace.mjs";
@@ -336,6 +336,7 @@ for (const engine of [chromium, webkit]) {
     console.log(engine.name(), browser.version());
     const report = await localPage(browser, release);
     const draft = await checkReferenceReport(report.page);
+    const exportReport = await referenceExportReport(report.page);
     assert.deepEqual(report.requests, []);
     assert.deepEqual(report.errors, []);
     await report.page.close();
@@ -400,12 +401,17 @@ for (const engine of [chromium, webkit]) {
       } finally {
         await chat.close();
       }
-      const documents = await browser.newContext({ serviceWorkers: "block", locale: "en-US" });
+      // WebKit needs a persistent profile for the saved FIG in IndexedDB.
+      const documents = await engine.launchPersistentContext("", {
+        headless: true, serviceWorkers: "block", locale: "en-US", userAgent: browserAgent(engine),
+      });
       try {
         const sink = await installSink(documents, publication);
-        await exerciseDocuments(documents, origin, expect, engine === chromium && process.env.PENCIL_DOCUMENT_PNG);
+        await exerciseDocuments(documents, origin, expect, exportReport,
+          engine === chromium && process.env.PENCIL_DOCUMENT_PNG,
+          engine === chromium && process.env.PENCIL_EXPORT_REPORT_PNG);
         assert.deepEqual(sink, { requests: [], errors: [] });
-        console.log("PASS local import and export failures, scrubbing, opt-out, cancellation, retry and silent sink");
+        console.log("PASS import and export failures, opt-out, private report, cancellation, retry, FIG reopen and silent sink");
       } finally {
         await documents.close();
       }

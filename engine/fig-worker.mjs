@@ -184,8 +184,8 @@ function attachAgent(module, port) {
 }
 
 // Controls that arrive before the provider attaches wait behind it.
-function controlAgent({ action, prompt }) {
-  const run = () => agentHost?.control(action, prompt)
+function controlAgent({ action, prompt, replyId }) {
+  const run = () => agentHost?.control(action, prompt, replyId)
     .catch(error => console.warn("Could not control the agent", error));
   if (agentHost) run();
   // Do not return the control to the queue it is waiting on.
