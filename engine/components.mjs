@@ -30,7 +30,7 @@ import {
 import { generatedFrameOwner } from "@open-pencil/scene-graph/generated";
 import { layerDependencies } from "@open-pencil/scene-graph/transfer";
 import * as v from "valibot";
-import { pendingSwapChoices, resolveFigComponent } from "./archive.mjs";
+import { pendingComponentPages, pendingSwapChoices, resolveFigComponent } from "./archive.mjs";
 
 const variantEdits = new Set([
   "variantPropertyAdd", "variantPropertyRename", "variantPropertyRemove",
@@ -222,7 +222,7 @@ function planLibraryInsert(graph, { libraryId, revision, assetKey, x, y }) {
   return { source };
 }
 
-export function planLibraryEdit(graph, intent) {
+export function planLibraryEdit(graph, intent, loadPage) {
   const { kind, libraryId, revision, assetKeys, expectedRevisionId } = intent;
   if (kind === "libraryInsert") return planLibraryInsert(graph, intent);
   const binding = graph.enabledLibraries.get(libraryId);
@@ -247,8 +247,9 @@ export function planLibraryEdit(graph, intent) {
     node.librarySource.identity.assetKey === key && node.type === assets.get(key).type)))
     return { reason: "unknown-library-asset" };
   const keys = new Set(assetKeys);
+  let source;
   try {
-    const source = deserializeLibraryRevision(revision);
+    source = deserializeLibraryRevision(revision);
     const held = new Set(definitions.map(node => node.librarySource.identity.assetKey));
     const roots = new Set();
     for (const key of keys) {
@@ -282,9 +283,17 @@ export function planLibraryEdit(graph, intent) {
     for (const node of source.graph.getAllNodes()) {
       if (node.sharedStyleType !== null && !styles.has(node.id)) source.graph.nodes.delete(node.id);
     }
-    return { source, keys };
   } catch {
     return { reason: "invalid-library-revision" };
+  }
+  try {
+    const selected = definitions.filter(node => keys.has(node.librarySource.identity.assetKey));
+    // A page first loaded at export misses component sync and parent reflow.
+    // Import its placements before the raster trial and outside the undo entry.
+    for (const page of pendingComponentPages(graph, selected)) loadPage(page.id);
+    return { source, keys, definitions, selected };
+  } catch {
+    return { reason: "page-load" };
   }
 }
 

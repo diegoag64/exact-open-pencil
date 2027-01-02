@@ -2725,8 +2725,7 @@ async function applyVariableOrStyleEdit(request) {
 
 // A binding or default can extend the ink of an instance inside a much wider frame,
 // even on another page. Include the complete rasters in the same trial.
-function componentInstanceRoots(id) {
-  populateAllFigPages(graph);
+function componentInstanceRoots(id, { includeHidden = false } = {}) {
   const owner = graph.getNode(id);
   const components = owner.type === "COMPONENT_SET" ? graph.getChildren(id) : [owner];
   const roots = new Set();
@@ -2735,7 +2734,7 @@ function componentInstanceRoots(id) {
       const page = graph.getNode(graph.pageOf(instance.id));
       if (!page || page.internalOnly) continue;
       const root = graph.closest(instance.id, node => node.parentId === page.id);
-      if (root?.visible && root.type !== "SLIDE_GRID") roots.add(root.id);
+      if (root && (root.visible || includeHidden) && root.type !== "SLIDE_GRID") roots.add(root.id);
     }
   }
   return roots;
@@ -2755,6 +2754,8 @@ async function checkComponentRaster(renderer, preview, id, page) {
   const remote = original && original.parentId !== page;
   if (!supportedBox(root) && !(remote && root.width === original.width && root.height === original.height))
     throw new UnsupportedPage();
+  // Navigation validates hidden boxes too, but they need no raster.
+  if (!root.visible) return;
   const ink = await componentInk(renderer, preview, root);
   if (!ink || fitsRaster(ink.maxX - ink.minX, ink.maxY - ink.minY)) return;
   if (remote) {
@@ -2771,17 +2772,20 @@ async function checkComponentRaster(renderer, preview, id, page) {
 async function applyComponent(request, current, intent) {
   const { page, selection } = current;
   const inserting = intent.kind === "libraryInsert";
+  const updating = intent.kind === "libraryUpdate";
   let definition;
-  if (inserting) {
-    const { reason, source } = planLibraryEdit(graph, intent);
-    if (reason) return { reason };
-    definition = findLibraryDefinition(graph, intent.libraryId, intent.assetKey, source.manifest.revisionId);
+  let library;
+  if (inserting || updating) {
+    library = planLibraryEdit(graph, intent, id => archive.load(id));
+    if (library.reason) return { reason: library.reason };
+    if (inserting)
+      definition = findLibraryDefinition(graph, intent.libraryId, intent.assetKey, library.source.manifest.revisionId);
   } else if (componentError(graph, page, intent, selection) || unchangedComponent(graph, intent, selection)) {
     return view.apply(request);
   }
   // Wrapping distant layers or swapping to a larger definition must not
   // commit a document that the workspace cannot render or reopen.
-  const targets = intent.ids ?? (intent.id ? [intent.id] : selection);
+  const targets = updating ? [] : intent.ids ?? (intent.id ? [intent.id] : selection);
   // A property can change one nested instance, but its raster contains the whole page child.
   const owner = intent.kind === "instancePropertySet" && graph.closest(intent.id, node => node.parentId === page);
   // Variant switches and values validate against the whole set.
@@ -2794,9 +2798,19 @@ async function applyComponent(request, current, intent) {
   const checkInstances = intent.kind === "componentTextBind" || intent.kind === "componentTextUnbind" ||
     intent.kind === "componentVisibilityBind" || intent.kind === "componentVisibilityUnbind" ||
     intent.kind === "componentSwapUnbind" || (swap && intent.kind !== "instancePropertySet");
+  if (checkInstances) populateAllFigPages(graph);
   const roots = checkInstances ? componentInstanceRoots(intent.id) : new Set();
+  // Selective updates reuse held definitions. Check the complete page-child
+  // rasters that contain instances of the updated assets, including remote ones.
+  if (updating) {
+    for (const asset of library.selected) {
+      for (const root of componentInstanceRoots(asset.id, { includeHidden: true })) roots.add(root);
+    }
+  }
   const ids = [page, ...targets, ...(owner ? [owner.id] : []), ...(componentId ? [componentId] : []), ...roots];
+  if (updating) for (const asset of library.definitions) ids.push(asset.id);
   const { graph: preview } = extractExportGraph(graph, { scope: "selection", nodeIds: ids });
+  if (updating) preview.enabledLibraries = new Map(graph.enabledLibraries);
   const trial = bindDocument(crypto.randomUUID(), preview);
   try {
     const draft = trial.attach("canvas");
@@ -3858,7 +3872,8 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
         ? intent.op === "flatten"
           ? await withHeadlessExport(async (renderer, ck) => applyVector({ renderer, ck }))
           : applyVector()
-        : componentEdits.has(intent.kind) || intent.kind === "libraryInsert" ? await applyComponent(request, current, intent)
+        : componentEdits.has(intent.kind) || intent.kind === "libraryInsert" || intent.kind === "libraryUpdate"
+          ? await applyComponent(request, current, intent)
           : asyncSpecEdits.has(intent.kind) ? await view.applySpec(request)
             : laysVariables ? await applyVariableOrStyleEdit(request) : view.apply(request);
     if (result.reason) throw Error(result.reason);

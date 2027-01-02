@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { checkFailure, events } from "./workspace.mjs";
+import { checkFailure, events, failSaveCopy } from "./workspace.mjs";
 
 export async function referenceDocumentReport(page, operation) {
   const report = await page.evaluate(async operation => {
     fixture.cancelReport();
     await fixture.diagnostics.clear();
-    const exporting = operation === "export";
+    const failure = {
+      export: { format: "svg", errorName: "SecurityError", errorCode: "18" },
+      import: { format: "svg", errorName: "Error", errorCode: null },
+      save: { format: "fig", errorName: "QuotaExceededError", errorCode: "22" },
+    }[operation];
     fixture.recordDocumentFailure({
-      operation, format: "svg", errorName: exporting ? "SecurityError" : "Error",
-      errorCode: exporting ? "18" : null, retryable: null,
-      fileName: "PRIVATE_LAYER.svg", message: "PRIVATE_DESTINATION", stack: "PRIVATE_STACK",
+      operation, ...failure, retryable: null,
+      fileName: "PRIVATE_LAYER." + failure.format, message: "PRIVATE_DESTINATION", stack: "PRIVATE_STACK",
     });
     const { preview } = await fixture.preview();
     fixture.cancelReport();
@@ -103,7 +106,35 @@ async function reopenCopy(page) {
   await page.getByTestId("recent-1").click();
 }
 
-export async function exerciseImportReport(context, origin, expect, reference, capture) {
+async function storedEdits(page) {
+  return page.evaluate(async () => {
+    function result(request) {
+      return new Promise((resolve, reject) => {
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => resolve(request.result);
+      });
+    }
+    const local = await result(indexedDB.open("pencil-local"));
+    const recovery = await result(indexedDB.open("pencil-drafts"));
+    try {
+      const copies = await result(local.transaction("copies").objectStore("copies").getAllKeys());
+      const records = () => recovery.transaction("records").objectStore("records");
+      const keys = await result(records().getAllKeys());
+      const drafts = [];
+      for (const key of keys) {
+        if (JSON.parse(key)[0] !== "draft") continue;
+        const bytes = await result(records().get(key));
+        drafts.push({ key, bytes: Array.from(bytes) });
+      }
+      return { copies, drafts };
+    } finally {
+      local.close();
+      recovery.close();
+    }
+  });
+}
+
+export async function exerciseEditReport(context, origin, expect, operation, reference, capture) {
   const page = await context.newPage();
   await page.goto(origin);
   await page.getByTestId("welcome-skip").click();
@@ -122,21 +153,36 @@ export async function exerciseImportReport(context, origin, expect, reference, c
     await checkArtwork();
     await expect(design).toHaveAttribute("data-revision", "1");
     await expect(design).toHaveAttribute("data-dirty", "true");
+    await expect(design).toHaveAttribute("data-undo", "Drop files");
+    await expect(design).toHaveAttribute("data-redo", "");
     await expect(layer).toHaveAttribute("data-layer", selected);
     await expect(layer).toHaveAttribute("aria-pressed", "true");
   };
   await checkEdit();
 
-  // A valid first file exposes partial commits if the second file fails.
-  const circle = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/></svg>';
-  await dropSvg(page, [["PRIVATE_PARTIAL.svg", circle], ["PRIVATE_BAD.SVG", "<svg>PRIVATE_REJECTED"]]);
-  await expect(page.locator("output.error")).toHaveText("MALFORMED_PAYLOAD");
+  let pending;
+  if (operation === "save") {
+    await failSaveCopy(page);
+    pending = await storedEdits(page);
+    assert.deepEqual(pending.copies, []);
+    assert.equal(pending.drafts.length, 1);
+    assert.deepEqual(pending.drafts[0].bytes.slice(0, 4), [80, 75, 3, 4]);
+  } else {
+    // A valid first file exposes partial commits if the second file fails.
+    const circle = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/></svg>';
+    await dropSvg(page, [["PRIVATE_PARTIAL.svg", circle], ["PRIVATE_BAD.SVG", "<svg>PRIVATE_REJECTED"]]);
+    await expect(page.locator("output.error")).toHaveText("MALFORMED_PAYLOAD");
+  }
   await checkEdit();
   const failures = await read(page);
   assert.equal(failures.length, 1);
-  checkFailure(failures[0], "import", "Error", null, "svg");
+  if (operation === "save") checkFailure(failures[0], "save", "QuotaExceededError", "22");
+  else checkFailure(failures[0], "import", "Error", null, "svg");
   await checkDocumentReport(page, expect, reference, failures[0], capture);
   await checkEdit();
+  if (pending) assert.deepEqual(await storedEdits(page), pending);
+  assert.deepEqual(await read(page), failures);
+  assert(!JSON.stringify(await events(page)).includes(reference.note));
 
   await page.getByTestId("undo").click();
   await expect(layers).toHaveCount(0);
@@ -144,11 +190,14 @@ export async function exerciseImportReport(context, origin, expect, reference, c
   await expect(page.getByTestId("undo")).toBeDisabled();
   await page.getByTestId("redo").click();
   await checkArtwork();
+  await expect(layer).toHaveAttribute("data-layer", selected);
+  await expect(layer).toHaveAttribute("aria-pressed", "true");
   await expect(design).toHaveAttribute("data-dirty", "true");
   await expect(page.getByTestId("redo")).toBeDisabled();
   await reopenCopy(page);
   await checkArtwork();
   await expect(design).toHaveAttribute("data-dirty", "false");
+  if (pending) assert.deepEqual(await storedEdits(page), { copies: [1], drafts: [] });
   await layer.click();
   await page.locator(".add-export").click();
   await page.locator(".export-row select").selectOption("svg");

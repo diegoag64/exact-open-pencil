@@ -177,8 +177,8 @@ function attachRoom({ roomId, seed, defaultGuestName: workspaceName }) {
     includeComments = true;
     publish();
   };
-  const documentChanged = () => {
-    post({ id, documentChanged: true });
+  const documentChanged = (deletedIds = []) => {
+    post({ id, documentChanged: true, deletedIds });
     commentsChanged();
   };
   let attached;

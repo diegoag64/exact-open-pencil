@@ -1815,7 +1815,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       // Keep only metadata in the retry cache. Sync pulls the new page's rows.
       return metadata(view);
     }
-    const library = libraryEdits.has(kind) ? planLibraryEdit(graph, intent) : null;
+    const library = libraryEdits.has(kind) ? planLibraryEdit(graph, intent, loadPage) : null;
     const settingEdit = kind === "exportSetting" && planExportSettingEdit(graph, exportSettings(view), intent);
     const error = library ? library.reason : settingEdit ? settingEdit.reason : validate(page, intent, view.selection);
     if (error) return refuse(error);
@@ -2531,11 +2531,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       redoSteps: ids => applySteps("redo", ids),
       apply: (message, renderContext) => apply(view, message, undefined, renderContext),
       canMove: id => active() && !specWork && allowed(view, "move") && !moveError(view.page, id, view.selection),
-      cardPosition(id) {
+      cardBounds(id) {
         if (!active() || specWork || !allowed(view, "resize")) return null;
         const node = graph.getNode(id);
         if (!resizableLayer(node, view.page) || !["RECTANGLE", "FRAME"].includes(node.type)) return null;
-        return { x: node.x, y: node.y };
+        return { x: node.x, y: node.y, width: node.width, height: node.height };
       },
       undoStep: () => active() ? history.peekUndo()?.id : undefined,
       trackUndoStep(id) {

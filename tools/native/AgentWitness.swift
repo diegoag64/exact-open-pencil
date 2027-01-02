@@ -1885,13 +1885,13 @@ extension Board {
     try await verifyHistoryContext()
     try await verifyHistoryContext(edit: true)
 
-    func verifyResize() async throws {
+    func verifyResize(separateCalls: Bool) async throws {
       newDesign()
       try await wait("resize document") { state?.revision == 0 }
       apply(["kind": "create", "name": "Card", "x": 40, "y": 40, "width": 120, "height": 80])
       try await wait("resize card") { state?.revision == 1 }
       guard let card = state?.rows.first, let owner = self.agent(in: active) else { throw Failure("Missing resize host") }
-      mode = "resize"
+      mode = separateCalls ? "dimensions" : "resize"
       let provider = ProcessCompanion { makeChild(card.id) }
       defer { provider.close() }
       try await owner.attach(provider)
@@ -1901,6 +1901,32 @@ extension Board {
         guard let row = state?.rows.first else { return false }
         return state?.revision == revision && row.id == card.id && row.x == x && row.y == 40 &&
           row.width == width && row.height == height && !owner.acting
+      }
+      if separateCalls {
+        try await owner.control("send", prompt: "Set width to 200, then height to 60")
+        try await wait("width preview") {
+          matches(1, 40, 120, 80) && panel.transcript.string.contains("Preview 200 × 80")
+        }
+        try capture("width-preview", preview: true, previewX: 80, previewY: 120)
+        try Data().write(to: URL(fileURLWithPath: "width.ready"))
+        try await wait("height preview after width commit") {
+          matches(2, 40, 200, 80) && panel.transcript.string.contains("Preview 200 × 60")
+        }
+        try capture("height-preview", preview: true, previewX: 80, previewY: 100)
+        try Data().write(to: URL(fileURLWithPath: "height.ready"))
+        try await wait("both dimensions committed") {
+          matches(3, 40, 200, 60) && panel.status.stringValue == "Completed" && !panel.undo.isHidden
+        }
+        try expect(owner.state?.conversation.last?.calls.map(\.state) == ["committed", "committed"],
+                   "Expected one commit per dimension")
+        try capture("dimensions-commit", previewX: 80, previewY: 100)
+        panel.undo.performClick(nil)
+        try await wait("undo both dimensions") { matches(5, 40, 120, 80) && !panel.restore.isHidden }
+        try capture("dimensions-undo")
+        panel.restore.performClick(nil)
+        try await wait("restore both dimensions") { matches(7, 40, 200, 60) && !panel.undo.isHidden }
+        try capture("dimensions-restore")
+        return
       }
       try await owner.control("send", prompt: "Wider")
       try await wait("resize preview") {
@@ -1928,6 +1954,7 @@ extension Board {
       try await wait("manual Redo over resize") { matches(7, 96, 200, 60) && panel.undo.isHidden }
       try capture("resize-redo")
     }
-    try await verifyResize()
+    try await verifyResize(separateCalls: false)
+    try await verifyResize(separateCalls: true)
   }
 }
