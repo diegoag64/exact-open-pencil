@@ -811,7 +811,13 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     if (container(n) && !n.visible) row.hidden = true;
     if (container(n)) row.frame = true;
     row.type = n.type;
-    if (n.type === "INSTANCE") row.componentId = n.componentId;
+    if (n.type === "INSTANCE") {
+      row.componentId = n.componentId;
+      // A nested auto-layout instance skips the plain-frame traversal
+      // below. Its paint must still take precedence over siblings behind it.
+      if (row.nested && n.layoutMode !== "NONE")
+        row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
+    }
     if (movableFrame(n, graph) || (row.nested && movableNestedFrame(graph, n, graph.pageOf(n.id))))
       row.movableFrame = true;
     if (row.nested && row.movableFrame) row.moveOrigin = { x: n.x, y: n.y };

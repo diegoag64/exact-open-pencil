@@ -21,6 +21,9 @@ export async function librarySwapFixture({ framed = false } = {}) {
   const card = library.createNode("COMPONENT", page.id, {
     name: "Card", componentKey: "card", width: 144, height: 100, cornerRadius: 16, fills: fill(0.7, 0.8, 1),
   });
+  if (framed) library.updateNode(card.id, {
+    layoutMode: "HORIZONTAL", paddingLeft: 22, paddingTop: 22, primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED",
+  });
   const action = library.createInstance(button.id, card.id, { x: 22, y: 22 });
   library.updateNode(action.id, { name: "Action", isExposedInstance: true });
   const publish = () => publishLibraryInDocument(library, { libraryId: "cards", name: "Cards" });
@@ -33,6 +36,9 @@ export async function librarySwapFixture({ framed = false } = {}) {
     const frame = consumer.createNode("FRAME", parent.id, {
       name: locked ? "Locked frame" : "Editable frame", x: 0, y, width: 208, height: 124, locked,
       fills: fill(1, 1, 1),
+    });
+    if (name === "Edited card") consumer.createNode("RECTANGLE", frame.id, {
+      name: "Behind", x: 20, y: 32, width: 50, height: 50, fills: fill(1, 0, 0),
     });
     consumer.createInstance(componentId, frame.id, { name, x: 12, y: 12 });
     if (locked) consumer.createNode("FRAME", frame.id, { name: "Spacer", x: 198, y: 32, width: 6, height: 12 });

@@ -27898,7 +27898,19 @@ async function updateLibrary(browser, engine) {
         await expect(icon).toBeEnabled();
         await expect(icon.locator("option:checked")).toHaveText("Local");
       };
-      await card.click();
+      if (framed) {
+        // Click the painted edge above Behind, outside the nested Button.
+        await expect(card).toBeVisible();
+        const canvas = tab.getByLabel("Drawing", { exact: true });
+        const position = await canvas.evaluate(c => {
+          const p = c.getContext("2d").getTransform().transformPoint({ x: 25, y: 50 });
+          return { x: p.x * c.clientWidth / c.width, y: p.y * c.clientHeight / c.height };
+        });
+        await canvas.click({ position });
+        await expect(card).toHaveAttribute("aria-pressed", "true");
+      } else {
+        await card.click();
+      }
       await expect(icon).toHaveAccessibleName("Icon Inherited");
       await expect(icon.locator("option:checked")).toHaveText("Original");
       await icon.selectOption({ label: "Local" });

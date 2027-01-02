@@ -3327,7 +3327,10 @@ async function librarySwapCase(equal, ids, send) {
 }
 
 function placedCard(design, node) {
-  while (node.type === "FRAME") [node] = design.getChildren(node.id);
+  while (node.type === "FRAME") {
+    const children = design.getChildren(node.id);
+    node = children.find(child => child.type === "INSTANCE") ?? children[0];
+  }
   return node;
 }
 
