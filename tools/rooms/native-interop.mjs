@@ -741,6 +741,60 @@ async function checkConversation(page, panel) {
   assert.deepEqual(await snapshot(), { ...beforeMenu, revision: beforeMenu.revision + 6 });
   console.error("PASS browser pin Copy text kept exact bodies, focus and drafts through peer changes");
 
+  // Keep the old form across a round trip that makes the same ID visible again.
+  await show.uncheck();
+  await action(pinTitle).press("Enter");
+  await expect(draft).toHaveValue("Browser layer reply");
+  await expect.poll(snapshot).toEqual({ ...beforeMenu, revision });
+  await askDelete(pin);
+  const pendingForm = await dialog.locator("form").elementHandle();
+  await dialog.getByRole("button", { name: "Delete", exact: true }).focus();
+  await page.keyboard.down("Space");
+  await writeMarker("browser-delete-held.txt");
+  const hidden = { ...beforeMenu, revision: revision + 1, dirty: true,
+    comments: [{ ...updated, resolved: true }, folio] };
+  await expect.poll(snapshot, { timeout }).toEqual(hidden);
+  await expect(dialog).toHaveCount(0);
+  await expect(card).toHaveCount(0);
+  await expect(pin).toHaveCount(0);
+  await expect(page.locator("canvas[tabindex]:visible")).toBeFocused();
+  await page.keyboard.up("Space");
+  await share.click();
+  await expect(show).not.toBeChecked();
+  await expect(pageDraft).toHaveValue("Keep browser draft");
+  await expect(thread).toHaveCount(1);
+  await expect(action(folio.author + ": " + folio.text)).toBeVisible();
+  assert.deepEqual(await snapshot(), hidden);
+  await save("menu-pending-browser-resolved", true);
+
+  const restored = { ...beforeMenu, revision: revision + 1, dirty: true };
+  await expect.poll(snapshot, { timeout }).toEqual(restored);
+  await expect(pin).toBeVisible();
+  await pendingForm.evaluate(form => form.requestSubmit());
+  await pendingForm.dispose();
+  await expect(dialog).toHaveCount(0);
+  assert.deepEqual(await snapshot(), restored, "Late Delete changed the reopened browser thread");
+  await action(pinTitle).press("Enter");
+  await expect(draft).toBeFocused();
+  await expect(draft).toHaveValue("Browser layer reply");
+  await expect.poll(snapshot).toEqual(restored);
+  await save("menu-pending-browser-reopened", true);
+
+  await share.click();
+  await show.check();
+  await action(pinTitle).press("Enter");
+  await expect.poll(snapshot).toEqual({ ...beforeMenu, revision });
+  await waitForMarker("native-delete-held.txt");
+  await openMenu("Resolve");
+  await item("Resolve").press("Enter");
+  await checkMenu("menu-pending-native-resolved", true);
+  await openMenu("Reopen");
+  await item("Reopen").press("Enter");
+  await checkMenu("menu-pending-native-reopened", false);
+  await share.click();
+  await expect(pageDraft).toHaveValue("Keep browser draft");
+  console.error("PASS browser invalidated pending Delete across peer Resolve and Reopen");
+
   async function deletePin(actor, target, replyText, pageText, before) {
     const title = target.author + ": " + target.text;
     const stage = "menu-delete-" + actor;

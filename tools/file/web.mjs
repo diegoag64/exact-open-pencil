@@ -27854,20 +27854,62 @@ async function updateLibrary(browser, engine) {
     await expect(disconnect).toBeHidden();
     assert.deepEqual(await sizes(), [[120, 48], [64, 32]], "Disconnect should keep held assets");
 
-    await tab.getByTestId("save").click();
-    await tab.locator('[data-saved="4"][aria-busy="false"]').waitFor()
-      .catch(async error => { throw Error(`Library save: ${await tab.locator("output").textContent()}`, { cause: error }); });
-    const download = tab.waitForEvent("download");
-    await tab.getByRole("link", { name: "Download FIG" }).click();
-    const copy = engine + "-library-copy.fig";
-    await (await download).saveAs(capture + "/" + copy);
-    await choose(tab.getByTestId("open"), "open-fig-file", copy);
-    await ready(0);
-    await expect(tab.getByTestId("document")).toContainText(copy);
+    const reopen = async (revision, copy) => {
+      await tab.getByTestId("save").click();
+      await tab.locator(`[data-saved="${revision}"][aria-busy="false"]`).waitFor()
+        .catch(async error => { throw Error(`Library save: ${await tab.locator("output").textContent()}`, { cause: error }); });
+      const download = tab.waitForEvent("download");
+      await tab.getByRole("link", { name: "Download FIG" }).click();
+      await (await download).saveAs(capture + "/" + copy);
+      await choose(tab.getByTestId("open"), "open-fig-file", copy);
+      await ready(0);
+      await expect(tab.getByTestId("document")).toContainText(copy);
+    };
+    await reopen(4, engine + "-library-copy.fig");
     await expect(panel.getByText("· Disconnected", { exact: true })).toBeVisible();
     assert.deepEqual(await sizes(), [[120, 48], [64, 32]]);
     console.log("Passed workspace Libraries: open, preview, selective update, undo/redo, disconnect and FIG reopen",
       engine, browser.version());
+
+    await choose(tab.getByTestId("open"), "open-fig-file", "library-swap.fig");
+    await ready(0);
+    const card = tab.locator(".layers button[data-layer]").filter({ hasText: /^Edited card$/ });
+    const icon = tab.getByRole("region", { name: "Nested instances" })
+      .getByRole("combobox", { name: /^Icon/ });
+    const checkCards = async width => {
+      const dimensions = await tab.evaluate(() => ["Edited card", "Inherited card"].map(name =>
+        window.libraryProjection.find(row => row.name === name).width));
+      assert.deepEqual(dimensions, [width, width]);
+      await card.click();
+      await expect(icon).toHaveAccessibleName("Icon Override");
+      await expect(icon).toBeEnabled();
+      await expect(icon.locator("option:checked")).toHaveText("Local");
+    };
+    await card.click();
+    await expect(icon).toHaveAccessibleName("Icon Inherited");
+    await expect(icon.locator("option:checked")).toHaveText("Original");
+    await icon.selectOption({ label: "Local" });
+    await ready(1);
+    await checkCards(144);
+    await choose(check, "library-file", "cards-v2.fig");
+    await panel.getByRole("checkbox", { name: /^Button \(Modified/ }).uncheck();
+    await expect(panel.getByRole("checkbox", { name: /^Card \(Modified/ })).toBeChecked();
+    await update.click();
+    await ready(2);
+    await checkCards(184);
+    await tab.getByTestId("undo").click();
+    await ready(3);
+    await checkCards(144);
+    await tab.getByTestId("redo").click();
+    await ready(4);
+    await checkCards(184);
+    await reopen(4, engine + "-updated-cards.fig");
+    await checkCards(184);
+    if (engine === "chromium" && process.env.PENCIL_LIBRARY_SWAP_PNG) {
+      await icon.scrollIntoViewIfNeeded();
+      await tab.screenshot({ path: process.env.PENCIL_LIBRARY_SWAP_PNG });
+    }
+    console.log("Passed exposed local swap through selective library update, history and FIG reopen", engine, browser.version());
 
     await choose(tab.getByTestId("open"), "open-fig-file", "library-plain.fig");
     await ready(0);
