@@ -237,6 +237,27 @@ await check(async () => {
   assert.deepEqual(history(), [20, null, null]);
 });
 
+await check(async () => {
+  const f = fixture(), agent = f.connect();
+  let evicted;
+  for (let index = 1; index <= 9; index++) {
+    await f.host.control("send", "Move card");
+    const turn = await agent.turn();
+    turn.commit("one", f.move(index));
+    turn.done();
+    await f.settled(Math.min(index, 8), "bounded reply " + index);
+    if (index === 1) evicted = f.state.published.undoReplyId;
+  }
+  assert.ok(evicted && !f.state.published.conversation.some(turn => turn.id === evicted));
+  await f.host.control("undo", undefined, evicted);
+  assert.equal(f.x(), 9, "Evicted ID must not target the latest reply");
+  await f.host.control("undo");
+  await f.host.control("restore", undefined, evicted);
+  assert.equal(f.x(), 8);
+  assert.equal(f.state.published.undoReplyId, f.state.published.conversation.at(-2).id);
+  assert.equal(f.state.published.restoreReplyId, f.state.published.conversation.at(-1).id);
+});
+
 async function retryAfterStop(rotate = false) {
   const f = fixture(), agent = f.connect();
   await f.host.control("send", "Move the card");

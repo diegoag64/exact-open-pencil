@@ -507,9 +507,12 @@ extension Board {
                       failedMove: String, retry: String) async throws {
       try await wait("manual edit history at revision \(revision)") {
         let recent = client.state?.conversation.suffix(2)
+        let earlier = revision == 14 || revision == 16
         return state?.revision == revision && recent?.map(\.state) == ["failed", "completed"] &&
           recent?.first?.calls.map(\.state) == [failedMove, "discarded"] &&
-          processCalls() == [retry] && controls.undo.isHidden == (retry == "undone")
+          processCalls() == [retry] && client.state?.canUndo == (retry == "committed") &&
+          controls.undo.isHidden == (retry == "undone" && !earlier) &&
+          (!earlier || controls.undo.replyId == recent?.first?.id)
       }
       try checkCard(revision, x, y)
       try expect(active == owner && chat === controls && client.state?.preview == nil && children.count == 7,
@@ -1144,7 +1147,8 @@ extension Board {
                    snapshot.conversation[1].calls.map(\.state) == [stoppedCall, "discarded"] &&
                    (!onBranch || snapshot.conversation[2].calls.map(\.state) == ["undone"]) &&
                    snapshot.conversation.last?.calls.map(\.state) == calls &&
-                   snapshot.canUndo == canUndo && panel.undo.isHidden == !canUndo, "Wrong regenerated reply")
+                   snapshot.canUndo == canUndo && panel.undo.isHidden == (snapshot.undoReplyId == nil),
+                   "Wrong regenerated reply")
       }
       try checkReply("streaming", calls: [], stoppedCall: firstCall)
       try expect(children.count == before && bridge.opens == [second.id] && client.state?.preview == nil,
@@ -1187,6 +1191,9 @@ extension Board {
         }
         try checkReply("completed", calls: [canUndoReply ? "committed" : "undone"],
                        canUndo: canUndoReply, stoppedCall: stoppedCall)
+        let earlier = manualMove && (revision == 7 || revision == 11)
+        try expect(panel.undo.isHidden == !(canUndoReply || earlier) && (!earlier || panel.undo.title == "Undo #2"),
+                   "Wrong earlier reply control at revision \(revision)")
         try expect(client.state?.preview == nil && (!canUndoReply || panel.undo.isEnabled),
                    "Unexpected preview or disabled Undo reply at revision \(revision)")
         try await checkTabHistory(tab, document, card, revision, x, y, undo: x == 40 ? undone.undo : "Move",
@@ -1533,7 +1540,9 @@ extension Board {
         try expect(chat === panel && pairBridge.opens == opens &&
                    panel.stop.isHidden && pair.state?.preview == nil,
                    "Wrong reply state after " + suffix)
-        for (button, shown) in [(panel.undo, canUndo), (panel.restore, canRestore), (panel.again, true)] {
+        let earlier = stopped && calls == firstOnly && x == 180
+        if earlier { try expect(panel.undo.title == "Undo #2", "Wrong earlier Undo after " + suffix) }
+        for (button, shown) in [(panel.undo, canUndo || earlier), (panel.restore, canRestore), (panel.again, true)] {
           try expect(button.isHidden == !shown && panel.stops.contains(button) == shown,
                      "Unexpected chat controls after " + suffix)
           if shown {
@@ -1736,7 +1745,7 @@ extension Board {
       try await wait("earlier reply document") { state?.revision == 0 }
       apply(["kind": "create", "name": "Card", "x": 40, "y": 40, "width": 160, "height": 100])
       try await wait("earlier reply card") { state?.revision == 1 }
-      guard let layer = state?.rows.first, let owner = agent(in: active) else { throw Failure("Missing host") }
+      guard let layer = state?.rows.first, let owner = self.agent(in: active) else { throw Failure("Missing host") }
       let provider = ReplayCompanion()
       try await owner.attach(provider)
       try await wait("earlier reply chat") { chat?.status.stringValue == "Ready" }
