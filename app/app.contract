@@ -1657,13 +1657,13 @@ component App:
             text(part(diagnosticsLabels, 23), role="heading", font-size=22, font-weight=700, color="surface", direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
             text(part(diagnosticsLabels, 24), color="surface", font-size=15, direction=(language == "ar" ? "rtl" : "ltr"), text-align=(mirrored ? "right" : "left"))
             textarea(id="report-note", testId="report-note", aria-label=part(diagnosticsLabels, 24), value=reportNote, input=editReport, maxlength=5000, height=76, padding=8, background-color="input", color="surface", border-radius=8, border-width=1, border-style="solid", border-color="border", font-size=15, direction=(language == "ar" ? "rtl" : "ltr"))
-            button(tabindex=0, style=[Tool], justify-content="center", aria-label=part(diagnosticsLabels, 25), aria-pressed=includeActivity, press=toggleActivity, keydown=guardActivationRepeat, background-color=(includeActivity ? "primary" : "panel.field"), color=(includeActivity ? "on.primary" : "surface"), height=38):
+            button(tabindex=0, style=[Tool], justify-content="center", testId="report-activity", aria-label=part(diagnosticsLabels, 25), aria-pressed=includeActivity, press=toggleActivity, keydown=guardActivationRepeat, background-color=(includeActivity ? "primary" : "panel.field"), color=(includeActivity ? "on.primary" : "surface"), height=38):
               text(includeActivity ? `✓  ${part(diagnosticsLabels, 25)}` : part(diagnosticsLabels, 25))
             if reportPreview != "":
               column(tabindex=0, role="group", aria-label=part(diagnosticsLabels, 23), max-height=240, overflow="auto", padding=10, background-color="panel.field", border-radius=8):
                 text(reportPreview, testId="report-preview", flex-shrink=0, white-space="pre-wrap", overflow-wrap="anywhere", color="surface", font-size=13, direction="ltr")
             row(flex-direction=(mirrored ? "row-reverse" : "row"), justify-content="flex-end"):
-              button(tabindex=0, style=[Tool], height=40, justify-content="center", background-color="panel.field", color="surface", press=dismissReport, keydown=guardActivationRepeat):
+              button(tabindex=0, style=[Tool], height=40, justify-content="center", background-color="panel.field", color="surface", testId="report-cancel", press=dismissReport, keydown=guardActivationRepeat):
                 text(part(closeLabels, 3))
       // Keep the open modal mounted when the tour replaces Home.
       dialog(id="clear-diagnostics", aria-label=part(diagnosticsLabels, 2), aria-describedby="clear-diagnostics-description", cancel=cancelClearDiagnostics, width=400, max-width="92vw", height="fit-content", max-height="92vh", overflow="auto", padding=0, border-width=0, border-radius=18, background-color="panel"):
