@@ -2,6 +2,7 @@ import { createEditor, getNodeEditCapability } from "@open-pencil/core";
 import { FigmaAPI } from "@open-pencil/core/figma-api";
 import { figFormat } from "@open-pencil/core/io";
 import { parseFigFile } from "@open-pencil/core/io/formats/fig";
+import { populateFigInternalPages } from "../../node_modules/@open-pencil/core/dist/kiwi/fig/session/document-state.js";
 import { parseFigBuffer, patchFigArchive, readStreamBytes } from "@open-pencil/fig";
 import { stringToGuid } from "@open-pencil/kiwi/fig/guid";
 import {
@@ -3340,7 +3341,10 @@ async function checkDeferredLibraryLock(equal, consumer) {
   const { nodeChanges, thumbnailPNG, metaJSON } = parseFigBuffer(buffer);
   const { guid, symbolData } = nodeChanges.find(record => record.name === "Later card");
   // A root symbol override can be the only saved lock on the instance.
-  symbolData.symbolOverrides[0].locked = true;
+  symbolData.symbolOverrides.find(item => {
+    const [target, child] = item.guidPath.guids;
+    return !child && target.sessionID === symbolData.symbolID.sessionID && target.localID === symbolData.symbolID.localID;
+  }).locked = true;
   const fields = [{ guid, set: { symbolData }, unset: [] }];
   const data = await readStreamBytes(patchFigArchive(buffer,
     { fields, records: [], blobs: [], removed: [], replaceVariables: false }, { thumbnailPNG, metaJSON, images: [] }));
@@ -3358,9 +3362,11 @@ async function checkDeferredLibraryLock(equal, consumer) {
   }
 }
 
-async function librarySwapUpdateCase(equal, send, { framed = false, horizontal = false, unvisited = false } = {}) {
+async function librarySwapUpdateCase(equal, send, {
+  framed = false, horizontal = false, unvisited = false, newIcon = false,
+} = {}) {
   const { openArchive } = await import("../../engine/archive.mjs");
-  const { consumer, publication } = await librarySwapFixture({ framed, horizontal });
+  const { consumer, publication } = await librarySwapFixture({ framed, horizontal, newIcon });
   await checkDeferredLibraryLock(equal, consumer);
   const revision = await readPublishedLibraryRevision(await parseFigFile(publication));
   const reference = await parseFigFile(consumer);
@@ -3394,15 +3400,22 @@ async function librarySwapUpdateCase(equal, send, { framed = false, horizontal =
     equal(initial.map(source => source.identity.assetKey), ["card", "button", "original"]);
     const expectedRevisionId = initial[0].identity.revisionId;
     const { revisionId, libraryId } = revision.manifest;
-    const asset = revision.manifest.assets.find(item => item.key === "card");
-    const updated = [{
-      identity: { libraryId, assetKey: "card", revisionId },
-      sourceNodeId: asset.sourceId, readOnly: true, contentHash: asset.contentHash,
-    }, ...initial.slice(1)];
+    const assetKey = newIcon ? "button" : "card";
+    const published = key => {
+      const asset = revision.manifest.assets.find(item => item.key === key);
+      return {
+        identity: { libraryId, assetKey: key, revisionId },
+        sourceNodeId: asset.sourceId, readOnly: true, contentHash: asset.contentHash,
+      };
+    };
+    const updated = initial.map(source => source.identity.assetKey === assetKey ? published(assetKey) : source);
     equal(file.pending(later.id), true);
     if (!unvisited) file.load(later.id);
     const third = placedCard(reference, reference.getChildren(later.id)[0]);
     const cards = [edited.id, inherited.id, third.id];
+    if (newIcon) {
+      for (const row of reference.getChildren(later.id).slice(1)) cards.push(placedCard(reference, row).id);
+    }
     const read = design => cards.map(id => {
       const card = design.getNode(id);
       const [button] = exposedInstances(design, card);
@@ -3411,7 +3424,7 @@ async function librarySwapUpdateCase(equal, send, { framed = false, horizontal =
         button.componentPropertyAssignments, icon.componentId];
     });
     const checkLocks = design => {
-      equal(cards.map(id => design.getNode(id).locked), [false, !framed, false]);
+      equal(cards.slice(0, 3).map(id => design.getNode(id).locked), [false, !framed, false]);
       if (unvisited) {
         const [, editable, locked] = design.getChildren(later.id);
         equal([editable, locked].map(frame => [frame.locked, placedCard(design, frame).locked]),
@@ -3421,7 +3434,7 @@ async function librarySwapUpdateCase(equal, send, { framed = false, horizontal =
     };
     const checkFrames = (design, width) => {
       if (!framed) return;
-      const parents = cards.map(id => design.getNode(design.getNode(id).parentId));
+      const parents = cards.slice(0, 3).map(id => design.getNode(design.getNode(id).parentId));
       equal(parents.map(frame => [frame.type, frame.name, frame.locked]), [
         ["FRAME", "Editable frame", false], ["FRAME", "Locked frame", true], ["FRAME", "Editable frame", false],
       ]);
@@ -3443,9 +3456,32 @@ async function librarySwapUpdateCase(equal, send, { framed = false, horizontal =
       editor.flushComponentSync();
       const { undo, redo } = writer.snapshot();
       equal([undo, redo], [editor.undo.undoLabel, editor.undo.redoLabel]);
-      const width = changed ? 184 : 144;
-      const expected = cards.map(id => [cardId, width, buttonId, 100,
-        id === edited.id ? { [property.id]: local.id } : {}, id === edited.id ? local.id : originalId]);
+      const width = changed && !newIcon ? 184 : 144;
+      const checkCards = (design, core = false) => {
+        const [icon] = componentPropertyDefinitions(design, design.getNode(action.id));
+        const fresh = [...design.getAllNodes()].filter(node => node.librarySource?.identity.assetKey === "fresh");
+        const replaced = newIcon && changed;
+        equal(fresh.map(node => [node.name, node.locked, node.librarySource]),
+          replaced ? [["Fresh", true, published("fresh")]] : []);
+        const defaultId = replaced ? fresh[0].id : originalId;
+        equal([icon.name, icon.type, icon.defaultValue], ["Icon", "INSTANCE_SWAP", defaultId]);
+        const expected = cards.map(id => {
+          const swapped = id === edited.id || (newIcon && id === third.id);
+          return [cardId, width, buttonId, replaced ? 120 : 100,
+            swapped ? { [icon.id]: local.id } : {}, swapped ? local.id : defaultId];
+        });
+        // Core keeps the old FIG assignment key in memory, then drops it on save.
+        if (core && replaced) {
+          for (const index of [0, 2]) expected[index][4] = design === reference ? { [property.id]: local.id } : {};
+        }
+        equal(read(design), expected);
+        if (!core && newIcon) {
+          const button = design.getNode(action.id);
+          equal(hasLayerOverride(design, button, "componentPropertyAssignments/" + icon.id), true);
+          if (replaced && icon.id !== property.id)
+            equal(hasLayerOverride(design, button, "componentPropertyAssignments/" + property.id), false);
+        }
+      };
       if (unvisited) {
         checkFrames(graph, width);
         checkLocks(graph);
@@ -3459,7 +3495,8 @@ async function librarySwapUpdateCase(equal, send, { framed = false, horizontal =
         }
         copy.load(later.id);
         for (const design of [reference, graph, reopened, copy.graph]) {
-          equal(read(design), expected);
+          if (newIcon) populateFigInternalPages(design);
+          checkCards(design, design === reference || design === reopened);
           checkFrames(design, width);
           equal(design.getNode(local.id)?.name, "Local");
           equal(sources(design), changed ? updated : initial);
@@ -3471,9 +3508,10 @@ async function librarySwapUpdateCase(equal, send, { framed = false, horizontal =
           const again = await openArchive((await copy.save()).data);
           try {
             again.load(later.id);
+            if (newIcon) populateFigInternalPages(again.graph);
             checkFrames(again.graph, width);
             checkLocks(again.graph);
-            equal(read(again.graph), expected);
+            checkCards(again.graph);
           } finally {
             again.close();
           }
@@ -3498,13 +3536,13 @@ async function librarySwapUpdateCase(equal, send, { framed = false, horizontal =
     editor.setInstanceComponentProperty(action.id, property.id, local.id);
     equal(send(writer, swap).revision, 1);
     if (unvisited) {
-      const stale = { type: "libraryUpdate", libraryId, revision, assetKeys: ["card"], expectedRevisionId: "old" };
+      const stale = { type: "libraryUpdate", libraryId, revision, assetKeys: [assetKey], expectedRevisionId: "old" };
       equal(writer.apply(writer.request(stale)).reason, "stale-library-update");
       equal([file.pending(later.id), file.pending(other.id)], [true, true]);
     } else await compare(false);
     editor.recordEdit({ label: "Update library assets", selection: "keep" }, () =>
-      editor.updateEnabledLibraries(() => updateLibraryDefinitions(reference, revision, { assetKeys: new Set(["card"]) })));
-    equal(send(writer, { type: "libraryUpdate", libraryId, revision, assetKeys: ["card"], expectedRevisionId }).revision, 2);
+      editor.updateEnabledLibraries(() => updateLibraryDefinitions(reference, revision, { assetKeys: new Set([assetKey]) })));
+    equal(send(writer, { type: "libraryUpdate", libraryId, revision, assetKeys: [assetKey], expectedRevisionId }).revision, 2);
     if (unvisited) {
       equal([writer.snapshot().page, writer.snapshot().selection], [page.id, [edited.id]]);
       equal([file.pending(later.id), file.pending(other.id)], [false, true]);
@@ -3530,6 +3568,7 @@ export async function libraryComponentArchiveCase(equal, ids, send) {
   await librarySwapUpdateCase(equal, send, { framed: true });
   await librarySwapUpdateCase(equal, send, { framed: true, horizontal: true });
   await librarySwapUpdateCase(equal, send, { framed: true, horizontal: true, unvisited: true });
+  await librarySwapUpdateCase(equal, send, { framed: true, horizontal: true, unvisited: true, newIcon: true });
   const { openArchive } = await import("../../engine/archive.mjs");
   const clear = await openArchive((await librarySwapFixture({ framed: true, transparent: true })).consumer);
   try {
