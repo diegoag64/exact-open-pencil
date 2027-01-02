@@ -275,10 +275,16 @@ struct Layer: Decodable {
   }
 
   func hit(at point: CGPoint, scale: CGFloat, secondary: Bool = false, guide: Bool = false,
-           deep: Bool = false, drill: Bool = false, selected: [String] = []) -> Layer? {
+           deep: Bool = false, drill: Bool = false, selected: [String] = [], connectorTarget: Bool = false) -> Layer? {
     guard hidden != true, secondary || locked != true, unpainted != true else { return nil }
+    // Connector endpoints also search deeply, but can attach to empty bodies.
+    let deepSelection = deep && !connectorTarget
     if type == "GROUP", let coverage {
       return coverage.contains { $0.hit(at: point, scale: scale, secondary: secondary, guide: guide) != nil } ? self : nil
+    }
+    if type == "INSTANCE", deepSelection, !secondary, !guide, let coverage {
+      guard clip != true || containsPoint(point) else { return nil }
+      return coverage.contains { $0.hit(at: point, scale: scale, deep: true) != nil } ? self : nil
     }
     if let frameCoverage {
       let inside = containsPoint(point)
@@ -294,7 +300,7 @@ struct Layer: Decodable {
         for i in contents.indices {
           let child = contents[firstOnTop == true ? i : contents.count - 1 - i]
           if secondary && boundTextContents == true && child.editableText == true { continue }
-          if let leaf = child.hit(at: point, scale: scale, secondary: secondary) {
+          if let leaf = child.hit(at: point, scale: scale, secondary: secondary, deep: deepSelection) {
             return locked == true ? self : leaf
           }
         }
@@ -305,7 +311,7 @@ struct Layer: Decodable {
       guard clip != true || containsPoint(point) else { return nil }
       var empty: Layer?
       for child in parts.reversed() where child.hidden != true {
-        let candidate = child.hit(at: point, scale: scale, secondary: secondary, guide: guide)
+        let candidate = child.hit(at: point, scale: scale, secondary: secondary, guide: guide, deep: deepSelection)
         if section == true, secondary || child.locked != true, let contents = child.contents {
           if candidate != nil || child.clip != true {
             for i in contents.indices {
@@ -339,7 +345,7 @@ struct Layer: Decodable {
         if hit.frame == true && hit.hasPaint == false && (hit.contents ?? hit.coverage)?.contains(where: {
           $0.hit(at: point, scale: scale, secondary: secondary, guide: guide) != nil
         }) != true {
-          if empty == nil { empty = hit }
+          if !deepSelection && empty == nil { empty = hit }
           continue
         }
         return locked == true ? self : hit
@@ -864,7 +870,7 @@ struct Snapshot: Decodable {
       if skipConnectors && row.connector != nil { continue }
       let ids = pendingSelection ?? paneSelections?[index] ?? selection
       guard let hit = row.hit(at: point, scale: scale, secondary: secondary, deep: deep,
-                              drill: drill, selected: ids) else {
+                              drill: drill, selected: ids, connectorTarget: skipConnectors) else {
         if (row.section == true || row.contents != nil) && row.marqueeScope(at: point, scale: scale) != nil { return nil }
         continue
       }
@@ -1297,8 +1303,8 @@ struct CanvasTransferReply: Decodable {
     } else if message.name == "agentTool" {
       guard engine.diagnosticsEnabled?() == true, let body = message.body as? [String: Any],
             let level = body["level"] as? String, let attributes = body["attributes"] as? [String: Any],
-            let move = ScopedFileRecords.MoveDiagnostic(level: level, attributes: attributes) else { return }
-      Task { try? await ScopedFileRecords.shared.recordMove(move, in: engine.reportActivity) }
+            let edit = ScopedFileRecords.EditDiagnostic(level: level, attributes: attributes) else { return }
+      Task { try? await ScopedFileRecords.shared.recordEdit(edit, in: engine.reportActivity) }
     } else {
       // Snapshots repeat, including after opt-in. Count only the transition out of streaming.
       let wasStreaming = engine.agent.state?.conversation.last?.state == "streaming"
@@ -1319,6 +1325,7 @@ struct RoomPeer: Decodable, Equatable {
     let pageId: String?
     let cursor: Point?
     let viewport: PaneCamera?
+    let selection: [String]?
     let color: DecorationColor?
   }
 

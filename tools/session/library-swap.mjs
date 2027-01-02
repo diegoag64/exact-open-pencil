@@ -54,6 +54,12 @@ export async function librarySwapFixture({ framed = false, transparent = false }
     if (name === "Edited card" || (transparent && control)) consumer.createNode("RECTANGLE", frame.id, {
       name: control ? "Backing" : "Behind", x: 2, y: 32, width: 68, height: 70, fills: fill(1, 0, 0),
     });
+    if (transparent && name === "Edited card") {
+      consumer.updateNode(frame.id, { clipsContent: true });
+      consumer.createNode("FRAME", frame.id, {
+        name: "Empty", x: 105, y: 50, width: 30, height: 22, fills: [], clipsContent: true,
+      });
+    }
     consumer.createInstance(componentId, frame.id, { name, x: 12, y: 12 });
     if (control) consumer.createNode("FRAME", frame.id, {
       name: "Spacer", x: 32, y: 32, width: 50, height: 50, fills: [],

@@ -10,6 +10,9 @@ import { bindRoomTransport } from "./room-transport.mjs";
 import { createRoomVoice } from "./room-voice.mjs";
 
 const validId = id => typeof id === "string" && id.length > 0;
+// Match the reference presence schema. Discard an invalid selection as a unit.
+const selectionIds = ids => Array.isArray(ids) && ids.length <= 256 &&
+  ids.every(id => validId(id) && id.length <= 64) ? ids : [];
 const point = value => Number.isFinite(value?.x) && Number.isFinite(value?.y) ? { x: value.x, y: value.y } : null;
 const camera = value => {
   const at = point(value);
@@ -27,8 +30,10 @@ function readPresence(state) {
   const { user, cursor, viewport, pageId = cursor?.pageId ?? null } = state ?? {};
   if (!user && !cursor && !viewport && !pageId) return null;
   const tint = color(user?.color);
+  const selection = selectionIds(state.selection);
   return { name: nameForGuest(user?.name), pageId: validId(pageId) ? pageId : null,
-    cursor: point(cursor), viewport: camera(viewport), ...(tint && { color: tint }) };
+    cursor: point(cursor), viewport: camera(viewport), ...(tint && { color: tint }),
+    ...(selection.length && { selection: [...selection] }) };
 }
 
 export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMicrophone, guestColor,
@@ -64,9 +69,9 @@ export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMi
 
   function publish(presence) {
     if (!connected()) return false;
-    const { name, pageId, cursor, viewport } = presence;
+    const { name, pageId, cursor, viewport, selection = [] } = presence;
     room.awareness.setLocalState({ ...room.awareness.getLocalState(),
-      user: { name, ...(guestColor && { color: guestColor }) }, pageId, viewport,
+      user: { name, ...(guestColor && { color: guestColor }) }, pageId, viewport, selection,
       cursor: cursor && { ...cursor, pageId, ...(viewport && { zoom: viewport.zoom }) } });
     return true;
   }
@@ -97,11 +102,10 @@ export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMi
     onFollowViewport?.(structuredClone({ peerId: following, ...followedView }));
   }
 
-  function setPagePresence(kind, value, pageId) {
+  function setPagePresence(fields, pageId) {
     const prior = localPresence();
     return publish({ name: guestName, pageId, cursor: null, viewport: null,
-      ...(prior?.pageId === pageId && { cursor: prior.cursor, viewport: prior.viewport }),
-      [kind]: value });
+      ...(prior?.pageId === pageId && prior), ...fields });
   }
 
   function disconnected() {
@@ -109,7 +113,7 @@ export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMi
     unfollow();
     voice.leave();
     if (!left && room) {
-      const { user, cursor, viewport, pageId, ...internal } = room.awareness.getLocalState() ?? {};
+      const { user, cursor, viewport, pageId, selection, ...internal } = room.awareness.getLocalState() ?? {};
       room.awareness.setLocalState(internal);
     }
   }
@@ -258,13 +262,14 @@ export function openYjsRoom({ roomId, session, joinRoom, seed = false, requestMi
     setCursor(cursor, pageId = localPresence()?.pageId ?? null) {
       const value = point(cursor);
       if ((cursor !== null && !value) || (pageId !== null && !validId(pageId))) return false;
-      return setPagePresence("cursor", value, pageId);
+      return setPagePresence({ cursor: value }, pageId);
     },
-    setViewport(viewport, pageId = localPresence()?.pageId ?? null, { localInteraction = true } = {}) {
+    setViewport(viewport, pageId = localPresence()?.pageId ?? null, { localInteraction = true, selection } = {}) {
       const value = camera(viewport);
       if ((viewport !== null && !value) || (pageId !== null && !validId(pageId))) return false;
       if (localInteraction) unfollow();
-      return setPagePresence("viewport", value, pageId);
+      return setPagePresence({ viewport: value,
+        ...(selection !== undefined && { selection: [...selectionIds(selection)] }) }, pageId);
     },
     getLocalPresence: localPresence,
     getPeers,

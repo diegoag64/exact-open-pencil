@@ -11,14 +11,14 @@ struct AgentState: Decodable {
     let calls: [Call]
   }
   struct Preview: Decodable {
-    struct Move: Decodable {
-      let id: String
+    struct Intent: Decodable {
+      let kind, id: String
       let x, y: CGFloat
     }
     struct Bounds: Decodable {
       let x, y, width, height: CGFloat
     }
-    let intent: Move
+    let intent: Intent
     let bounds: Bounds?
     let revision: Int
   }
@@ -27,7 +27,7 @@ struct AgentState: Decodable {
   let conversation: [Turn]
   let preview: Preview?
 
-  func move(on document: Snapshot) -> Preview? {
+  func preview(on document: Snapshot) -> Preview? {
     guard conversation.last?.page == document.page, preview?.revision == document.revision else { return nil }
     return preview
   }

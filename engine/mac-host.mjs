@@ -9,7 +9,7 @@ import { agentViews, automationSession, canRunAutomation, dispatch, editRoomComm
   UnsupportedPage, useInstalledFonts } from "./fig-document.mjs";
 import { createAutomationHost } from "./automation.mjs";
 import { createAgentHost } from "./agent-host.mjs";
-import { moveDiagnostic } from "./diagnostics-tool.mjs";
+import { editDiagnostic } from "./diagnostics-tool.mjs";
 import { fontFallbackEntry, fontManager } from "@open-pencil/core/text";
 import { allowOnlineFonts, downloadThroughHost } from "./online-fonts.mjs";
 import { forgetInstalledFonts, loadInstalledFont } from "./installed-fonts.mjs";
@@ -302,7 +302,7 @@ window.attachAgent = async () => {
       }
     }),
     ready: () => allowed && canRunAutomation(),
-    toolCompleted: outcome => handlers.agentTool.postMessage(moveDiagnostic(outcome)),
+    toolCompleted: outcome => handlers.agentTool.postMessage(editDiagnostic(outcome)),
     publish: state => handlers.agentState.postMessage(state),
     changed: () => handlers.automationChanged.postMessage({}),
   });
@@ -411,7 +411,7 @@ async function exchange(message, signal) {
       roomGuestName = room.setGuestName(nameForGuest(message.name, defaultGuestName));
     } else if (message.op === "roomPresence") {
       if (message.viewport !== undefined)
-        room.setViewport(message.viewport, message.pageId, { localInteraction: false });
+        room.setViewport(message.viewport, message.pageId, { localInteraction: false, selection: message.selection });
       if (message.cursor !== undefined) room.setCursor(message.cursor, message.pageId);
       return "true";
     } else if (message.peerId === null) {
