@@ -2,6 +2,12 @@ export const LOCAL_ORIGIN = Symbol("room local edit");
 export const FILE_LOAD_ORIGIN = Symbol("room file load");
 export const ROOM_LINK_DISCLOSURE = "Anyone holding this link can edit this document.";
 
+const peerColors = [0x1764c0, 0x8338a6, 0x007a65, 0xb13755, 0x975209];
+export function randomGuestColor() {
+  const tint = peerColors[crypto.getRandomValues(new Uint8Array(1))[0] % peerColors.length];
+  return { r: (tint >> 16) / 255, g: ((tint >> 8) & 255) / 255, b: (tint & 255) / 255, a: 1 };
+}
+
 // The Share filter and the worker must agree on the name stored on a comment.
 export const nameForGuest = (value, fallback = "Guest") => (typeof value === "string" &&
   Array.from(value.replace(/\p{Cc}/gu, "").trim()).slice(0, 40).join("").trimEnd()) || fallback;
