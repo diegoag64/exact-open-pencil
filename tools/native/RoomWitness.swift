@@ -4106,7 +4106,7 @@ extension Board {
             roomComments.first?.replies.count == current.replies.count + 1 &&
             (deleting || reply.stringValue.isEmpty)
         }
-        guard let changed = roomComments.first, changed.id == current.id, let posted = changed.replies.last,
+        guard let changed = roomComments.first, changed.id == current.id, !changed.resolved, let posted = changed.replies.last,
               !posted.id.isEmpty, posted.author == author, posted.text == text,
               changed.replies == current.replies + [posted]
         else { throw Failure("Wrong peer reply: " + step) }
@@ -4166,6 +4166,38 @@ extension Board {
               composer.stringValue == pageDraft
         else { throw Failure("Native Delete lost reply or drafts: " + step) }
         try await save(step + "-removed", capturePNG: true)
+
+        let visible = "menu-visible-" + actor + "-" + outcome
+        guard let saved = revision else { throw Failure("Missing revision before " + visible) }
+        if deleting {
+          if outcome == "cancel" { answer = try askPinDelete(current) }
+          try writeMarker(visible + "-open.txt")
+        } else {
+          _ = try await waitForMarker(visible + "-open.txt")
+          guard action.title == "Resolve" else { throw Failure("Missing Resolve: " + visible) }
+          action.performClick(nil)
+        }
+        try await untilRoom("Missing peer Resolve: " + visible) {
+          !busy && state?.revision == saved + 1 && state?.dirty == true && roomComments.first?.resolved == true
+        }
+        if deleting {
+          guard pinDeletion?.target.pin.thread == current.id, let answer
+          else { throw Failure("Visible resolution closed native Delete: " + visible) }
+          if outcome == "cancel" {
+            try escapePinDelete(answer)
+            try checkView()
+          }
+        }
+        let marks = roomPins(in: singlePane, index: 0, page: target.pageId, pan: .zero)
+        guard !busy, state?.revision == saved + 1, state?.dirty == true, showResolvedRoomComments,
+              let resolved = roomComments.first, resolved.id == current.id, resolved.resolved,
+              resolved.replies == current.replies, listedRoomComments == [resolved] + remaining,
+              marks.pins.contains(where: { $0.selected && $0.thread == resolved }),
+              action.title == "Reopen", !reply.isHiddenOrHasHiddenAncestor,
+              reply.stringValue == (deleting ? replyDraft : ""), composer.stringValue == pageDraft
+        else { throw Failure("Native Resolve lost pin, replies or drafts: " + visible) }
+        current = resolved
+        try await save(visible, capturePNG: true)
       }
 
       if actor == "browser" { answer = try askPinDelete(current) }
