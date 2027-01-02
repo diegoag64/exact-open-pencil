@@ -813,10 +813,22 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     row.type = n.type;
     if (n.type === "INSTANCE") {
       row.componentId = n.componentId;
-      // A nested auto-layout instance skips the plain-frame traversal
-      // below. Its paint must still take precedence over siblings behind it.
-      if (row.nested && n.layoutMode !== "NONE")
+      // Auto-layout instances skip the plain-frame traversal. A clear
+      // placement owns its visible children, including locked library
+      // copies, but the gaps between them can reveal a sibling behind it.
+      if (row.nested && n.layoutMode !== "NONE") {
         row.hasPaint = n.fills.some(paintShows) || n.strokes.some(paintShows);
+        if (!row.hasPaint) {
+          const children = graph.getChildren(n.id)
+            .filter(child => child.visible && child.opacity > 0 && !child.isMask && !child.internalOnly)
+            .map(child => ({ id: child.id, name: child.name, ...getAxisAlignedWorldBounds(child, graph) }));
+          if (root) row.coverage = children;
+          else {
+            row.clip = clipsChildren(n);
+            row.frameCoverage = children;
+          }
+        }
+      }
     }
     if (movableFrame(n, graph) || (row.nested && movableNestedFrame(graph, n, graph.pageOf(n.id))))
       row.movableFrame = true;

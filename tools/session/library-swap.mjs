@@ -2,7 +2,7 @@ import { createDocumentGraph, createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
 import { materializeLibraryAsset, publishLibraryInDocument } from "@open-pencil/core/library";
 
-export async function librarySwapFixture({ framed = false } = {}) {
+export async function librarySwapFixture({ framed = false, transparent = false } = {}) {
   const library = createDocumentGraph("design", "light");
   const [page] = library.getPages();
   const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
@@ -19,7 +19,8 @@ export async function librarySwapFixture({ framed = false } = {}) {
   editor.flushComponentSync();
   editor.dispose();
   const card = library.createNode("COMPONENT", page.id, {
-    name: "Card", componentKey: "card", width: 144, height: 100, cornerRadius: 16, fills: fill(0.7, 0.8, 1),
+    name: "Card", componentKey: "card", width: 144, height: 100, cornerRadius: 16,
+    fills: transparent ? [] : fill(0.7, 0.8, 1),
   });
   if (framed) library.updateNode(card.id, {
     layoutMode: "HORIZONTAL", paddingLeft: 22, paddingTop: 22, primaryAxisSizing: "FIXED", counterAxisSizing: "FIXED",
@@ -64,4 +65,8 @@ if (import.meta.main) {
   const { consumer, publication } = await librarySwapFixture({ framed: process.argv[3] === "framed" });
   await Bun.write(process.argv[1], consumer);
   await Bun.write(process.argv[2], publication);
+  if (process.argv[4]) {
+    const clear = await librarySwapFixture({ framed: true, transparent: true });
+    await Bun.write(process.argv[4], clear.consumer);
+  }
 }

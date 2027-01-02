@@ -27871,13 +27871,29 @@ async function updateLibrary(browser, engine) {
     console.log("Passed workspace Libraries: open, preview, selective update, undo/redo, disconnect and FIG reopen",
       engine, browser.version());
 
+    const clickCardPoint = async (x, y, layer) => {
+      const canvas = tab.getByLabel("Drawing", { exact: true });
+      const position = await canvas.evaluate((c, point) => {
+        const p = c.getContext("2d").getTransform().transformPoint(point);
+        return { x: p.x * c.clientWidth / c.width, y: p.y * c.clientHeight / c.height };
+      }, { x, y });
+      await canvas.click({ position });
+      await expect(layer).toHaveAttribute("aria-pressed", "true");
+    };
+    const card = tab.locator(".layers button[data-layer]").filter({ hasText: /^Edited card$/ });
+    await choose(tab.getByTestId("open"), "open-fig-file", "framed-clear.fig");
+    await ready(0);
+    await expect(card).toBeVisible();
+    await clickCardPoint(50, 50, card);
+    await clickCardPoint(25, 50, tab.locator(".layers button[data-layer]").filter({ hasText: /^Behind$/ }));
+
     for (const [consumer, publication, framed] of [
       ["library-swap.fig", "cards-v2.fig", false],
       ["framed-swap.fig", "framed-v2.fig", true],
     ]) {
       await choose(tab.getByTestId("open"), "open-fig-file", consumer);
       await ready(0);
-      const card = tab.locator(".layers button[data-layer]").filter({ hasText: /^Edited card$/ });
+      await expect(tab.getByTestId("document")).toContainText(consumer);
       const icon = tab.getByRole("region", { name: "Nested instances" })
         .getByRole("combobox", { name: /^Icon/ });
       const checkCards = async width => {
@@ -27901,13 +27917,7 @@ async function updateLibrary(browser, engine) {
       if (framed) {
         // Click the painted edge above Behind, outside the nested Button.
         await expect(card).toBeVisible();
-        const canvas = tab.getByLabel("Drawing", { exact: true });
-        const position = await canvas.evaluate(c => {
-          const p = c.getContext("2d").getTransform().transformPoint({ x: 25, y: 50 });
-          return { x: p.x * c.clientWidth / c.width, y: p.y * c.clientHeight / c.height };
-        });
-        await canvas.click({ position });
-        await expect(card).toHaveAttribute("aria-pressed", "true");
+        await clickCardPoint(25, 50, card);
       } else {
         await card.click();
       }
