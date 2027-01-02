@@ -26,12 +26,16 @@ def wait_for(path):
         time.sleep(0.02)
 
 
-if mode in ("resize", "dimensions", "axes", "combined"):
+if mode in ("resize", "dimensions", "axes", "combined", "opacity"):
     kind = "resize"
     if mode == "combined":
         kind = "update_node"
         assert request == {"prompt": "Move and resize the card"}
         calls = [("combined", {"x": 96, "y": 120, "width": 200, "height": 60})]
+    elif mode == "opacity":
+        kind = "update_node"
+        assert request == {"prompt": "Fade the card"}
+        calls = [("opacity", {"opacity": "0.5"})]
     elif mode == "axes":
         kind = "move"
         assert request == {"prompt": "Set X to 20, then Y to 40"}

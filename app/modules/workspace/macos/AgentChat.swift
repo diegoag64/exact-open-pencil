@@ -14,12 +14,14 @@ extension AgentState.Preview {
       rect = CGRect(x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height)
     } else {
       guard let row = rows.first(where: { $0.id == intent.id }) else { return }
-      context.concatenate(row.transform(at: CGPoint(x: intent.x, y: intent.y)))
+      context.concatenate(row.transform(at: CGPoint(x: intent.x ?? row.x, y: intent.y ?? row.y)))
       rect = row.localBox
     }
     let purple = NSColor(srgbRed: 124 / 255, green: 58 / 255, blue: 237 / 255, alpha: 1)
-    context.setFillColor(purple.withAlphaComponent(0.125).cgColor)
-    context.fill(rect)
+    if intent.opacity == nil {
+      context.setFillColor(purple.withAlphaComponent(0.125).cgColor)
+      context.fill(rect)
+    }
     context.setStrokeColor(purple.cgColor)
     context.setLineDash(phase: 0, lengths: [6 / scale, 4 / scale])
     context.stroke(rect, width: 2 / scale)
@@ -297,14 +299,16 @@ final class AgentChat: NSView, NSTextViewDelegate {
     }
     if let preview = snapshot.preview(on: document) {
       func number(_ value: CGFloat) -> NSNumber { NSNumber(value: Double(value)) }
-      if ["resize", "update_node"].contains(preview.intent.kind), let bounds = preview.bounds {
+      if let opacity = preview.intent.opacity {
+        line("Preview opacity: \(number(opacity))", .systemPurple, weight: .medium)
+      } else if ["resize", "update_node"].contains(preview.intent.kind), let bounds = preview.bounds {
         var text = "Preview \(number(bounds.width)) × \(number(bounds.height))"
         if preview.intent.kind == "update_node" {
           text += " at X \(number(bounds.x)), Y \(number(bounds.y))"
         }
         line(text, .systemPurple, weight: .medium)
-      } else {
-        line("Preview at X \(number(preview.intent.x)), Y \(number(preview.intent.y))", .systemPurple, weight: .medium)
+      } else if let x = preview.intent.x, let y = preview.intent.y {
+        line("Preview at X \(number(x)), Y \(number(y))", .systemPurple, weight: .medium)
       }
     }
     guard transcript.string != text.string else { return }

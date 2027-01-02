@@ -2928,7 +2928,7 @@ export function editRoomComment(room, { op, pageId, visit, x, y, text, threadId,
 export const canRunAutomation = () => !ticket;
 export function agentViews() {
   if (chapters) return null;
-  const agent = agentView ??= session.attach("agent", "geometry");
+  const agent = agentView ??= session.attach("agent", "agent");
   function checkResize(intent) {
     return withEditTrial(graph.getNode(intent.id), agent.sync(-1).page, intent, checkTrialRaster);
   }

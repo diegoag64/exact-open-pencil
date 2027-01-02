@@ -1688,7 +1688,7 @@ def verify_agents(product, folder, visual_out):
     (folder / "welcome.done").touch()
     web.agent_axes_fixture(runtime(), folder)
     shutil.copy(ROOT / "tools/agents/companion.py", folder)
-    output = launch(product, folder, "agents", "wait:75000", "light", timeout=90,
+    output = launch(product, folder, "agents", "wait:120000", "light", timeout=135,
                     environment={"WITNESS_PYTHON": sys.executable})
     assert "agent replay passed" in output, next(
         (line for line in output.splitlines() if line.startswith("agent replay failed")), output)
@@ -1701,6 +1701,8 @@ def verify_agents(product, folder, visual_out):
                  "agent-dimensions-undo.png", "agent-dimensions-restore.png",
                  "agent-combined-preview.png", "agent-combined-commit.png",
                  "agent-combined-undo.png", "agent-combined-restore.png",
+                 "agent-opacity-preview.png", "agent-opacity-commit.png",
+                 "agent-opacity-undo.png", "agent-opacity-restore.png",
                  "agent-x-preview.png", "agent-y-preview.png", "agent-axes-commit.png",
                  "agent-axes-undo.png", "agent-axes-restore.png",
                  "agent-process.png", "agent-exit.png", "agent-retry.png",

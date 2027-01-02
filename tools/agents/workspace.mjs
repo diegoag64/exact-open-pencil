@@ -1631,6 +1631,49 @@ async function run(engine, origin) {
     }
     await verifyCombinedUpdate();
 
+    async function verifyOpacity() {
+      await byId("tabbar-new").click();
+      const tab = await design();
+      await attach("opacity", tab.id);
+      const cardPixel = () => panes.evaluate(canvas => {
+        const ctx = canvas.getContext("2d");
+        const point = ctx.getTransform().transformPoint({ x: 100, y: 80 });
+        return [...ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data];
+      });
+      const opaque = await cardPixel();
+      await prompt.fill("Fade the card");
+      await button("Send").click();
+      const response = await turn("opacity");
+      const update = { kind: "update_node", id: tab.layer, opacity: "0.5" };
+      await response.preview("fade", update);
+      await expect(chat).toContainText("Preview opacity: 0.5");
+      await expect.poll(previewPixels).toBeGreaterThan(100);
+      await checkRevision(1);
+      assert.deepEqual(await cardPixel(), opaque);
+      await shot("opacity-preview");
+      await response.commit("fade", update);
+      await response.commit("fade", update);
+      await response.done();
+      assert.deepEqual(await settled(tab.id, 1), [{ state: "completed", calls: ["committed"] }]);
+      await checkRevision(2);
+      await expect(chat).toContainText("Update node · Committed");
+      await expect.poll(previewPixels).toBe(0);
+      await expect.poll(async () => Math.max(...(await cardPixel()).map((channel, i) =>
+        Math.abs(channel - opaque[i])))).toBeGreaterThan(8);
+      const faded = await cardPixel();
+      await shot("opacity-commit");
+      await button("Undo reply").click();
+      await checkRevision(3);
+      await expect.poll(cardPixel).toEqual(opaque);
+      await shot("opacity-undo");
+      await button("Restore reply").click();
+      await checkRevision(4);
+      await expect.poll(cardPixel).toEqual(faded);
+      await shot("opacity-restore");
+      console.log("One opacity change, unchanged preview pixels inside the card, reply Undo and Restore");
+    }
+    await verifyOpacity();
+
     async function verifyDimensions() {
       await byId("tabbar-new").click();
       const tab = await design();
