@@ -151,6 +151,12 @@ export function cancelReport() {
   reportDialogOpen.value = false;
 }
 
+export function contact(value) {
+  if (value !== undefined) dialog.email.value = value;
+  return { email: dialog.email.value, invalid: dialog.emailInvalid.value,
+    preview: dialog.preview.value ? JSON.parse(dialog.preview.value) : null };
+}
+
 export async function preview() {
   openReportDialog();
   await nextTick();

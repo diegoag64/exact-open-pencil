@@ -1495,7 +1495,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if case .setZoomSpeed(let value) = command { board.setZoomSpeed(value); return }
     if case .setMotion(let value) = command { board.setMotion(value); return }
     if case .watchReport(let shown) = command { watchReport(shown); return }
-    if case .previewReport(let note, let includeActivity) = command {
+    if case .previewReport(let note, let includeActivity, _) = command {
       previewReport(note, includeActivity: includeActivity)
       return
     }

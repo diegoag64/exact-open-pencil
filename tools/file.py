@@ -38,6 +38,8 @@ def diagnostic_messages():
     if len(english) != len(section.splitlines()):
         raise ValueError("Review updated diagnostics message templates")
     del english["preparationStorageOpen"]
+    for key in ("reportEmail", "reportEmailHint", "reportEmailInvalid"):
+        english[key] = re.search(rf"^  {key}: '([^']+)',", defaults, re.M)[1]
     labels = {"en": english}
     for path in sorted((i18n / "locales").glob("*/diagnostics.json")):
         messages = json.loads(path.read_text())
@@ -87,7 +89,7 @@ function deleteFromStore(operation: () => Promise<void>) {
                         "--alias:@=" + str(SOURCE / "src"), "--outfile=" + str(destination)],
                        cwd=stage, check=True, env=dict(os.environ, NODE_PATH=str(SOURCE / "node_modules")),
                        input=(b'export { summarizeDiagnosticEvent } from "./summary.ts";'
-                              b'export { problemPreview } from "./report-preview.mjs";'
+                              b'export { problemPreview, invalidReportEmail } from "./report-preview.mjs";'
                               b'export { parseUserAgent } from "@/app/shell/support/detect";'
                               b'export const diagnosticMessages = ' + json.dumps(labels).encode() + b';'
                               b'export { recordChatCompleted, recordChatFailed, recordChatStopped } from "./events/ai.ts";'

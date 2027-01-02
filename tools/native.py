@@ -87,7 +87,8 @@ def package(work, out, test, scoped_files=False, automation=False, vectors=False
                     "--bundle", "--format=iife", "--global-name=Report",
                     "--alias:@=" + str(SOURCE / "src"),
                     "--banner:js=class TextEncoder { encode(s) { return { byteLength: unescape(encodeURIComponent(s)).length }; } }",
-                    "--outfile=" + str(assets / "report.js")], check=True)
+                    "--outfile=" + str(assets / "report.js")], check=True,
+                   env=dict(os.environ, NODE_PATH=str(SOURCE / "node_modules")))
     room_keys = {"share", "shareThisFile", "copyLink", "leaveRoom", "join", "pasteRoomLinkOrId",
                  "roomLink", "joiningTitle", "invalidRoomLink", "sharedFile",
                  "inThisRoom", "yourName", "enterYourName", "follow", "followingPerson", "stopFollowing"}

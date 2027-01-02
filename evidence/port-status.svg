@@ -12,7 +12,7 @@
 <rect x="25" y="146" width="160" height="40" fill="#555"/>
 <text x="105" y="174" font-size="23" text-anchor="middle" font-weight="600">properties*</text>
 <rect x="185" y="146" width="104" height="40" fill="#dfb317"/>
-<text x="237" y="174" font-size="23" text-anchor="middle" font-weight="600">88.31%</text>
+<text x="237" y="174" font-size="23" text-anchor="middle" font-weight="600">88.39%</text>
 <rect x="297" y="146" width="230" height="40" fill="#555"/>
 <text x="412" y="174" font-size="23" text-anchor="middle" font-weight="600">plans complete</text>
 <rect x="527" y="146" width="146" height="40" fill="#6dc643"/>
@@ -20,12 +20,12 @@
 <rect x="682" y="146" width="258" height="40" fill="#555"/>
 <text x="811" y="174" font-size="23" text-anchor="middle" font-weight="600">properties verified</text>
 <rect x="940" y="146" width="146" height="40" fill="#6dc643"/>
-<text x="1013" y="174" font-size="23" text-anchor="middle" font-weight="600">136/154</text>
+<text x="1013" y="174" font-size="23" text-anchor="middle" font-weight="600">137/155</text>
 <rect x="1094" y="146" width="314" height="40" fill="#555"/>
 <text x="1251" y="174" font-size="23" text-anchor="middle" font-weight="600">linked evidence</text>
 <rect x="1408" y="146" width="244" height="40" fill="#497ee8"/>
-<text x="1530" y="174" font-size="23" text-anchor="middle" font-weight="600">1,520 references</text>
-<text x="32" y="265" font-size="27" >Verified properties*: 88.31% (136/154)</text>
+<text x="1530" y="174" font-size="23" text-anchor="middle" font-weight="600">1,521 references</text>
+<text x="32" y="265" font-size="27" >Verified properties*: 88.39% (137/155)</text>
 <text x="32" y="315" font-size="27" >Local editor: 75.00% (21/28)</text>
 <g transform="translate(27 332)">
 <title>Text · Active · 0.00% (0/1) · 331 links</title>
@@ -97,7 +97,7 @@
 <rect width="213" height="65" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">FIG archives</text>
 </g>
-<text x="878" y="315" font-size="27" >Design systems &amp; integrations: 94.83% (110/116)</text>
+<text x="878" y="315" font-size="27" >Design systems &amp; integrations: 94.87% (111/117)</text>
 <g transform="translate(873 332)">
 <title>Rooms · Active · 100.00% (65/65) · 68 links</title>
 <rect width="216" height="205" fill="#72767e"/>
@@ -134,7 +134,7 @@
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Agents</text>
 </g>
 <g transform="translate(1271 332)">
-<title>Diagnostics · Active · 97.62% (41/42) · 41 links</title>
+<title>Diagnostics · Active · 97.67% (42/43) · 42 links</title>
 <rect width="140" height="231" fill="#72767e"/>
 <rect width="140" height="226" fill="#509c4c"/>
 <rect width="140" height="231" fill="url(#grid5)"/>
