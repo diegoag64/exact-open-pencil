@@ -952,12 +952,12 @@ private final class Drawing: LocalWorkspace_DrawingView {
     try? emitFallbackStatus("")
   }
 
-  private lazy var problemPreview: JSValue? = {
+  private lazy var reportBuilder: JSValue? = {
     let script = Bundle.main.resourceURL!.appendingPathComponent("Engine.bundle/report.js")
     guard let source = try? String(contentsOf: script, encoding: .utf8),
           let context = JSContext() else { return nil }
     context.evaluateScript(source)
-    return context.objectForKeyedSubscript("Report")?.forProperty("problemPreview")
+    return context.objectForKeyedSubscript("Report")
   }()
   private var reportSnapshot: Task<[Data], Never>?
   private var reportUpdate: Task<Void, Never>?
@@ -969,9 +969,11 @@ private final class Drawing: LocalWorkspace_DrawingView {
     reportSnapshot = shown ? board.reportActivity.snapshot() : nil
   }
 
-  private func previewReport(_ note: String, includeActivity: Bool) {
+  private func previewReport(_ note: String, includeActivity: Bool, email: String) {
     guard let reportSnapshot else { return }
     reportUpdate?.cancel()
+    let invalid = reportBuilder?.invokeMethod("invalidReportEmail", withArguments: [email])
+    try? emitReportEmailInvalid(invalid?.toBool() ?? false)
     reportUpdate = Task { [weak self] in
       let data = includeActivity ? await reportSnapshot.value : []
       guard !Task.isCancelled, let self else { return }
@@ -982,7 +984,7 @@ private final class Drawing: LocalWorkspace_DrawingView {
       let architecture = "x64"
       #endif
       let build = ["app": "desktop", "platform": "macos", "arch": architecture, "browser": "unknown"]
-      let preview = problemPreview?.call(withArguments: [note, events, build])
+      let preview = reportBuilder?.invokeMethod("problemPreview", withArguments: [note, events, build, email])
       try? emitReportPreview(preview?.isString == true ? preview?.toString() ?? "" : "")
     }
   }
@@ -1378,7 +1380,10 @@ private final class Drawing: LocalWorkspace_DrawingView {
       .toDictionary() as? [String: String] ?? [:]
     let filters = ["filterLevel", "filterAll", "filterProblems", "filterCategory", "allCategories", "noMatchingEvents"]
     let report = module.forProperty("reportLabels")?.forProperty(code)?.toString() ?? ""
-    let labels = [diagnostics.toString() ?? ""] + filters.map { diagnosticMessages[$0] ?? "" } + [report]
+    let contact = ["reportEmail", "reportEmailHint", "reportEmailInvalid"]
+    var labels = [diagnostics.toString() ?? ""] + filters.map { diagnosticMessages[$0] ?? "" }
+    labels.append(report)
+    labels.append(contentsOf: contact.map { diagnosticMessages[$0] ?? "" })
     try? emitDiagnosticsLabels(labels.joined(separator: "|"))
     try? emitFallbackLabels(module.forProperty("fallbackLabels")?.forProperty(code)?.toString() ?? "")
     settingsLanguage = code
@@ -1495,8 +1500,8 @@ private final class Drawing: LocalWorkspace_DrawingView {
     if case .setZoomSpeed(let value) = command { board.setZoomSpeed(value); return }
     if case .setMotion(let value) = command { board.setMotion(value); return }
     if case .watchReport(let shown) = command { watchReport(shown); return }
-    if case .previewReport(let note, let includeActivity, _) = command {
-      previewReport(note, includeActivity: includeActivity)
+    if case .previewReport(let note, let includeActivity, let email) = command {
+      previewReport(note, includeActivity: includeActivity, email: email)
       return
     }
     if case .watchDiagnostics(let shown) = command {
