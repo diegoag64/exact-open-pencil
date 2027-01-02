@@ -25,6 +25,7 @@ import { figTransferDocument } from "../../engine/fig-transfer.mjs";
 import { decodeFigmaHtmlPayload, wrapFigmaClipboardHtml } from "../../engine/transfer-format.mjs";
 import { BrowserTransferProvider, encodeTransferDocument } from "../../engine/transfer-providers.mjs";
 import { WorkspaceTransferController } from "../../engine/transfer-workspace.mjs";
+import { editedLinear, initialLinear, layeredLinearScene, linearSampler } from "./layered-linear.mjs";
 
 const png = Uint8Array.from(Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j1ioAAAAASUVORK5CYII=", "base64",
@@ -2279,7 +2280,8 @@ async function localFillStyle({ line, gradient, layered = false } = {}) {
   const blue = { ...red, color: { r: 0, g: 0, b: 1, a: 1 } };
   const firstSolid = layered ? { ...red, color: { r: 0, g: 1, b: 0, a: 1 }, opacity: 0.5 } : red;
   const editedSolid = layered ? { ...blue, opacity: 0.25 } : blue;
-  const initial = gradient ? {
+  const layeredLinear = layered && gradient;
+  const initial = layeredLinear ? initialLinear : gradient ? {
     type: gradient.type, color: BLACK, visible: true, opacity: 0.75,
     gradientStops: [
       { position: 0, color: red.color },
@@ -2288,7 +2290,7 @@ async function localFillStyle({ line, gradient, layered = false } = {}) {
     ],
     gradientTransform: gradient.initial,
   } : firstSolid;
-  const edited = gradient ? {
+  const edited = layeredLinear ? editedLinear : gradient ? {
     ...initial, gradientStops: [initial.gradientStops[0], { position: 0.625, color: BLACK }, initial.gradientStops[2]],
     gradientTransform: gradient.edited,
   } : editedSolid;
@@ -2317,14 +2319,44 @@ async function localFillStyle({ line, gradient, layered = false } = {}) {
     assert.deepEqual(definition.fillPaints.map(paintValues), fills.map(paintValues));
   }
   if (gradient) {
-    assert.deepEqual(definition.fillPaints[0].stops, initial.gradientStops);
-    assert.deepEqual(definition.fillPaints[0].transform, initial.gradientTransform);
+    const wire = definition.fillPaints.at(-1);
+    assert.equal(wire.type, initial.type);
+    assert.equal(wire.opacity, initial.opacity);
+    assert.equal(wire.visible, initial.visible);
+    assert.equal(wire.blendMode, "NORMAL");
+    assert.deepEqual(wire.stops, initial.gradientStops);
+    assert.deepEqual(wire.transform, initial.gradientTransform);
   }
   const wireKey = line ? "styleIdForStrokeFill" : "styleIdForFill";
   const linked = reference.nodes.find(node => node.name === "Peer");
   assert.deepEqual(reference.nodes.find(node => node.name === "Card").styleIdForFill, { guid: definition.guid });
   assert.deepEqual(linked[wireKey], { guid: definition.guid });
   const definitions = scene => [...scene.getAllNodes()].filter(node => node.sharedStyleType === "FILL");
+  const paintUsers = scene => [...scene.getAllNodes()].filter(node => node.name === "Card" || node.name === "Peer");
+  const sample = layeredLinear ? await linearSampler() : null;
+  const pixels = scene => paintUsers(scene).map(node => sample(scene, node));
+  const corePixels = new Map();
+  if (sample) {
+    corePixels.set(initial, pixels(graph));
+    const top = fills[1];
+    for (const [fault, damaged] of [
+      ["reversed stack", fills.toReversed()],
+      ["lost paint opacity", paints({ ...top, opacity: 1 })],
+      ["lost stop alpha", paints({ ...top, gradientStops: top.gradientStops.map(stop => ({
+        ...stop, color: { ...stop.color, a: 1 },
+      })) })],
+      ["lost stop position", paints({ ...top, gradientStops: top.gradientStops.map((stop, i) =>
+        i === 2 ? { ...stop, position: 0.625 } : stop) })],
+      ["lost transform", paints({ ...top, gradientTransform: {
+        m00: 1, m01: 0, m02: 0, m10: 0, m11: 1, m12: 0,
+      } })],
+    ]) {
+      for (const [index, card] of cards.entries()) {
+        assert.notDeepEqual(sample(graph, { ...card, fills: damaged }), corePixels.get(initial)[index], fault);
+      }
+      console.log("PASS shared linear composite detects", fault);
+    }
+  }
   function check(scene, fill) {
     const styles = definitions(scene);
     assert.equal(styles.length, 1);
@@ -2333,7 +2365,7 @@ async function localFillStyle({ line, gradient, layered = false } = {}) {
     assert.equal(owner.symbolDescription, "Card color");
     assert.deepEqual(owner.fills.map(item => ({ blendMode: "NORMAL", ...item })),
       paints(fill).map(item => ({ ...item, blendMode: "NORMAL" })));
-    const users = [...scene.getAllNodes()].filter(node => node.name === "Card" || node.name === "Peer");
+    const users = paintUsers(scene);
     assert.equal(users.length, 2);
     for (const user of users) {
       if (line && user.name === "Peer") {
@@ -2348,6 +2380,7 @@ async function localFillStyle({ line, gradient, layered = false } = {}) {
         assert.deepEqual(user.fills, owner.fills);
       }
     }
+    if (corePixels.has(fill)) assert.deepEqual(pixels(scene), corePixels.get(fill), "shared linear composite");
     return owner.source.id;
   }
   const target = await archiveOf();
@@ -2361,11 +2394,15 @@ async function localFillStyle({ line, gradient, layered = false } = {}) {
       const core = new SceneGraph();
       importClipboardNodes(copied.nodes, core, core.getPages()[0].id, 0, 0, copied.blobs);
       const coreStyle = await new FigmaAPI(core).getStyleByIdAsync(check(core, initial));
-      coreStyle.paints = gradient ? [{
+      coreStyle.paints = gradient ? paints({
         type: edited.type, opacity: edited.opacity, visible: edited.visible,
         gradientStops: edited.gradientStops, gradientTransform: gradientTransformRows(edited.gradientTransform),
-      }] : paints(edited);
+      }) : paints(edited);
       check(core, edited);
+      if (sample) {
+        corePixels.set(edited, pixels(core));
+        assert.notDeepEqual(corePixels.get(edited), corePixels.get(initial));
+      }
       send({ kind: "select", ids: [alternate.id] });
       const before = view.snapshot(), clipboard = written;
       async function refuse(changes, code = "UNSUPPORTED_CONTENT") {
@@ -2383,7 +2420,7 @@ async function localFillStyle({ line, gradient, layered = false } = {}) {
         await refuse(reference.nodes.map(node => node === definition ? invalid : node), "MALFORMED_PAYLOAD");
       }
       if (gradient) {
-        const mixed = { ...definition, fillPaints: [red, ...definition.fillPaints] };
+        const mixed = { ...definition, fillPaints: [definition.fillPaints.at(-1), red] };
         await refuse(reference.nodes.map(node => node === definition ? mixed : node));
         for (const mutate of [
           paint => { paint.color.r = NaN; },
@@ -2396,9 +2433,21 @@ async function localFillStyle({ line, gradient, layered = false } = {}) {
           paint => { paint.transform.m02 = Infinity; },
         ]) {
           const invalid = structuredClone(definition);
-          mutate(invalid.fillPaints[0]);
+          mutate(invalid.fillPaints.at(-1));
           await refuse(reference.nodes.map(node => node === definition ? invalid : node), "MALFORMED_PAYLOAD");
         }
+      }
+      if (layeredLinear) {
+        const invalidUser = structuredClone(linked);
+        invalidUser.fillPaints[1].stops = [];
+        await refuse(reference.nodes.map(node => node === linked ? invalidUser : node), "MALFORMED_PAYLOAD");
+        const radial = structuredClone(definition);
+        radial.fillPaints[1].type = "GRADIENT_RADIAL";
+        await refuse(reference.nodes.map(node => node === definition ? radial : node));
+        const multiply = structuredClone(definition);
+        multiply.fillPaints[1].blendMode = "MULTIPLY";
+        await refuse(reference.nodes.map(node => node === definition ? multiply : node));
+        await refuse(reference.nodes.filter(node => node !== definition));
       }
       for (const [record, patch] of [
         [linked, { [wireKey]: { guid: { sessionID: 9, localID: 22 } } }],
@@ -2459,13 +2508,13 @@ async function localFillStyle({ line, gradient, layered = false } = {}) {
         }
       }
       if (gradient) {
-        graph.updateNode(cards[0].id, { fills: [{ ...initial, gradientStops: [] }] });
+        graph.updateNode(cards[0].id, { fills: paints({ ...initial, gradientStops: [] }) });
         await refuseSelection("MALFORMED_PAYLOAD");
         const gradientTransform = { ...initial.gradientTransform };
         delete gradientTransform.m12;
-        graph.updateNode(cards[0].id, { fills: [{ ...initial, gradientTransform }] });
+        graph.updateNode(cards[0].id, { fills: paints({ ...initial, gradientTransform }) });
         await refuseSelection("MALFORMED_PAYLOAD");
-        graph.updateNode(cards[0].id, { fills: [initial] });
+        graph.updateNode(cards[0].id, { fills });
       }
       if (layered) {
         graph.updateNode(cards[0].id, { fills: fills.toReversed() });
@@ -2478,8 +2527,9 @@ async function localFillStyle({ line, gradient, layered = false } = {}) {
   } finally {
     target.close();
   }
+  if (sample) console.log("Core shared linear composites (initial, edited):", JSON.stringify([...corePixels.values()]));
   console.log("PASS shared paint: pinned Kiwi, edit, history, Cut/Paste and FIG reopen",
-    layered ? "layered solids" : initial.type, line ?? "two fills");
+    layeredLinear ? "layered linear" : layered ? "layered solids" : initial.type, line ?? "two fills");
 }
 
 async function localEffectStyle(graph, plain, styled) {
@@ -4090,6 +4140,36 @@ async function groupTransfer() {
   console.log("PASS group Kiwi exchange, nested groups and empty group, Boolean and instance trees, frame placement, Cut/Paste history, FIG reopen and atomic refusals");
 }
 
+if (process.argv.includes("--layered-linear-baseline")) {
+  const { graph, cards } = layeredLinearScene();
+  const editor = createEditor({ graph });
+  editor.select(cards.map(node => node.id));
+  const { html } = await editor.prepareCopy();
+  const { nodes } = await parseFigmaClipboard(html);
+  const [definition] = nodes.filter(node => node.styleType === "FILL");
+  const types = definition.fillPaints.map(paint => paint.type);
+  const links = nodes.filter(node =>
+    node.styleIdForFill?.guid?.sessionID === definition.guid.sessionID &&
+    node.styleIdForFill?.guid?.localID === definition.guid.localID).length;
+  assert.deepEqual(types, ["SOLID", "GRADIENT_LINEAR"]);
+  assert.equal(links, 2);
+  console.log(`Core Copy: one FILL definition [${types.join(", ")}], ${links} links, top opacity ${definition.fillPaints[1].opacity}`);
+  await withClipboard(graph, new SceneGraph(), async ({ copy, paste }) => {
+    for (const [name, action] of [["Copy", () => copy(cards)], ["Paste", () => paste(html)]]) {
+      await assert.rejects(action(), error => {
+        console.log(`Port ${name}: ${error.code}: ${error.message}`);
+        return error.code === "UNSUPPORTED_CONTENT";
+      });
+    }
+  });
+  process.exit(0);
+}
+
+if (process.argv.includes("--layered-linear-only")) {
+  await localFillStyle({ layered: true, gradient: true });
+  process.exit(0);
+}
+
 await existingPageOrder();
 await flippedSourceFrame();
 await repeatPair();
@@ -4102,6 +4182,7 @@ await localFillStyle();
 const insideLine = { weight: 12, align: "INSIDE", cap: "ROUND", join: "BEVEL", dashPattern: [24, 8] };
 await localFillStyle({ layered: true });
 await localFillStyle({ layered: true, line: insideLine });
+await localFillStyle({ layered: true, gradient: true });
 for (const gradient of [
   {
     type: "GRADIENT_LINEAR",
