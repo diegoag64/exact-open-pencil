@@ -1522,7 +1522,7 @@ async function shadowClipboard(type) {
       };
       const before = view.snapshot(), beforeNodes = structuredClone([...target.nodes]);
       for (const [mutate, code] of [
-        [effect => { effect.type = "FOREGROUND_BLUR"; effect.blurOpType = "PROGRESSIVE"; }, "UNSUPPORTED_CONTENT"],
+        [effect => { effect.blurOpType = "PROGRESSIVE"; }, "UNSUPPORTED_CONTENT"],
         [effect => { effect.radiusVar = {}; }, "UNSUPPORTED_CONTENT"],
         [(_effect, node) => { node.styleIdForEffect = { guid: { sessionID: 9, localID: 1 } }; }, "UNSUPPORTED_CONTENT"],
         [(_effect, node) => { node.styleIdForEffect = { assetRef: { key: "effect-style" } }; }, "UNSUPPORTED_CONTENT"],
@@ -1599,7 +1599,7 @@ async function blurClipboard(type, progressive = false) {
       ...(progressive ? { progressive: { startRadius: 3, startOffset: { x: 0.25, y: 0.125 },
         endOffset: { x: 0.75, y: 0.875 } } } : {}) },
     { ...defaults, type: "INNER_SHADOW", radius: 4 },
-    ...(type === "BACKGROUND_BLUR" ? [{ ...defaults, type: "FOREGROUND_BLUR", radius: 6 }] : []),
+    { ...defaults, type: type === "BACKGROUND_BLUR" ? "FOREGROUND_BLUR" : "BACKGROUND_BLUR", radius: 6 },
     { ...defaults, type, radius: 7, visible: false, ...ramp },
     { ...defaults, type, ...ramp },
   ];
@@ -1627,7 +1627,7 @@ async function blurClipboard(type, progressive = false) {
       for (const extra of [
         { type: "BACKGROUND_BLUR", blurOpType: "PROGRESSIVE" }, { type: "NOISE", count: 1 }, { type: "TEXTURE", count: 1 },
         { type: "GLASS", count: 1 },
-        { type: "FOREGROUND_BLUR", progressive: defaultRamp },
+        { type: "DROP_SHADOW", progressive: defaultRamp },
         { blurOpType: "PROGRESSIVE" }, { startRadius: 0 },
         { startOffset: { x: 0, y: 0 } }, { endOffset: { x: 0, y: 1 } }, { count: 1 },
       ]) {
@@ -1704,7 +1704,7 @@ async function blurClipboard(type, progressive = false) {
       };
       const before = view.snapshot(), beforeNodes = structuredClone([...target.nodes]);
       for (const [patch, code = "UNSUPPORTED_CONTENT"] of [
-        [{ type: "FOREGROUND_BLUR", blurOpType: "PROGRESSIVE" }], [{ type: "NOISE", clipToShape: false }],
+        [{ type: "DROP_SHADOW", blurOpType: "PROGRESSIVE" }], [{ type: "NOISE", clipToShape: false }],
         [{ type: "GRAIN", density: 1 }],
         [{ type: "GLASS", bevelSize: 2 }],
         [{ blurOpType: "NORMAL", startRadius: 0 }], [{ blurOpType: "NORMAL", startOffset: { x: 0, y: 0 } }],
@@ -2195,14 +2195,14 @@ async function importedEffectRefusal() {
   seedLayer("Plain", 0);
   seedLayer("Repeat and shadow", 100, [repeat, { type: "DROP_SHADOW", radius: 4 }]);
   seedLayer("Repeat only", 200, [repeat]);
-  seedLayer("Background and progressive foreground blur", 300,
-    [{ type: "BACKGROUND_BLUR", radius: 4 }, { type: "FOREGROUND_BLUR", radius: 5, blurOpType: "PROGRESSIVE" }]);
   const style = { assetRef: { key: "effect-style" } };
+  const radiusVar = { dataType: "ALIAS", resolvedDataType: "FLOAT",
+    value: { alias: { assetRef: { key: "effect-radius" } } } };
+  seedLayer("Background and progressive foreground blur with unresolved binding", 300,
+    [{ type: "BACKGROUND_BLUR", radius: 4 }, { type: "FOREGROUND_BLUR", radius: 5, blurOpType: "PROGRESSIVE", radiusVar }]);
   seedLayer("Inner shadow with unresolved style", 400, [{ type: "INNER_SHADOW", radius: 4 }], {
     styleIdForEffect: style,
   });
-  const radiusVar = { dataType: "ALIAS", resolvedDataType: "FLOAT",
-    value: { alias: { assetRef: { key: "effect-radius" } } } };
   seedLayer("Inner shadow with unresolved binding", 500, [{ type: "INNER_SHADOW", radius: 4, radiusVar }]);
   const progressive = { type: "BACKGROUND_BLUR", radius: 5, blurOpType: "PROGRESSIVE" };
   seedLayer("Progressive background blur with unresolved style", 600, [progressive], { styleIdForEffect: style });
@@ -2231,6 +2231,7 @@ async function importedEffectRefusal() {
       expectedRawTypes.map(types => types.filter(type => type !== "REPEAT").map(type => type === "GRAIN" ? "TEXTURE" : type)));
     const verifyRawEffects = nodes => {
       assert.deepEqual(nodes.map(rawTypes), expectedRawTypes);
+      assert.deepEqual(nodes[2].source.fig.rawNodeFields.effects[1].radiusVar, radiusVar);
       for (const index of [3, 5, 7, 10, 13]) assert.deepEqual(nodes[index].source.fig.rawNodeFields.styleIdForEffect, style);
       for (const index of [4, 6, 11, 14]) assert.deepEqual(nodes[index].source.fig.rawNodeFields.effects[0].radiusVar, radiusVar);
       assert.deepEqual(nodes[8].source.fig.rawNodeFields.effects[0].refractionRadiusVar, radiusVar);
@@ -2366,7 +2367,7 @@ async function localEffectStyle(graph, plain, styled) {
   console.log("PASS editable local effect style: pinned Kiwi, shared update, Undo/Redo, same-document Cut/Paste and FIG reopen");
 }
 
-async function cutBeforeStyleRebind(type, progressive = false) {
+async function cutBeforeStyleRebind(type, { progressive = false, removeCollection = false } = {}) {
   const graph = new SceneGraph();
   const [page] = graph.getPages();
   const effects = [{ type: "FOREGROUND_BLUR", color: BLACK, offset: { x: 0, y: 0 }, radius: 6,
@@ -2386,9 +2387,10 @@ async function cutBeforeStyleRebind(type, progressive = false) {
     const payload = await cut([card]);
     send({ kind: "styleUpdate", styleId: style.source.id, name: "Bound", id: alternate.id });
     assert.equal(style.boundVariables["effects/0/radius"], driver.id);
+    if (removeCollection) send({ kind: "variableCollectionRemove", collectionId: driver.collectionId });
     await paste(payload);
     const pasted = graph.getNode(view.snapshot().selection[0]);
-    if (!progressive || type === "BACKGROUND_BLUR") {
+    if (!removeCollection) {
       assert.equal(pasted.effectStyleId, style.source.id);
       assert.equal(pasted.effects[0].type, type === "LAYER_BLUR" ? "FOREGROUND_BLUR" : type);
       assert.deepEqual(pasted.effects[0].progressive, progressive ? defaultRamp : undefined);
@@ -2546,7 +2548,7 @@ async function effectRadiusBindings(type, secondType, ramp) {
         const invalidRamp = ramp ? { blurOpType: "NORMAL" } : { startRadius: 2 };
         for (const [extra, code = "UNSUPPORTED_CONTENT"] of [
           [invalidRamp], [{ xVar: alias }], [{ spreadVar: alias }], [{ startRadiusVar: alias }],
-          [{ type: "FOREGROUND_BLUR", blurOpType: "PROGRESSIVE" }],
+          [{ type: "DROP_SHADOW", blurOpType: "PROGRESSIVE" }],
           ...(ramp ? [[{ startRadius: -1 }, "MALFORMED_PAYLOAD"]] : []),
         ]) {
           const changes = nodes.map(node => node === wire
@@ -3889,22 +3891,26 @@ await effectDependencyIsolation();
 await effectRadiusBindings("DROP_SHADOW", "INNER_SHADOW");
 await effectRadiusBindings("FOREGROUND_BLUR", "FOREGROUND_BLUR");
 await effectRadiusBindings("BACKGROUND_BLUR", "BACKGROUND_BLUR");
-await effectRadiusBindings("BACKGROUND_BLUR", "BACKGROUND_BLUR", {
-  startRadius: 2, startOffset: { x: 0.25, y: 0.125 }, endOffset: { x: 0.75, y: 0.875 },
-});
+for (const type of ["BACKGROUND_BLUR", "FOREGROUND_BLUR"]) {
+  await effectRadiusBindings(type, type, {
+    startRadius: 2, startOffset: { x: 0.25, y: 0.125 }, endOffset: { x: 0.75, y: 0.875 },
+  });
+}
 await shadowLengthBindings();
 await shadowColorBindings("display-p3", "srgb");
 await shadowColorBindings("srgb", "display-p3");
 await boundEffectStyle();
 await cutBeforeStyleRebind("LAYER_BLUR");
 await cutBeforeStyleRebind("BACKGROUND_BLUR");
-await cutBeforeStyleRebind("BACKGROUND_BLUR", true);
-await cutBeforeStyleRebind("FOREGROUND_BLUR", true);
+await cutBeforeStyleRebind("BACKGROUND_BLUR", { progressive: true });
+await cutBeforeStyleRebind("FOREGROUND_BLUR", { progressive: true });
+await cutBeforeStyleRebind("FOREGROUND_BLUR", { progressive: true, removeCollection: true });
 await deletedShadowCollection();
 await paintedStrokeClipboard();
 await shadowClipboard("INNER_SHADOW");
 await shadowClipboard("DROP_SHADOW");
 await blurClipboard("FOREGROUND_BLUR");
+await blurClipboard("FOREGROUND_BLUR", true);
 await blurClipboard("BACKGROUND_BLUR");
 await blurClipboard("BACKGROUND_BLUR", true);
 await glassClipboard();
