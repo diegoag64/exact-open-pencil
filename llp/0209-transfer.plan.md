@@ -400,9 +400,14 @@ both users linked through a skew edit, history, Cut/Paste and FIG
 reopen. Chromium samples the axes and all four diagonals to catch
 a radial substitution.
 
-Step 58 will compare a shared stack of two solid fills with pinned
-Core. Edit the translucent top paint and check layer order and
-composited pixels through history, Cut/Paste and FIG reopen.
+[Step 58 layered solids](../evidence/0209.md#step-58) keeps both
+paints in order on a linked fill or stroke through a top paint edit,
+history, Cut/Paste and FIG reopen. Chromium checks both composites
+after changing the bottom paint and reopening the saved FIG.
+
+Step 59 will compare a shared linear gradient over a solid base
+with pinned Core. Edit a translucent stop and check the base color
+through the ramp, Undo, Redo, Cut/Paste and FIG reopen.
 
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
