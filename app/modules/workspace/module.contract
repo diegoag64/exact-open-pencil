@@ -122,8 +122,9 @@ module:
     command showMoreDiagnostics() once
     command clearDiagnostics() once
     command watchReport(shown: bool) once
-    command previewReport(note: string, includeActivity: bool) once
+    command previewReport(note: string, includeActivity: bool, email: string) once
     event reportPreview(value: string)
+    event reportEmailInvalid(value: bool)
     command setMirror(value: string) once
     event mirror(value: string)
     event footerError(value: bool)
