@@ -1638,6 +1638,53 @@ async function run(engine, origin) {
     }
     await verifyDimensions();
 
+    async function verifyAxes() {
+      await page.locator("#open-fig-file").setInputFiles(join(capture, "axes.fig"));
+      await checkRevision(0);
+      const tab = await activeId();
+      const id = await readFile(join(capture, "axes.id"), "utf8");
+      await attach("axes", tab);
+      async function position(revision, x, y) {
+        await checkRevision(revision);
+        const box = await page.evaluate(tab => window.testAgentBox(tab, true), tab);
+        assert.deepEqual(box, [x, y, 120, 80]);
+      }
+      await prompt.fill("Set X to 20, then Y to 40");
+      await button("Send").click();
+      const response = await turn("axes");
+      const horizontal = { kind: "move", id, x: 20 };
+      const vertical = { kind: "move", id, y: 40 };
+      await response.preview("x", horizontal);
+      await expect(chat).toContainText("Preview at X 20, Y 30");
+      await expect.poll(previewPixels).toBeGreaterThan(100);
+      assert.deepEqual((await state(tab)).preview.bounds, { x: 100, y: 90, width: 120, height: 80 });
+      await position(0, 90, 90);
+      await shot("x-preview");
+      await response.commit("x", horizontal);
+      await response.commit("x", horizontal);
+      await response.preview("y", vertical);
+      await expect(chat).toContainText("Preview at X 20, Y 40");
+      await expect.poll(previewPixels).toBeGreaterThan(100);
+      assert.deepEqual((await state(tab)).preview.bounds, { x: 100, y: 100, width: 120, height: 80 });
+      await position(1, 100, 90);
+      await shot("y-preview");
+      await response.commit("y", vertical);
+      await response.commit("y", vertical);
+      await response.done();
+      assert.deepEqual(await settled(tab, 1), [{ state: "completed", calls: ["committed", "committed"] }]);
+      await position(2, 100, 100);
+      await expect.poll(previewPixels).toBe(0);
+      await shot("axes-commit");
+      await button("Undo reply").click();
+      await position(4, 90, 90);
+      await shot("axes-undo");
+      await button("Restore reply").click();
+      await position(6, 100, 100);
+      await shot("axes-restore");
+      console.log("Nested X then Y, canvas bounds, grouped Undo and Restore");
+    }
+    await verifyAxes();
+
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");
   } finally {

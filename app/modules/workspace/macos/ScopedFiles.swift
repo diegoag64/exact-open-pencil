@@ -417,13 +417,14 @@ actor ScopedFileRecords {
   }
 
   enum DocumentFailure: Sendable {
-    case openFIG, drop(svg: Bool), exportSVG
+    case openFIG, saveFIG, drop(svg: Bool), exportSVG
   }
 
   func recordDocumentFailure(_ failure: DocumentFailure, in activity: ReportActivity) async throws {
     // The engine bridge provides error text, not a trusted name or code.
     let (operation, format) = switch failure {
     case .openFIG: ("open", "fig")
+    case .saveFIG: ("save", "fig")
     case .drop(let svg): ("import", svg ? "svg" : "unknown")
     case .exportSVG: ("export", "svg")
     }

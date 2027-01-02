@@ -1,3 +1,4 @@
+import { MAX_LAYOUT_LENGTH } from "@open-pencil/scene-graph/layout";
 import { appendUndoneCallsContext } from "agent-context";
 import { redactText } from "./redact.mjs";
 
@@ -24,7 +25,13 @@ function validLength(value) {
 function editIntent(intent) {
   if (typeof intent?.id !== "string" || !intent.id) return null;
   const { kind, id, x, y, width, height } = intent;
-  if (kind === "move" && Number.isFinite(x) && Number.isFinite(y)) return { kind, id, x, y };
+  if (kind === "move") {
+    if (Number.isFinite(x) && Number.isFinite(y)) return { kind, id, x, y };
+    // Single-axis updates use update_node's layoutPosition range.
+    const value = x === undefined ? y : x;
+    if ((x === undefined || y === undefined) && Number.isFinite(value) && Math.abs(value) <= MAX_LAYOUT_LENGTH)
+      return { kind, id, x, y };
+  }
   if (kind === "resize") {
     const supplied = [width, height].filter(value => value !== undefined);
     if (supplied.length && supplied.every(validLength)) return { kind, id, width, height };
@@ -109,9 +116,14 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
 
   async function applyCall(turn, { callId, type }, prior, tool, intent, signature) {
     let failure;
-    // Resolve omitted dimensions after computing the retry key. An earlier
-    // call in this reply can change the card between preview and commit.
+    // Resolve omitted geometry after computing the retry key. An earlier
+    // call in this reply can change the layer between preview and commit.
     const resize = tool === "resize";
+    const position = !resize && intent && view.movePosition(intent.id);
+    if (position) {
+      const { x = position.x, y = position.y } = intent;
+      intent = { ...intent, x, y };
+    }
     const card = resize && intent && view.cardBounds(intent.id);
     let bounds;
     if (card) {
@@ -121,7 +133,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
         intent = { ...intent, ...bounds };
       }
     }
-    const eligible = resize ? !!bounds : intent && view.canMove(intent.id);
+    const eligible = resize ? !!bounds : !!position;
     const check = resize ? view.checkResize : view.checkMove;
     const baseRevision = prior?.baseRevision ?? view.sync(-1).revision;
     if (type === "commit" && eligible && check) {

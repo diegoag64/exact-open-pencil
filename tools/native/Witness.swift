@@ -86,6 +86,7 @@ func testOnline(_ url: URL) -> URL {
 }
 
 @MainActor private var requests: [String] = []
+@MainActor private var reportDraft: ScopedFileRecords.Draft?
 @MainActor private var windowsClosed = 0
 
 @MainActor private final class DiagnosticsCompanion: AgentCompanion {
@@ -600,7 +601,9 @@ extension Board {
     print("chat diagnostics settled")
   }
 
-  private func testDocumentReport(importing: Bool) async throws {
+  private enum ReportOperation: String, CaseIterable { case `import`, export, save }
+
+  private func testDocumentReport(_ operation: ReportOperation) async throws {
     if trial.hasSuffix("-reopen") {
       open(folder.appendingPathComponent("closed.fig"))
       try await settle()
@@ -619,16 +622,25 @@ extension Board {
     try await dropDiagnosticFiles(["PRIVATE_LAYER.svg"])
     guard state?.selected?.name == "PRIVATE_LAYER", state?.dirty == true,
           state?.undo == "Drop files" else { throw Failure("Missing selected SVG: " + notice.stringValue) }
-    if importing && trial.hasSuffix("-recover") {
+    if trial.hasSuffix("-recover") {
       try await captureSVGExport(to: folder.appendingPathComponent("before.svg"))
     }
     record("before-failure")
-    if importing {
+    switch operation {
+    case .save:
+      save(to: folder.appendingPathComponent("PRIVATE_EXISTING.fig"))
+      try await settle()
+      let drafts = try await ScopedFileRecords.shared.drafts()
+      guard notice.stringValue.contains("conflict"), drafts.count == 1 else {
+        throw Failure("Expected FIG conflict and one recovery draft: " + notice.stringValue)
+      }
+      reportDraft = drafts[0]
+    case .import:
       try await dropDiagnosticFiles(["PRIVATE_PARTIAL.svg", "PRIVATE_BAD.SVG"])
       guard notice.stringValue.contains("MALFORMED_PAYLOAD") else {
         throw Failure("Expected malformed SVG: " + notice.stringValue)
       }
-    } else {
+    case .export:
       try await captureSVGExport(to: folder.appendingPathComponent("PRIVATE_EXISTING.svg"))
       guard svgExportSuggestion == "PRIVATE_LAYER.svg", notice.stringValue == ScopedFileError.conflict.localizedDescription
         else { throw Failure("Expected SVG conflict: " + notice.stringValue) }
@@ -720,10 +732,9 @@ extension Board {
   }
 
   func testOpen() {
-    let importing = trial.hasPrefix("welcome-diagnostics-import-report-")
-    if importing || trial.hasPrefix("welcome-diagnostics-export-report-") {
+    if let operation = ReportOperation.allCases.first(where: { trial.hasPrefix("welcome-diagnostics-" + $0.rawValue + "-report-") }) {
       Task {
-        do { try await testDocumentReport(importing: importing) }
+        do { try await testDocumentReport(operation) }
         catch { print("document report failed", error) }
       }
       return
@@ -10800,11 +10811,17 @@ extension Board {
   }
 
   func testSave() {
-    let recovering = trial == "welcome-diagnostics-import-report-recover"
+    let saving = trial == "welcome-diagnostics-save-report-recover"
+    let recovering = saving || trial == "welcome-diagnostics-import-report-recover"
     if recovering || trial == "welcome-diagnostics-export-report-retry" {
       Task {
         do {
           record("after-cancel")
+          if saving {
+            let drafts = try await ScopedFileRecords.shared.drafts()
+            guard let reportDraft, drafts.count == 1, drafts[0].id == reportDraft.id,
+                  drafts[0].bytes == reportDraft.bytes else { throw Failure("Changed recovery draft") }
+          }
           if recovering {
             history("undo")
             try await settle()
@@ -10820,6 +10837,9 @@ extension Board {
           saveCopy()
           try await settle()
           guard state?.dirty == false else { throw Failure("Failed to save after report") }
+          if saving {
+            guard try await ScopedFileRecords.shared.drafts().isEmpty else { throw Failure("Stale recovery draft") }
+          }
           print("document report saved")
         } catch { print("document report failed", error) }
       }

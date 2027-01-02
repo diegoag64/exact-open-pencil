@@ -109,6 +109,8 @@
 
 **Step 54.** Accept width or height alone. Resolve the other dimension from the current card. Check two calls in one reply, duplicate delivery, a stale preview after a manual resize and grouped Undo and Restore.
 
+**Step 55.** Accept X or Y alone. Read the other coordinate in the layer's parent space. Check the nested preview on the canvas, an earlier commit in the same reply, duplicate delivery, a stale proposal after a manual move and grouped Undo and Restore.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -219,4 +221,6 @@
 
 [Step 54 evidence](../evidence/0401.md#step-54-change-one-dimension) covers a width change followed by a height change. A pending call picks up the other dimension from an earlier commit in the reply. A manual resize invalidates the proposal.
 
-Next, support changing X or Y alone like the pinned `update_node`. Keep the other coordinate in the layer's parent space and check nested previews, stale calls and reply Undo. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 55 evidence](../evidence/0401.md#step-55-move-one-axis) follows a nested frame from (10, 30) to (20, 40) in two calls. Preview bounds include the parent offset. Reply Undo and Restore cover both moves.
+
+Next, combine position and size in one scoped card update like the pinned `update_node`. Check one history step and refuse the whole change if any supplied field is invalid. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.

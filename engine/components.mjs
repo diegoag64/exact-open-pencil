@@ -18,11 +18,13 @@ import {
 import { SceneGraph } from "@open-pencil/scene-graph";
 import {
   componentPropertyDefinitions, exposableInstances, exposedInstances, findComponentPropertyTargets,
-  instanceExposureIssue, resolveComponentPropertyValue,
+  instanceExposureIssue, recordAssignmentOverride, resolveComponentPropertyValue,
 } from "@open-pencil/scene-graph/components";
 import {
-  canCreateInstance, instanceLayerId, instanceLayerSource, instanceMainComponent, isInstanceLayerId, parseInstanceLayerId,
+  canCreateInstance, deleteLayerOverride, instanceLayerId, instanceLayerSource, instanceMainComponent,
+  isInstanceLayerId, parseInstanceLayerId,
 } from "@open-pencil/scene-graph/instances";
+import { assignmentOverrideField } from "@open-pencil/scene-graph/instances/overrides";
 import {
   canCreateSlot, instanceSlotFrames, isPreferredComponent, ownsSlotContent, slotLimitViolations,
   slotOwner, slotPropertyId, slotScope,
@@ -297,7 +299,51 @@ export function planLibraryEdit(graph, intent, loadPage) {
   }
 }
 
-export function editLibrary(editor, page, { kind, libraryId, assetKey, x, y }, { source, keys }) {
+// FIG assigns GUIDs to OpenPencil's prop: IDs. Updating a saved consumer
+// restores the publication IDs on definitions but leaves assignments keyed
+// by the old GUIDs. Match only a unique swap on the same bound layer.
+// Distinct FIG GUIDs can also mean the author deleted and recreated the swap.
+function librarySwaps(graph, owner) {
+  const properties = owner.componentPropertyDefinitions;
+  const swaps = new Map();
+  for (const def of properties) {
+    if (def.type !== "INSTANCE_SWAP" || properties.some(other => other !== def && other.name === def.name)) continue;
+    const layers = componentPropertySources(graph, owner.id, def.id).map(({ node }) => node.id);
+    swaps.set(def.name, { id: def.id, layers });
+  }
+  return { ids: new Set(properties.map(def => def.id)), swaps };
+}
+
+function moveSwapAssignment(graph, instance, from, to) {
+  const assignments = instance.componentPropertyAssignments;
+  if (!Object.hasOwn(assignments, from) || Object.hasOwn(assignments, to)) return;
+  const { [from]: value, ...rest } = assignments;
+  graph.updateNode(instance.id, { componentPropertyAssignments: { ...rest, [to]: value } });
+  if (deleteLayerOverride(graph, instance, assignmentOverrideField(from)))
+    recordAssignmentOverride(graph, instance.id, to);
+}
+
+function updateDefinitions(graph, source, keys, selected) {
+  const previous = selected.map(owner => [owner, librarySwaps(graph, owner)]);
+  updateLibraryDefinitions(graph, source, { assetKeys: keys });
+  for (const [owner, before] of previous) {
+    if (!before.swaps.size) continue;
+    const current = librarySwaps(graph, owner);
+    const components = owner.type === "COMPONENT_SET" ? getComponentSetVariants(graph, owner.id) : [owner];
+    for (const [name, old] of before.swaps) {
+      const next = current.swaps.get(name);
+      if (!next || current.ids.has(old.id) || before.ids.has(next.id)) continue;
+      if (!/^0:\d+$/.test(old.id) || !next.id.startsWith("prop:")) continue;
+      if (!next.layers.some(id => old.layers.includes(id))) continue;
+      for (const component of components) {
+        for (const instance of graph.getInstances(component.id))
+          moveSwapAssignment(graph, instance, old.id, next.id);
+      }
+    }
+  }
+}
+
+export function editLibrary(editor, page, { kind, libraryId, assetKey, x, y }, { source, keys, selected }) {
   if (kind === "libraryInsert") {
     return editor.recordEdit({ label: "Insert library asset", selection: "restore" }, () => {
       const { componentId } = editor.updateEnabledLibraries(() => materializeLibraryAsset(editor.graph, source, assetKey));
@@ -310,7 +356,7 @@ export function editLibrary(editor, page, { kind, libraryId, assetKey, x, y }, {
   editor.recordEdit({ label: disconnect ? "Disconnect library" : "Update library assets", selection: "keep" },
     () => editor.updateEnabledLibraries(bindings => {
       if (disconnect) bindings.set(libraryId, { ...bindings.get(libraryId), enabled: false });
-      else updateLibraryDefinitions(editor.graph, source, { assetKeys: keys });
+      else updateDefinitions(editor.graph, source, keys, selected);
     }));
 }
 
