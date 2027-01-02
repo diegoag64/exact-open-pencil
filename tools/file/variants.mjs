@@ -33,9 +33,12 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       await tab.getByRole("link", { name: "Download FIG" }).click();
       await (await download).saveAs(capture + "/" + copyName(name));
     };
-    const reopen = async (revision, name) => {
+    const saveCopy = async (revision, name) => {
       await save(revision);
       await downloadCopy(name);
+    };
+    const reopen = async (revision, name) => {
+      await saveCopy(revision, name);
       await tab.getByTestId("close").click();
       await open(copyName(name));
     };
@@ -574,23 +577,28 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
           await tab.screenshot({ path });
         }
       };
-      const changeDefault = async (before, after, revision, name, capturePath) => {
+      const changeDefault = async (before, after, revision, name, capturePath, customChoices) => {
         // After importing the matching default, Basic remains assigned in
         // the inspector while the children follow the source until reopen.
         const followsDefault = before === "Basic";
+        const resetCount = customChoices ? cardNames.length : undefined;
         await select("Cards");
         await otherPicker.selectOption({ label: after });
         await ready(revision);
-        await checkDefault(after, followsDefault);
+        await checkDefault(after, followsDefault, resetCount, customChoices);
         await tab.getByTestId("undo").click();
         await ready(revision + 1);
-        await checkDefault(before);
+        await checkDefault(before, false, resetCount, customChoices);
         await tab.getByTestId("redo").click();
         await ready(revision + 2);
-        await checkDefault(after, followsDefault);
+        await checkDefault(after, followsDefault, resetCount, customChoices);
         if (followsDefault && other) await capture(process.env.PENCIL_AGAIN_LIVE_PNG);
+        if (customChoices && other) {
+          await select("Cards");
+          await capture(process.env.PENCIL_AFTER_CUSTOM_LIVE_PNG);
+        }
         await reopen(revision + 2, name + "-" + (other ?? "inherited"));
-        await checkDefault(after);
+        await checkDefault(after, false, customChoices ? 0 : undefined, customChoices);
         await capture(capturePath);
       };
       await checkDefault("Premium");
@@ -633,8 +641,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       // Keep the Reset copy for the previous comparison, but edit the live
       // cards before import can replace their Premium children with Basic.
       const resetCopy = "reset-premium-" + (other ?? "inherited");
-      await save(revision);
-      await downloadCopy(resetCopy);
+      await saveCopy(revision, resetCopy);
       let choices = { light: other, dark: "Basic" };
       for (const variant of other ? ["Light", "Dark"] : ["Dark"]) {
         const next = { ...choices, [variant.toLowerCase()]: "Custom" };
@@ -655,7 +662,14 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
         await select("Dark explicit");
         await capture(process.env.PENCIL_CUSTOM_REDO_PNG);
       }
-      await reopen(revision, "custom-" + (other ?? "inherited"));
+      // Preserve the Custom download, then change the default on the same
+      // live cards before opening either saved version.
+      const customCopy = "custom-" + (other ?? "inherited");
+      await saveCopy(revision, customCopy);
+      await changeDefault("Premium", "Basic", revision + 1, "after-custom",
+        other ? process.env.PENCIL_AFTER_CUSTOM_REOPEN_PNG : process.env.PENCIL_AFTER_CUSTOM_INHERITED_PNG, choices);
+      await tab.getByTestId("close").click();
+      await open(copyName(customCopy));
       await checkDefault("Premium", false, 0, choices);
       if (other) await capture(process.env.PENCIL_CUSTOM_REOPEN_PNG);
       await tab.getByTestId("close").click();
@@ -664,7 +678,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       if (other) await capture(process.env.PENCIL_RESET_REOPEN_PNG);
       await tab.getByTestId("close").click();
     }
-    console.log("Passed moved swaps, Reset, Other defaults and overrides, history and FIG reopen", engine, browser.version());
+    console.log("Passed moved swaps, Reset, Other default after Custom, history and FIG reopen", engine, browser.version());
 
     await open(copyName("shared-swap"));
     const switched = {};
