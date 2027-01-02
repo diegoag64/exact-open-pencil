@@ -624,6 +624,23 @@ function layerRows(row) {
   return [row, ...children.flatMap(layerRows)];
 }
 
+// Resolve peer selections once per page snapshot, not once per pointer sample.
+const roomLayers = new WeakMap();
+function roomLayerIndex(rows) {
+  let layers = roomLayers.get(rows);
+  if (!layers) {
+    layers = new Map();
+    for (const root of rows) {
+      if (root.hidden) continue;
+      for (const row of layerRows(root)) {
+        if (!row.hidden) layers.set(row.id, row);
+      }
+    }
+    roomLayers.set(rows, layers);
+  }
+  return layers;
+}
+
 function layerTree(rows, pageId, collapsed) {
   const items = [];
   const walk = (list, parentId, depth) => {
@@ -1753,6 +1770,7 @@ class Workspace {
                 <button class="close-pane">×</button>
               </div>
               <div class="comment-layer"><div></div></div>
+              <svg class="room-selections" aria-hidden="true"></svg>
               <div class="room-cursors" aria-hidden="true"></div>
               <svg class="guides" aria-hidden="true"></svg>
               <canvas tabindex="0"></canvas>
@@ -2192,6 +2210,7 @@ class Workspace {
       const canvas = section.querySelector("canvas");
       const pane = { section, activate, zoom, map: section.querySelector(".minimap"), canvas,
         pins: section.querySelector(".comment-layer > div"), cursors: section.querySelector(".room-cursors"),
+        selections: section.querySelector(".room-selections"),
         behaviourOverlay: section.querySelector(".behaviour-overlay") };
       const overlay = pane.behaviourOverlay;
       overlay.onpointerdown = event => {
@@ -7485,7 +7504,10 @@ class Workspace {
     room.dispose?.();
     delete tab.room;
     if (this.tabs.get(this.active) === tab)
-      for (const pane of this.panes) pane.cursors.replaceChildren();
+      for (const pane of this.panes) {
+        pane.cursors.replaceChildren();
+        pane.selections.replaceChildren();
+      }
   }
   renderRoom() {
     const tab = this.tabs.get(this.active);
@@ -8134,31 +8156,47 @@ class Workspace {
     if (!tab?.room?.listener || !this.state) return;
     const viewport = this.roomViewport();
     if (!viewport) return;
-    const pageId = this.state.page;
-    const key = JSON.stringify([pageId, viewport]);
+    const { page: pageId, selection } = this.state;
+    const key = JSON.stringify([pageId, viewport, selection]);
     if (force || tab.room.viewportKey !== key) {
       tab.room.viewportKey = key;
-      this.sendRoom(tab, "roomSetViewport", { viewport, pageId });
+      this.sendRoom(tab, "roomSetViewport", { viewport, pageId, selection });
     }
   }
   renderRoomCursors(pane, index, peers) {
-    const { cursors, canvas } = pane;
+    const { cursors, selections, canvas } = pane;
     if (!peers?.length || !pane.section.isConnected || !pane.scale || this.state.tour ||
         this.presentation?.activePane === index || this.stagedSlide(index, true)) {
       if (cursors.firstChild) cursors.replaceChildren();
+      if (selections.firstChild) selections.replaceChildren();
       return;
     }
-    const page = (this.state.panePages?.[index] ?? this.state).page;
+    const { page, rows } = this.state.panePages?.[index] ?? this.state;
     const preview = this.panPreview(pane);
     const scale = preview?.zoom ?? pane.scale;
     const left = preview?.left ?? pane.left, top = preview?.top ?? pane.top;
     const width = canvas.clientWidth, height = canvas.clientHeight;
-    cursors.style.height = height + "px";
+    cursors.style.height = selections.style.height = height + "px";
     // Keep pointer sizes in CSS pixels and reuse the labels during motion.
-    let count = 0;
+    let count = 0, borders = 0;
     for (const { presence } of peers) {
-      const { cursor, pageId, name, color } = presence;
+      const { cursor, pageId, name, color, selection } = presence;
       if (!cursor || pageId !== page) continue;
+      const tint = color ? `rgb(${color.r * 255} ${color.g * 255} ${color.b * 255})` : "#1764c0";
+      // The selected layer can still be visible when the pointer is offscreen.
+      for (const id of new Set(selection)) {
+        const row = roomLayerIndex(rows).get(id);
+        if (!row) continue;
+        let path = selections.children[borders++];
+        if (!path) {
+          path = document.createElementNS(selections.namespaceURI, "path");
+          selections.append(path);
+        }
+        const axes = row.axes ? ` matrix(${row.axes.join(" ")})` : "";
+        path.setAttribute("transform", `translate(${left} ${top}) scale(${scale}) translate(${row.x} ${row.y})${axes}`);
+        path.setAttribute("d", `M0 0H${row.width}V${row.height}H0Z`);
+        path.setAttribute("stroke", tint);
+      }
       const x = left + cursor.x * scale, y = top + cursor.y * scale;
       if (x < 0 || x >= width || y < 0 || y >= height) continue;
       let mark = cursors.children[count++];
@@ -8169,12 +8207,13 @@ class Workspace {
       }
       const label = mark.firstChild;
       if (label.textContent !== name) label.textContent = name;
-      mark.style.setProperty("--peer-color", color ? `rgb(${color.r * 255} ${color.g * 255} ${color.b * 255})` : "#1764c0");
+      mark.style.setProperty("--peer-color", tint);
       mark.style.transform = `translate(${x}px, ${y}px)`;
       label.style.transform = `translateX(min(0px, calc(${width - x - 10}px - 100%)))`;
       label.style.top = y + 30 > height ? "-18px" : "12px";
     }
     while (cursors.childElementCount > count) cursors.lastChild.remove();
+    while (selections.childElementCount > borders) selections.lastChild.remove();
   }
   publishRoomCursor(pane, event, preview = this.panPreview(pane)) {
     const tab = this.tabs.get(this.active), room = tab?.room;
@@ -13006,7 +13045,7 @@ class Workspace {
       }
     }
     const room = this.tabs.get(this.active)?.room;
-    if (room || pane.cursors.firstChild) this.renderRoomCursors(pane, index, room?.peers);
+    if (room || pane.cursors.firstChild || pane.selections.firstChild) this.renderRoomCursors(pane, index, room?.peers);
     const comments = room?.comments;
     if (comments || pane.pinState) this.renderCommentPins(pane, index, slide ? undefined : comments);
     const guideOverlay = canvas.previousElementSibling;

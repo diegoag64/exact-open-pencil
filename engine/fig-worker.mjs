@@ -105,7 +105,8 @@ function attachRoom(module, { roomId, seed, guestName }, port) {
 const roomActions = {
   roomSetGuestName: (room, data) => room.setGuestName(data.name),
   roomSetCursor: (room, data) => room.setCursor(data.point, data.pageId),
-  roomSetViewport: (room, data) => room.setViewport(data.viewport, data.pageId, { localInteraction: false }),
+  roomSetViewport: (room, data) => room.setViewport(data.viewport, data.pageId,
+    { localInteraction: false, selection: data.selection }),
   roomFollowPeer: (room, data) => room.followPeer(data.peerId),
   roomUnfollow: room => room.unfollow(),
   roomSetBackgrounded: (room, data) => room.setBackgrounded(data.backgrounded),
