@@ -24,7 +24,7 @@
 <rect x="1094" y="146" width="314" height="40" fill="#555"/>
 <text x="1251" y="174" font-size="23" text-anchor="middle" font-weight="600">linked evidence</text>
 <rect x="1408" y="146" width="244" height="40" fill="#497ee8"/>
-<text x="1530" y="174" font-size="23" text-anchor="middle" font-weight="600">1,525 references</text>
+<text x="1530" y="174" font-size="23" text-anchor="middle" font-weight="600">1,526 references</text>
 <text x="32" y="265" font-size="27" >Verified properties*: 88.46% (138/156)</text>
 <text x="32" y="315" font-size="27" >Local editor: 75.00% (21/28)</text>
 <g transform="translate(27 332)">
@@ -100,52 +100,52 @@
 <text x="878" y="315" font-size="27" >Design systems &amp; integrations: 94.92% (112/118)</text>
 <g transform="translate(873 332)">
 <title>Rooms · Active · 100.00% (66/66) · 69 links</title>
-<rect width="219" height="205" fill="#72767e"/>
-<rect width="219" height="205" fill="#509c4c"/>
-<rect width="219" height="205" fill="url(#grid5)"/>
+<rect width="217" height="206" fill="#72767e"/>
+<rect width="217" height="206" fill="#509c4c"/>
+<rect width="217" height="206" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Rooms</text>
 </g>
-<g transform="translate(1096 332)">
-<title>Variables · Active · 100.00% (1/1) · 55 links</title>
-<rect width="173" height="205" fill="#72767e"/>
-<rect width="173" height="205" fill="#509c4c"/>
-<rect width="173" height="205" fill="url(#grid5)"/>
-<text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Variables</text>
-</g>
-<g transform="translate(873 541)">
-<title>Components · Active · 0.00% (0/1) · 55 links</title>
-<rect width="138" height="257" fill="#72767e"/>
-<rect width="138" height="0" fill="#509c4c"/>
-<rect width="138" height="257" fill="url(#grid5)"/>
+<g transform="translate(1094 332)">
+<title>Components · Active · 0.00% (0/1) · 56 links</title>
+<rect width="176" height="206" fill="#72767e"/>
+<rect width="176" height="0" fill="#509c4c"/>
+<rect width="176" height="206" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Components</text>
 </g>
-<g transform="translate(1015 541)">
+<g transform="translate(873 542)">
+<title>Variables · Active · 100.00% (1/1) · 55 links</title>
+<rect width="138" height="256" fill="#72767e"/>
+<rect width="138" height="256" fill="#509c4c"/>
+<rect width="138" height="256" fill="url(#grid5)"/>
+<text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Variables</text>
+</g>
+<g transform="translate(1015 542)">
 <title>Motion · Active · 0.00% (0/1) · 49 links</title>
-<rect width="254" height="126" fill="#72767e"/>
-<rect width="254" height="0" fill="#509c4c"/>
-<rect width="254" height="126" fill="url(#grid7)"/>
+<rect width="255" height="126" fill="#72767e"/>
+<rect width="255" height="0" fill="#509c4c"/>
+<rect width="255" height="126" fill="url(#grid7)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Motion</text>
 </g>
-<g transform="translate(1015 671)">
+<g transform="translate(1015 672)">
 <title>Agents · Active · 0.00% (0/1) · 48 links</title>
-<rect width="254" height="127" fill="#72767e"/>
-<rect width="254" height="0" fill="#509c4c"/>
-<rect width="254" height="127" fill="url(#grid7)"/>
+<rect width="255" height="126" fill="#72767e"/>
+<rect width="255" height="0" fill="#509c4c"/>
+<rect width="255" height="126" fill="url(#grid7)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Agents</text>
 </g>
-<g transform="translate(1273 332)">
+<g transform="translate(1274 332)">
 <title>Diagnostics · Active · 97.67% (42/43) · 42 links</title>
 <rect width="139" height="231" fill="#72767e"/>
 <rect width="139" height="226" fill="#509c4c"/>
 <rect width="139" height="231" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600" textLength="125" lengthAdjust="spacingAndGlyphs">Diagnostics</text>
 </g>
-<g transform="translate(1416 332)">
+<g transform="translate(1417 332)">
 <title>Boards + specs · Active · 0.00% (0/1) · 16 links</title>
-<rect width="140" height="231" fill="#72767e"/>
-<rect width="140" height="0" fill="#509c4c"/>
-<rect width="140" height="231" fill="url(#grid5)"/>
-<text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600" textLength="126" lengthAdjust="spacingAndGlyphs">Boards + specs</text>
+<rect width="139" height="231" fill="#72767e"/>
+<rect width="139" height="0" fill="#509c4c"/>
+<rect width="139" height="231" fill="url(#grid5)"/>
+<text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600" textLength="125" lengthAdjust="spacingAndGlyphs">Boards + specs</text>
 </g>
 <g transform="translate(1560 332)">
 <title>Exports · Active · 100.00% (1/1) · 12 links</title>
@@ -154,18 +154,18 @@
 <rect width="139" height="231" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Exports</text>
 </g>
-<g transform="translate(1273 567)">
+<g transform="translate(1274 567)">
 <title>Automation · Active · 100.00% (1/1) · 5 links</title>
 <rect width="139" height="231" fill="#72767e"/>
 <rect width="139" height="231" fill="#509c4c"/>
 <rect width="139" height="231" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Automation</text>
 </g>
-<g transform="translate(1416 567)">
+<g transform="translate(1417 567)">
 <title>Formats · Active · 100.00% (1/1) · 3 links</title>
-<rect width="140" height="231" fill="#72767e"/>
-<rect width="140" height="231" fill="#509c4c"/>
-<rect width="140" height="231" fill="url(#grid5)"/>
+<rect width="139" height="231" fill="#72767e"/>
+<rect width="139" height="231" fill="#509c4c"/>
+<rect width="139" height="231" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Formats</text>
 </g>
 <g transform="translate(1560 567)">

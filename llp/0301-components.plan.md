@@ -181,4 +181,6 @@ Controls caught skipped edits, lost assignments and swaps, incorrect inherited c
 
 [Step 55 evidence](../evidence/0301.md#step-55-change-other-default-after-custom) changes Other Default from Premium to Basic before reopening the Custom copy. Light and Dark inherited children follow Basic, Undo restores Premium and Redo restores Basic. Custom assignments and swaps survive throughout. The session and FIG copies matched pinned Core on 24 paths. The full `0301/components` claim stays `unmeasured`.
 
-Next, delete the shared Other property after the change to Basic. Compare the remaining children, links, assignments and swap overrides with Core through Undo, Redo and FIG reopen. Check that Badge stays intact on Light.
+[Step 56 evidence](../evidence/0301.md#step-56-delete-other-after-changing-its-default-to-basic) deletes Other on Cards after changing its default to Basic. Both links and all Other assignments disappear. The layer swaps still show Custom or Special, inherited children stay Basic and Light keeps its separate Badge property. Undo restores Other and Redo removes it again. All 24 paths and their FIG copies match pinned Core. The full `0301/components` claim stays `unmeasured`.
+
+Next, reset the explicit Light and Dark cards after deleting Other, before reopening. Compare the unbound swaps and the surviving Badge assignment with Core through Undo, Redo and FIG reopen. Keep the untouched cards as controls.
