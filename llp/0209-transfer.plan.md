@@ -356,12 +356,16 @@ refuse the whole batch.
 [Step 49 local uniform background blur radii](../evidence/0209.md#step-49)
 keeps direct and scaled FLOAT bindings editable after Kiwi Paste.
 Mode changes and FIG reopen match pinned Core. Six backdrop samples
-match Core after Paste, Redo and a radius edit. A progressive blur
-with a bound radius still refuses the whole selection.
+match Core after Paste, Redo and a radius edit.
 
-Step 50 will compare local variable-bound progressive background blur
-with pinned Core. Check the ramp endpoints and start radius through
-Kiwi, mode changes and FIG reopen, then sample both ends after an edit.
+[Step 50 local progressive background blur radii](../evidence/0209.md#step-50)
+keeps the end radius editable through Kiwi, mode changes and FIG reopen.
+The start radius and both offsets survive. Packaged Chromium matches
+Core at both ramp endpoints before and after an edit.
+
+Step 51 will compare progressive foreground blur with pinned Core
+through Kiwi, Cut, Paste and FIG reopen. Sample the layer edge at both
+ramp endpoints and check that the background stays sharp.
 
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service

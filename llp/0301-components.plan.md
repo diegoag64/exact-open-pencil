@@ -179,4 +179,6 @@ Controls caught a skipped Reset, incorrect assignments and children, and lost na
 
 Controls caught skipped edits, lost assignments and swaps, incorrect inherited children and incorrect history and FIG results. The full `0301/components` claim stays `unmeasured`.
 
-Next, change Other Default from Premium to Basic after the Custom edits and before reopening. Compare both variants’ explicit and inherited children, assignments and swap overrides with Core through Undo, Redo and FIG reopen.
+[Step 55 evidence](../evidence/0301.md#step-55-change-other-default-after-custom) changes Other Default from Premium to Basic before reopening the Custom copy. Light and Dark inherited children follow Basic, Undo restores Premium and Redo restores Basic. Custom assignments and swaps survive throughout. The session and FIG copies matched pinned Core on 24 paths. The full `0301/components` claim stays `unmeasured`.
+
+Next, delete the shared Other property after the change to Basic. Compare the remaining children, links, assignments and swap overrides with Core through Undo, Redo and FIG reopen. Check that Badge stays intact on Light.

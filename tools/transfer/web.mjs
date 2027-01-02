@@ -173,6 +173,7 @@ try {
   else if (mode === "--effect-dependencies") await verifyEffect("drop-shadow", true);
   else if (mode === "--bound-foreground-blur") await verifyEffect("foreground-blur");
   else if (mode === "--bound-background-blur") await verifyEffect("background-blur");
+  else if (mode === "--bound-progressive-background-blur") await verifyEffect("progressive-background-blur");
   else if (["--effect-style", "--shadow-radius", "--scaled-shadow-radius", "--shadow-offsets", "--shadow-spread",
     "--shadow-color", "--bound-effect-style"].includes(mode))
     await verifyEffect("drop-shadow");
@@ -635,21 +636,20 @@ try {
   async function verifyEffect(kind, refuseDependencies = false) {
     const styled = mode === "--effect-style" || mode === "--bound-effect-style";
     const scale = mode === "--scaled-shadow-radius" ? 4 : 1;
-    const bound = mode === "--shadow-radius" || scale !== 1 ||
-      mode === "--bound-foreground-blur" || mode === "--bound-background-blur";
+    const bound = mode === "--shadow-radius" || scale !== 1 || mode === `--bound-${kind}`;
     const offsets = mode === "--shadow-offsets";
     const spread = mode === "--shadow-spread";
     const color = mode === "--shadow-color" || mode === "--bound-effect-style";
     const inner = kind === "inner-shadow", blur = kind === "foreground-blur";
-    const background = kind === "background-blur";
-    const initialRadius = blur || background ? 16 : 4 / scale;
+    const progressive = kind === "progressive-background-blur";
+    const background = progressive || kind === "background-blur";
+    const initialRadius = progressive ? 26 : blur || background ? 16 : 4 / scale;
     const editedRadius = blur || background ? 40 : 32 / scale;
     const radiusName = blur || background ? "Blur radius" : "Shadow radius";
-    const progressive = kind === "progressive-background-blur";
     const glass = kind === "glass";
     const noise = kind === "noise";
     const texture = kind === "texture";
-    const backdrop = glass || progressive || background;
+    const backdrop = glass || background;
     const inFrame = backdrop || noise || texture;
     const name = `${kind}.fig`;
     const layerName = texture ? "Texture rectangle" : noise ? "Noise rectangle" : glass ? "Glass rectangle" :
@@ -686,7 +686,7 @@ try {
         effects: [{ type: "${glass ? "GLASS" : backdrop ? "BACKGROUND_BLUR" : kind.toUpperCase().replace("-", "_")}",
           color: ${noise} ? { r: 0, g: 0, b: 0, a: 1 } : { r: 0.875, g: 0.125, b: 0.25, a: 1 },
           offset: { x: ${inner || blur || inFrame ? 0 : 24}, y: ${blur || inFrame ? 0 : 20} },
-          radius: ${glass || noise ? 0 : texture ? 8 : progressive ? 26 : blur || backdrop ? 16 : 4},
+          radius: ${glass || noise ? 0 : texture ? 8 : blur || background ? initialRadius : 4},
           spread: 0, visible: true, blendMode: "NORMAL",
           showShadowBehindNode: false,
           ...(${glass} ? { glass: { refraction: 1, depth: 40, lightAngle: 0, lightIntensity: 0, dispersion: 0 } } : {}),
@@ -788,7 +788,8 @@ try {
     await expect(layer(original)).toHaveCount(0);
     const backdropPixels = () => canvas.evaluate((element, progressive) => {
       const ctx = element.getContext("2d");
-      const points = progressive ? [[106, 60], [114, 60], [106, 120], [114, 120], [106, 30], [114, 30]]
+      // The ramp runs from 25% to 75% of the 100 px layer at y = 40.
+      const points = progressive ? [[106, 65], [114, 65], [106, 115], [114, 115], [106, 30], [114, 30]]
         : [[106, 90], [114, 90], [106, 30], [114, 30], [65, 90], [155, 90]];
       return points.map(([x, y]) => {
         const point = new DOMPoint(x, y).matrixTransform(ctx.getTransform());
@@ -796,9 +797,9 @@ try {
       });
     }, progressive);
     const sharpBackdrop = [0, 255, 0, 255, 0, 255];
-    // Pinned Core's 1× frame export at radii 16 and 40 (0209 Step 49).
-    const initialBackdrop = [81, 191, 0, 255, 3, 255];
-    const editedBackdrop = [109, 155, 0, 255, 3, 255];
+    // Pinned Core's 1× frame exports for uniform and progressive blur (0209 Steps 49–50).
+    const initialBackdrop = progressive ? [3, 255, 94, 173, 0, 255] : [81, 191, 0, 255, 3, 255];
+    const editedBackdrop = progressive ? [3, 255, 104, 161, 0, 255] : [109, 155, 0, 255, 3, 255];
     const glassPixels = () => canvas.evaluate(element => {
       const ctx = element.getContext("2d");
       const origin = new DOMPoint(24, 128).matrixTransform(ctx.getTransform());
@@ -813,11 +814,6 @@ try {
       const diffs = red.map((value, i) => Math.abs(value - glassReference[i]));
       return [Math.max(...diffs) <= 6, Math.sqrt(diffs.reduce((sum, diff) => sum + diff ** 2, 0) / diffs.length) <= 2];
     }).toEqual([true, true]);
-    const verifyProgressiveBackdrop = () => expect.poll(async () => {
-      const [topLeft, topRight, bottomLeft, bottomRight, outsideLeft, outsideRight] = await backdropPixels();
-      return [topRight - topLeft > 220, bottomRight - bottomLeft < 180 && bottomRight > bottomLeft,
-        outsideLeft === 0 && outsideRight === 255];
-    }).toEqual([true, true, true]);
     if (inFrame) {
       if (glass) await expect.poll(glassPixels).toEqual(bareStripes);
       else if (noise || texture) await verifyBareGrain();
@@ -837,14 +833,13 @@ try {
       if (noise || texture) await verifyGrain();
       else await verifyGlass();
     }
-    if (progressive) await verifyProgressiveBackdrop();
     if (background) await expect.poll(backdropPixels).toEqual(initialBackdrop);
     await canvas.press(mod + "+z");
     assert.equal((await snapshot(3)).children, frame ?? "");
     await expect(layer(replacement)).toHaveCount(0);
     if (glass) await expect.poll(glassPixels).toEqual(bareStripes);
     if (noise || texture) await verifyBareGrain();
-    if (progressive || background) await expect.poll(backdropPixels).toEqual(sharpBackdrop);
+    if (background) await expect.poll(backdropPixels).toEqual(sharpBackdrop);
     await canvas.press(mod + "+Shift+z");
     assert.equal((await snapshot(4)).selection, replacement);
     const [x, y] = inFrame ? [] : await Promise.all(["X", "Y"].map(name =>
@@ -853,7 +848,6 @@ try {
     await expect(board).toHaveAttribute("data-selection", "");
     if (glass) await verifyGlass();
     else if (noise || texture) await verifyGrain();
-    else if (progressive) await verifyProgressiveBackdrop();
     else if (background) await expect.poll(backdropPixels).toEqual(initialBackdrop);
     else await expect.poll(() => canvas.evaluate((element, [x, y, inner, blur]) => {
       const ctx = element.getContext("2d");

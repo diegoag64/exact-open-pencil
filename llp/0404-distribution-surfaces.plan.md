@@ -4,7 +4,7 @@
 **Status:** Active
 **Source:** `packages/embed/src`, `src/app/embed`, `src/app/document/io/embedder.ts`, `src/app/document/io/read.ts`, `src/views/WorkspaceView.vue`, `src/views/embed/EmbedView.vue`, `src/views/widget`, `src/service-worker`, `vite/pwa.ts`, `src/app/shell/updater/web.ts`, `tests/integration/cloud/service-worker.test.ts`, `tests/app/shell/updater/web.test.ts`, `packages/feedback/src`, `src/app/telemetry`, `src/app/diagnostics`, `src/app/ai/chat/session.ts`, `src/app/shell/ui.ts`, `tests/app/diagnostics`, `src/app/usage`, `src/app/reports`, `src/app/metrics`, `src/app/campaigns`, `src/app/donation`, `src/app/shell/menu/help.ts`, `src/components/settings`, `desktop/src/system/env.rs`, `packages/embed/tests/port.test.ts`, `packages/feedback/tests`
 **Related:** LLP 0202
-**Governs:** `engine/diagnostics-settings.mjs`, `engine/diagnostics-runtime.mjs`, `engine/diagnostics-tool.mjs`, `engine/agent-edits.mjs`, `engine/agent-host.mjs`, `engine/diagnostics-macos.mjs`, `engine/mac-host.mjs`, `engine/embed-protocol.mjs`, `engine/embed-port.mjs`, `engine/widget/`, `engine/fig-worker.mjs`, `engine/fig-document.mjs`, `tools/widget.py`, `tools/embed.py`, `tools/embed/`, `app/app.contract`, `app/modules/workspace/module.contract`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/Engine.swift`, `app/modules/workspace/macos/ScopedFiles.swift`, `app/modules/workspace/macos/Workspace.swift`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/updates.mjs`, `tools/native.py`, `tools/native/Witness.swift`, `tools/file.py`, `tools/file/service-worker.js`, `tools/offline.py`, `tools/file/offline.mjs`, `tools/diagnostics.mjs`, `tools/diagnostics/`
+**Governs:** `engine/report-preview.mjs`, `engine/diagnostics-settings.mjs`, `engine/diagnostics-runtime.mjs`, `engine/diagnostics-tool.mjs`, `engine/agent-edits.mjs`, `engine/agent-host.mjs`, `engine/diagnostics-macos.mjs`, `engine/mac-host.mjs`, `engine/embed-protocol.mjs`, `engine/embed-port.mjs`, `engine/widget/`, `engine/fig-worker.mjs`, `engine/fig-document.mjs`, `tools/widget.py`, `tools/embed.py`, `tools/embed/`, `app/app.contract`, `app/modules/workspace/module.contract`, `app/modules/workspace/web/locale.mjs`, `app/modules/workspace/macos/Board.swift`, `app/modules/workspace/macos/Engine.swift`, `app/modules/workspace/macos/ScopedFiles.swift`, `app/modules/workspace/macos/Workspace.swift`, `app/modules/workspace/web/index.mjs`, `app/modules/workspace/web/updates.mjs`, `tools/native.py`, `tools/native/Witness.swift`, `tools/file.py`, `tools/file/service-worker.js`, `tools/offline.py`, `tools/file/offline.mjs`, `tools/diagnostics.mjs`, `tools/diagnostics/`
 
 ## Properties
 
@@ -50,6 +50,7 @@
 | `0404/web-tool-diagnostics` | Web Settings records each executed move once. Success and no change are info, refusals and network failures are warnings, and internal failures are errors. Private fields, previews, duplicate commits, undo, restore and calls while disabled across windows and reload add no data. The workspace sink stays silent. (Step 36) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/native-tool-diagnostics` | AppKit records a committed move and a no-op as info, refusals and network errors as warnings and internal errors as errors. Settings shows only classified fields across relaunch. Previews, duplicate deliveries, reply undo and restore, stale replies and calls during opt-out add nothing. The synthetic HTTP sink stays silent. (Step 37) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/web-report-preview` | Web Settings previews a local problem note with the latest 50 retained synthetic runtime errors from this window at open, oldest first. Exclusion omits activity, Cancel and Escape discard the draft, and a fresh preview respects a clear in another window. Error text, stacks and identifiers stay out of the preview and the sink stays silent. (Step 38) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
+| `0404/native-report-preview` | AppKit Settings previews the latest 50 retained runtime errors from this window at open, oldest first, with only their source attribute. Exclusion omits activity. Cancel and Escape discard the draft and return focus. Clear and relaunch prevent stale activity on reopening. The native request sink stays silent. (Step 39) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -446,7 +447,14 @@ The baseline had no preview. The replay checks inclusion, exclusion,
 cancel, reopen, opt-out and cross-window clearing against Step 2's
 silent sink. Hostless verify and governs retain Step 37's findings.
 
-Next open step (Step 39) is the local AppKit report preview. Use
-synthetic background events to compare the opening snapshot, activity
-toggle and cancellation with Step 38. Check that clearing a log
-and relaunching cannot bring events back into a draft.
+Step 39, [Local AppKit report preview](../evidence/0404.md#step-39-local-appkit-report-preview),
+connects the same dialog and pinned builder to background AppKit.
+Each board keeps its own recent activity and checks retained event
+IDs when the preview opens. The replay compares synthetic events
+with the JSON, excludes later and other recorders' events, checks
+focus and discards drafts across cancellation, clear and relaunch.
+
+Next open step (Step 40) is optional contact in the web preview.
+Compare blank, malformed and valid synthetic addresses against
+the pinned report dialog. Check reset, cancellation and the silent
+sink with only reserved example addresses.
