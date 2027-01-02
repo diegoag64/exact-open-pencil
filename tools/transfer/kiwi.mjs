@@ -2368,6 +2368,7 @@ async function localFillStyle({ line, gradient = false } = {}) {
       await refuse([...reference.nodes, definition], "MALFORMED_PAYLOAD");
       if (gradient) {
         for (const mutate of [
+          paint => { paint.color.r = NaN; },
           paint => { paint.stops = []; },
           paint => { paint.stops[1].position = Infinity; },
           paint => { paint.stops[1].position = -0.125; },
@@ -2390,7 +2391,22 @@ async function localFillStyle({ line, gradient = false } = {}) {
       ]) {
         await refuse(reference.nodes.map(node => node === record ? { ...node, ...patch } : node));
       }
-      await paste(html);
+      if (gradient && line) {
+        // Kiwi gradients can omit the base color on both the definition and its users.
+        const nodes = structuredClone(reference.nodes);
+        for (const node of nodes) {
+          for (const paint of [...(node.fillPaints ?? []), ...(node.strokePaints ?? [])]) {
+            if (paint.type === "GRADIENT_LINEAR") delete paint.color;
+          }
+        }
+        const payload = encodeFigmaClipboard(nodes, reference.blobs, 41);
+        const imported = new SceneGraph();
+        importClipboardNodes(nodes, imported, imported.getPages()[0].id, 0, 0, reference.blobs);
+        check(imported, initial);
+        await paste(payload);
+      } else {
+        await paste(html);
+      }
       const styleId = check(doc, initial);
       assert.notEqual(styleId, style.source.id);
       send({ kind: "undo" });

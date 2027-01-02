@@ -478,8 +478,8 @@ function stylePaints(fills, keys = wirePaintKeys) {
 
 function validateWireStylePaints(fills) {
   if (fills?.length === 1 && fills[0].type === "GRADIENT_LINEAR") {
-    const { stops, transform, ...fill } = fills[0];
-    stylePaints([{ ...fill, gradientStops: stops, gradientTransform: transform }]);
+    const { stops, transform, color = BLACK, ...fill } = fills[0];
+    stylePaints([{ ...fill, color, gradientStops: stops, gradientTransform: transform }]);
   } else {
     stylePaints(fills);
   }
