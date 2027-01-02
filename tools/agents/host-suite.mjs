@@ -1099,10 +1099,14 @@ async function stopRegeneration() {
   const lookup = await pendingRegeneration(pair, [undonePair]);
   const baseline = f.canvas.sync(-1);
   const stopped = { state: "stopped", calls: [] };
+  let creationUndone = false;
   function checkStopped(revision, x, step, calls, later = []) {
     const snapshot = f.canvas.sync(-1);
     const card = snapshot.rows.find(row => row.id === f.id);
     assert.deepEqual([snapshot.revision, card?.x, f.canvas.undoStep()], [revision, x, step]);
+    // Redo of creation restores the card without restoring its selection.
+    if (x === undefined) creationUndone = true;
+    if (creationUndone) assert.deepEqual(snapshot.selection, []);
     assert.deepEqual(f.turns(), [{ ...undonePair, calls }, stopped, ...later]);
     const { canUndo, canRestore, preview } = f.state.published;
     assert.deepEqual([canUndo, canRestore, preview, f.state.changes], [false, false, null, 3]);
@@ -1237,7 +1241,7 @@ async function stopFreshPreview(deliveryRevision) {
     pair.edit({ kind: "undo" });
     await f.host.control("snapshot");
     checkBothUndone(pair, discarded, 12);
-    let revision = deliveryRevision;
+    let revision = 12;
     if (deliveryRevision === 12) {
       await deliver();
     } else {
@@ -1251,8 +1255,9 @@ async function stopFreshPreview(deliveryRevision) {
       }
       pair.edit({ kind: "undo" });
       await f.host.control("snapshot");
-      checkInitialPosition(13);
-      if (deliveryRevision === 14) {
+      revision = 13;
+      checkInitialPosition(revision);
+      if (deliveryRevision >= 14) {
         function checkAbsent() {
           checkStopped(14, undefined, undefined, undonePair.calls, discarded);
           const { rows, selection, undo, redo } = f.canvas.sync(-1);
@@ -1262,15 +1267,19 @@ async function stopFreshPreview(deliveryRevision) {
         pair.edit({ kind: "undo" });
         await f.host.control("snapshot");
         checkAbsent();
-        await deliver();
-        checkAbsent();
+        if (deliveryRevision === 14) {
+          await deliver();
+          checkAbsent();
+        }
         pair.edit({ kind: "redo" });
         await f.host.control("snapshot");
-        revision++;
-      } else {
-        await deliver();
+        revision = 15;
+        checkInitialPosition(revision);
       }
-      checkInitialPosition(revision);
+      if (deliveryRevision === revision) {
+        await deliver();
+        checkInitialPosition(revision);
+      }
       pair.edit({ kind: "redo" });
       await f.host.control("snapshot");
       revision++;
@@ -1288,6 +1297,7 @@ await check(() => stopFreshPreview(11));
 await check(() => stopFreshPreview(12));
 await check(() => stopFreshPreview(13));
 await check(() => stopFreshPreview(14));
+await check(() => stopFreshPreview(15));
 
 for (const port of open) port.close();
 console.log("Agent host wiring checks passed:", checks);
