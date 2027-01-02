@@ -157,8 +157,13 @@ final class AgentChat: NSView, NSTextViewDelegate {
   private var prompt: String { input.string.trimmingCharacters(in: .whitespacesAndNewlines) }
 
   private func syncSend() {
-    send.isEnabled = !pending && board?.busy == false && !send.isHidden &&
-      (editing == nil || agent?.state?.conversation.last?.page == board?.state?.page) &&
+    guard let snapshot = agent?.state else { return }
+    let last = snapshot.conversation.last
+    let masked = editing != nil && last?.promptRedacted == true && input.string.contains("[redacted]")
+    status.stringValue = failed ? "Action failed" : !snapshot.granted ? "Access revoked" :
+      masked ? "Replace [redacted]" : last.map { label($0.state) } ?? "Ready"
+    send.isEnabled = !pending && board?.busy == false && !send.isHidden && !masked &&
+      (editing == nil || last?.page == board?.state?.page) &&
       !prompt.isEmpty && input.string.utf16.count <= 65536
   }
 
@@ -226,8 +231,6 @@ final class AgentChat: NSView, NSTextViewDelegate {
     let last = snapshot.conversation.last
     let streaming = last?.state == "streaming"
     if let editing, !snapshot.granted || editing != last?.id { setEditing(nil) }
-    status.stringValue = failed ? "Action failed" : !snapshot.granted ? "Access revoked" :
-      last.map { label($0.state) } ?? "Ready"
     input.isEditable = snapshot.granted
     stop.isHidden = !streaming
     revoke.isHidden = !snapshot.granted

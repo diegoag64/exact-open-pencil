@@ -271,6 +271,8 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     if (!granted || current || !last || last.id !== id || typeof prompt !== "string" ||
         !prompt.trim() || prompt.length > maxText || !sameTarget(last.target, visible.sync(-1)) ||
         !sameTarget(last.target, view.sync(-1))) return Promise.resolve(false);
+    // A transcript placeholder cannot stand in for text hidden from the UI.
+    if (prompt.includes("[redacted]") && safeText(last.prompt) !== last.prompt) return Promise.resolve(false);
 
     // Undo checks the entire suffix. A newer manual edit stays in place.
     undo(visible, id);
@@ -335,17 +337,21 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
         canUndo: undoReplyId === last?.id,
         canRestore: restoreReplyId === last?.id,
         preview: preview ? structuredClone(preview) : null,
-        conversation: conversation.map(turn => ({
-          id: turn.id,
-          messageId: turn.messageId,
-          page: turn.target.page,
-          prompt: safeText(turn.prompt),
-          state: turn.state,
-          text: turn.state === "streaming" ? "" : safeText(turn.text),
-          calls: [...turn.calls.values()].map(call => ({
-            tool: call.tool, state: callState(call), ...(call.reason && { reason: call.reason }),
-          })),
-        })),
+        conversation: conversation.map(turn => {
+          const prompt = safeText(turn.prompt);
+          return {
+            id: turn.id,
+            messageId: turn.messageId,
+            page: turn.target.page,
+            prompt,
+            promptRedacted: prompt !== turn.prompt,
+            state: turn.state,
+            text: turn.state === "streaming" ? "" : safeText(turn.text),
+            calls: [...turn.calls.values()].map(call => ({
+              tool: call.tool, state: callState(call), ...(call.reason && { reason: call.reason }),
+            })),
+          };
+        }),
         diagnostics: diagnostics.map(safeText),
       };
     },

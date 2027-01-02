@@ -583,6 +583,26 @@ await check(async () => {
   await f.settled(3, "regenerated edit");
 });
 
+await check(async () => {
+  const f = fixture(), agent = f.connect();
+  await f.host.control("send", "Move token-blue");
+  const first = await agent.turn();
+  first.commit("one", f.move(10));
+  first.done();
+  await f.settled(1, "masked prompt");
+  const last = f.state.published.conversation.at(-1);
+  assert.equal(last.prompt, "Move [redacted]");
+  assert.equal(last.promptRedacted, true);
+  await f.host.control("resend", last.prompt + " right", last.id);
+  assert.equal(f.x(), 10, "Refuse a placeholder before rolling back the move");
+  await f.host.control("resend", "Move token-blue right", last.id);
+  const replacement = await agent.turn();
+  assert.equal(replacement.open.prompt, "Move token-blue right");
+  replacement.done();
+  await f.settled(1, "retyped layer name");
+  assert.equal(f.state.published.conversation.at(-1).prompt, "Move [redacted] right");
+});
+
 async function retryAfterStop(rotate = false) {
   const f = fixture(), agent = f.connect();
   await f.host.control("send", "Move the card");

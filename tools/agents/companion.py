@@ -27,7 +27,7 @@ def wait_for(path):
 
 
 if mode.startswith("edit-"):
-    text, x = {"edit-first": ("Move farther", 224), "edit-again": ("Move right", 320),
+    text, x = {"edit-first": ("Move farther", 224), "edit-again": ("Move token-blue", 320),
                "edit-manual": ("Move back", 288)}[mode]
     assert request == {"prompt": text + undone}
     print(move("commit", "replacement", x, 40))

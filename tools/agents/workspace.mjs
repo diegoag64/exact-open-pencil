@@ -1501,6 +1501,11 @@ async function run(engine, origin) {
         await button("Edit message").click();
         await expect(editor).toHaveValue(previous.prompt);
         await expect(button("Regenerate")).toBeDisabled();
+        if (revision === 10) {
+          await editor.fill(previous.prompt + " left");
+          await expect(button("Resend")).toBeDisabled();
+          await expect(chat.getByRole("status")).toHaveText("Replace [redacted]");
+        }
         await editor.fill(message);
         if (revision === 4) {
           await shot("edit-message");
@@ -1517,13 +1522,14 @@ async function run(engine, origin) {
         await expect(x).toHaveValue(String(position));
         await expect(prompt).toHaveValue("Keep draft");
         const turns = (await state(edited.id)).conversation;
-        assert.deepEqual(turns.map(turn => turn.prompt), ["Move card", message]);
+        const visible = revision === 6 ? "Move [redacted]" : message;
+        assert.deepEqual(turns.map(turn => turn.prompt), ["Move card", visible]);
         assert.notEqual(turns[1].id, previous.id);
-        await expect(latest).toContainText(message);
+        await expect(latest).toContainText(visible);
         await expect(chat).not.toContainText("Document changes since");
       }
       await resend("Move farther", 4, 224);
-      await resend("Move right", 6, 320);
+      await resend("Move token-blue", 6, 320);
       await shot("edit-replaced");
       await button("Undo reply").click();
       await checkRevision(7);

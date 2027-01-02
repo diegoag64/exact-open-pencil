@@ -1837,6 +1837,11 @@ extension Board {
           let previous = owner.state?.conversation.last
           panel.edit.performClick(nil)
           try expect(panel.input.string == previous?.prompt && !panel.again.isEnabled, "Wrong prompt for editing")
+          if stage == "manual" {
+            panel.input.insertText(" left", replacementRange: .init(location: panel.input.string.utf16.count, length: 0))
+            try expect(!panel.send.isEnabled && panel.status.stringValue == "Replace [redacted]",
+                       "Resend accepted a redacted placeholder")
+          }
           panel.input.selectAll(nil)
           panel.input.insertText(message, replacementRange: panel.input.selectedRange())
           if stage == "first" { try capture("edit-message") }
@@ -1846,12 +1851,13 @@ extension Board {
             state?.revision == revision && xField.doubleValue == Double(x) && panel.again.isEnabled &&
               owner.state?.conversation.last?.state == "completed" && !owner.acting
           }
-          try expect(owner.state?.conversation.map(\.prompt) == ["Move card", message] &&
+          let visible = stage == "again" ? "Move [redacted]" : message
+          try expect(owner.state?.conversation.map(\.prompt) == ["Move card", visible] &&
                      owner.state?.conversation.last?.id != previous?.id && panel.input.string == "Keep draft" &&
                      !panel.transcript.string.contains("Document changes since"), "Wrong replacement or draft")
         }
         try await resend("first", "Move farther", 4, 224)
-        try await resend("again", "Move right", 6, 320)
+        try await resend("again", "Move token-blue", 6, 320)
         try capture("edit-replaced")
         panel.undo.performClick(nil)
         try await wait("replacement Undo") { state?.revision == 7 && xField.doubleValue == 40 && panel.restore.isEnabled }

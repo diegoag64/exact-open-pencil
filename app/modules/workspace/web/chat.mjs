@@ -64,8 +64,12 @@ export function createChatPanel(control) {
 
   function syncSend() {
     const field = editing ? editor : input;
-    send.disabled = blocked || field.disabled || send.hidden || !field.value.trim() ||
-      field.value.length > field.maxLength || (editing && state.conversation.at(-1).page !== shownPage);
+    const last = state.conversation.at(-1);
+    const masked = editing && last?.promptRedacted && field.value.includes("[redacted]");
+    status.textContent = !state.granted ? "Access revoked" : masked ? "Replace [redacted]" :
+      last ? label(last.state) : "Ready";
+    send.disabled = blocked || field.disabled || send.hidden || !field.value.trim() || masked ||
+      field.value.length > field.maxLength || (editing && last.page !== shownPage);
   }
 
   function submit() {
@@ -130,7 +134,6 @@ export function createChatPanel(control) {
       shownMove = move;
       shownPage = page;
     }
-    status.textContent = !granted ? "Access revoked" : last ? label(last.state) : "Ready";
     input.disabled = editor.disabled = revoke.hidden = !granted;
     if (editing && (!granted || last?.id !== editing)) {
       const focused = editor.matches(":focus") || send.matches(":focus");
