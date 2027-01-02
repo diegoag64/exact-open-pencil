@@ -16,11 +16,14 @@ function untilStop(signal, run) {
   });
 }
 
-function moveIntent(intent) {
-  if (intent?.kind !== "move" || typeof intent.id !== "string" || !intent.id ||
-      !Number.isFinite(intent.x) || !Number.isFinite(intent.y)) return null;
-  const { kind, id, x, y } = intent;
-  return { kind, id, x, y };
+function editIntent(intent) {
+  if (typeof intent?.id !== "string" || !intent.id) return null;
+  const { kind, id, x, y, width, height } = intent;
+  if (kind === "move" && Number.isFinite(x) && Number.isFinite(y)) return { kind, id, x, y };
+  // Use the source tool's minimum and the workspace's rectangle limit.
+  if (kind === "resize" && [width, height].every(n => Number.isFinite(n) && n >= 1 && n <= 4096))
+    return { kind, id, width, height };
+  return null;
 }
 
 function sameTarget(left, right) {
@@ -30,7 +33,7 @@ function sameTarget(left, right) {
 
 export function createAgentEdits({ view, resolveCredential, openStream, schedule = work => work(), historyLimit = Infinity,
   toolCompleted }) {
-  if (!["move", "edit"].includes(view.sync(-1).access)) throw new TypeError("Agent edit attachment required");
+  if (!["move", "geometry", "edit"].includes(view.sync(-1).access)) throw new TypeError("Agent edit attachment required");
   let granted = true;
   let credentialRevision = 0;
   let current;
@@ -67,10 +70,11 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     const { callId } = event;
     if (typeof callId !== "string" || !callId || callId.length > 256) return;
     const prior = turn.calls.get(callId);
-    const intent = moveIntent(event.intent);
+    const tool = event.intent?.kind === "resize" ? "resize" : "move";
+    const intent = editIntent(event.intent);
     const signature = JSON.stringify(intent);
-    if (prior && prior.state !== "preview") {
-      if (event.type === "commit" && signature !== prior.signature) {
+    if (prior && (prior.state !== "preview" || prior.tool !== tool)) {
+      if (event.type === "commit" && (prior.tool !== tool || signature !== prior.signature)) {
         remember(diagnostics, "call_conflict");
         finish(turn, "failed");
       }
@@ -85,27 +89,35 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     const start = Date.now();
     let outcome;
     try {
-      outcome = await applyCall(turn, event, prior, intent, signature);
+      outcome = await applyCall(turn, event, prior, tool, intent, signature);
     } catch (cause) {
       outcome = { failed: true, cause };
       throw cause;
     } finally {
       if (toolCompleted && event.type === "commit" && outcome) {
-        try { toolCompleted({ ...outcome, durationMs: Math.max(0, Date.now() - start) }); }
+        try { toolCompleted({ tool, ...outcome, durationMs: Math.max(0, Date.now() - start) }); }
         catch { /* Recording cannot change the result of an edit. */ }
       }
     }
   }
 
-  async function applyCall(turn, { callId, type }, prior, intent, signature) {
+  async function applyCall(turn, { callId, type }, prior, tool, intent, signature) {
     let failure;
-    if (intent && type === "commit" && view.checkMove && view.canMove(intent.id)) {
-      try { await view.checkMove(intent); }
+    // A resize owns only the size. Resolve its origin on the current page,
+    // including moves committed earlier in the reply, outside the retry key.
+    const resize = tool === "resize";
+    const origin = resize && intent && view.cardPosition(intent.id);
+    if (origin) intent = { ...intent, ...origin };
+    const eligible = resize ? !!origin : intent && view.canMove(intent.id);
+    const check = resize ? view.checkResize : view.checkMove;
+    const baseRevision = prior?.baseRevision ?? view.sync(-1).revision;
+    if (type === "commit" && eligible && check) {
+      try { await check(intent); }
       catch (cause) { failure = { failed: true, cause }; }
       // Stop or disconnect during validation cancels the call before execution.
       if (current !== turn) return;
     }
-    const call = prior ?? { requestId: crypto.randomUUID(), tool: "move", toolCallId: callId };
+    const call = prior ?? { requestId: crypto.randomUUID(), tool, toolCallId: callId };
     turn.calls.set(callId, call);
     const state = view.sync(-1);
     const reason = scope(turn, state);
@@ -122,12 +134,18 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
       return failure ?? { failed: true };
     }
     // Bind the call on first delivery. A streamed update cannot renew a stale proposal.
-    call.baseRevision ??= state.revision;
+    call.baseRevision = baseRevision;
     if (type === "preview") {
       call.state = "preview";
-      call.preview = view.canMove(intent.id) ? { intent, revision: call.baseRevision } : null;
-      if (call.preview && view.nestedMoveBounds) call.preview.bounds = view.nestedMoveBounds(intent);
+      call.preview = eligible ? { intent, revision: call.baseRevision } : null;
+      if (call.preview && resize) call.preview.bounds = { ...origin, width: intent.width, height: intent.height };
+      else if (call.preview && view.nestedMoveBounds) call.preview.bounds = view.nestedMoveBounds(intent);
       return;
+    }
+    if (resize && !eligible) {
+      call.state = "refused";
+      call.reason = state.access === "move" ? "forbidden" : "unknown-layer";
+      return { failed: true };
     }
     const before = view.undoStep();
     const result = view.apply(view.request(intent, call.requestId, call.baseRevision, state.visit));
@@ -140,7 +158,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
       call.step = after;
       call.undoState = view.trackUndoStep(after);
       turn.edits.push(call);
-      // Allow out-of-order commits across this reply's own moves only.
+      // Allow out-of-order commits across this reply's own edits only.
       // Keep the drawn preview tied to the revision it was rendered on.
       for (const pending of turn.calls.values()) {
         if (pending.state === "preview" && pending.baseRevision === state.revision)
@@ -171,7 +189,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     // echoing credentials to the next provider.
     function reference({ tool, toolCallId }) {
       const id = /^[\w.:-]+$/.test(toolCallId) ? safeText(toolCallId) : "[redacted]";
-      return { tool, toolCallId: id };
+      return { tool: tool === "resize" ? "update_node" : tool, toolCallId: id };
     }
     return appendUndoneCallsContext(turn.prompt, {
       undone: turn.report.undone.map(reference),

@@ -26,6 +26,17 @@ def wait_for(path):
         time.sleep(0.02)
 
 
+if mode == "resize":
+    assert request == {"prompt": "Wider"}
+    intent = {"kind": "resize", "id": card, "width": 200, "height": 60}
+    for action in ("preview", "commit", "commit"):
+        event = {"type": action, "callId": "size", "intent": intent}
+        print(json.dumps({"type": "event", "event": event}), flush=True)
+        if action == "preview":
+            wait_for("resize.ready")
+    print('{"type":"done"}', flush=True)
+    sys.exit()
+
 if mode.startswith("edit-"):
     text, x = {"edit-first": ("Move farther", 224), "edit-again": ("Move token-blue", 320),
                "edit-manual": ("Move back", 288)}[mode]

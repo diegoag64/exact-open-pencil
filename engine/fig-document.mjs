@@ -2911,7 +2911,10 @@ export function editRoomComment(room, { op, pageId, visit, x, y, text, threadId,
 export const canRunAutomation = () => !ticket;
 export function agentViews() {
   if (chapters) return null;
-  const agent = agentView ??= session.attach("agent", "move");
+  const agent = agentView ??= session.attach("agent", "geometry");
+  function checkResize(intent) {
+    return withEditTrial(graph.getNode(intent.id), agent.sync(-1).page, intent, checkTrialRaster);
+  }
   function checkMove(intent) {
     const { page } = agent.sync(-1);
     if (!movableNestedFrame(graph, graph.getNode(intent.id), page)) return;
@@ -2926,7 +2929,7 @@ export function agentViews() {
     const parent = graph.getAbsolutePosition(node.parentId);
     return { x: parent.x + intent.x, y: parent.y + intent.y, width: node.width, height: node.height };
   }
-  return { view: { ...agent, checkMove, nestedMoveBounds }, visible: () => view };
+  return { view: { ...agent, checkMove, checkResize, nestedMoveBounds }, visible: () => view };
 }
 
 function checkTrialRaster(preview, node) {

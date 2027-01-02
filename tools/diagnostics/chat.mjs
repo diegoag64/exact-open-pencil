@@ -67,10 +67,14 @@ export async function checkReferenceChat(page) {
   const classified = await page.evaluate(call => [
     Object.assign(Error("PRIVATE_NODE"), { name: "PRIVATE_NAME" }), TypeError("Failed to fetch"),
     TypeError("PRIVATE_MESSAGE"), RangeError("PRIVATE_RANGE"), ReferenceError("PRIVATE_REF"), "PRIVATE_VALUE",
-  ].map(cause => fixture.moveDiagnostic({ ...call, cause, args: "PRIVATE_ARGS", result: "PRIVATE_RESULT" })), call);
+  ].map(cause => fixture.editDiagnostic({ ...call, cause, args: "PRIVATE_ARGS", result: "PRIVATE_RESULT" })), call);
   const names = ["Error", "TypeError", "TypeError", "RangeError", "ReferenceError", "UnknownError"];
   const levels = [tools[2].level, tools[3].level, tools[4].level, "error", "error", "warning"];
   assert.deepEqual(classified, names.map((errorName, i) => ({ level: levels[i], attributes: { ...call, errorName } })));
+  const resize = await page.evaluate(call => fixture.editDiagnostic({
+    ...call, tool: "resize", cause: RangeError("PRIVATE_SIZE"), args: "PRIVATE_ARGS",
+  }), call);
+  assert.deepEqual(resize, { level: "error", attributes: { ...call, tool: "resize", errorName: "RangeError" } });
 }
 
 async function read(page) {

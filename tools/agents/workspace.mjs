@@ -1549,6 +1549,51 @@ async function run(engine, origin) {
     }
     await verifyResend();
 
+    async function verifyResize() {
+      await byId("tabbar-new").click();
+      const tab = await design();
+      await attach("size", tab.id);
+      const box = () => page.evaluate(id => window.testAgentBox(id), tab.id);
+      await prompt.fill("Wider");
+      await button("Send").click();
+      const response = await turn("size");
+      const resize = { kind: "resize", id: tab.layer, width: 200, height: 60 };
+      await response.preview("size", resize);
+      await expect(chat).toContainText("Preview 200 × 60");
+      await expect.poll(previewPixels).toBeGreaterThan(100);
+      await checkRevision(1);
+      assert.deepEqual(await box(), [40, 40, 120, 80]);
+      await shot("resize-preview");
+      await response.commit("size", resize);
+      await response.commit("size", resize);
+      await response.done();
+      assert.deepEqual(await settled(tab.id, 1), [{ state: "completed", calls: ["committed"] }]);
+      await checkRevision(2);
+      await expect.poll(previewPixels).toBe(0);
+      await expect(chat).toContainText("Resize · Committed");
+      assert.deepEqual(await box(), [40, 40, 200, 60]);
+      await shot("resize-commit");
+      await x.fill("96");
+      await x.press("Enter");
+      await checkRevision(3);
+      await expect(button("Undo reply")).toBeHidden();
+      await byId("undo").click();
+      await checkRevision(4);
+      await button("Undo reply").click();
+      await checkRevision(5);
+      assert.deepEqual(await box(), [40, 40, 120, 80]);
+      await shot("resize-undo");
+      await button("Restore reply").click();
+      await checkRevision(6);
+      assert.deepEqual(await box(), [40, 40, 200, 60]);
+      await byId("redo").click();
+      await checkRevision(7);
+      assert.deepEqual(await box(), [96, 40, 200, 60]);
+      await shot("resize-redo");
+      console.log("One resize, reply Undo and Restore, manual Redo at X 96");
+    }
+    await verifyResize();
+
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");
   } finally {

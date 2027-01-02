@@ -45,7 +45,7 @@ export function createChatPanel(control) {
   editor.setAttribute("aria-label", "Edit message");
   const again = find(".again"), undo = find(".undo"), restore = find(".restore"), revoke = find(".revoke");
   const log = find(".transcript"), status = find("[role=status]");
-  let state, shownMove, blocked, shownPage, editing;
+  let state, shownIntent, blocked, shownPage, editing;
 
   function setEditing(turn) {
     if (turn) {
@@ -112,11 +112,11 @@ export function createChatPanel(control) {
     const last = conversation.at(-1);
     const streaming = last?.state === "streaming";
     const samePage = page === last?.page;
-    const move = samePage && preview?.revision === revision ? preview.intent : null;
-    if (state !== snapshot || shownMove !== move || shownPage !== page || blocked !== busy) {
+    const intent = samePage && preview?.revision === revision ? preview.intent : null;
+    if (state !== snapshot || shownIntent !== intent || shownPage !== page || blocked !== busy) {
       const follow = log.scrollTop + log.clientHeight >= log.scrollHeight - 2;
       log.replaceChildren(...conversation.map(turn => {
-        const item = reply(turn, turn === last ? move : null);
+        const item = reply(turn, turn === last ? intent : null);
         if (turn === last || turn.page !== page) return item;
         function action(kind, title) {
           const button = document.createElement("button");
@@ -131,7 +131,7 @@ export function createChatPanel(control) {
       }));
       if (follow) log.scrollTop = log.scrollHeight;
       state = snapshot;
-      shownMove = move;
+      shownIntent = intent;
       shownPage = page;
     }
     input.disabled = editor.disabled = revoke.hidden = !granted;
@@ -159,7 +159,7 @@ function label(value) {
   return value[0].toUpperCase() + value.slice(1).replaceAll("_", " ");
 }
 
-function reply(turn, move) {
+function reply(turn, intent) {
   const item = document.createElement("article");
   function add(text, className) {
     const line = document.createElement("p");
@@ -178,7 +178,8 @@ function reply(turn, move) {
     add(label(call.tool) + " · " + label(call.state) + reason, "call");
   }
   if (undone && committed) add(`${undone} of ${undone + committed} changes undone`, "call");
-  if (move) add("Preview at X " + move.x + ", Y " + move.y, "preview");
+  if (intent?.kind === "resize") add(`Preview ${intent.width} × ${intent.height}`, "preview");
+  else if (intent) add("Preview at X " + intent.x + ", Y " + intent.y, "preview");
   if (turn.state !== "completed" && turn.state !== "streaming") add(label(turn.state), "call");
   return item;
 }
