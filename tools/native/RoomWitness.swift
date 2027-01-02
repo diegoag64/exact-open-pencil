@@ -4050,15 +4050,9 @@ extension Board {
       let author = deleting ? "Browser Indigo" : "Native Amber"
       var current = target
       var answer: ((NSApplication.ModalResponse) -> Void)?
-      for outcome in ["cancel", "confirm"] {
-        let step = "menu-reply-" + actor + "-" + outcome
-        let text = author + " before " + outcome
+      func post(_ step: String, text: String) async throws -> RoomComment.Reply {
         guard let previous = revision else { throw Failure("Missing revision before " + step) }
-        if deleting {
-          answer = try askPinDelete(current)
-          try writeMarker(step + "-open.txt")
-        } else {
-          _ = try await waitForMarker(step + "-open.txt")
+        if !deleting {
           guard window.makeFirstResponder(reply), let editor = reply.currentEditor() as? NSTextView
           else { throw Failure("Missing Reply editor: " + step) }
           editor.insertText(text, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
@@ -4076,21 +4070,59 @@ extension Board {
         current = changed
         if deleting {
           let id = try await waitForMarker(step + "-id.txt")
-          guard posted.id == id, pinDeletion?.target.pin.thread == current.id, let answer
+          guard posted.id == id, pinDeletion?.target.pin.thread == current.id
           else { throw Failure("Peer reply lost the native prompt or changed identity: " + step) }
+        } else {
+          try writeMarker(step + "-id.txt", posted.id)
+        }
+        guard selectedRoomPin?.thread == current.id, listedRoomComments == [current] + remaining,
+              list.string.contains(text), reply.stringValue == (deleting ? replyDraft : ""),
+              composer.stringValue == pageDraft
+        else { throw Failure("Native Delete lost reply or draft: " + step) }
+        try await save(step, capturePNG: true)
+        return posted
+      }
+      for outcome in ["cancel", "confirm"] {
+        let step = "menu-reply-" + actor + "-" + outcome
+        if deleting {
+          answer = try askPinDelete(current)
+          try writeMarker(step + "-open.txt")
+        } else {
+          _ = try await waitForMarker(step + "-open.txt")
+        }
+        let obsolete = try await post(step + "-extra", text: author + " withdraw before " + outcome)
+        let kept = try await post(step, text: author + " before " + outcome)
+        guard let previous = revision else { throw Failure("Missing saved replies: " + step) }
+        if !deleting {
+          let remove = try button("room-delete-reply-" + obsolete.id)
+          guard window.makeFirstResponder(remove) else { throw Failure("Cannot focus Delete reply: " + step) }
+          remove.performClick(nil)
+        }
+        let live = current.replies.filter { $0.id != obsolete.id }
+        try await untilRoom("Missing reply deletion: " + step) {
+          !busy && state?.revision == previous + 1 && state?.dirty == true && roomComments.first?.replies == live
+        }
+        let buttons = replyButtons(controls)
+        guard let changed = roomComments.first, changed.id == current.id,
+              buttons.compactMap({ $0.identifier?.rawValue }) == live.map({ "room-delete-reply-" + $0.id }),
+              deleting || window.firstResponder === buttons.first,
+              !list.string.contains(obsolete.text), list.string.contains(kept.text)
+        else { throw Failure("Native Delete reply removed the wrong row: " + step) }
+        current = changed
+        if deleting {
+          guard pinDeletion?.target.pin.thread == current.id, let answer
+          else { throw Failure("Reply deletion closed the native prompt: " + step) }
           if outcome == "cancel" {
             try escapePinDelete(answer)
             try checkView()
           }
-        } else {
-          try writeMarker(step + "-id.txt", posted.id)
         }
         guard !busy, state?.revision == previous + 1, state?.dirty == true,
               selectedRoomPin?.thread == current.id, listedRoomComments == [current] + remaining,
-              list.string.contains(text), reply.stringValue == (deleting ? replyDraft : ""),
+              reply.stringValue == (deleting ? replyDraft : ""),
               composer.stringValue == pageDraft
         else { throw Failure("Native Delete lost reply or drafts: " + step) }
-        try await save(step, capturePNG: true)
+        try await save(step + "-removed", capturePNG: true)
       }
 
       if actor == "browser" { answer = try askPinDelete(current) }

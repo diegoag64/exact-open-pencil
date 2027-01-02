@@ -1456,17 +1456,29 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
         const author = actor === "browser" ? "Native Amber" : "Browser Indigo";
         for (const outcome of ["cancel", "confirm"]) {
           const step = "menu-reply-" + actor + "-" + outcome;
-          const pair = await numberedPair(step);
-          const id = await Bun.file(folder + "/" + step + "-id.txt").text();
-          const posted = pair[index].replies.at(-1);
-          assert.ok(id && !prior.some(t => t.replies.some(r => r.id === id)), step);
-          assert.ok(posted && !posted.deleted && posted.createdAt > lastUpdate, step);
-          assert.deepEqual([posted.id, posted.author, posted.text], [id, author, author + " before " + outcome], step);
+          const withdrawn = prior[index].replies.length;
+          for (const [name, text] of [[step + "-extra", author + " withdraw before " + outcome],
+                                      [step, author + " before " + outcome]]) {
+            const pair = await numberedPair(name);
+            const id = await Bun.file(folder + "/" + name + "-id.txt").text();
+            const posted = pair[index].replies.at(-1);
+            assert.ok(id && !prior.some(t => t.replies.some(r => r.id === id)), name);
+            assert.ok(posted && !posted.deleted && posted.createdAt > lastUpdate, name);
+            assert.deepEqual([posted.id, posted.author, posted.text], [id, author, text], name);
+            const target = prior[index];
+            assert.deepEqual(pair, prior.with(index, { ...target, updatedAt: posted.createdAt,
+              replies: [...target.replies, posted] }), name);
+            prior = pair;
+            lastUpdate = posted.createdAt;
+          }
+          const removed = await numberedPair(step + "-removed");
           const target = prior[index];
-          assert.deepEqual(pair, prior.with(index, { ...target, updatedAt: posted.createdAt,
-            replies: [...target.replies, posted] }), step);
-          prior = pair;
-          lastUpdate = posted.createdAt;
+          const { updatedAt } = removed[index];
+          assert.ok(updatedAt > lastUpdate, step);
+          const replies = target.replies.with(withdrawn, { ...target.replies[withdrawn], deleted: true });
+          assert.deepEqual(removed, prior.with(index, { ...target, updatedAt, replies }), step + "-removed");
+          prior = removed;
+          lastUpdate = updatedAt;
         }
         const threads = await numberedPair(stage);
         const { updatedAt } = threads[index];
@@ -1476,7 +1488,7 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
         lastUpdate = updatedAt;
       }
       console.log("PASS eight mixed pin Delete FIGs kept cancelled threads, tombstones and replies");
-      console.log("PASS eight pending Delete FIGs preserved peer replies through dismissal and before confirmation");
+      console.log("PASS 24 mixed FIGs kept peer reply tombstones and surviving rows during pin Delete");
     """, folder], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
@@ -1516,8 +1528,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                       "menu-browser-resolved", "menu-browser-reopened",
                       "menu-copy-resolved", "menu-copy-reopened", "menu-copied-resolved", "menu-copied-reopened",
                       "menu-delete-browser-cancel", "menu-delete-browser", "menu-delete-native-cancel", "menu-delete-native",
-                      "menu-reply-browser-cancel", "menu-reply-browser-confirm",
-                      "menu-reply-native-cancel", "menu-reply-native-confirm"]
+                      *(f"menu-reply-{actor}-{outcome}{suffix}" for actor in ("browser", "native")
+                        for outcome in ("cancel", "confirm") for suffix in ("-extra", "", "-removed"))]
             if side == "browser":
                 stages.extend(["confirm", "menu-delete-prompt"])
             for stage in stages:
@@ -1548,7 +1560,7 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                 elif stage.startswith("menu-delete-"):
                     capture = visual_out / f"0402-step68-{side}-{stage}.png"
                 elif stage.startswith("menu-reply-"):
-                    capture = visual_out / f"0402-step69-{side}-{stage}.png"
+                    capture = visual_out / f"0402-step70-{side}-{stage}.png"
                 elif stage.startswith("menu-"):
                     capture = visual_out / f"0402-step66-{side}-{stage}.png"
                 else:
