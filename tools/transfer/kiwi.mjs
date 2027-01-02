@@ -2388,9 +2388,10 @@ async function cutBeforeStyleRebind(type, progressive = false) {
     assert.equal(style.boundVariables["effects/0/radius"], driver.id);
     await paste(payload);
     const pasted = graph.getNode(view.snapshot().selection[0]);
-    if (!progressive) {
+    if (!progressive || type === "BACKGROUND_BLUR") {
       assert.equal(pasted.effectStyleId, style.source.id);
       assert.equal(pasted.effects[0].type, type === "LAYER_BLUR" ? "FOREGROUND_BLUR" : type);
+      assert.deepEqual(pasted.effects[0].progressive, progressive ? defaultRamp : undefined);
       assert.equal(pasted.boundVariables["effects/0/radius"], driver.id);
       assert.equal(pasted.effects[0].radius, 12);
       send({ kind: "variableValue", id: driver.id, modeId: graph.variableCollections.get(driver.collectionId).defaultModeId,
@@ -2399,6 +2400,7 @@ async function cutBeforeStyleRebind(type, progressive = false) {
       const restored = graph.getNode(view.snapshot().selection[0]);
       assert.equal(restored.effectStyleId, style.source.id);
       assert.equal(restored.effects[0].radius, -8);
+      assert.deepEqual(restored.effects[0].progressive, progressive ? defaultRamp : undefined);
       return;
     }
     assert.notEqual(pasted.effectStyleId, style.source.id);
@@ -2421,13 +2423,14 @@ async function cutBeforeStyleRebind(type, progressive = false) {
   });
 }
 
-async function effectRadiusBindings(type, secondType) {
+async function effectRadiusBindings(type, secondType, ramp) {
   const seed = new SceneGraph();
   const collection = seed.createCollection("Elevation");
   const high = seed.createMode(collection.id, "High");
   const radius = seed.createVariable("Radius", "FLOAT", collection.id, 6);
   radius.valuesByMode[high] = 12;
   const effect = { type, color: BLACK, offset: { x: 3, y: 4 }, radius: 6,
+    ...(ramp ? { progressive: ramp } : {}),
     spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: true };
   const card = (name, x, props) => seed.createNode("RECTANGLE", seed.getPages()[0].id, {
     name, x, width: 80, height: 70, effects: [effect], ...props,
@@ -2446,6 +2449,9 @@ async function effectRadiusBindings(type, secondType) {
   const source = await archiveOf(seed);
   const target = await archiveOf();
   const layers = graph => graph.getChildren(graph.getPages()[0].id);
+  const checkRamp = node => {
+    for (const item of node.effects) assert.deepEqual(item.progressive, ramp);
+  };
   const check = (graph, value) => {
     assert.equal(graph.variables.size, 1);
     assert.equal(graph.variableCollections.size, 1);
@@ -2462,6 +2468,7 @@ async function effectRadiusBindings(type, secondType) {
     assert.deepEqual([plain, direct, alternate].map(node => node.effects.map(effect => effect.radius)),
       [[6], [value], [6, 12]]);
     const scaled = layers(graph).find(node => node.name === "Scaled");
+    for (const node of [plain, direct, alternate, scaled]) checkRamp(node);
     assert.deepEqual(scaled.effects.map(effect => effect.type), [type, secondType]);
     assert.deepEqual(scaled.boundVariables, { "effects/0/radius": variable.id, "effects/1/radius": variable.id });
     assert.deepEqual(scaled.variableBindingScales, scales);
@@ -2476,6 +2483,11 @@ async function effectRadiusBindings(type, secondType) {
     const { nodes, blobs } = await parseFigmaClipboard(html);
     const wire = nodes.find(node => node.name === "Direct");
     const alias = wire.effects[0].radiusVar;
+    if (ramp) {
+      const { blurOpType, startRadius, startOffset, endOffset } = wire.effects[0];
+      assert.equal(blurOpType, "PROGRESSIVE");
+      assert.deepEqual({ startRadius, startOffset, endOffset }, ramp);
+    }
     assert.equal(alias.dataType, "ALIAS");
     assert.equal(alias.resolvedDataType, "FLOAT");
     const scaled = nodes.find(node => node.name === "Scaled");
@@ -2499,6 +2511,7 @@ async function effectRadiusBindings(type, secondType) {
     reconcileVariableBindings(referenceGraph);
     const highRadii = referenceLayer.effects.map(effect => effect.radius);
     assert.deepEqual(highRadii, [24, 6]);
+    checkRamp(referenceLayer);
     const invalid = new SceneGraph();
     const plain = invalid.createNode("RECTANGLE", invalid.getPages()[0].id, { width: 70, height: 80 });
     const unsupported = invalid.createNode("RECTANGLE", plain.parentId, { width: 70, height: 80, effects: [effect] });
@@ -2530,11 +2543,15 @@ async function effectRadiusBindings(type, secondType) {
       };
       unchanged();
       if (type === "FOREGROUND_BLUR" || type === "BACKGROUND_BLUR") {
-        for (const extra of [{ blurOpType: "PROGRESSIVE" }, { xVar: alias }, { spreadVar: alias }]) {
+        const invalidRamp = ramp ? { blurOpType: "NORMAL" } : { startRadius: 2 };
+        for (const [extra, code = "UNSUPPORTED_CONTENT"] of [
+          [invalidRamp], [{ xVar: alias }], [{ spreadVar: alias }], [{ startRadiusVar: alias }],
+          [{ type: "FOREGROUND_BLUR", blurOpType: "PROGRESSIVE" }],
+          ...(ramp ? [[{ startRadius: -1 }, "MALFORMED_PAYLOAD"]] : []),
+        ]) {
           const changes = nodes.map(node => node === wire
             ? { ...wire, effects: [{ ...wire.effects[0], ...extra }] } : node);
-          await assert.rejects(paste(encodeFigmaClipboard(changes, blobs, 48), undefined, false, "No fallback"),
-            { code: "UNSUPPORTED_CONTENT" });
+          await assert.rejects(paste(encodeFigmaClipboard(changes, blobs, 48), undefined, false, "No fallback"), { code });
           unchanged();
         }
       }
@@ -2559,7 +2576,8 @@ async function effectRadiusBindings(type, secondType) {
       }
       const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
       const reversed = structuredClone(nodes);
-      if (type === "BACKGROUND_BLUR") reversed.find(node => node.name === "Direct").effects[0].blurOpType = "NORMAL";
+      if (type === "BACKGROUND_BLUR" && !ramp)
+        reversed.find(node => node.name === "Direct").effects[0].blurOpType = "NORMAL";
       const [outer, inner] = reversed.find(node => node.name === "Scaled").effects;
       outer.radiusVar = product(alias, factor);
       const half = inner.radiusVar.value.expressionValue.expressionArguments[0];
@@ -2598,11 +2616,13 @@ async function effectRadiusBindings(type, secondType) {
       send({ kind: "variableMode", id: scaledLayer.id, collectionId: elevation.id,
         modeId: elevation.modes.find(mode => mode.name === "High").modeId });
       assert.deepEqual(scaledLayer.effects.map(effect => effect.radius), highRadii);
+      checkRamp(scaledLayer);
       await reopen(target, graph => {
         const reopened = layers(graph).find(node => node.name === "Scaled");
         const [collection] = graph.variableCollections.values();
         assert.equal(reopened.variableModes[collection.id], collection.modes.find(mode => mode.name === "High").modeId);
         assert.deepEqual(reopened.effects.map(effect => effect.radius), highRadii);
+        checkRamp(reopened);
       });
       send({ kind: "undo" });
       check(doc, 6);
@@ -2690,7 +2710,8 @@ async function effectRadiusBindings(type, secondType) {
     source.close();
     target.close();
   }
-  console.log(`PASS direct and scaled ${type} radii: pinned Kiwi, modes, rollback, Undo/Redo, edits, Cut/Paste and FIG reopen`);
+  const label = ramp ? `progressive ${type}` : type;
+  console.log(`PASS direct and scaled ${label} radii: pinned Kiwi, modes, rollback, Undo/Redo, edits, Cut/Paste and FIG reopen`);
 }
 
 async function shadowLengthBindings() {
@@ -3868,6 +3889,9 @@ await effectDependencyIsolation();
 await effectRadiusBindings("DROP_SHADOW", "INNER_SHADOW");
 await effectRadiusBindings("FOREGROUND_BLUR", "FOREGROUND_BLUR");
 await effectRadiusBindings("BACKGROUND_BLUR", "BACKGROUND_BLUR");
+await effectRadiusBindings("BACKGROUND_BLUR", "BACKGROUND_BLUR", {
+  startRadius: 2, startOffset: { x: 0.25, y: 0.125 }, endOffset: { x: 0.75, y: 0.875 },
+});
 await shadowLengthBindings();
 await shadowColorBindings("display-p3", "srgb");
 await shadowColorBindings("srgb", "display-p3");
@@ -3875,6 +3899,7 @@ await boundEffectStyle();
 await cutBeforeStyleRebind("LAYER_BLUR");
 await cutBeforeStyleRebind("BACKGROUND_BLUR");
 await cutBeforeStyleRebind("BACKGROUND_BLUR", true);
+await cutBeforeStyleRebind("FOREGROUND_BLUR", true);
 await deletedShadowCollection();
 await paintedStrokeClipboard();
 await shadowClipboard("INNER_SHADOW");
