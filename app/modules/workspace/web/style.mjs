@@ -197,7 +197,9 @@ main {display:grid;overflow:auto;grid-template-rows:minmax(0,1fr);grid-template-
 section {position:relative;overflow:hidden;min-width:0;min-height:0;display:flex;flex-direction:column}
 .pair > section {min-width:160px;min-height:86px}
 section > canvas {flex:1;min-height:0}
-.comment-layer,.room-cursors {position:absolute;inset:auto 0 0;height:0;overflow:clip;pointer-events:none;user-select:none;direction:ltr}
+.comment-layer,.room-cursors,.room-selections {position:absolute;inset:auto 0 0;height:0;overflow:clip;pointer-events:none;user-select:none;direction:ltr}
+.room-selections {width:100%;fill:none;stroke-opacity:0.6;stroke-width:1.5px}
+.room-selections path {vector-effect:non-scaling-stroke}
 .room-cursors > div {position:absolute;top:0;left:0;width:10px;height:15px;color:var(--peer-color);filter:drop-shadow(0 0 1px white)}
 .room-cursors > div::before {content:"";position:absolute;width:10px;height:15px;background:currentColor;clip-path:polygon(0 0,0 90%,38% 67%,72% 100%,92% 92%,58% 59%,100% 55%)}
 .room-cursors bdi {position:absolute;left:10px;width:max-content;max-width:160px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:4px;padding:0 4px;font:500 11px/16px system-ui;background:var(--peer-color);color:white}

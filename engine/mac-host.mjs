@@ -411,7 +411,7 @@ async function exchange(message, signal) {
       roomGuestName = room.setGuestName(nameForGuest(message.name, defaultGuestName));
     } else if (message.op === "roomPresence") {
       if (message.viewport !== undefined)
-        room.setViewport(message.viewport, message.pageId, { localInteraction: false });
+        room.setViewport(message.viewport, message.pageId, { localInteraction: false, selection: message.selection });
       if (message.cursor !== undefined) room.setCursor(message.cursor, message.pageId);
       return "true";
     } else if (message.peerId === null) {

@@ -980,12 +980,16 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       let page = state.panePages?[index].page ?? state.page
       let newPage = page != sentRoomPresence?.pageId
       let newCursor = newPage || cursor != sentRoomPresence?.cursor
-      let newCamera = newPage || camera != sentRoomPresence?.viewport
-      if newCursor || newCamera {
-        sentRoomPresence = .init(name: room.guestName, pageId: page, cursor: cursor, viewport: camera, color: nil)
+      let newView = newPage || camera != sentRoomPresence?.viewport || state.selection != sentRoomPresence?.selection
+      if newCursor || newView {
+        sentRoomPresence = .init(name: room.guestName, pageId: page, cursor: cursor,
+                                 viewport: camera, selection: state.selection, color: nil)
         var publish: [String: Any] = ["op": "roomPresence", "pageId": page]
         if newCursor { publish["cursor"] = cursor.map { ["x": $0.x, "y": $0.y] as Any } ?? NSNull() }
-        if newCamera { publish["viewport"] = ["x": camera.x, "y": camera.y, "zoom": camera.zoom] }
+        if newView {
+          publish["viewport"] = ["x": camera.x, "y": camera.y, "zoom": camera.zoom]
+          publish["selection"] = state.selection
+        }
         sendRoomAction(publish)
       }
       guard !busy, start == nil, resizing == nil, roomPinPress == nil,
@@ -5206,20 +5210,43 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       var sizeLayer: Layer?
       let resize = resizeDraft.flatMap { $0.index == index ? $0 : nil }
       var selectedBounds = CGRect.null
+      let page = state.panePages?[index].page ?? state.page
+      var peerBorders: [String: [NSColor]] = [:]
+      for peer in room?.peers ?? [] where !state.tour && peer.presence.pageId == page && peer.presence.cursor != nil {
+        for id in Set(peer.presence.selection ?? []) {
+          peerBorders[id, default: []].append(peer.tint.withAlphaComponent(0.6))
+        }
+      }
       for row in state.visibleLayers(in: index) {
         let targets = row.selectionRows
         for row in targets where row.hidden != true {
           let highlighted = hover?.index == index && hover?.id == row.id
-          guard highlighted || selection.contains(row.id) else { continue }
+          let local = highlighted || selection.contains(row.id)
+          guard local || peerBorders[row.id] != nil else { continue }
           let box = resize.flatMap { $0.layer.id == row.id ? $0.box : nil } ?? displayedBox(row, in: index)
           let axes = previewBox(row.id)?.axes
           let placement = row.transform(at: box.origin, using: axes)
+          let border = NSBezierPath()
+          for corner in [CGPoint.zero, CGPoint(x: box.width, y: 0), CGPoint(x: box.width, y: box.height),
+                         CGPoint(x: 0, y: box.height)] {
+            let world = corner.applying(placement)
+            let point = pane.project(CGRect(origin: world, size: .zero)).origin
+            if border.isEmpty { border.move(to: point) } else { border.line(to: point) }
+          }
+          border.close()
+          if let colors = peerBorders[row.id] {
+            border.lineWidth = 1.5
+            for color in colors {
+              color.setStroke()
+              border.stroke()
+            }
+          }
+          guard local else { continue }
           if selection.contains(row.id) {
             if selection.count == 1 { sizeLayer = row }
             selectedBounds = selectedBounds.union(CGRect(origin: .zero, size: box.size).applying(placement))
           }
           Self.selectionColor.setStroke()
-          let border = NSBezierPath()
           if selection.count == 1, selection.contains(row.id), let path = row.letterPath {
             drawLetterPath(path, placement: placement, in: pane)
             continue
@@ -5237,13 +5264,6 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
             context.restoreGState()
             continue
           }
-          for corner in [CGPoint.zero, CGPoint(x: box.width, y: 0), CGPoint(x: box.width, y: box.height),
-                         CGPoint(x: 0, y: box.height)] {
-            let world = corner.applying(placement)
-            let point = pane.project(CGRect(origin: world, size: .zero)).origin
-            if border.isEmpty { border.move(to: point) } else { border.line(to: point) }
-          }
-          border.close()
           border.lineWidth = stroke
           border.stroke()
         }
@@ -5368,7 +5388,6 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
         if let area { line(in: area, dashed: false) }
         line(in: pane.bounds, dashed: area != nil)
       }
-      let page = state.panePages?[index].page ?? state.page
       if !state.tour, index == (state.activePane ?? 0), page == state.page,
          let preview = engine?.agent.state?.preview(on: state) {
         preview.draw(rows: rows, origin: pane.origin, scale: pane.scale)
