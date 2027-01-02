@@ -3358,7 +3358,7 @@ async function checkDeferredLibraryLock(equal, consumer) {
   }
 }
 
-async function librarySwapUpdateCase(equal, send, { framed = false, horizontal = false } = {}) {
+async function librarySwapUpdateCase(equal, send, { framed = false, horizontal = false, unvisited = false } = {}) {
   const { openArchive } = await import("../../engine/archive.mjs");
   const { consumer, publication } = await librarySwapFixture({ framed, horizontal });
   await checkDeferredLibraryLock(equal, consumer);
@@ -3370,7 +3370,7 @@ async function librarySwapUpdateCase(equal, send, { framed = false, horizontal =
   const session = bindDocument("selective library swap", graph);
   try {
     const writer = session.attach("writer");
-    const [page, later] = graph.getPages();
+    const [page, later, other] = graph.getPages();
     const [first, second, local] = graph.getChildren(page.id);
     const edited = placedCard(graph, first);
     const inherited = placedCard(graph, second);
@@ -3400,8 +3400,8 @@ async function librarySwapUpdateCase(equal, send, { framed = false, horizontal =
       sourceNodeId: asset.sourceId, readOnly: true, contentHash: asset.contentHash,
     }, ...initial.slice(1)];
     equal(file.pending(later.id), true);
-    file.load(later.id);
-    const third = placedCard(graph, graph.getChildren(later.id)[0]);
+    if (!unvisited) file.load(later.id);
+    const third = placedCard(reference, reference.getChildren(later.id)[0]);
     const cards = [edited.id, inherited.id, third.id];
     const read = design => cards.map(id => {
       const card = design.getNode(id);
@@ -3412,6 +3412,11 @@ async function librarySwapUpdateCase(equal, send, { framed = false, horizontal =
     });
     const checkLocks = design => {
       equal(cards.map(id => design.getNode(id).locked), [false, !framed, false]);
+      if (unvisited) {
+        const [, editable, locked] = design.getChildren(later.id);
+        equal([editable, locked].map(frame => [frame.locked, placedCard(design, frame).locked]),
+          [[false, false], [false, true]]);
+      }
       equal(definitions.map(id => design.getNode(id).locked), [true, true, true]);
     };
     const checkFrames = (design, width) => {
@@ -3422,13 +3427,14 @@ async function librarySwapUpdateCase(equal, send, { framed = false, horizontal =
       ]);
       equal(design.getNode(parents[2].parentId).name, "Outer");
       if (!horizontal) return;
+      if (unvisited) parents.push(...design.getChildren(later.id).slice(1));
       parents.forEach((frame, index) => {
         const fixed = index === 1;
         equal([frame.layoutMode, frame.primaryAxisSizing, frame.counterAxisSizing, frame.width, frame.height],
           ["HORIZONTAL", fixed ? "FIXED" : "HUG", "HUG", fixed ? 256 : width + 56, 124]);
         const children = design.getChildren(frame.id);
         equal(children.map(child => [child.id, child.x, child.y, child.width, child.height]), [
-          [cards[index], 12, 12, width, 100],
+          [reference.getChildren(frame.id)[0].id, 12, 12, width, 100],
           [reference.getChildren(frame.id)[1].id, width + 24, 12, 20, 100],
         ]);
       });
@@ -3440,9 +3446,17 @@ async function librarySwapUpdateCase(equal, send, { framed = false, horizontal =
       const width = changed ? 184 : 144;
       const expected = cards.map(id => [cardId, width, buttonId, 100,
         id === edited.id ? { [property.id]: local.id } : {}, id === edited.id ? local.id : originalId]);
+      if (unvisited) {
+        checkFrames(graph, width);
+        checkLocks(graph);
+      }
       const reopened = await parseFigFile((await figFormat.writeDocument(reference)).data);
       const copy = await openArchive((await file.save()).data);
       try {
+        if (unvisited) {
+          equal(file.pending(other.id), true);
+          equal(copy.pending(later.id), true);
+        }
         copy.load(later.id);
         for (const design of [reference, graph, reopened, copy.graph]) {
           equal(read(design), expected);
@@ -3453,11 +3467,22 @@ async function librarySwapUpdateCase(equal, send, { framed = false, horizontal =
         }
         checkLocks(graph);
         checkLocks(copy.graph);
+        if (unvisited) {
+          const again = await openArchive((await copy.save()).data);
+          try {
+            again.load(later.id);
+            checkFrames(again.graph, width);
+            checkLocks(again.graph);
+            equal(read(again.graph), expected);
+          } finally {
+            again.close();
+          }
+        }
       } finally {
         copy.close();
       }
     };
-    checkLocks(graph);
+    if (!unvisited) checkLocks(graph);
     const swap = { kind: "instancePropertySet", id: action.id, propertyId: property.id, value: local.id };
     const [locked] = exposedInstances(graph, inherited);
     if (framed) {
@@ -3472,10 +3497,18 @@ async function librarySwapUpdateCase(equal, send, { framed = false, horizontal =
     }
     editor.setInstanceComponentProperty(action.id, property.id, local.id);
     equal(send(writer, swap).revision, 1);
-    await compare(false);
+    if (unvisited) {
+      const stale = { type: "libraryUpdate", libraryId, revision, assetKeys: ["card"], expectedRevisionId: "old" };
+      equal(writer.apply(writer.request(stale)).reason, "stale-library-update");
+      equal([file.pending(later.id), file.pending(other.id)], [true, true]);
+    } else await compare(false);
     editor.recordEdit({ label: "Update library assets", selection: "keep" }, () =>
       editor.updateEnabledLibraries(() => updateLibraryDefinitions(reference, revision, { assetKeys: new Set(["card"]) })));
     equal(send(writer, { type: "libraryUpdate", libraryId, revision, assetKeys: ["card"], expectedRevisionId }).revision, 2);
+    if (unvisited) {
+      equal([writer.snapshot().page, writer.snapshot().selection], [page.id, [edited.id]]);
+      equal([file.pending(later.id), file.pending(other.id)], [false, true]);
+    }
     await compare(true);
     editor.undo.undo();
     equal(send(writer, undo).revision, 3);
@@ -3496,6 +3529,7 @@ export async function libraryComponentArchiveCase(equal, ids, send) {
   await librarySwapUpdateCase(equal, send);
   await librarySwapUpdateCase(equal, send, { framed: true });
   await librarySwapUpdateCase(equal, send, { framed: true, horizontal: true });
+  await librarySwapUpdateCase(equal, send, { framed: true, horizontal: true, unvisited: true });
   const { openArchive } = await import("../../engine/archive.mjs");
   const clear = await openArchive((await librarySwapFixture({ framed: true, transparent: true })).consumer);
   try {

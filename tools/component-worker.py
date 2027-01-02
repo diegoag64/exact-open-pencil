@@ -10,6 +10,9 @@ bun = runtime()
 with tempfile.TemporaryDirectory(dir=WORK) as tmp:
     work = Path(tmp)
     bundle(work, work / "assets", False, "fig-worker.mjs", "worker.js")
+    subprocess.run([bun, "-e", (ROOT / "tools/session/library-swap.mjs").read_text(),
+                    str(work / "assets/wide-consumer.fig"), str(work / "assets/wide-v2.fig"), "wide"],
+                   cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", (ROOT / "tools/session/component-panes.mjs").read_text(),
                     str(work / "assets/panes.fig"),
                     str(work / "assets/swap-bounds.fig"),

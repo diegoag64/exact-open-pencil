@@ -172,7 +172,8 @@ try {
   else if (mode === "--strokes") await verifyStrokes();
   else if (mode === "--effect-dependencies") await verifyEffect("drop-shadow", true);
   else if (["--fill-style", "--stroke-style", "--gradient-style", "--radial-style",
-    "--angular-style", "--rotated-angular-style"].includes(mode)) await verifyFillStyle();
+    "--angular-style", "--rotated-angular-style", "--diamond-style", "--skewed-diamond-style"].includes(mode))
+    await verifyFillStyle();
   else if (mode === "--bound-foreground-blur") await verifyEffect("foreground-blur");
   else if (mode === "--bound-background-blur") await verifyEffect("background-blur");
   else if (mode === "--bound-progressive-background-blur") await verifyEffect("progressive-background-blur");
@@ -1006,6 +1007,8 @@ try {
     const green = [0, 255, 0, 255];
     // Straddle the starting ray below and above the center before and after a half-turn.
     const seam = [[46, 90], [54, 90], [46, 10], [54, 10]];
+    // The axes reach green while the diagonals of a diamond already reach blue.
+    const contours = [[50, 50], [76, 50], [50, 76], [76, 76], [23, 76], [76, 23], [23, 23]];
     const gradient = {
       "--gradient-style": {
         type: "GRADIENT_LINEAR",
@@ -1030,6 +1033,18 @@ try {
         transform: { m00: 0, m01: -1, m02: 1, m10: 1, m11: 0, m12: 0 },
         points: seam,
         ramp: [green, green, blue, red],
+      },
+      "--diamond-style": {
+        type: "GRADIENT_DIAMOND",
+        transform: { m00: 1, m01: 0, m02: 0, m10: 0, m11: 1, m12: 0 },
+        points: contours,
+        ramp: [red, green, green, blue, blue, blue, blue],
+      },
+      "--skewed-diamond-style": {
+        type: "GRADIENT_DIAMOND",
+        transform: { m00: 1, m01: 1, m02: -0.5, m10: 0, m11: 1, m12: 0 },
+        points: contours,
+        ramp: [red, green, blue, blue, green, green, blue],
       },
     }[mode];
     const input = resolve(".parity/brand.fig");
