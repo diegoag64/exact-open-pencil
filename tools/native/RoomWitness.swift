@@ -2205,9 +2205,10 @@ extension Board {
     let second: Snapshot = try await peer.request(["op": "nextPage", "revision": original.revision, "visit": original.visit])
     guard original.page != second.page else { throw Failure("Peer could not visit the second page") }
     let target = PaneCamera(x: 130, y: 110, zoom: 2)
-    func publish(_ zoom: CGFloat, cursor: Any = NSNull(), from sender: Engine? = nil) async throws {
+    func publish(_ zoom: CGFloat, cursor: Any = NSNull(), selection: [String] = [], from sender: Engine? = nil) async throws {
       let _: Bool = try await (sender ?? peer).request(["op": "roomPresence", "roomId": local.id,
-        "pageId": second.page, "viewport": ["x": target.x, "y": target.y, "zoom": zoom], "cursor": cursor])
+        "pageId": second.page, "viewport": ["x": target.x, "y": target.y, "zoom": zoom],
+        "cursor": cursor, "selection": selection])
     }
     try await publish(target.zoom)
     try await untilRoom("Remote second-page viewport did not arrive") {
@@ -2249,7 +2250,21 @@ extension Board {
     }
     let visible = try capture(self, patch)
     guard visible != clear else { throw Failure("Remote cursor did not change the canvas pixels") }
+    guard let card = second.rows.first(where: { $0.name == "Review card" }) else { throw Failure("Missing review card") }
+    let edge = pane.project(card.box)
+    let strip = CGRect(x: floor(edge.midX) - 10, y: floor(edge.minY) - 3, width: 20, height: 6)
+    let plain = try capture(self, strip)
+    let localSelection = state?.selection
+    try await publish(target.zoom, cursor: ["x": target.x, "y": target.y], selection: [card.id])
+    try await untilRoom("Missing peer selection") { room?.peers.first?.presence.selection == [card.id] }
+    guard try capture(self, strip) != plain, state?.selection == localSelection else {
+      throw Failure("Missing peer border or changed local selection")
+    }
     try capture(content, content.bounds).write(to: folder.appendingPathComponent("native-rooms-presence.png"))
+    try await publish(target.zoom, cursor: ["x": target.x, "y": target.y])
+    try await untilRoom("Stale peer selection") { room?.peers.first?.presence.selection == nil }
+    guard try capture(self, strip) == plain else { throw Failure("Peer deselection left a border") }
+    print("PASS peer selection changed the card edge and deselection restored it without changing local selection")
     try await publish(1.5, cursor: ["x": target.x, "y": target.y])
     try await untilRoom("Follow stopped tracking later camera updates") {
       !busy && (state?.paneCameras?.first ?? nil)?.zoom == 1.5

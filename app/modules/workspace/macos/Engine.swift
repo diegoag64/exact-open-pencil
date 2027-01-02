@@ -1325,6 +1325,7 @@ struct RoomPeer: Decodable, Equatable {
     let pageId: String?
     let cursor: Point?
     let viewport: PaneCamera?
+    let selection: [String]?
     let color: DecorationColor?
   }
 
