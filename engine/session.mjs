@@ -78,7 +78,8 @@ export function plainFrame(frame) {
 export function frameLibraryInstance(graph, node, page) {
   if (node.type !== "INSTANCE" || node.isMask || node.internalOnly || isTransformed(node)) return false;
   const frame = graph.getNode(node.parentId);
-  return frame?.type === "FRAME" && frame.parentId === page && frame.layoutMode === "NONE" &&
+  return frame?.type === "FRAME" && frame.parentId === page &&
+    (frame.layoutMode === "NONE" || frame.layoutMode === "HORIZONTAL") &&
     !frame.isMask && !frame.internalOnly && !isTransformed(frame) && !!libraryIdentityForComponent(graph, node.componentId);
 }
 
@@ -931,7 +932,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       const parent = graph.getNode(node.parentId);
       if (parent?.parentId === page && plainFrame(parent)) return true;
     }
-    if (selectableFrameShapes.has(node.type) && !node.isMask && plainFrameAncestry(graph, node.parentId, page)) return true;
+    if (selectableFrameShapes.has(node.type) && !node.isMask) {
+      if (plainFrameAncestry(graph, node.parentId, page)) return true;
+      const frame = graph.getNode(node.parentId);
+      if (frame?.layoutMode === "HORIZONTAL" && !node.skew && node.type !== "GROUP" &&
+          graph.getChildren(frame.id).some(child => frameLibraryInstance(graph, child, page))) return true;
+    }
     if (node.type === "RECTANGLE" && rectangleParent(page, node.parentId)) return true;
     // Frame navigation reaches every frame placed in sections, however deep.
     if (frameTypes.has(node.type)) {
@@ -2525,11 +2531,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       redoSteps: ids => applySteps("redo", ids),
       apply: (message, renderContext) => apply(view, message, undefined, renderContext),
       canMove: id => active() && !specWork && allowed(view, "move") && !moveError(view.page, id, view.selection),
-      cardPosition(id) {
+      cardBounds(id) {
         if (!active() || specWork || !allowed(view, "resize")) return null;
         const node = graph.getNode(id);
         if (!resizableLayer(node, view.page) || !["RECTANGLE", "FRAME"].includes(node.type)) return null;
-        return { x: node.x, y: node.y };
+        return { x: node.x, y: node.y, width: node.width, height: node.height };
       },
       undoStep: () => active() ? history.peekUndo()?.id : undefined,
       trackUndoStep(id) {
