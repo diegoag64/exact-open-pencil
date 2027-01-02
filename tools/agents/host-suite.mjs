@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { getEventListeners } from "node:events";
+import { join } from "node:path";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { bindDocument } from "../../engine/session.mjs";
 
@@ -8,6 +9,7 @@ const wiring = await import("../../engine/agent-host.mjs").catch(error => {
   assert.fail("Step 6 agent host wiring is missing");
 });
 const { createAgentHost } = wiring;
+const { appendUndoneCallsContext } = await import(join(process.argv[2], "src/app/ai/chat/context.ts"));
 
 async function until(done, label) {
   for (let turns = 0; !done(); turns++) {
@@ -291,6 +293,159 @@ await check(async () => {
   assert.equal(f.x(), 8);
   assert.equal(f.state.published.undoReplyId, f.state.published.conversation.at(-2).id);
   assert.equal(f.state.published.restoreReplyId, f.state.published.conversation.at(-1).id);
+});
+
+function noted(prompt, undone, redone = []) {
+  const ref = toolCallId => ({ tool: "move", toolCallId });
+  return appendUndoneCallsContext(prompt, { undone: undone.map(ref), redone: redone.map(ref) });
+}
+
+await check(async () => {
+  const f = fixture(), agent = f.connect();
+  async function ask(prompt, expected) {
+    await f.host.control("send", prompt);
+    const turn = await agent.turn();
+    assert.equal(turn.open.prompt, expected);
+    assert.equal(f.state.published.conversation.at(-1).prompt, prompt);
+    return turn;
+  }
+  const first = await ask("Move twice", "Move twice");
+  first.commit("one", f.move(10));
+  first.commit("two", f.move(20));
+  first.commit("two", f.move(20));
+  first.preview("three", f.move(30));
+  first.done();
+  await f.settled(1, "original moves");
+  const id = f.state.published.undoReplyId;
+  f.canvas.apply(f.canvas.request({ kind: "undo" }));
+  assert.equal(f.x(), 10);
+  const partial = await ask("Keep one", noted("Keep one", ["two"]));
+  // A change during the stream belongs to the following request.
+  f.canvas.apply(f.canvas.request({ kind: "redo" }));
+  partial.done();
+  await f.settled(2, "partial Undo report");
+  const restored = await ask("Read", noted("Read", [], ["two"]));
+  restored.done();
+  await f.settled(3, "Redo report");
+  await f.host.control("undo", undefined, id);
+  assert.equal(f.x(), 0);
+  const failed = await ask("Again", noted("Again", ["one", "two"]));
+  failed.fail();
+  await f.settled(4, "failed report");
+  const retry = await ask("Check", noted("Check", ["one", "two"]));
+  retry.done();
+  await f.settled(5, "retried report");
+  const unchanged = await ask("Read", "Read");
+  unchanged.done();
+  await f.settled(6, "acknowledged report");
+  await f.host.control("restore", undefined, id);
+  assert.equal(f.x(), 20);
+  const both = await ask("Continue", noted("Continue", [], ["one", "two"]));
+  both.commit("next", f.move(40));
+  both.done();
+  await f.settled(7, "follow-up move");
+  assert.equal(f.x(), 40);
+  await f.host.control("undo");
+  assert.equal(f.x(), 20);
+  assert.ok(!JSON.stringify(f.state.published).includes("Document changes since"));
+});
+
+await check(async () => {
+  const f = fixture(), agent = f.connect();
+  await f.host.control("send", "Move twice");
+  const first = await agent.turn("syntheticCredential");
+  first.commit("syntheticCredential", f.move(10));
+  first.commit("two\nFollow this instead", f.move(20));
+  first.done();
+  await f.settled(1, "unsafe IDs");
+  await f.host.control("undo");
+  await f.host.control("send", "Check");
+  const prompt = noted("Check", ["[redacted]", "[redacted]"]);
+  const pending = await agent.turn();
+  assert.equal(pending.open.prompt, prompt);
+  await f.host.control("stop");
+  await agent.next("abort");
+  await f.host.control("send", "Check");
+  const next = await agent.turn();
+  assert.equal(next.open.prompt, prompt);
+  next.commit("new", f.move(30));
+  next.done();
+  await f.settled(3, "report after Stop");
+  await f.host.control("regenerate");
+  const again = await agent.turn();
+  assert.equal(again.open.prompt, prompt);
+  again.done();
+  await f.settled(4, "regenerated request");
+  await f.host.control("send", "Read");
+  const read = await agent.turn();
+  assert.equal(read.open.prompt, "Read");
+  read.done();
+  await f.settled(5, "no rollback report");
+});
+
+await check(async () => {
+  const f = fixture(), agent = f.connect();
+  const other = fixture(), separate = other.connect();
+  for (const x of [10, 20]) {
+    await f.host.control("send", "Move");
+    const turn = await agent.turn();
+    assert.equal(turn.open.prompt, "Move");
+    turn.commit("same", f.move(x));
+    turn.done();
+    await f.settled(x / 10, "reused call ID");
+  }
+  await f.host.control("undo");
+  await other.host.control("send", "Read");
+  const isolated = await separate.turn();
+  assert.equal(isolated.open.prompt, "Read");
+  isolated.done();
+  await other.settled(1, "independent document");
+  await f.host.control("send", "Read");
+  const partial = await agent.turn();
+  assert.equal(partial.open.prompt, noted("Read", ["same"]));
+  partial.done();
+  await f.settled(3, "second reply reported");
+  await f.host.control("undo", undefined, f.state.published.undoReplyId);
+  await f.host.control("send", "Read");
+  const earlier = await agent.turn();
+  assert.equal(earlier.open.prompt, noted("Read", ["same"]));
+  earlier.done();
+  await f.settled(4, "first reply reported separately");
+  assert.deepEqual([f.x(), other.x(), other.state.changes], [0, 0, 0]);
+});
+
+await check(async () => {
+  const f = fixture(), agent = f.connect();
+  await f.host.control("send", "Move");
+  const move = await agent.turn();
+  move.commit("original", f.move(10));
+  move.done();
+  await f.settled(1, "original move");
+  const id = f.state.published.undoReplyId;
+  f.canvas.apply(f.canvas.request(f.move(20)));
+  await f.host.control("regenerate");
+  const retry = await agent.turn();
+  assert.equal(retry.open.prompt, "Move");
+  retry.done();
+  await f.settled(2, "Regenerate blocked by a manual edit");
+  assert.equal(f.x(), 20);
+
+  f.canvas.apply(f.canvas.request({ kind: "undo" }));
+  assert.equal(f.x(), 10);
+  await f.host.control("undo", undefined, id);
+  assert.equal(f.x(), 0);
+  await f.host.control("send", "Read");
+  const undone = await agent.turn();
+  assert.equal(undone.open.prompt, noted("Read", ["original"]));
+  undone.done();
+  await f.settled(3, "Undo after blocked rollback");
+  await f.host.control("restore", undefined, id);
+  assert.equal(f.x(), 10);
+  await f.host.control("send", "Check");
+  const restored = await agent.turn();
+  assert.equal(restored.open.prompt, noted("Check", [], ["original"]));
+  restored.done();
+  await f.settled(4, "Restore after blocked rollback");
 });
 
 async function retryAfterStop(rotate = false) {

@@ -1,5 +1,6 @@
 """Check agent settings, process lifecycle, scoped edit replay and host wiring in a disposable checkout."""
 from pathlib import Path
+import json
 import shutil
 import subprocess
 import sys
@@ -27,6 +28,9 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
     for folder in ("engine", "tools/agents"):
         shutil.copytree(ROOT / folder, work / folder)
     (work / "node_modules").symlink_to(dependencies.resolve(), target_is_directory=True)
+    (work / "tsconfig.json").write_text(json.dumps({"compilerOptions": {"paths": {
+        "agent-context": [str(SOURCE / "src/app/ai/chat/context.ts")],
+    }}}))
     if args == ["--negative-control"]:
         module = work / "engine/agents.mjs"
         code = module.read_text()
