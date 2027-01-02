@@ -178,7 +178,8 @@ function reply(turn, intent) {
     add(label(call.tool) + " · " + label(call.state) + reason, "call");
   }
   if (undone && committed) add(`${undone} of ${undone + committed} changes undone`, "call");
-  if (intent?.kind === "update_node")
+  if (intent?.opacity !== undefined) add(`Preview opacity: ${intent.opacity}`, "preview");
+  else if (intent?.kind === "update_node")
     add(`Preview ${intent.width} × ${intent.height} at X ${intent.x}, Y ${intent.y}`, "preview");
   else if (intent?.kind === "resize") add(`Preview ${intent.width} × ${intent.height}`, "preview");
   else if (intent) add("Preview at X " + intent.x + ", Y " + intent.y, "preview");
@@ -189,17 +190,20 @@ function reply(turn, intent) {
 export function drawAgentPreview(ctx, agent, page, revision, scale) {
   const preview = agent?.preview;
   if (!preview || preview.revision !== revision || agent.conversation.at(-1)?.page !== page.page) return;
-  const { id, x, y } = preview.intent;
+  const { id, x, y, opacity } = preview.intent;
   const row = preview.bounds ?? page.rows.find(row => row.id === id);
   if (!row || row.hidden) return;
   ctx.save();
-  ctx.translate(preview.bounds?.x ?? x, preview.bounds?.y ?? y);
+  ctx.translate(preview.bounds?.x ?? x ?? row.x, preview.bounds?.y ?? y ?? row.y);
   if (row.axes) ctx.transform(...row.axes);
-  ctx.fillStyle = "#7c3aed20";
-  ctx.fillRect(0, 0, row.width, row.height);
+  if (opacity === undefined) {
+    ctx.fillStyle = "#7c3aed20";
+    ctx.fillRect(0, 0, row.width, row.height);
+  }
   ctx.strokeStyle = "#7c3aed";
   ctx.lineWidth = 2 / scale;
   ctx.setLineDash([6 / scale, 4 / scale]);
-  ctx.strokeRect(0, 0, row.width, row.height);
+  const inset = opacity === undefined ? 0 : 3 / scale;
+  ctx.strokeRect(-inset, -inset, row.width + 2 * inset, row.height + 2 * inset);
   ctx.restore();
 }
