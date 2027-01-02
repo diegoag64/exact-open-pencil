@@ -183,4 +183,6 @@ Controls caught skipped edits, lost assignments and swaps, incorrect inherited c
 
 [Step 56 evidence](../evidence/0301.md#step-56-delete-other-after-changing-its-default-to-basic) deletes Other on Cards after changing its default to Basic. Both links and all Other assignments disappear. The layer swaps still show Custom or Special, inherited children stay Basic and Light keeps its separate Badge property. Undo restores Other and Redo removes it again. All 24 paths and their FIG copies match pinned Core. The full `0301/components` claim stays `unmeasured`.
 
-Next, reset the explicit Light and Dark cards after deleting Other, before reopening. Compare the unbound swaps and the surviving Badge assignment with Core through Undo, Redo and FIG reopen. Keep the untouched cards as controls.
+[Step 57 evidence](../evidence/0301.md#step-57-reset-unbound-swaps-after-deleting-other) resets the explicit Light and Dark cards before reopening. Each Reset clears the selected unbound swap to Basic and keeps Light’s Custom Badge. If Light already inherited Basic, Undo restores the deleted property. All 24 paths match Core through history and FIG reopen. The full `0301/components` claim stays `unmeasured`.
+
+Next, check whether a consumer’s local swap on an exposed instance survives a selective local library update. Compare the assignment, displayed component and source identity with Core through Undo, Redo and FIG reopen, with an untouched instance as a control.
