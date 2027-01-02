@@ -1311,22 +1311,22 @@ async function run(engine, origin) {
       if (deliveryRevision >= 12) {
         await byId("undo").click();
         await checkStopped(12, "first-undo", neither, 96, 40, "Move", stops);
-        let revision = deliveryRevision;
+        let revision = 12;
         if (deliveryRevision === 12) {
           await deliver(neither, 96, 40, "Move");
         } else {
           await byId("undo").click();
           await checkStopped(13, "initial-undo", neither, 40, 40, "Move", stops);
-          if (deliveryRevision === 14) {
+          revision = 13;
+          if (deliveryRevision >= 14) {
             await byId("undo").click();
             await checkStopped(14, "creation-undo", neither, null, null, other.undo, stops);
-            await deliver(neither, null, null, other.undo);
+            if (deliveryRevision === 14) await deliver(neither, null, null, other.undo);
             await byId("redo").click();
-            revision++;
+            revision = 15;
             await checkStopped(revision, "creation-redo", neither, 40, 40, "Move", stops);
-          } else {
-            await deliver(neither, 40, 40, "Move");
           }
+          if (deliveryRevision === revision) await deliver(neither, 40, 40, "Move");
           await byId("redo").click();
           revision++;
           await checkStopped(revision, "initial-redo", neither, 96, 40, "Move", stops);
@@ -1353,6 +1353,8 @@ async function run(engine, origin) {
     console.log("Late commit at X 40 preserved all three Redos to X 96, X 180 and X 320");
     await stopFreshPreview("Y", "pair-four-undos-", 14);
     console.log("Late commit left the card absent, then Redo restored it at X 40, 96, 180 and 320");
+    await stopFreshPreview("Z", "pair-recreated-", 15);
+    console.log("Late commit after creation Redo kept the card unselected at X 40 and preserved all three moves");
 
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");

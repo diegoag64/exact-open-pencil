@@ -121,6 +121,9 @@ module:
     command filterDiagnostics(level: string, category: string) once
     command showMoreDiagnostics() once
     command clearDiagnostics() once
+    command watchReport(shown: bool) once
+    command previewReport(note: string, includeActivity: bool) once
+    event reportPreview(value: string)
     command setMirror(value: string) once
     event mirror(value: string)
     event footerError(value: bool)

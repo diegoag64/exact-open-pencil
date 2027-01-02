@@ -171,6 +171,8 @@ try {
   else if (mode === "--boolean") await verifyBoolean();
   else if (mode === "--strokes") await verifyStrokes();
   else if (mode === "--effect-dependencies") await verifyEffect("drop-shadow", true);
+  else if (mode === "--bound-foreground-blur") await verifyEffect("foreground-blur");
+  else if (mode === "--bound-background-blur") await verifyEffect("background-blur");
   else if (["--effect-style", "--shadow-radius", "--scaled-shadow-radius", "--shadow-offsets", "--shadow-spread",
     "--shadow-color", "--bound-effect-style"].includes(mode))
     await verifyEffect("drop-shadow");
@@ -633,16 +635,21 @@ try {
   async function verifyEffect(kind, refuseDependencies = false) {
     const styled = mode === "--effect-style" || mode === "--bound-effect-style";
     const scale = mode === "--scaled-shadow-radius" ? 4 : 1;
-    const bound = mode === "--shadow-radius" || scale !== 1;
+    const bound = mode === "--shadow-radius" || scale !== 1 ||
+      mode === "--bound-foreground-blur" || mode === "--bound-background-blur";
     const offsets = mode === "--shadow-offsets";
     const spread = mode === "--shadow-spread";
     const color = mode === "--shadow-color" || mode === "--bound-effect-style";
     const inner = kind === "inner-shadow", blur = kind === "foreground-blur";
+    const background = kind === "background-blur";
+    const initialRadius = blur || background ? 16 : 4 / scale;
+    const editedRadius = blur || background ? 40 : 32 / scale;
+    const radiusName = blur || background ? "Blur radius" : "Shadow radius";
     const progressive = kind === "progressive-background-blur";
     const glass = kind === "glass";
     const noise = kind === "noise";
     const texture = kind === "texture";
-    const backdrop = glass || progressive || kind === "background-blur";
+    const backdrop = glass || progressive || background;
     const inFrame = backdrop || noise || texture;
     const name = `${kind}.fig`;
     const layerName = texture ? "Texture rectangle" : noise ? "Noise rectangle" : glass ? "Glass rectangle" :
@@ -689,7 +696,7 @@ try {
             endOffset: { x: 0.5, y: 0.75 } } } : {}) }],
       });
       if (${bound}) {
-        const radius = graph.createVariable("Shadow radius", "FLOAT", graph.createCollection("Elevation").id, ${4 / scale});
+        const radius = graph.createVariable("${radiusName}", "FLOAT", graph.createCollection("Elevation").id, ${initialRadius});
         graph.bindVariable(subject.id, "effects/0/radius", radius.id);
         if (${scale} !== 1) graph.updateNode(subject.id, {
           variableBindingScales: { "effects/0/radius": ${scale} },
@@ -789,6 +796,9 @@ try {
       });
     }, progressive);
     const sharpBackdrop = [0, 255, 0, 255, 0, 255];
+    // Pinned Core's 1× frame export at radii 16 and 40 (0209 Step 49).
+    const initialBackdrop = [81, 191, 0, 255, 3, 255];
+    const editedBackdrop = [109, 155, 0, 255, 3, 255];
     const glassPixels = () => canvas.evaluate(element => {
       const ctx = element.getContext("2d");
       const origin = new DOMPoint(24, 128).matrixTransform(ctx.getTransform());
@@ -828,12 +838,13 @@ try {
       else await verifyGlass();
     }
     if (progressive) await verifyProgressiveBackdrop();
+    if (background) await expect.poll(backdropPixels).toEqual(initialBackdrop);
     await canvas.press(mod + "+z");
     assert.equal((await snapshot(3)).children, frame ?? "");
     await expect(layer(replacement)).toHaveCount(0);
     if (glass) await expect.poll(glassPixels).toEqual(bareStripes);
     if (noise || texture) await verifyBareGrain();
-    if (progressive) await expect.poll(backdropPixels).toEqual(sharpBackdrop);
+    if (progressive || background) await expect.poll(backdropPixels).toEqual(sharpBackdrop);
     await canvas.press(mod + "+Shift+z");
     assert.equal((await snapshot(4)).selection, replacement);
     const [x, y] = inFrame ? [] : await Promise.all(["X", "Y"].map(name =>
@@ -843,13 +854,8 @@ try {
     if (glass) await verifyGlass();
     else if (noise || texture) await verifyGrain();
     else if (progressive) await verifyProgressiveBackdrop();
-    else if (backdrop) {
-      await expect.poll(async () => {
-        const [left, right, outsideLeft, outsideRight, farLeft, farRight] = await backdropPixels();
-        return [left > 25 && right < 230 && right > left,
-          outsideLeft === 0 && outsideRight === 255, farLeft < 10 && farRight > 245];
-      }).toEqual([true, true, true]);
-    } else await expect.poll(() => canvas.evaluate((element, [x, y, inner, blur]) => {
+    else if (background) await expect.poll(backdropPixels).toEqual(initialBackdrop);
+    else await expect.poll(() => canvas.evaluate((element, [x, y, inner, blur]) => {
       const ctx = element.getContext("2d");
       const pixel = (dx, dy) => {
         const point = new DOMPoint(x + dx, y + dy).matrixTransform(ctx.getTransform());
@@ -869,23 +875,25 @@ try {
         Math.max(br, bg, bb) - Math.min(br, bg, bb) < 8];
     }, [Number(x), Number(y), inner, blur])).toEqual([true, true, true]);
     if (bound) {
-      const halo = () => canvas.evaluate((element, [x, y]) => {
+      const halo = () => canvas.evaluate((element, [x, y, blur]) => {
         const ctx = element.getContext("2d");
-        const point = new DOMPoint(x + 174, y + 70).matrixTransform(ctx.getTransform());
-        const [r, g, , a] = ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data;
-        return (r - g) * a / 255;
-      }, [Number(x), Number(y)]);
-      await expect.poll(halo).toBeLessThan(8);
+        const sample = blur ? new DOMPoint(x - 20, y + 50) : new DOMPoint(x + 174, y + 70);
+        const point = sample.matrixTransform(ctx.getTransform());
+        const [r, g, b, a] = ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data;
+        return (blur ? b - r : r - g) * a / 255;
+      }, [Number(x), Number(y), blur]);
+      if (!background) await expect.poll(halo).toBeLessThan(8);
       await layer(replacement).click();
       const value = page.locator(".variable-values input[data-variable-id][data-mode-id]:not(.variable-formula)");
-      await expect(value).toHaveValue(String(4 / scale));
-      await value.fill(String(32 / scale));
+      await expect(value).toHaveValue(String(initialRadius));
+      await value.fill(String(editedRadius));
       await value.blur();
       await snapshot(5);
-      await expect(value).toHaveValue(String(32 / scale));
-      await expect.poll(halo).toBeGreaterThan(24);
+      await expect(value).toHaveValue(String(editedRadius));
+      if (background) await expect.poll(backdropPixels).toEqual(editedBackdrop);
+      else await expect.poll(halo).toBeGreaterThan(24);
       await value.scrollIntoViewIfNeeded();
-      console.log(`PASS pasted Shadow radius edits from ${4 / scale} to ${32 / scale} with a ${scale}× halo`);
+      console.log(`PASS pasted ${radiusName} edits from ${initialRadius} to ${editedRadius} at ${scale}×`);
     }
     const shadowPixels = (points, green = false) => canvas.evaluate((element, [x, y, points, green]) => {
       const ctx = element.getContext("2d");

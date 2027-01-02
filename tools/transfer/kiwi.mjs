@@ -13,6 +13,7 @@ import { computeImageHash } from "@open-pencil/scene-graph/images";
 import { createInstance, getLayerOverride, instanceLayerSource, recordInstanceOverride } from "@open-pencil/scene-graph/instances";
 import { OPEN_PENCIL_PLUGIN_DATA, OPEN_PENCIL_PLUGIN_ID, readPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { BLACK } from "@open-pencil/scene-graph/constants";
+import { reconcileVariableBindings } from "@open-pencil/scene-graph/variables";
 import { placeIcon } from "../../node_modules/@open-pencil/core/dist/icons/render.js";
 import { buildFigKiwi, decompressFigKiwiData, parseFigKiwiChunks } from "@open-pencil/kiwi/fig/container";
 import { ByteBuffer, compileSchemaTables, decodeBinarySchema } from "@open-pencil/kiwi/schema-runtime";
@@ -1583,12 +1584,13 @@ async function shadowClipboard(type) {
   console.log(`PASS ${label} Kiwi exchange, both color profiles, Cut/Paste, Undo/Redo, FIG reopen and atomic refusals`);
 }
 
+const defaultRamp = { startRadius: 0, startOffset: { x: 0.5, y: 0 }, endOffset: { x: 0.5, y: 1 } };
+
 async function blurClipboard(type, progressive = false) {
   const source = new SceneGraph();
   const [page] = source.getPages();
   const defaults = { color: BLACK, offset: { x: 0, y: 0 }, radius: 0, spread: 0,
     visible: true, blendMode: "NORMAL", showShadowBehindNode: true };
-  const defaultRamp = { startRadius: 0, startOffset: { x: 0.5, y: 0 }, endOffset: { x: 0.5, y: 1 } };
   const ramp = progressive ? { progressive: defaultRamp } : {};
   const label = progressive ? `progressive ${type}` : type;
   const effects = [
@@ -2364,7 +2366,7 @@ async function localEffectStyle(graph, plain, styled) {
   console.log("PASS editable local effect style: pinned Kiwi, shared update, Undo/Redo, same-document Cut/Paste and FIG reopen");
 }
 
-async function cutBeforeStyleRebind() {
+async function cutBeforeStyleRebind(type, progressive = false) {
   const graph = new SceneGraph();
   const [page] = graph.getPages();
   const effects = [{ type: "FOREGROUND_BLUR", color: BLACK, offset: { x: 0, y: 0 }, radius: 6,
@@ -2375,16 +2377,37 @@ async function cutBeforeStyleRebind() {
   style.source.id = "1:500";
   const card = graph.createNode("RECTANGLE", page.id, { name: "Card", effects, effectStyleId: style.source.id });
   const driver = graph.createVariable("Radius", "FLOAT", graph.createCollection("Blur").id, 12);
-  const alternate = graph.createNode("RECTANGLE", page.id, { name: "Alternate", effects });
+  const alternate = graph.createNode("RECTANGLE", page.id, {
+    name: "Alternate", effects: [{ ...effects[0], type, ...(progressive ? { progressive: defaultRamp } : {}) }],
+  });
   graph.bindVariable(alternate.id, "effects/0/radius", driver.id);
-  await withClipboard(graph, graph, async ({ cut, paste, view }) => {
+  await withClipboard(graph, graph, async ({ copy, cut, paste, view }) => {
     const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
     const payload = await cut([card]);
     send({ kind: "styleUpdate", styleId: style.source.id, name: "Bound", id: alternate.id });
     assert.equal(style.boundVariables["effects/0/radius"], driver.id);
     await paste(payload);
     const pasted = graph.getNode(view.snapshot().selection[0]);
+    if (!progressive) {
+      assert.equal(pasted.effectStyleId, style.source.id);
+      assert.equal(pasted.effects[0].type, type === "LAYER_BLUR" ? "FOREGROUND_BLUR" : type);
+      assert.equal(pasted.boundVariables["effects/0/radius"], driver.id);
+      assert.equal(pasted.effects[0].radius, 12);
+      send({ kind: "variableValue", id: driver.id, modeId: graph.variableCollections.get(driver.collectionId).defaultModeId,
+        value: -8 });
+      await paste(await cut([pasted]));
+      const restored = graph.getNode(view.snapshot().selection[0]);
+      assert.equal(restored.effectStyleId, style.source.id);
+      assert.equal(restored.effects[0].radius, -8);
+      return;
+    }
     assert.notEqual(pasted.effectStyleId, style.source.id);
+    const before = view.snapshot(), clipboard = written;
+    for (const action of [copy, cut]) {
+      await assert.rejects(action([pasted, alternate]), { code: "UNSUPPORTED_CONTENT" });
+      assert.deepEqual(view.snapshot(), before);
+      assert.equal(written, clipboard);
+    }
     const saved = graph.getSharedStyleNode(pasted.effectStyleId, "EFFECT");
     assert.equal(saved.name, "Soft");
     assert.equal(pasted.effects[0].radius, 6);
@@ -2398,25 +2421,25 @@ async function cutBeforeStyleRebind() {
   });
 }
 
-async function shadowRadiusBindings() {
+async function effectRadiusBindings(type, secondType) {
   const seed = new SceneGraph();
   const collection = seed.createCollection("Elevation");
   const high = seed.createMode(collection.id, "High");
-  const radius = seed.createVariable("Shadow radius", "FLOAT", collection.id, 6);
+  const radius = seed.createVariable("Radius", "FLOAT", collection.id, 6);
   radius.valuesByMode[high] = 12;
-  const shadow = { type: "DROP_SHADOW", color: BLACK, offset: { x: 3, y: 4 }, radius: 6,
+  const effect = { type, color: BLACK, offset: { x: 3, y: 4 }, radius: 6,
     spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: true };
   const card = (name, x, props) => seed.createNode("RECTANGLE", seed.getPages()[0].id, {
-    name, x, width: 80, height: 70, effects: [shadow], ...props,
+    name, x, width: 80, height: 70, effects: [effect], ...props,
   });
   card("Plain", 0);
-  seed.bindVariable(card("Drop", 120).id, "effects/0/radius", radius.id);
-  seed.bindVariable(card("Inset", 240, {
-    effects: [shadow, { ...shadow, type: "INNER_SHADOW" }], variableModes: { [collection.id]: high },
+  seed.bindVariable(card("Direct", 120).id, "effects/0/radius", radius.id);
+  seed.bindVariable(card("High", 240, {
+    effects: [effect, { ...effect, type: secondType }], variableModes: { [collection.id]: high },
   }).id, "effects/1/radius", radius.id);
   const scales = { "effects/0/radius": 2, "effects/1/radius": 0.5 };
   card("Scaled", 360, {
-    effects: [{ ...shadow, radius: 12 }, { ...shadow, type: "INNER_SHADOW", radius: 3 }],
+    effects: [{ ...effect, radius: 12 }, { ...effect, type: secondType, radius: 3 }],
     boundVariables: { "effects/0/radius": radius.id, "effects/1/radius": radius.id },
     variableBindingScales: scales,
   });
@@ -2428,13 +2451,18 @@ async function shadowRadiusBindings() {
     assert.equal(graph.variableCollections.size, 1);
     const [variable] = graph.variables.values();
     const modes = graph.variableCollections.get(variable.collectionId);
-    const [plain, drop, inset] = ["Plain", "Drop", "Inset"].map(name => layers(graph).find(node => node.name === name));
+    const [plain, direct, alternate] = ["Plain", "Direct", "High"].map(name =>
+      layers(graph).find(node => node.name === name));
+    assert.equal(direct.effects[0].type, type);
+    assert.equal(alternate.effects[1].type, secondType);
     assert.deepEqual(plain.boundVariables, {});
-    assert.deepEqual(drop.boundVariables, { "effects/0/radius": variable.id });
-    assert.deepEqual(inset.boundVariables, { "effects/1/radius": variable.id });
-    assert.equal(inset.variableModes[modes.id], modes.modes.find(mode => mode.name === "High").modeId);
-    assert.deepEqual([plain, drop, inset].map(node => node.effects.map(effect => effect.radius)), [[6], [value], [6, 12]]);
+    assert.deepEqual(direct.boundVariables, { "effects/0/radius": variable.id });
+    assert.deepEqual(alternate.boundVariables, { "effects/1/radius": variable.id });
+    assert.equal(alternate.variableModes[modes.id], modes.modes.find(mode => mode.name === "High").modeId);
+    assert.deepEqual([plain, direct, alternate].map(node => node.effects.map(effect => effect.radius)),
+      [[6], [value], [6, 12]]);
     const scaled = layers(graph).find(node => node.name === "Scaled");
+    assert.deepEqual(scaled.effects.map(effect => effect.type), [type, secondType]);
     assert.deepEqual(scaled.boundVariables, { "effects/0/radius": variable.id, "effects/1/radius": variable.id });
     assert.deepEqual(scaled.variableBindingScales, scales);
     assert.deepEqual(scaled.effects.map(effect => effect.radius), [2 * value, value / 2]);
@@ -2446,7 +2474,7 @@ async function shadowRadiusBindings() {
     editor.select(original.map(node => node.id));
     const { html } = await editor.prepareCopy();
     const { nodes, blobs } = await parseFigmaClipboard(html);
-    const wire = nodes.find(node => node.name === "Drop");
+    const wire = nodes.find(node => node.name === "Direct");
     const alias = wire.effects[0].radiusVar;
     assert.equal(alias.dataType, "ALIAS");
     assert.equal(alias.resolvedDataType, "FLOAT");
@@ -2461,11 +2489,20 @@ async function shadowRadiusBindings() {
     const sum = { ...expression, value: {
       expressionValue: { expressionFunction: "ADDITION", expressionArguments: [alias, factor] },
     } };
-    check(materializeFigFragment(nodes, blobs).graph, 6);
+    const referenceGraph = materializeFigFragment(nodes, blobs).graph;
+    check(referenceGraph, 6);
+    const [referenceModes] = referenceGraph.variableCollections.values();
+    const referenceLayer = layers(referenceGraph).find(node => node.name === "Scaled");
+    referenceGraph.updateNode(referenceLayer.id, {
+      variableModes: { [referenceModes.id]: referenceModes.modes.find(mode => mode.name === "High").modeId },
+    });
+    reconcileVariableBindings(referenceGraph);
+    const highRadii = referenceLayer.effects.map(effect => effect.radius);
+    assert.deepEqual(highRadii, [24, 6]);
     const invalid = new SceneGraph();
     const plain = invalid.createNode("RECTANGLE", invalid.getPages()[0].id, { width: 70, height: 80 });
-    const unsupported = invalid.createNode("RECTANGLE", plain.parentId, { width: 70, height: 80, effects: [shadow] });
-    unsupported.source.fig.rawNodeFields = { effects: [{ ...shadow, radiusVar: sum }] };
+    const unsupported = invalid.createNode("RECTANGLE", plain.parentId, { width: 70, height: 80, effects: [effect] });
+    unsupported.source.fig.rawNodeFields = { effects: [{ ...effect, radiusVar: sum }] };
     await withClipboard(invalid, invalid, async ({ copy, cut, view }) => {
       await copy([plain]);
       const before = view.snapshot(), clipboard = written;
@@ -2492,6 +2529,15 @@ async function shadowRadiusBindings() {
         assert.equal(layers(doc).length + doc.variables.size + doc.variableCollections.size, 0);
       };
       unchanged();
+      if (type === "FOREGROUND_BLUR" || type === "BACKGROUND_BLUR") {
+        for (const extra of [{ blurOpType: "PROGRESSIVE" }, { xVar: alias }, { spreadVar: alias }]) {
+          const changes = nodes.map(node => node === wire
+            ? { ...wire, effects: [{ ...wire.effects[0], ...extra }] } : node);
+          await assert.rejects(paste(encodeFigmaClipboard(changes, blobs, 48), undefined, false, "No fallback"),
+            { code: "UNSUPPORTED_CONTENT" });
+          unchanged();
+        }
+      }
       for (const radiusVar of [
         { ...alias, resolvedDataType: "COLOR" },
         { ...alias, value: { alias: { guid: { sessionID: 9, localID: 77 } } } },
@@ -2513,6 +2559,7 @@ async function shadowRadiusBindings() {
       }
       const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
       const reversed = structuredClone(nodes);
+      if (type === "BACKGROUND_BLUR") reversed.find(node => node.name === "Direct").effects[0].blurOpType = "NORMAL";
       const [outer, inner] = reversed.find(node => node.name === "Scaled").effects;
       outer.radiusVar = product(alias, factor);
       const half = inner.radiusVar.value.expressionValue.expressionArguments[0];
@@ -2531,11 +2578,11 @@ async function shadowRadiusBindings() {
       source.graph.bindVariable(corner.id, "cornerRadius", token.id);
       await paste(await copy([corner]));
       await paste(payload);
-      const drop = layers(doc).find(node => node.name === "Drop");
-      const id = drop.boundVariables["effects/0/radius"];
+      const direct = layers(doc).find(node => node.name === "Direct");
+      const id = direct.boundVariables["effects/0/radius"];
       const modes = doc.variableCollections.get(doc.variables.get(id).collectionId);
       send({ kind: "variableValue", id, modeId: modes.defaultModeId, value: 21 });
-      assert.equal(drop.effects[0].radius, 21);
+      assert.equal(direct.effects[0].radius, 21);
       assert.equal(layers(doc).find(node => node.name === "Corner").cornerRadius, 6);
       for (let i = 0; i < 3; i++) send({ kind: "undo" });
       await paste(payload);
@@ -2550,7 +2597,13 @@ async function shadowRadiusBindings() {
       const elevation = doc.variableCollections.get(doc.variables.get(binding.id).collectionId);
       send({ kind: "variableMode", id: scaledLayer.id, collectionId: elevation.id,
         modeId: elevation.modes.find(mode => mode.name === "High").modeId });
-      assert.deepEqual(scaledLayer.effects.map(effect => effect.radius), [24, 6]);
+      assert.deepEqual(scaledLayer.effects.map(effect => effect.radius), highRadii);
+      await reopen(target, graph => {
+        const reopened = layers(graph).find(node => node.name === "Scaled");
+        const [collection] = graph.variableCollections.values();
+        assert.equal(reopened.variableModes[collection.id], collection.modes.find(mode => mode.name === "High").modeId);
+        assert.deepEqual(reopened.effects.map(effect => effect.radius), highRadii);
+      });
       send({ kind: "undo" });
       check(doc, 6);
       send({ kind: "variableValue", ...binding, value: 18 });
@@ -2565,9 +2618,9 @@ async function shadowRadiusBindings() {
     });
     await withClipboard(doc, doc, async ({ cut, paste, view }) => {
       const binding = check(doc, 18);
-      const drop = layers(doc).find(node => node.name === "Drop");
-      const payload = await cut([drop, layers(doc).find(node => node.name === "Scaled")]);
-      assert.equal(doc.getNode(drop.id), undefined);
+      const direct = layers(doc).find(node => node.name === "Direct");
+      const payload = await cut([direct, layers(doc).find(node => node.name === "Scaled")]);
+      assert.equal(doc.getNode(direct.id), undefined);
       assert.equal(view.apply(view.request({ kind: "variableValue", ...binding, value: -8 })).reason, undefined);
       await paste(payload);
       assert.deepEqual(check(doc, -8), binding);
@@ -2576,7 +2629,7 @@ async function shadowRadiusBindings() {
       const before = view.snapshot();
       await assert.rejects(paste(payload), { code: "UNSUPPORTED_CONTENT" });
       assert.deepEqual(view.snapshot(), before);
-      assert.deepEqual(layers(doc).map(node => node.name), ["Plain", "Inset"]);
+      assert.deepEqual(layers(doc).map(node => node.name), ["Plain", "High"]);
       assert.equal(view.apply(view.request({ kind: "variableValue", ...binding, value: 24 })).reason, undefined);
       await paste(payload);
       assert.deepEqual(check(doc, 24), binding);
@@ -2584,20 +2637,20 @@ async function shadowRadiusBindings() {
     await reopen(target, graph => check(graph, 24));
     await withClipboard(doc, doc, async ({ cut, paste, view }) => {
       const binding = check(doc, 24);
-      const payload = await cut([layers(doc).find(node => node.name === "Drop")]);
+      const payload = await cut([layers(doc).find(node => node.name === "Direct")]);
       const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
       send({ kind: "variableRemove", variableId: binding.id });
       await paste(payload);
-      const drop = layers(doc).find(node => node.name === "Drop");
-      const id = drop.boundVariables["effects/0/radius"];
+      const direct = layers(doc).find(node => node.name === "Direct");
+      const id = direct.boundVariables["effects/0/radius"];
       assert.equal(doc.variables.get(binding.id).deleted, true);
       send({ kind: "variableValue", id, modeId: binding.modeId, value: 30 });
-      assert.equal(drop.effects[0].radius, 30);
+      assert.equal(direct.effects[0].radius, 30);
       send({ kind: "undo" });
       send({ kind: "undo" });
       assert.equal(doc.variables.has(id), false);
       send({ kind: "redo" });
-      assert.equal(doc.getNode(drop.id).effects[0].radius, 24);
+      assert.equal(doc.getNode(direct.id).effects[0].radius, 24);
     });
     const primitives = source.graph.createCollection("Primitives");
     const base = source.graph.createVariable("Base radius", "FLOAT", primitives.id, 6);
@@ -2605,7 +2658,7 @@ async function shadowRadiusBindings() {
     token.valuesByMode[source.graph.variableCollections.get(token.collectionId).defaultModeId] = { aliasId: base.id };
     const aliased = new SceneGraph();
     await withClipboard(source.graph, aliased, async ({ copy, paste, view }) => {
-      await paste(await copy([original.find(node => node.name === "Drop")]));
+      await paste(await copy([original.find(node => node.name === "Direct")]));
       const driver = [...aliased.variables.values()].find(variable => variable.name === base.name);
       const modeId = aliased.variableCollections.get(driver.collectionId).defaultModeId;
       assert.equal(view.apply(view.request({ kind: "variableValue", id: driver.id, modeId, value: 15 })).reason, undefined);
@@ -2616,28 +2669,28 @@ async function shadowRadiusBindings() {
       const payload = await cut(layers(aliased));
       assert.equal(view.apply(view.request({ kind: "variableRemove", variableId: driver.id })).reason, undefined);
       await paste(payload);
-      const [drop] = layers(aliased);
-      const variable = aliased.variables.get(drop.boundVariables["effects/0/radius"]);
+      const [direct] = layers(aliased);
+      const variable = aliased.variables.get(direct.boundVariables["effects/0/radius"]);
       const mode = aliased.variableCollections.get(variable.collectionId).defaultModeId;
       const { aliasId } = variable.valuesByMode[mode];
       const modeId = aliased.variableCollections.get(driver.collectionId).defaultModeId;
       assert.equal(view.apply(view.request({ kind: "variableValue", id: aliasId, modeId, value: 16 })).reason, undefined);
-      assert.equal(drop.effects[0].radius, 16);
+      assert.equal(direct.effects[0].radius, 16);
     });
     await withClipboard(source.graph, source.graph, async ({ copy, paste, view }) => {
       const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
       send({ kind: "variableRemove", variableId: base.id });
-      await paste(await copy([original.find(node => node.name === "Drop")]));
+      await paste(await copy([original.find(node => node.name === "Direct")]));
       const modeId = source.graph.variableCollections.get(token.collectionId).defaultModeId;
       send({ kind: "variableValue", id: token.id, modeId, value: 19 });
-      const drops = layers(source.graph).filter(node => node.name === "Drop");
-      assert.deepEqual(drops.map(node => node.effects[0].radius), [19, 19]);
+      const directs = layers(source.graph).filter(node => node.name === "Direct");
+      assert.deepEqual(directs.map(node => node.effects[0].radius), [19, 19]);
     });
   } finally {
     source.close();
     target.close();
   }
-  console.log("PASS direct and scaled shadow radii: pinned Kiwi, modes, rollback, Undo/Redo, edits, Cut/Paste and FIG reopen");
+  console.log(`PASS direct and scaled ${type} radii: pinned Kiwi, modes, rollback, Undo/Redo, edits, Cut/Paste and FIG reopen`);
 }
 
 async function shadowLengthBindings() {
@@ -3812,12 +3865,16 @@ await pasteInPlaceOutsideFrame();
 await pasteInPlaceAtFrameEdge();
 await pastePageContainers();
 await effectDependencyIsolation();
-await shadowRadiusBindings();
+await effectRadiusBindings("DROP_SHADOW", "INNER_SHADOW");
+await effectRadiusBindings("FOREGROUND_BLUR", "FOREGROUND_BLUR");
+await effectRadiusBindings("BACKGROUND_BLUR", "BACKGROUND_BLUR");
 await shadowLengthBindings();
 await shadowColorBindings("display-p3", "srgb");
 await shadowColorBindings("srgb", "display-p3");
 await boundEffectStyle();
-await cutBeforeStyleRebind();
+await cutBeforeStyleRebind("LAYER_BLUR");
+await cutBeforeStyleRebind("BACKGROUND_BLUR");
+await cutBeforeStyleRebind("BACKGROUND_BLUR", true);
 await deletedShadowCollection();
 await paintedStrokeClipboard();
 await shadowClipboard("INNER_SHADOW");
