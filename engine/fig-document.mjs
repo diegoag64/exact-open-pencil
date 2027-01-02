@@ -77,7 +77,7 @@ import { deckRowTargets, deckSlideEditorRows, deckSlideTarget, emptyDeckTarget, 
 import { editableImageFillIndex, figTransferDocument, imageCropWindow, isClipboardShape } from "./fig-transfer.mjs";
 import { BrowserTransferProvider, restoreWebTransfer } from "./transfer-providers.mjs";
 import { WorkspaceTransferController } from "./transfer-workspace.mjs";
-import { childOrderParent, movableNestedFrame, movableNestedRectangle, nestedSizingParent, plainFrame, resizableLayer, selectionTranslation, transformedSection } from "./session.mjs";
+import { childOrderParent, frameLibraryInstance, movableNestedFrame, movableNestedRectangle, nestedSizingParent, plainFrame, resizableLayer, selectionTranslation, transformedSection } from "./session.mjs";
 import { allowOnlineFonts, onlineFontsAllowed, retryOnlineFonts, startOnlineFonts } from "./online-fonts.mjs";
 import { variableEdits } from "./session.mjs";
 import { layerSharedStyles } from "./styles.mjs";
@@ -913,6 +913,13 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         continue;
       }
     }
+    // Core's hitTestSelectable takes the whole instance body on a plain
+    // click, including transparent padding. Treat it as an opaque hit
+    // target even when the only paint belongs to locked descendants.
+    if (row.nested && frameLibraryInstance(graph, n, graph.pageOf(n.id))) {
+      row.hasPaint = true;
+      continue;
+    }
     const artwork = vectorArtworkChildren(graph, n);
     // Reparent preserves the offset from the leading frame. A clipped parent
     // can also project vector artwork without counting groups as frame levels.
@@ -989,9 +996,11 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       const auto = n.layoutMode !== "NONE";
       const children = graph.getChildren(n.id);
       const hasVector = !auto && plainFrame(n) && children.some(clipboardFrameVector);
+      const hasLibraryInstance = !auto && children.some(c => frameLibraryInstance(graph, c, n.parentId));
       const contents = auto ? (supportedCardChildren(children, true, true) ? children : []) : children.filter(c =>
-        frameShape(c) || (plainFrame(n) && clipboardFrameChild(c)) ||
+        frameShape(c) || frameLibraryInstance(graph, c, n.parentId) || (plainFrame(n) && clipboardFrameChild(c)) ||
         (plainFrame(n) && c.type === "TEXT" && !c.skew && !c.isMask && !c.internalOnly) ||
+        (hasLibraryInstance && simpleFrame(c) && !c.childIds.length && c.layoutMode === "NONE") ||
         (c.type === "FRAME" && vectorArtworkChildren(graph, c)));
       if (contents.length && (contents.length === children.length || hasVector || (!auto && contents.some(clipboardPageGroup)))) {
         row.clip = clipsChildren(n);
@@ -1007,6 +1016,8 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         row.contents = contents.map(c => ({
           id: c.id, parentId: c.parentId, name: c.name, nested: true, locked: c.locked, hidden: !c.visible,
           x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
+          // Empty siblings stay in Layers. Only their own paint can take a canvas hit.
+          ...(hasLibraryInstance && c.type === "FRAME" && !c.childIds.length && { frameCoverage: [] }),
           ...(row.flexLayout && c.layoutPositioning === "ABSOLUTE" && { absolute: true }),
         }));
         hitRows(row.contents);
@@ -1023,6 +1034,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       // Keep deeper or unsupported subtrees atomic.
       const enclosing = root ?? n;
       const supportedChild = c => !c.isMask && !c.internalOnly && (frameShape(c) ||
+        (!row.nested && frameLibraryInstance(graph, c, n.parentId)) ||
         (!row.nested && plainFrame(n) && clipboardFrameChild(c)) ||
         (c.type === "FRAME" && vectorArtworkChildren(graph, c)) ||
         (c.type === "TEXT" && !c.skew && (sectionDepth || (!row.nested && simpleFrame(n)))) ||
