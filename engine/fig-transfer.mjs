@@ -330,11 +330,8 @@ function clipboardTexture(effect, wire) {
   };
 }
 
-function supportsEffectBinding(effect, property) {
-  const type = effect?.type;
-  // A progressive backdrop carries a ramp on the wire and a nested object in the graph.
-  if (type === "BACKGROUND_BLUR" && (effect.blurOpType === "PROGRESSIVE" || effect.progressive !== undefined))
-    return false;
+function supportsEffectBinding(type, property) {
+  // A progressive blur binds its end radius. The start radius and offsets stay literal.
   return (shadowTypes.has(type) || blurTypes.has(type) || type === "LAYER_BLUR") &&
     effectBindableProperties(type).includes(property);
 }
@@ -352,7 +349,7 @@ function clipboardEffect(effect, wire, boundRadius) {
     (wire ? effect.blurOpType === "PROGRESSIVE" : effect.progressive !== undefined);
   if ((!blur && !glass && !noise && !texture && !shadowTypes.has(type)) || Object.keys(effect).some(key =>
     !effectKeys.has(key) && !(key === "blurOpType" && uniformBlur) &&
-    !(wire && supportsEffectBinding(effect, effectBindings.get(key))) &&
+    !(wire && supportsEffectBinding(type, effectBindings.get(key))) &&
     !(progressive && (wire ? key === "blurOpType" || rampKeys.has(key) : key === "progressive")) &&
     !(glass && (wire ? wireGlassKeys.has(key) : key === "glass")) &&
     !(noise && (wire ? noiseKeys.has(key) : key === "noise")) &&
@@ -367,7 +364,7 @@ function clipboardEffect(effect, wire, boundRadius) {
     offset: effect.offset === undefined ? { x: 0, y: 0 } : paintRecord(effect.offset, offsetKeys, unsupportedEffect),
     radius: 0, spread: 0, visible: true, blendMode: "NORMAL", showShadowBehindNode: true,
     ...fields(effect, ["radius"], value => finiteFloat(value) &&
-      (value >= 0 || (boundRadius && supportsEffectBinding(effect, "radius"))) && (!texture || value <= 100)),
+      (value >= 0 || (boundRadius && supportsEffectBinding(type, "radius"))) && (!texture || value <= 100)),
     ...fields(effect, ["spread"], finiteFloat),
     ...fields(effect, ["visible", "showShadowBehindNode"], value => typeof value === "boolean"),
     ...fields(effect, ["blendMode"], value => blendModes.has(value)),
@@ -608,7 +605,7 @@ function validateEffectFields({ boundVariables, variableBindingScales, effects }
   for (const field of Object.keys(boundVariables ?? {})) {
     if (!field.startsWith("effects/")) continue;
     const target = effectBindingTarget(field);
-    if (!target || !supportsEffectBinding(effects?.[target.index], target.property) ||
+    if (!target || !supportsEffectBinding(effects?.[target.index]?.type, target.property) ||
         field !== effectBindingField(target.index, target.property) ||
         (target.property === "color" && variableBindingScales?.[field] !== undefined) ||
         (target.property === "radius" && variableBindingScales?.[field] < 0)) throw unsupportedEffect();
