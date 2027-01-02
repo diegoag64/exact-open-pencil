@@ -53,6 +53,7 @@
 | `0404/native-report-preview` | AppKit Settings previews the latest 50 retained runtime errors from this window at open, oldest first, with only their source attribute. Exclusion omits activity. Cancel and Escape discard the draft and return focus. Clear and relaunch prevent stale activity on reopening. The native request sink stays silent. (Step 39) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/web-report-contact` | The local web preview omits blank contact, includes a trimmed valid address and suppresses invalid drafts. Clearing the field removes the address. Cancel, Escape and reload discard it. The diagnostic log and request sink receive no contact. (Step 40) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/native-report-contact` | AppKit previews trimmed optional contact with or without activity. Blank contact is omitted. Malformed or overlong addresses suppress the preview. Cancel, Escape and relaunch discard contact. Local diagnostic storage and the request sink receive no draft. (Step 41) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
+| `0404/web-export-report` | After a failed SVG download, the web report includes only the classified failure as activity. Exclusion removes it. Cancel preserves the unsaved selection. Retry and a fresh export from the reopened FIG produce identical SVGs. The workspace request sink stays silent. (Step 42) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -467,7 +468,12 @@ uses the shared validator and builder in JavaScriptCore. The replay
 checks the address before and after toggling activity, clears the
 field, cancels drafts and relaunches with the native sink silent.
 
-Next open step (Step 42) is a web report after a failed document
-export. Exercise a synthetic edit, cancellation and retry. Compare
-the classified activity with the pinned builder, check the saved
-edit after reopening and keep document content out of the report.
+Step 42, [Web report after a failed SVG export](../evidence/0404.md#step-42-web-report-after-a-failed-svg-export),
+compares activity with the pinned report builder. Cancel keeps
+the layer selected and the document dirty. Reopening the saved
+FIG after reload and exporting again reproduces the retry SVG.
+
+Next open step (Step 43) is a background AppKit report after a
+failed SVG export. Check that private names and destination details
+stay out of the preview, Cancel preserves the edit and retry leaves
+the original destination intact. Reopen the saved FIG.
