@@ -1133,22 +1133,30 @@ def verify_rooms_presence(product, folder, bun, negative, visual_out):
     assert "PASS native presence cleared and scoped FIG saved without document or history changes" in output, output
     assert "PASS peer deletion retired the native drag before release and preserved both Undo stacks" in output, output
     assert "PASS native drop after peer move preserved both positions through Undo and Redo" in output, output
+    assert "PASS native group drop kept both absolute landings and preserved peer history through Undo and Redo" in output, output
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { parseFigFile } from "@open-pencil/core/io/formats/fig";
       for (const [stage, expected] of [
-        ["drag-delete", ["Local Undo witness", 180, 30]],
-        ["drop", ["Drag target", 75, 80]],
-        ["drop-undo", ["Drag target", 20, 115]],
+        ["drag-delete", [["Local Undo witness", 180, 30]]],
+        ["drop", [["Drag target", 75, 80]]],
+        ["drop-undo", [["Drag target", 20, 115]]],
+        ["group-drop", [["Drag target", 75, 80], ["Local Undo witness", 215, 80]]],
+        ["group-undo", [["Drag target", 20, 115], ["Local Undo witness", 180, 30]]],
+        ["group-redo", [["Drag target", 75, 80], ["Local Undo witness", 215, 80]]],
       ]) {
+        const copies = [];
         for (const host of ["native", "peer"]) {
           const file = process.argv[1] + "/" + host + "-" + stage + ".jam";
           const graph = await parseFigFile(await Bun.file(file).arrayBuffer());
           const rows = graph.getChildren(graph.getPages()[0].id);
-          assert.deepEqual(rows.map(({name, x, y}) => [name, x, y]), [expected], file);
+          assert.deepEqual(rows.map(({name, x, y}) => [name, x, y]), expected, file);
+          copies.push(rows.map(({id, name, x, y}) => [id, name, x, y]));
         }
+        if (stage.startsWith("group-")) assert.deepEqual(copies[0], copies[1], stage);
       }
       console.log("PASS native and peer boards after deletion, drop and Undo");
+      console.log("PASS both group layers matched in native and peer copies on drop, Undo and Redo");
     """, folder], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";

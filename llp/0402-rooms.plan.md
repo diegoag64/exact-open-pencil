@@ -83,6 +83,7 @@
 | `0402/peer-selection-outlines` | Chromium outlines the peer's selected layers on matching pages. The border follows edits at the local zoom, clears on deselection and leaves the guest's selection, history and saved layers intact. WebKit clears it on disconnect. (Step 74) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/peer-delete-during-drag` | When a peer deletes a board layer during a move, Chromium and WebKit release capture and clear selection before mouse-up. Both saved copies omit the layer. Undo and Redo act on each guest's own edits. (Step 75) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/peer-move-during-drag` | When a peer moves the selected board layer during a drag, Chromium and WebKit keep the local landing on release. Undo restores the peer's position and Redo restores the drop in both saved boards. (Step 76) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/peer-move-during-group-drag` | When a peer moves one of two selected board layers during a group drag, Chromium, WebKit and background AppKit keep both absolute landings. Guest Undo restores the peer's position and the other layer's start; Redo restores both landings. Both saved boards agree after drop, guest Undo and guest Redo. (Step 77) | `python3 tools/parity/scratch.py run python3 tools/rooms.py && python3 tools/parity/scratch.py run python3 tools/native.py --rooms-presence` | holds |
 
 ## Implementation
 
@@ -740,6 +741,10 @@ restored the target at its original position.
 [Step 76 evidence](../evidence/0402.md#step-76-peer-move-during-a-layer-drag)
 shows Chromium, WebKit and AppKit keeping the local drop when a
 peer moves the same board layer. Each guest's Undo restored the
-preceding position. Next, move one of two selected layers from a
-peer during a group drag and check the displacement of both layers
-through release, Undo and Save Copy.
+preceding position.
+
+[Step 77 evidence](../evidence/0402.md#step-77-peer-move-during-a-group-drag)
+covers a peer moving one of two selected board layers while the
+group drag is held. The drop sends both absolute landings in one
+edit against the live board. Next, test a second peer edit arriving
+between the fresh room snapshot and drop submission.

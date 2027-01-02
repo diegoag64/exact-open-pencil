@@ -648,6 +648,65 @@ async function checkRoomDrags(dragger, owner) {
   await apply(dragger, { kind: "redo" });
   await both(dropped, true);
   console.log("PASS the local drop won after a peer move and Undo restored the peer position in both boards");
+
+  await apply(dragger, { kind: "undo" });
+  await both(peer);
+  await apply(owner, { kind: "undo" });
+  await both(withMarker);
+  const ids = withMarker.map(row => row.id);
+  await apply(dragger, { kind: "select", ids });
+  await dragger.mouse.move(x, y);
+  await dragger.mouse.down();
+  await dragger.keyboard.down("Control");
+  await dragger.mouse.move(x + 35, y + 50, { steps: 3 });
+  await dragger.waitForFunction(() => workspace.drag?.group?.size === 2 && workspace.drag.dragStarted);
+  const groupStart = await history();
+  const groupDrop = withMarker.map(row => ({ ...row, x: row.x + 35, y: row.y + 50 }));
+  const preview = () => dragger.evaluate(() => {
+    const { dx, dy, group, pointer, canvas } = workspace.drag;
+    return {
+      captured: canvas.hasPointerCapture(pointer), selection: workspace.state.selection,
+      positions: workspace.state.rows.filter(row => group.has(row.id)).map(row => [row.x + dx, row.y + dy]),
+    };
+  });
+  const heldGroup = { captured: true, selection: ids, positions: groupDrop.map(row => [row.x, row.y]) };
+  assert.deepEqual(await preview(), heldGroup);
+  await apply(owner, { kind: "move", id, x: 20, y: 115 });
+  await expect.poll(() => rows(owner)).toEqual(peer);
+  await dragger.waitForFunction(() => !!workspace.tabs.get(workspace.active).automationRefresh);
+  assert.deepEqual(await preview(), heldGroup);
+  assert.deepEqual(await history(), groupStart);
+  if (process.env.ROOM_GROUP_MOVE_HELD) await dragger.screenshot({ path: process.env.ROOM_GROUP_MOVE_HELD });
+  await dragger.mouse.up();
+  await dragger.keyboard.up("Control");
+  await both(groupDrop, true);
+  assert.equal((await history()).revision, groupStart.revision + 2);
+  assert.deepEqual(await dragger.evaluate(() => workspace.state.selection), ids);
+  if (process.env.ROOM_GROUP_MOVE_RELEASED) await dragger.screenshot({ path: process.env.ROOM_GROUP_MOVE_RELEASED });
+  await apply(dragger, { kind: "undo" });
+  await both(peer, true);
+  await apply(owner, { kind: "undo" });
+  await both(withMarker);
+  await apply(owner, { kind: "redo" });
+  await both(peer);
+  await apply(dragger, { kind: "redo" });
+  await both(groupDrop, true);
+
+  const rejected = await dragger.evaluate(async targets => {
+    const { revision, visit } = workspace.state;
+    return Promise.all(targets.map(async targets => {
+      try {
+        await workspace.ask(workspace.worker, { op: "apply", intent: { kind: "placeSelection", targets },
+          revision, visit, requestId: crypto.randomUUID() });
+        return "accepted";
+      } catch (error) {
+        return error.message;
+      }
+    }));
+  }, [[], [...groupDrop].reverse(), [{ ...groupDrop[0], x: null }, groupDrop[1]]]);
+  assert.deepEqual(rejected, Array(3).fill("Invalid selection placement"));
+  await both(groupDrop);
+  console.log("PASS the group drop kept both absolute landings, rejected invalid placements and preserved peer history in both boards");
 }
 
 async function checkRoomCursor(host, guest, layerId, moveLayer) {
