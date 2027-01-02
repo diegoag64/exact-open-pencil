@@ -65,7 +65,7 @@ function provider() {
 
 const open = [];
 
-function fixture() {
+function fixture(access = "move") {
   const graph = new SceneGraph();
   const other = graph.addPage("Other").id;
   const session = bindDocument("original", graph);
@@ -74,19 +74,20 @@ function fixture() {
   const id = create();
   const first = canvas.sync(-1).page;
   let queue = Promise.resolve();
-  const state = { ready: true, published: undefined, changes: 0 };
+  const state = { ready: true, published: undefined, changes: 0, tools: [] };
   const enqueue = work => {
     const done = queue.then(work);
     queue = done.catch(() => {});
     return done;
   };
   const host = createAgentHost({
-    view: session.attach("agent", "move"),
+    view: session.attach("agent", access),
     visible: () => canvas,
     enqueue,
     ready: () => state.ready,
     publish: snapshot => { state.published = snapshot; },
     changed: () => { state.changes++; },
+    toolCompleted: ({ tool, failed }) => state.tools.push({ tool, failed }),
   });
   const connect = () => {
     const next = provider();
@@ -95,7 +96,7 @@ function fixture() {
     return next;
   };
   return {
-    canvas, create, id, first, other, host, state, connect,
+    graph, canvas, create, id, first, other, host, state, connect,
     show(page) {
       assert.equal(canvas.apply(canvas.request({ kind: "page", id: page })).reason, undefined);
     },
@@ -125,6 +126,123 @@ async function check(action) {
   await action();
   checks++;
 }
+
+await check(async () => {
+  const f = fixture("geometry"), agent = f.connect();
+  const resize = { kind: "resize", id: f.id, width: 200, height: 60 };
+  function box() {
+    const { revision, rows: [{ x, y, width, height }] } = f.canvas.sync(-1);
+    return [revision, x, y, width, height];
+  }
+  await f.host.control("send", "Wider");
+  const turn = await agent.turn();
+  turn.preview("size", resize);
+  await until(() => f.state.published.conversation[0].calls.length, "resize preview");
+  assert.deepEqual(f.state.published.preview?.bounds, { x: 0, y: 0, width: 200, height: 60 });
+  assert.deepEqual(box(), [1, 0, 0, 20, 10]);
+  turn.commit("size", resize);
+  turn.commit("size", resize);
+  turn.done();
+  await f.settled(1, "resize");
+  assert.deepEqual(box(), [2, 0, 0, 200, 60]);
+  assert.equal(f.state.changes, 1);
+  assert.deepEqual(f.state.tools, [{ tool: "resize", failed: false }]);
+  assert.deepEqual(f.state.published.conversation[0].calls, [{ tool: "resize", state: "committed" }]);
+  const step = f.canvas.undoStep();
+  f.canvas.apply(f.canvas.request(f.move(96)));
+  await f.host.control("undo");
+  assert.deepEqual(box(), [3, 96, 0, 200, 60]);
+  f.canvas.apply(f.canvas.request({ kind: "undo" }));
+  await f.host.control("undo");
+  assert.deepEqual(box(), [5, 0, 0, 20, 10]);
+  await f.host.control("send", "Check");
+  const next = await agent.turn();
+  assert.match(next.open.prompt, /- update_node \(size\)/);
+  next.done();
+  await f.settled(2, "undo context");
+  await f.host.control("restore", undefined, f.state.published.conversation[0].id);
+  assert.deepEqual(box(), [6, 0, 0, 200, 60]);
+  assert.equal(f.canvas.undoStep(), step);
+  f.canvas.apply(f.canvas.request({ kind: "redo" }));
+  assert.deepEqual(box(), [7, 96, 0, 200, 60]);
+});
+
+await check(async () => {
+  const f = fixture("geometry"), agent = f.connect();
+  const frame = f.graph.createNode("FRAME", f.first, { width: 100, height: 90 });
+  const ellipse = f.graph.createNode("ELLIPSE", f.first, { width: 100, height: 90 });
+  const parent = f.graph.createNode("FRAME", f.first, { width: 100, height: 90 });
+  const child = f.graph.createNode("RECTANGLE", parent.id, { width: 10, height: 10 });
+  await f.host.control("send", "Move and resize");
+  const turn = await agent.turn();
+  const resize = { kind: "resize", id: frame.id, width: 200, height: 60 };
+  turn.preview("size", resize);
+  turn.commit("position", f.move(96, frame.id));
+  turn.commit("size", resize);
+  turn.commit("ellipse", { ...resize, id: ellipse.id });
+  turn.commit("nested", { ...resize, id: child.id });
+  turn.done();
+  await f.settled(1, "move then resize");
+  assert.deepEqual(f.turns()[0].calls, ["committed", "committed", "refused:unknown-layer", "refused:unknown-layer"]);
+  assert.deepEqual([frame.x, frame.width, frame.height], [96, 200, 60]);
+  await f.host.control("undo");
+  assert.deepEqual([frame.x, frame.width, frame.height], [0, 100, 90]);
+  await f.host.control("restore");
+  assert.deepEqual([frame.x, frame.width, frame.height], [96, 200, 60]);
+});
+
+await check(async () => {
+  const f = fixture(), agent = f.connect();
+  await f.host.control("send", "Move only");
+  const turn = await agent.turn();
+  const resize = { kind: "resize", id: f.id, width: 200, height: 60 };
+  turn.preview("size", resize);
+  await until(() => f.state.published.conversation[0].calls.length, "move-only refusal");
+  assert.equal(f.state.published.preview, null);
+  turn.commit("size", resize);
+  turn.commit("position", f.move(40));
+  turn.done();
+  await f.settled(1, "move only");
+  assert.deepEqual(f.turns(), [{ state: "completed", calls: ["refused:forbidden", "committed"] }]);
+  assert.equal(f.canvas.sync(-1).rows[0].width, 20);
+  await f.host.control("undo");
+  assert.equal(f.x(), 0);
+});
+
+await check(async () => {
+  const f = fixture("geometry"), agent = f.connect();
+  const resize = { kind: "resize", id: f.id, width: 200, height: 60 };
+  await f.host.control("send", "Stale size");
+  const turn = await agent.turn();
+  turn.preview("size", resize);
+  await until(() => f.state.published.preview, "size before manual edit");
+  f.canvas.apply(f.canvas.request(f.move(96)));
+  await f.host.control("snapshot");
+  assert.equal(f.state.published.preview, null);
+  turn.commit("size", resize);
+  turn.done();
+  await f.settled(1, "stale resize");
+  assert.deepEqual(f.turns()[0].calls, ["refused:stale"]);
+  await f.host.control("send", "Resize at the new X");
+  const again = await agent.turn();
+  again.commit("zero", { ...resize, height: 0 });
+  again.commit("bad", { ...resize, height: Infinity });
+  again.commit("large", { ...resize, width: 4097 });
+  again.commit("missing", { ...resize, id: "unknown" });
+  again.commit("same", { ...resize, width: 20, height: 10 });
+  again.commit("size", { ...resize, x: 10, y: 20 });
+  again.commit("size", { ...resize, width: 300 });
+  await f.settled(2, "conflicting resize");
+  assert.deepEqual(f.turns()[1], { state: "failed", calls: [
+    "refused:invalid", "refused:invalid", "refused:invalid", "refused:unknown-layer", "unchanged", "committed",
+  ] });
+  assert.deepEqual(f.state.published.diagnostics, ["call_conflict"]);
+  const { x, y, width, height } = f.canvas.sync(-1).rows[0];
+  assert.deepEqual([x, y, width, height], [96, 0, 200, 60]);
+  await f.host.control("undo");
+  assert.equal(f.x(), 96);
+  assert.equal(f.canvas.sync(-1).rows[0].width, 20);
+});
 
 await check(async () => {
   const f = fixture(), agent = f.connect();

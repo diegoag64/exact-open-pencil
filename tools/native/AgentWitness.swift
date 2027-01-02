@@ -136,7 +136,8 @@ extension Board {
       }
       throw Failure("Timed out waiting for " + label)
     }
-    func capture(_ name: String, preview: Bool = false, previewX: CGFloat = 340, scroll: Bool = true) throws {
+    func capture(_ name: String, preview: Bool = false, previewX: CGFloat = 340, previewY: CGFloat = 160,
+                 scroll: Bool = true) throws {
       guard let content = window?.contentView,
             let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
         throw Failure("Missing native view")
@@ -145,9 +146,9 @@ extension Board {
       // Show the current call even after the transcript outgrows the panel.
       if scroll { chat?.transcript.scrollToEndOfDocument(nil) }
       content.cacheDisplay(in: content.bounds, to: bitmap)
-      // Count the dashed purple top edge in board coordinates. A transcript
+      // Count a dashed purple edge in board coordinates. A transcript
       // with correct coordinates cannot satisfy the canvas check by itself.
-      let target = project(CGRect(x: previewX, y: 160, width: 160, height: 100))
+      let target = project(CGRect(x: previewX, y: previewY, width: 160, height: 100))
       guard let image = bitmapImageRepForCachingDisplay(in: bounds) else { throw Failure("Missing board") }
       cacheDisplay(in: bounds, to: image)
       let dx = CGFloat(image.pixelsWide) / bounds.width
@@ -1883,5 +1884,50 @@ extension Board {
     }
     try await verifyHistoryContext()
     try await verifyHistoryContext(edit: true)
+
+    func verifyResize() async throws {
+      newDesign()
+      try await wait("resize document") { state?.revision == 0 }
+      apply(["kind": "create", "name": "Card", "x": 40, "y": 40, "width": 120, "height": 80])
+      try await wait("resize card") { state?.revision == 1 }
+      guard let card = state?.rows.first, let owner = self.agent(in: active) else { throw Failure("Missing resize host") }
+      mode = "resize"
+      let provider = ProcessCompanion { makeChild(card.id) }
+      defer { provider.close() }
+      try await owner.attach(provider)
+      try await wait("resize chat") { chat?.status.stringValue == "Ready" }
+      guard let panel = chat else { throw Failure("Missing resize chat") }
+      func matches(_ revision: Int, _ x: CGFloat, _ width: CGFloat, _ height: CGFloat) -> Bool {
+        guard let row = state?.rows.first else { return false }
+        return state?.revision == revision && row.id == card.id && row.x == x && row.y == 40 &&
+          row.width == width && row.height == height && !owner.acting
+      }
+      try await owner.control("send", prompt: "Wider")
+      try await wait("resize preview") {
+        matches(1, 40, 120, 80) && panel.transcript.string.contains("Preview 200 × 60")
+      }
+      // The proposed bottom edge crosses the old card and extends past it.
+      try capture("resize-preview", preview: true, previewX: 80, previewY: 100)
+      try Data().write(to: URL(fileURLWithPath: "resize.ready"))
+      try await wait("resize commit") {
+        matches(2, 40, 200, 60) && panel.status.stringValue == "Completed" && !panel.undo.isHidden
+      }
+      try expect(owner.state?.conversation.last?.calls.map(\.state) == ["committed"] &&
+                 panel.transcript.string.contains("Resize · Committed"), "Wrong resize receipt")
+      try capture("resize-commit", previewX: 80, previewY: 100)
+      try editCardX("96", id: card.id)
+      try await wait("manual edit over resize") { matches(3, 96, 200, 60) && panel.undo.isHidden }
+      history("undo")
+      try await wait("manual Undo over resize") { matches(4, 40, 200, 60) && !panel.undo.isHidden }
+      panel.undo.performClick(nil)
+      try await wait("resize Undo") { matches(5, 40, 120, 80) && !panel.restore.isHidden }
+      try capture("resize-undo")
+      panel.restore.performClick(nil)
+      try await wait("resize Restore") { matches(6, 40, 200, 60) && !panel.undo.isHidden }
+      history("redo")
+      try await wait("manual Redo over resize") { matches(7, 96, 200, 60) && panel.undo.isHidden }
+      try capture("resize-redo")
+    }
+    try await verifyResize()
   }
 }
