@@ -1,9 +1,12 @@
 import { createDocumentGraph, createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
+import { parseFigFile } from "@open-pencil/core/io/formats/fig";
 import { materializeLibraryAsset, publishLibraryInDocument } from "@open-pencil/core/library";
 
-export async function librarySwapFixture({ framed = false, transparent = false, horizontal = false, wide = false } = {}) {
-  const library = createDocumentGraph("design", "light");
+export async function librarySwapFixture({
+  framed = false, transparent = false, horizontal = false, wide = false, newIcon = false, recreate = false,
+} = {}) {
+  let library = createDocumentGraph("design", "light");
   const [page] = library.getPages();
   const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
   const mark = { width: 32, height: 32, cornerRadius: 16 };
@@ -39,7 +42,11 @@ export async function librarySwapFixture({ framed = false, transparent = false, 
       strokes: [{ ...fill(0, 0, 0)[0], weight: 6, align: "OUTSIDE" }],
     });
   }
-  const publish = () => publishLibraryInDocument(library, { libraryId: "cards", name: "Cards" });
+  const publish = async () => {
+    // The workspace publishes from a reopened file, so a replacement has its own FIG GUID.
+    if (recreate) library = await parseFigFile((await figFormat.writeDocument(library)).data);
+    return publishLibraryInDocument(library, { libraryId: "cards", name: "Cards" });
+  };
   const v1 = await publish();
   const consumer = createDocumentGraph("design", "light");
   const [target] = consumer.getPages();
@@ -79,7 +86,7 @@ export async function librarySwapFixture({ framed = false, transparent = false, 
   };
   place(target, "Edited card", 0);
   place(target, "Inherited card", framed ? 156 : 120, true);
-  consumer.createNode("COMPONENT", target.id, {
+  const local = consumer.createNode("COMPONENT", target.id, {
     ...mark, name: "Local", x: horizontal ? 280 : 240, y: 34, fills: fill(0.92, 0.26, 0.06),
   });
   const later = consumer.addPage("Later");
@@ -98,6 +105,28 @@ export async function librarySwapFixture({ framed = false, transparent = false, 
   }
   library.updateNode(card.id, { width: 184, fills: fill(0.4, 0.84, 0.66) });
   library.updateNode(button.id, { width: 120 });
+  if (newIcon) {
+    const [property] = library.getNode(button.id).componentPropertyDefinitions;
+    const [row] = consumer.getChildren(container.id);
+    const [placed] = consumer.getChildren(row.id);
+    const [nested] = consumer.getChildren(placed.id);
+    const reader = createEditor({ graph: consumer });
+    reader.setInstanceComponentProperty(nested.id, property.id, local.id);
+    reader.flushComponentSync();
+    reader.dispose();
+    const fresh = library.createNode("COMPONENT", page.id, {
+      ...mark, name: "Fresh", componentKey: "fresh", fills: fill(0.18, 0.76, 0.28),
+    });
+    const author = createEditor({ graph: library });
+    let propertyId = property.id;
+    if (recreate) {
+      if (!author.deleteComponentProperty(button.id, propertyId)) throw Error("Delete original Icon");
+      propertyId = author.exposeComponentProperty(layer.id, "INSTANCE_SWAP", "Icon");
+    }
+    author.setComponentPropertyDefault(button.id, propertyId, fresh.id);
+    author.flushComponentSync();
+    author.dispose();
+  }
   await publish();
   return {
     consumer: (await figFormat.writeDocument(consumer)).data,
@@ -107,8 +136,11 @@ export async function librarySwapFixture({ framed = false, transparent = false, 
 
 if (import.meta.main) {
   const wide = process.argv[3] === "wide";
-  const horizontal = wide || process.argv[3] === "horizontal";
-  const { consumer, publication } = await librarySwapFixture({ framed: horizontal || process.argv[3] === "framed", horizontal, wide });
+  const newIcon = process.argv[3] === "button";
+  const horizontal = wide || newIcon || process.argv[3] === "horizontal";
+  const { consumer, publication } = await librarySwapFixture({
+    framed: horizontal || process.argv[3] === "framed", horizontal, wide, newIcon,
+  });
   await Bun.write(process.argv[1], consumer);
   await Bun.write(process.argv[2], publication);
   if (process.argv[4]) {
