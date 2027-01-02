@@ -417,13 +417,14 @@ actor ScopedFileRecords {
   }
 
   enum DocumentFailure: Sendable {
-    case openFIG, drop(svg: Bool), exportSVG
+    case openFIG, saveFIG, drop(svg: Bool), exportSVG
   }
 
   func recordDocumentFailure(_ failure: DocumentFailure, in activity: ReportActivity) async throws {
     // The engine bridge provides error text, not a trusted name or code.
     let (operation, format) = switch failure {
     case .openFIG: ("open", "fig")
+    case .saveFIG: ("save", "fig")
     case .drop(let svg): ("import", svg ? "svg" : "unknown")
     case .exportSVG: ("export", "svg")
     }
@@ -436,7 +437,7 @@ actor ScopedFileRecords {
   // Validate the same closed set at the WebKit boundary and on log read.
   // A failed fetch and an internal fault can both be TypeError.
   struct EditDiagnostic: Sendable {
-    static let tools = ["move", "resize"]
+    static let tools = ["move", "resize", "update_node"]
     let tool: String
     let level: String
     let durationMs: Int

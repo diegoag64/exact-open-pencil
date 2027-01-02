@@ -71,10 +71,12 @@ export async function checkReferenceChat(page) {
   const names = ["Error", "TypeError", "TypeError", "RangeError", "ReferenceError", "UnknownError"];
   const levels = [tools[2].level, tools[3].level, tools[4].level, "error", "error", "warning"];
   assert.deepEqual(classified, names.map((errorName, i) => ({ level: levels[i], attributes: { ...call, errorName } })));
-  const resize = await page.evaluate(call => fixture.editDiagnostic({
-    ...call, tool: "resize", cause: RangeError("PRIVATE_SIZE"), args: "PRIVATE_ARGS",
-  }), call);
-  assert.deepEqual(resize, { level: "error", attributes: { ...call, tool: "resize", errorName: "RangeError" } });
+  for (const tool of ["resize", "update_node"]) {
+    const result = await page.evaluate(call => fixture.editDiagnostic({
+      ...call, cause: RangeError("PRIVATE_SIZE"), args: "PRIVATE_ARGS",
+    }), { ...call, tool });
+    assert.deepEqual(result, { level: "error", attributes: { ...call, tool, errorName: "RangeError" } });
+  }
 }
 
 async function read(page) {

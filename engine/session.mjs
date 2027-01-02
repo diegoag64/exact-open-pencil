@@ -2539,6 +2539,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (!active() || specWork || !allowed(view, "resize")) return null;
         const node = graph.getNode(id);
         if (!resizableLayer(node, view.page) || !["RECTANGLE", "FRAME"].includes(node.type)) return null;
+        if (!getNodeEditCapability(graph, id).editable) return null;
         return { x: node.x, y: node.y, width: node.width, height: node.height };
       },
       undoStep: () => active() ? history.peekUndo()?.id : undefined,

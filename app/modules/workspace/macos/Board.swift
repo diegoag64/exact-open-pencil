@@ -6616,7 +6616,16 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       var request: [String: Any] = ["op": "scopedSave", "id": grant.id,
                                     "revision": state.revision, "visit": state.visit]
       if let roomID { request["roomId"] = roomID }
-      let ack: Snapshot = try await engine.request(request)
+      let ack: Snapshot
+      do {
+        ack = try await engine.request(request)
+      } catch {
+        if !closed, state.fileExtension == "fig", diagnosticsEnabled,
+           (id == active ? self.engine : tabs[id]?.engine) === engine {
+          try? await ScopedFileRecords.shared.recordDocumentFailure(.saveFIG, in: reportActivity)
+        }
+        throw error
+      }
       guard !closed else { return }
       savedRevision = ack.revision
       if background {
