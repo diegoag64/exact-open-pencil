@@ -14,6 +14,7 @@ import { componentPropertyDefinitions, createComponentPropertyId, exposedInstanc
 import { canCreateInstance, hasLayerOverride, instanceMainComponent, recordInstanceOverride } from "@open-pencil/scene-graph/instances";
 import { clearSlotContent, instanceSlotFrames, slotPropertyId, slotScope } from "@open-pencil/scene-graph/slots";
 import { projectPropertyControls } from "../../engine/components.mjs";
+import { applyPublicationKeys, publishedSwapIds, publishLocalLibrary } from "../../engine/library-publication.mjs";
 import { receive } from "../../engine/projection.mjs";
 import { bindDocument, replay } from "../../engine/session.mjs";
 import { librarySwapFixture } from "./library-swap.mjs";
@@ -3564,6 +3565,221 @@ async function librarySwapUpdateCase(equal, send, {
   }
 }
 
+async function workspacePublicationCase(equal, send, recreate) {
+  const { openArchive } = await import("../../engine/archive.mjs");
+  let lastPublication;
+  const { consumer, publication } = await librarySwapFixture({
+    framed: true, newIcon: true, recreate,
+    async publishWorkspace(graph) {
+      const [button] = [...graph.getAllNodes()].filter(node => node.name === "Button" && node.type === "COMPONENT");
+      const [property] = button.componentPropertyDefinitions;
+      const root = graph.getNode(graph.rootId);
+      const unchanged = [root.pluginData, button.source.editedFields, button.componentKey];
+      const next = await publishLocalLibrary(graph, async keys => {
+        const restore = [];
+        try {
+          applyPublicationKeys(graph, keys, restore);
+          return (await figFormat.writeDocument(graph)).data;
+        } finally {
+          for (const undo of restore.reverse()) undo();
+        }
+      }, "Cards", lastPublication);
+      const download = await parseFigFile(next.data);
+      equal([...download.getAllNodes()].find(node => node.name === "Button" && node.type === "COMPONENT").componentKey, "button");
+      const revision = await readPublishedLibraryRevision(download);
+      const publishedButton = revision.graph.getNode(revision.manifest.assets.find(asset => asset.key === "button").sourceId);
+      equal(publishedButton.componentPropertyDefinitions[0].id, property.id);
+      equal(property.id.startsWith("prop:"), true);
+      equal(revision.manifest.previousRevisionId, lastPublication?.manifest.revisionId ?? null);
+      equal(revision.manifest.assets.some(asset => asset.name === "Theme"), !!lastPublication);
+      equal([root.pluginData, button.source.editedFields, button.componentKey], unchanged);
+      lastPublication = next;
+      return { ...revision, data: next.data };
+    },
+  });
+  const revision = await readPublishedLibraryRevision(await parseFigFile(publication));
+  const file = await openArchive(consumer);
+  const { graph } = file;
+  const session = bindDocument("workspace library publication", graph);
+  try {
+    const writer = session.attach("writer");
+    const [page, later] = graph.getPages();
+    const [first, second, local] = graph.getChildren(page.id);
+    const edited = placedCard(graph, first);
+    const [action] = exposedInstances(graph, edited);
+    const [property] = componentPropertyDefinitions(graph, action);
+    equal(property.id.startsWith("0:"), true);
+    send(writer, { kind: "instancePropertySet", id: action.id, propertyId: property.id, value: local.id });
+    const cards = [edited.id, placedCard(graph, second).id];
+    const check = (scene, changed, saved) => {
+      const laterCard = placedCard(scene, scene.getChildren(scene.getChildren(later.id)[0].id)[0]);
+      [...cards, laterCard.id].forEach((id, index) => {
+        const [button] = exposedInstances(scene, scene.getNode(id));
+        const [icon] = componentPropertyDefinitions(scene, button);
+        const [child] = scene.getChildren(button.id);
+        const overridden = index !== 1;
+        const replaced = changed && recreate;
+        const assignments = !overridden || (replaced && saved) ? {} :
+          { [replaced ? property.id : icon.id]: local.id };
+        equal(button.componentPropertyAssignments, assignments);
+        equal(hasLayerOverride(scene, button, "componentPropertyAssignments/" + icon.id), overridden && !replaced);
+        equal([button.width, scene.getNode(child.componentId)?.name],
+          [changed ? 120 : 100, overridden ? "Local" : changed ? "Fresh" : "Original"]);
+      });
+    };
+    const compare = async changed => {
+      populateFigInternalPages(graph);
+      check(graph, changed, false);
+      let { data } = await file.save();
+      for (let i = 0; i < 2; i++) {
+        const copy = await openArchive(data);
+        try {
+          copy.load(later.id);
+          populateFigInternalPages(copy.graph);
+          check(copy.graph, changed, true);
+          if (!i) ({ data } = await copy.save());
+        } finally {
+          copy.close();
+        }
+      }
+    };
+    const { libraryId } = revision.manifest;
+    equal(file.pending(later.id), true);
+    const expectedRevisionId = graph.enabledLibraries.get(libraryId).revisionId;
+    send(writer, { type: "libraryUpdate", libraryId, revision, assetKeys: ["button"], expectedRevisionId });
+    await compare(true);
+    send(writer, undo);
+    await compare(false);
+    send(writer, redo);
+    await compare(true);
+  } finally {
+    session.close();
+    file.close();
+  }
+}
+
+async function reopenedPublisherCase(equal, send, recreate) {
+  const { openArchive } = await import("../../engine/archive.mjs");
+  const author = new SceneGraph();
+  const [page] = author.getPages();
+  const component = (graph, name, x) => graph.createNode("COMPONENT", graph.getPages()[0].id, {
+    name, x, width: 100, height: 100, componentKey: name.toLowerCase(),
+  });
+  const unrelated = component(author, "Unrelated", 0);
+  const decoration = author.createNode("RECTANGLE", unrelated.id, { width: 10, height: 10 });
+  const original = component(author, "Original", 110);
+  const button = component(author, "Button", 220);
+  const layer = author.createInstance(original.id, button.id);
+  const edit = createEditor({ graph: author });
+  edit.exposeComponentProperty(decoration.id, "VISIBLE", "Decoration");
+  const authored = edit.exposeComponentProperty(layer.id, "INSTANCE_SWAP", "Icon");
+  edit.flushComponentSync();
+  edit.dispose();
+
+  const first = await publishLocalLibrary(author, async () => (await figFormat.writeDocument(author)).data, "Icons");
+  const publisher = await openArchive(first.data);
+  try {
+    const v1 = await readPublishedLibraryRevision(publisher.graph);
+    const reopened = publisher.graph.getNode(button.id);
+    const [publisherIcon] = reopened.componentPropertyDefinitions;
+    const reopenedMarker = publishedSwapIds(reopened);
+    const consumer = new SceneGraph();
+    const [target] = consumer.getPages();
+    const local = component(consumer, "Local", 0);
+    const { componentId } = materializeLibraryAsset(consumer, v1, "button");
+    const placed = consumer.createInstance(componentId, target.id, { x: 110 });
+    const override = createEditor({ graph: consumer });
+    override.setInstanceComponentProperty(placed.id, authored, local.id);
+    override.flushComponentSync();
+    override.dispose();
+    const file = await openArchive((await figFormat.writeDocument(consumer)).data);
+    const session = bindDocument("reopened library publisher", file.graph);
+    try {
+      const writer = session.attach("writer");
+      populateFigInternalPages(file.graph);
+      const [consumerIcon] = componentPropertyDefinitions(file.graph, file.graph.getNode(placed.id));
+      equal([consumerIcon.id, publisherIcon.id], ["0:2", "0:3"]);
+      equal(reopenedMarker, { Icon: authored });
+      publisher.graph.createCollection("Theme");
+      publisher.graph.updateNode(reopened.id, { width: 120 });
+      let nextAuthored = authored;
+      if (recreate) {
+        const reopenEdit = createEditor({ graph: publisher.graph });
+        const [iconLayer] = publisher.graph.getChildren(reopened.id);
+        equal(reopenEdit.deleteComponentProperty(reopened.id, publisherIcon.id), true);
+        nextAuthored = reopenEdit.exposeComponentProperty(iconLayer.id, "INSTANCE_SWAP", "Icon");
+        equal(nextAuthored !== authored, true);
+        reopenEdit.flushComponentSync();
+        reopenEdit.dispose();
+      }
+      const second = await publishLocalLibrary(publisher.graph, async () => (await publisher.save()).data, "Icons");
+      const download = await parseFigFile(second.data);
+      const revision = await readPublishedLibraryRevision(download);
+      const next = revision.graph.getNode(revision.manifest.assets.find(asset => asset.key === "button").sourceId);
+      const [incoming] = next.componentPropertyDefinitions;
+      equal([incoming.id, publishedSwapIds(next), publishedSwapIds(download.getNode(button.id))],
+        [recreate ? nextAuthored : publisherIcon.id, { Icon: nextAuthored }, { Icon: nextAuthored }]);
+      equal(revision.manifest.previousRevisionId, v1.manifest.revisionId);
+      const check = (scene, updated, saved) => {
+        const instance = scene.getNode(placed.id);
+        const [property] = componentPropertyDefinitions(scene, instance);
+        const [child] = scene.getChildren(instance.id);
+        const replaced = updated && recreate;
+        equal(instance.componentPropertyAssignments,
+          replaced && saved ? {} : { [replaced ? consumerIcon.id : property.id]: local.id });
+        equal([instance.width, scene.getNode(child.componentId).name], [updated ? 120 : 100, "Local"]);
+      };
+      const roundTrip = async updated => {
+        check(file.graph, updated, false);
+        let { data } = await file.save();
+        for (let i = 0; i < 2; i++) {
+          const copy = await openArchive(data);
+          try {
+            populateFigInternalPages(copy.graph);
+            check(copy.graph, updated, true);
+            if (!i) ({ data } = await copy.save());
+          } finally {
+            copy.close();
+          }
+        }
+      };
+      check(file.graph, false, true);
+      const { libraryId } = revision.manifest;
+      send(writer, { type: "libraryUpdate", libraryId, revision, assetKeys: ["button"], expectedRevisionId: v1.manifest.revisionId });
+      await roundTrip(true);
+      send(writer, undo);
+      await roundTrip(false);
+      send(writer, redo);
+      await roundTrip(true);
+    } finally {
+      session.close();
+      file.close();
+    }
+  } finally {
+    publisher.close();
+  }
+}
+
+async function refusedWorkspacePublicationCase(equal) {
+  const graph = new SceneGraph();
+  const root = graph.getNode(graph.rootId);
+  const pluginData = root.pluginData;
+  const failed = async message => {
+    try {
+      await publishLocalLibrary(graph, () => { throw Error("write refused"); }, "Cards");
+      throw Error("Publication unexpectedly succeeded");
+    } catch (error) {
+      equal(error.message, message);
+    }
+    equal(root.pluginData, pluginData);
+  };
+  await failed("empty-library");
+  const component = graph.createNode("COMPONENT", graph.getPages()[0].id, { name: "Button", width: 20, height: 20 });
+  const source = structuredClone(component.source);
+  await failed("write refused");
+  equal([component.componentKey, component.source], [null, source]);
+}
+
 export async function libraryComponentArchiveCase(equal, ids, send) {
   await librarySwapCase(equal, ids, send);
   await librarySwapUpdateCase(equal, send);
@@ -3574,6 +3790,11 @@ export async function libraryComponentArchiveCase(equal, ids, send) {
   await librarySwapUpdateCase(equal, send, {
     framed: true, horizontal: true, unvisited: true, newIcon: true, recreate: true,
   });
+  await workspacePublicationCase(equal, send, false);
+  await workspacePublicationCase(equal, send, true);
+  await reopenedPublisherCase(equal, send, false);
+  await reopenedPublisherCase(equal, send, true);
+  await refusedWorkspacePublicationCase(equal);
   const { openArchive } = await import("../../engine/archive.mjs");
   const clear = await openArchive((await librarySwapFixture({ framed: true, transparent: true })).consumer);
   try {

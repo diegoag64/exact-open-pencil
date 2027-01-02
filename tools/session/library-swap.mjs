@@ -5,6 +5,7 @@ import { materializeLibraryAsset, publishLibraryInDocument } from "@open-pencil/
 
 export async function librarySwapFixture({
   framed = false, transparent = false, horizontal = false, wide = false, newIcon = false, recreate = false,
+  publishWorkspace,
 } = {}) {
   let library = createDocumentGraph("design", "light");
   const [page] = library.getPages();
@@ -14,7 +15,8 @@ export async function librarySwapFixture({
     ...mark, name: "Original", componentKey: "original", fills: fill(0.12, 0.32, 0.86),
   });
   const button = library.createNode("COMPONENT", page.id, {
-    name: "Button", componentKey: "button", width: 100, height: 56, cornerRadius: 10, fills: fill(1, 1, 1),
+    name: "Button", componentKey: publishWorkspace ? null : "button", width: 100, height: 56, cornerRadius: 10,
+    fills: fill(1, 1, 1),
   });
   const layer = library.createInstance(icon.id, button.id, { x: 34, y: 12 });
   const editor = createEditor({ graph: library });
@@ -43,7 +45,8 @@ export async function librarySwapFixture({
     });
   }
   const publish = async () => {
-    // The workspace publishes from a reopened file, so a replacement has its own FIG GUID.
+    if (publishWorkspace) return publishWorkspace(library);
+    // Model earlier workspace publications whose replacement already has its own FIG GUID.
     if (recreate) library = await parseFigFile((await figFormat.writeDocument(library)).data);
     return publishLibraryInDocument(library, { libraryId: "cards", name: "Cards" });
   };
@@ -103,6 +106,7 @@ export async function librarySwapFixture({
     const other = consumer.addPage("Unrelated");
     consumer.createNode("RECTANGLE", other.id, { name: "Untouched", width: 24, height: 16 });
   }
+  if (publishWorkspace) library.createCollection("Theme");
   library.updateNode(card.id, { width: 184, fills: fill(0.4, 0.84, 0.66) });
   library.updateNode(button.id, { width: 120 });
   if (newIcon) {
@@ -127,10 +131,10 @@ export async function librarySwapFixture({
     author.flushComponentSync();
     author.dispose();
   }
-  await publish();
+  const v2 = await publish();
   return {
     consumer: (await figFormat.writeDocument(consumer)).data,
-    publication: (await figFormat.writeDocument(library)).data,
+    publication: publishWorkspace ? v2.data : (await figFormat.writeDocument(library)).data,
   };
 }
 

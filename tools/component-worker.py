@@ -40,3 +40,24 @@ with tempfile.TemporaryDirectory(dir=WORK) as tmp:
     subprocess.run([bun, "-e", (ROOT / "tools/session/component-exposure.mjs").read_text(),
                     str(work / "assets/nested-exposure.fig")], cwd=SOURCE, check=True)
     subprocess.run(["node", ROOT / "tools/session/component-worker.mjs", SOURCE, work / "assets"], check=True)
+    subprocess.run([bun, "-e", """
+import assert from "node:assert/strict";
+import { parseFigFile } from "@open-pencil/core/io/formats/fig";
+import { readPublishedLibraryRevision } from "@open-pencil/core/library";
+const [folder] = process.argv.slice(1);
+const expected = await Bun.file(folder + "/workspace-swap-id.json").json();
+let previous = null;
+for (const index of [1, 2]) {
+    const bytes = await Bun.file(folder + "/workspace-swap-" + index + ".fig").bytes();
+    const revision = await readPublishedLibraryRevision(await parseFigFile(bytes));
+    const asset = revision.manifest.assets.find(asset => asset.name === "Card");
+    const card = revision.graph.getNode(asset.sourceId);
+    assert.equal(card.componentPropertyDefinitions[0].id, expected);
+    assert.equal(revision.graph.getNode(card.componentPropertyDefinitions[0].defaultValue).name,
+        index === 1 ? "Small" : "Medium");
+    assert.equal(revision.manifest.previousRevisionId, previous);
+    assert.equal(revision.manifest.assets.some(asset => asset.name === "Theme"), index === 2);
+    previous = revision.manifest.revisionId;
+}
+console.log("Workspace dispatch keeps the unsaved Icon ID across FIG publications and the first collection");
+""", work / "assets"], cwd=SOURCE, check=True)
