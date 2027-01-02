@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { encodeTransferDocument } from "../../engine/transfer-providers.mjs";
 
 const paste = (target, representations) => target.evaluate((element, data) => {
@@ -171,6 +171,8 @@ try {
   else if (mode === "--boolean") await verifyBoolean();
   else if (mode === "--strokes") await verifyStrokes();
   else if (mode === "--effect-dependencies") await verifyEffect("drop-shadow", true);
+  else if (mode === "--layered-linear-style") await verifyLayeredGradient("linear");
+  else if (mode === "--layered-radial-style") await verifyLayeredGradient("radial");
   else if (["--fill-style", "--layered-style", "--stroke-style", "--gradient-style", "--radial-style",
     "--angular-style", "--rotated-angular-style", "--diamond-style", "--skewed-diamond-style"].includes(mode))
     await verifyFillStyle();
@@ -999,6 +1001,71 @@ try {
     await page.screenshot({ path: proof, animations: "disabled" });
     assert.deepEqual(errors, []);
     console.log(`PASS shipped Chromium ${kind.replace("-", " ")} Copy/Cut/Paste, Undo/Redo and sampled effect pixels`);
+  }
+
+  async function verifyLayeredGradient(kind) {
+    const variants = ["Initial", "Edited"];
+    const inputs = variants.map(name => resolve(".parity/" + name + ".fig"));
+    const fixture = fileURLToPath(new URL("./layered-gradient.mjs", import.meta.url));
+    const { points, replays } = JSON.parse(execFileSync(process.env.BUN || "bun", [fixture, kind, ...inputs], {
+      encoding: "utf8", env: { ...process.env, NODE_PATH: source + "/node_modules" },
+    }));
+    const picker = page.locator('select[data-style-kind="fill"] option:checked');
+    const colors = () => canvas.evaluate((element, samples) => {
+      const ctx = element.getContext("2d");
+      return samples.map(([x, y]) => {
+        const spot = new DOMPoint(x, y).matrixTransform(ctx.getTransform());
+        return [...ctx.getImageData(Math.round(spot.x), Math.round(spot.y), 1, 1).data];
+      });
+    }, points);
+    async function open(name, file) {
+      await drop([{ name: name + ".fig", bytes: await readFile(file, "base64") }]);
+      await page.locator("#workspace-tabs").getByRole("button", { name: new RegExp("^" + name + "\\.fig") }).waitFor();
+      return snapshot(0);
+    }
+    for (const [index, name] of variants.entries()) {
+      const check = phase => expect.poll(async () => {
+        const actual = await colors();
+        return actual.flatMap((pixel, i) => pixel.flatMap((channel, j) => {
+          const expected = replays[index][i][j];
+          return Math.abs(channel - expected) <= (j === 3 ? 0 : 1)
+            ? [] : [{ point: points[i], channel: j, actual: channel, expected }];
+        }));
+      }, { message: `${name} composite ${phase}` }).toEqual([]);
+      const original = await open(name, inputs[index]);
+      await check("on open");
+      await canvas.press(mod + "+a");
+      await expect(board).toHaveAttribute("data-selection", original.children);
+      await canvas.press(mod + "+x");
+      assert.equal((await snapshot(1)).children, "");
+      await canvas.press(mod + "+Shift+v");
+      const pasted = await snapshot(2);
+      assert.equal(pasted.selection.split(",").length, 2);
+      assert.notEqual(pasted.selection, original.children);
+      await canvas.press("Escape");
+      await check("after Paste in Place");
+      await page.getByTestId("save").click();
+      await expect(board).toHaveAttribute("data-saved", "2");
+      const pending = page.waitForEvent("download");
+      await page.getByRole("link", { name: "Download FIG" }).click();
+      const reopened = await open(name + "-reopened", await (await pending).path());
+      await check("after FIG reopen");
+      const ids = reopened.children.split(",");
+      assert.equal(ids.length, 2);
+      for (const id of ids) {
+        await page.locator(`button[data-layer="${id}"]`).click();
+        await expect(board).toHaveAttribute("data-selection", id);
+        await expect(picker).toHaveText("Brand");
+      }
+      if (index === 1) {
+        await picker.locator("..").scrollIntoViewIfNeeded();
+        await page.screenshot({ path: proof, animations: "disabled" });
+      }
+    }
+    assert.deepEqual(errors, []);
+    console.log(`PASS shared layered ${kind} pixels matched Core within 1 RGB level and exact alpha on both cards`,
+      "before Cut, after Paste and FIG reopen",
+      JSON.stringify(replays));
   }
 
   async function verifyFillStyle() {

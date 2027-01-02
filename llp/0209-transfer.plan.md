@@ -405,9 +405,22 @@ paints in order on a linked fill or stroke through a top paint edit,
 history, Cut/Paste and FIG reopen. Chromium checks both composites
 after changing the bottom paint and reopening the saved FIG.
 
-Step 59 will compare a shared linear gradient over a solid base
-with pinned Core. Edit a translucent stop and check the base color
-through the ramp, Undo, Redo, Cut/Paste and FIG reopen.
+[Step 59 layered linear gradient](../evidence/0209.md#step-59)
+keeps an ordered solid base and translucent linear top paint in
+one shared style. Kiwi checks both directions, a stop and transform
+edit, Undo/Redo, Cut/Paste, FIG reopen and atomic missing-reference
+refusal. The Chromium replay checks both composites through Cut,
+Paste in Place and FIG reopen.
+
+[Step 60 layered radial gradient](../evidence/0209.md#step-60)
+keeps an ordered solid base and translucent radial top paint in
+one shared style. Kiwi checks both directions, a stop and radial
+transform edit, history, Cut/Paste, FIG reopen and atomic
+missing-reference refusal. Chromium replays both composites
+through Cut, Paste in Place and FIG reopen against pinned Core.
+
+Step 61 will compare a shared angular gradient over a solid base
+with pinned Core. Longer mixed stacks remain outside this boundary.
 
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
