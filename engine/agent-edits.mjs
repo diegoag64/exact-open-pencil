@@ -186,9 +186,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     if (target.reason) return Promise.resolve(false);
     const controller = new AbortController();
     // Regenerate replays the user request, including its original note.
-    // Its own rollback is not an edit made by the user.
     const report = replacing ? replacing.report : historyChanges();
-    if (replacing) replacing.replaced = true;
     const turn = { id: crypto.randomUUID(), target, controller, signal: controller.signal, state: "streaming",
       calls: new Map(), edits: [], prompt, report, text: "" };
     remember(conversation, turn);
@@ -278,7 +276,8 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     regenerate() {
       if (!granted || current || !conversation.length) return Promise.resolve(false);
       const last = conversation.at(-1);
-      undo();
+      // A blocked rollback leaves the reply in history for later user edits.
+      last.replaced = undo();
       return start(last.prompt, last);
     },
     stop() {

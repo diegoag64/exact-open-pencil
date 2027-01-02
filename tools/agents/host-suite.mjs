@@ -414,6 +414,40 @@ await check(async () => {
   assert.deepEqual([f.x(), other.x(), other.state.changes], [0, 0, 0]);
 });
 
+await check(async () => {
+  const f = fixture(), agent = f.connect();
+  await f.host.control("send", "Move");
+  const move = await agent.turn();
+  move.commit("original", f.move(10));
+  move.done();
+  await f.settled(1, "original move");
+  const id = f.state.published.undoReplyId;
+  f.canvas.apply(f.canvas.request(f.move(20)));
+  await f.host.control("regenerate");
+  const retry = await agent.turn();
+  assert.equal(retry.open.prompt, "Move");
+  retry.done();
+  await f.settled(2, "Regenerate blocked by a manual edit");
+  assert.equal(f.x(), 20);
+
+  f.canvas.apply(f.canvas.request({ kind: "undo" }));
+  assert.equal(f.x(), 10);
+  await f.host.control("undo", undefined, id);
+  assert.equal(f.x(), 0);
+  await f.host.control("send", "Read");
+  const undone = await agent.turn();
+  assert.equal(undone.open.prompt, noted("Read", ["original"]));
+  undone.done();
+  await f.settled(3, "Undo after blocked rollback");
+  await f.host.control("restore", undefined, id);
+  assert.equal(f.x(), 10);
+  await f.host.control("send", "Check");
+  const restored = await agent.turn();
+  assert.equal(restored.open.prompt, noted("Check", [], ["original"]));
+  restored.done();
+  await f.settled(4, "Restore after blocked rollback");
+});
+
 async function retryAfterStop(rotate = false) {
   const f = fixture(), agent = f.connect();
   await f.host.control("send", "Move the card");
