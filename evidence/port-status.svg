@@ -12,7 +12,7 @@
 <rect x="25" y="146" width="160" height="40" fill="#555"/>
 <text x="105" y="174" font-size="23" text-anchor="middle" font-weight="600">properties*</text>
 <rect x="185" y="146" width="104" height="40" fill="#dfb317"/>
-<text x="237" y="174" font-size="23" text-anchor="middle" font-weight="600">89.41%</text>
+<text x="237" y="174" font-size="23" text-anchor="middle" font-weight="600">89.47%</text>
 <rect x="297" y="146" width="230" height="40" fill="#555"/>
 <text x="412" y="174" font-size="23" text-anchor="middle" font-weight="600">plans complete</text>
 <rect x="527" y="146" width="146" height="40" fill="#6dc643"/>
@@ -20,12 +20,12 @@
 <rect x="682" y="146" width="258" height="40" fill="#555"/>
 <text x="811" y="174" font-size="23" text-anchor="middle" font-weight="600">properties verified</text>
 <rect x="940" y="146" width="146" height="40" fill="#6dc643"/>
-<text x="1013" y="174" font-size="23" text-anchor="middle" font-weight="600">152/170</text>
+<text x="1013" y="174" font-size="23" text-anchor="middle" font-weight="600">153/171</text>
 <rect x="1094" y="146" width="314" height="40" fill="#555"/>
 <text x="1251" y="174" font-size="23" text-anchor="middle" font-weight="600">linked evidence</text>
 <rect x="1408" y="146" width="244" height="40" fill="#497ee8"/>
-<text x="1530" y="174" font-size="23" text-anchor="middle" font-weight="600">1,560 references</text>
-<text x="32" y="265" font-size="27" >Verified properties*: 89.41% (152/170)</text>
+<text x="1530" y="174" font-size="23" text-anchor="middle" font-weight="600">1,561 references</text>
+<text x="32" y="265" font-size="27" >Verified properties*: 89.47% (153/171)</text>
 <text x="32" y="315" font-size="27" >Local editor: 75.00% (21/28)</text>
 <g transform="translate(27 332)">
 <title>Text · Active · 0.00% (0/1) · 331 links</title>
@@ -97,7 +97,7 @@
 <rect width="208" height="67" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">FIG archives</text>
 </g>
-<text x="878" y="315" font-size="27" >Design systems &amp; integrations: 95.45% (126/132)</text>
+<text x="878" y="315" font-size="27" >Design systems &amp; integrations: 95.49% (127/133)</text>
 <g transform="translate(873 332)">
 <title>Rooms · Active · 100.00% (73/73) · 76 links</title>
 <rect width="224" height="214" fill="#72767e"/>
@@ -127,18 +127,18 @@
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Agents</text>
 </g>
 <g transform="translate(1157 550)">
-<title>Motion · Active · 0.00% (0/1) · 49 links</title>
+<title>Diagnostics · Active · 98.04% (50/51) · 50 links</title>
 <rect width="126" height="248" fill="#72767e"/>
-<rect width="126" height="0" fill="#509c4c"/>
+<rect width="126" height="243" fill="#509c4c"/>
 <rect width="126" height="248" fill="url(#grid5)"/>
-<text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Motion</text>
+<text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600" textLength="112" lengthAdjust="spacingAndGlyphs">Diagnostics</text>
 </g>
 <g transform="translate(1287 332)">
-<title>Diagnostics · Active · 98.00% (49/50) · 49 links</title>
+<title>Motion · Active · 0.00% (0/1) · 49 links</title>
 <rect width="135" height="231" fill="#72767e"/>
-<rect width="135" height="226" fill="#509c4c"/>
+<rect width="135" height="0" fill="#509c4c"/>
 <rect width="135" height="231" fill="url(#grid5)"/>
-<text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600" textLength="121" lengthAdjust="spacingAndGlyphs">Diagnostics</text>
+<text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Motion</text>
 </g>
 <g transform="translate(1426 332)">
 <title>Boards + specs · Active · 0.00% (0/1) · 16 links</title>

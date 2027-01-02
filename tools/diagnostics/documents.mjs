@@ -1,6 +1,36 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { checkFailure, events, failSaveCopy } from "./workspace.mjs";
+import { checkFailure, events, failedOpen, failSaveCopy } from "./workspace.mjs";
+
+const preparationName = "editor.preparation.finished";
+const documentFailureName = "document.operation.failed";
+
+export async function referenceOpenReports(page) {
+  const reports = await page.evaluate(async () => {
+    const reports = [];
+    for (const durationMs of [50, 500, 2000, 10000, 35000]) {
+      fixture.cancelReport();
+      await fixture.diagnostics.clear();
+      fixture.recordPreparationOutcome({
+        kind: "document-open", outcome: "failed", terminalPhase: "decoding",
+        failureCode: "decode-failed", cancellationReason: null, durationMs,
+        subject: "PRIVATE_NAME.fig", detail: "PRIVATE_BODY",
+      });
+      fixture.recordDocumentFailure({
+        operation: "open", format: "fig", errorName: "Error", errorCode: null, retryable: null,
+        fileName: "PRIVATE_NAME.fig", message: "PRIVATE_BODY", stack: "PRIVATE_STACK",
+      });
+      reports.push((await fixture.preview()).preview);
+    }
+    fixture.cancelReport();
+    return reports;
+  });
+  for (const report of reports) {
+    assert.deepEqual(report.steps.map(step => step.name), [preparationName, documentFailureName]);
+    assert.doesNotMatch(JSON.stringify(report), /PRIVATE_|installId|files/);
+  }
+  return new Map(reports.map(report => [report.steps[0].attributes.durationBucket, report]));
+}
 
 export async function referenceDocumentReport(page, operation) {
   const report = await page.evaluate(async operation => {
@@ -51,14 +81,15 @@ async function read(page) {
   await page.evaluate(() => navigator.locks.request("open-pencil-diagnostics", () => {}));
   const log = await events(page);
   assert.doesNotMatch(JSON.stringify(log), /PRIVATE_/);
-  return log.filter(event => event.name === "document.operation.failed");
+  return log.filter(event => event.name === documentFailureName);
 }
 
-async function checkDocumentReport(page, expect, reference, failure, capture) {
+async function checkDocumentReport(page, expect, reference, failures, capture) {
   const { steps, ...body } = reference;
   body.version = "0.0.0-exact";
-  // The reference recorder uses a fixed clock. Match the local event's time.
-  const step = { ...steps[0], timestamp: new Date(failure.timestamp).toISOString() };
+  // The reference recorder uses a fixed clock. Match each local event's time.
+  assert.deepEqual(failures.map(event => event.name), steps.map(step => step.name));
+  const expected = steps.map((step, i) => ({ ...step, timestamp: new Date(failures[i].timestamp).toISOString() }));
   const dialog = page.getByRole("dialog", { name: "Local report preview" });
   const preview = dialog.getByTestId("report-preview");
   const open = page.getByRole("button", { name: "Local report preview" });
@@ -67,7 +98,8 @@ async function checkDocumentReport(page, expect, reference, failure, capture) {
   await open.click();
   await dialog.getByRole("textbox", { name: "What happened?" }).fill(body.note);
   await expect(preview).toBeVisible();
-  await expect.poll(async () => JSON.parse(await preview.textContent())).toEqual({ ...body, steps: [step] });
+  await expect.poll(async () => JSON.parse(await preview.textContent()),
+    { message: "Included report activity differs from the pinned preview" }).toEqual({ ...body, steps: expected });
   assert.doesNotMatch(await dialog.textContent(), /PRIVATE_|appSession|installId/);
   if (capture) await page.screenshot({ path: capture });
   await dialog.getByRole("button", { name: "Include recent activity" }).click();
@@ -118,20 +150,144 @@ async function storedEdits(page) {
     const recovery = await result(indexedDB.open("pencil-drafts"));
     try {
       const copies = await result(local.transaction("copies").objectStore("copies").getAllKeys());
-      const records = () => recovery.transaction("records").objectStore("records");
-      const keys = await result(records().getAllKeys());
-      const drafts = [];
-      for (const key of keys) {
-        if (JSON.parse(key)[0] !== "draft") continue;
-        const bytes = await result(records().get(key));
-        drafts.push({ key, bytes: Array.from(bytes) });
-      }
+      const records = recovery.transaction("records").objectStore("records");
+      const [keys, values] = await Promise.all([result(records.getAllKeys()), result(records.getAll())]);
+      const drafts = keys.flatMap((key, index) => JSON.parse(key)[0] === "draft"
+        ? [{ key, bytes: Array.from(values[index]) }]
+        : []);
       return { copies, drafts };
     } finally {
       local.close();
       recovery.close();
     }
   });
+}
+
+export async function exerciseOpenReport(context, origin, expect, references, capture, fault) {
+  const page = await context.newPage();
+  await page.goto(origin);
+  await page.getByTestId("welcome-skip").click();
+  await page.getByTestId("home-new-design").click();
+  const design = page.locator("[data-revision]");
+  const tabs = page.locator('button[data-testid^="tab-"]');
+  const layers = page.locator(".layers button[data-layer]");
+  const selection = layers.and(page.locator('[aria-pressed="true"]'));
+  const layer = layers.filter({ hasText: /^PRIVATE_LAYER$/ });
+  const artwork = ["PRIVATE_LAYER", "PRIVATE_CONTENT"];
+  await page.locator('[data-revision="0"][aria-busy="false"]').waitFor();
+  await dropArtwork(page);
+  await expect(layers).toHaveText(artwork);
+  const tabId = await tabs.and(page.locator('[aria-pressed="true"]')).getAttribute("data-testid");
+  const layerId = await layer.getAttribute("data-layer");
+  await expect(design).toHaveAttribute("aria-busy", "false");
+  await page.getByRole("button", { name: /rectangle/i }).first().click();
+  await expect(design).toHaveAttribute("data-revision", "2");
+  await page.getByTestId("undo").click();
+  await expect(design).toHaveAttribute("data-revision", "3");
+  await layer.click();
+
+  const checkArtwork = async () => {
+    await expect(design).toHaveAttribute("data-nodes", "4");
+    await expect(design).toHaveAttribute("data-dirty", "true");
+    await expect(layers).toHaveText(artwork);
+  };
+  const checkEdit = async () => {
+    await expect(tabs).toHaveCount(1);
+    await expect(page.getByTestId(tabId)).toHaveAttribute("aria-pressed", "true");
+    await checkArtwork();
+    await expect(layer).toHaveAttribute("data-layer", layerId);
+    await expect(selection).toHaveText("PRIVATE_LAYER");
+    await expect(design).toHaveAttribute("data-revision", "3");
+    await expect(design).toHaveAttribute("data-undo", "Drop files");
+    await expect(design).toHaveAttribute("data-redo", "Create rectangle");
+  };
+  await checkEdit();
+  const draftKey = JSON.stringify(["draft", tabId.slice(4)]);
+  await expect.poll(async () => (await storedEdits(page)).drafts.map(draft => draft.key)).toEqual([draftKey]);
+  const pending = await storedEdits(page);
+  assert.deepEqual(pending.copies, []);
+  assert.deepEqual(pending.drafts[0].bytes.slice(0, 4), [80, 75, 3, 4]);
+
+  await failedOpen(page);
+  await expect(design).toHaveAttribute("aria-busy", "false");
+  if (fault === "lost-draft") await amendStoredRecord(page, "pencil-drafts", "records", draftKey);
+  await checkEdit();
+  assert.deepEqual(await storedEdits(page), pending, "The draft changed after the failed open");
+
+  await page.evaluate(() => navigator.locks.request("open-pencil-diagnostics", () => {}));
+  const recorded = await events(page);
+  const preparation = recorded.find(event => event.name === preparationName);
+  const failure = recorded.find(event => event.name === documentFailureName);
+  assert.equal(recorded.length, 2);
+  assert(preparation && failure, "Both failed-open events must be recorded");
+  const reference = references.get(preparation.attributes.durationBucket);
+  assert(reference, "The preparation must use a pinned duration bucket");
+  if (fault === "private-activity") {
+    await amendStoredRecord(page, "open-pencil-diagnostics", "events", failure.id,
+      { ...failure, attributes: { ...failure.attributes, message: "PRIVATE_BODY" } });
+  }
+  assert.doesNotMatch(JSON.stringify(await events(page)), /PRIVATE_/, "Private content in the local log");
+  checkFailure(failure, "open", "Error", null);
+  const { id, timestamp, ...step } = preparation;
+  assert.match(id, /^[a-f0-9-]{36}$/);
+  assert(Number.isFinite(timestamp));
+  assert.deepEqual({ ...step, timestamp: reference.steps[0].timestamp }, reference.steps[0]);
+  if (fault === "missing-activity")
+    await amendStoredRecord(page, "open-pencil-diagnostics", "events", failure.id);
+  await checkDocumentReport(page, expect, reference, [preparation, failure], capture);
+  await checkEdit();
+  assert.deepEqual(await storedEdits(page), pending, "The draft changed after report cancellation");
+  const afterReport = await events(page);
+  assert.deepEqual(afterReport, recorded);
+  assert(!JSON.stringify(afterReport).includes(reference.note));
+
+  await page.getByTestId("undo").click();
+  await expect(layers).toHaveCount(0);
+  await expect(design).toHaveAttribute("data-nodes", "2");
+  await expect(page.getByTestId("undo")).toBeDisabled();
+  await expect.poll(async () => (await storedEdits(page)).drafts).toEqual([]);
+  await page.getByTestId("redo").click();
+  await checkArtwork();
+  await expect(layer).toHaveAttribute("data-layer", layerId);
+  await expect(layer).toHaveAttribute("aria-pressed", "true");
+  await expect(design).toHaveAttribute("data-revision", "5");
+  await expect(design).toHaveAttribute("data-redo", "Create rectangle");
+  await expect.poll(async () => (await storedEdits(page)).drafts.map(draft => draft.key)).toEqual([draftKey]);
+
+  const acceptReload = dialog => dialog.accept();
+  page.on("dialog", acceptReload);
+  try { await page.reload(); }
+  finally { page.off("dialog", acceptReload); }
+  await expect(page.getByTestId(tabId)).toHaveAttribute("aria-pressed", "true");
+  await checkArtwork();
+  await expect.poll(async () => (await events(page)).filter(event => event.name === preparationName)
+    .map(event => [event.attributes.kind, event.attributes.outcome])).toEqual([
+    ["document-open", "failed"], ["recovery-restore", "completed"],
+  ]);
+  await layer.click();
+  await checkTriangleExport(page);
+  assert.deepEqual((await storedEdits(page)).copies, []);
+  if (fault === "stray-request") {
+    await page.evaluate(() => fetch("/reports", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    }));
+  }
+}
+
+async function amendStoredRecord(page, database, storeName, key, replacement) {
+  await page.evaluate(({ database, storeName, key, replacement }) => new Promise((resolve, reject) => {
+    const request = indexedDB.open(database);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const transaction = db.transaction(storeName, "readwrite");
+      transaction.oncomplete = () => { db.close(); resolve(); };
+      transaction.onabort = () => { db.close(); reject(transaction.error); };
+      const store = transaction.objectStore(storeName);
+      if (replacement) store.put(replacement);
+      else store.delete(key);
+    };
+  }), { database, storeName, key, replacement });
 }
 
 export async function exerciseEditReport(context, origin, expect, operation, reference, capture) {
@@ -178,7 +334,7 @@ export async function exerciseEditReport(context, origin, expect, operation, ref
   assert.equal(failures.length, 1);
   if (operation === "save") checkFailure(failures[0], "save", "QuotaExceededError", "22");
   else checkFailure(failures[0], "import", "Error", null, "svg");
-  await checkDocumentReport(page, expect, reference, failures[0], capture);
+  await checkDocumentReport(page, expect, reference, failures, capture);
   await checkEdit();
   if (pending) assert.deepEqual(await storedEdits(page), pending);
   assert.deepEqual(await read(page), failures);
@@ -199,13 +355,17 @@ export async function exerciseEditReport(context, origin, expect, operation, ref
   await expect(design).toHaveAttribute("data-dirty", "false");
   if (pending) assert.deepEqual(await storedEdits(page), { copies: [1], drafts: [] });
   await layer.click();
+  await checkTriangleExport(page);
+  assert.deepEqual(await read(page), failures);
+  assert(!JSON.stringify(await events(page)).includes(reference.note));
+}
+
+async function checkTriangleExport(page) {
   await page.locator(".add-export").click();
   await page.locator(".export-row select").selectOption("svg");
   const [download] = await Promise.all([page.waitForEvent("download"), page.locator(".run-export").click()]);
   const svg = await readFile(await download.path(), "utf8");
   assert.match(svg, /<path\b[^>]*d="M0 55L40 0L80 55L0 55Z"[^>]*fill="#e97922"/i);
-  assert.deepEqual(await read(page), failures);
-  assert(!JSON.stringify(await events(page)).includes(reference.note));
 }
 
 export async function exerciseDocuments(context, origin, expect, reference, capture, reportCapture) {
@@ -321,7 +481,7 @@ export async function exerciseDocuments(context, origin, expect, reference, capt
   const failed = await read(page);
   assert.equal(failed.length, 3);
   checkFailure(failed[2], "export", "SecurityError", "18", "svg");
-  await checkDocumentReport(page, expect, reference, failed[2], reportCapture);
+  await checkDocumentReport(page, expect, reference, [failed[2]], reportCapture);
   await expect(page.locator("[data-revision]")).toHaveAttribute("data-dirty", "true");
   await expect(layer).toHaveAttribute("aria-pressed", "true");
   const exportSvg = async () => {
