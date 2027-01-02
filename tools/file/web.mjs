@@ -27886,6 +27886,8 @@ async function updateLibrary(browser, engine) {
     await expect(card).toBeVisible();
     await clickCardPoint(50, 50, card);
     await clickCardPoint(25, 50, tab.locator(".layers button[data-layer]").filter({ hasText: /^Behind$/ }));
+    const inherited = tab.locator(".layers button[data-layer]").filter({ hasText: /^Inherited card$/ });
+    await clickCardPoint(50, 206, inherited);
 
     for (const [consumer, publication, framed] of [
       ["library-swap.fig", "cards-v2.fig", false],
@@ -27904,7 +27906,7 @@ async function updateLibrary(browser, engine) {
         assert.deepEqual(dimensions, [width, width]);
         if (framed) {
           await expect(tab.locator(".layers button[data-layer]").filter({ hasText: /^Spacer$/ })).toBeVisible();
-          await tab.locator(".layers button[data-layer]").filter({ hasText: /^Inherited card$/ }).click();
+          await inherited.click();
           await expect(icon).toHaveAccessibleName("Icon Inherited");
           await expect(icon).toBeDisabled();
           await expect(icon.locator("option:checked")).toHaveText("Original");

@@ -32,7 +32,8 @@ export async function librarySwapFixture({ framed = false, transparent = false }
   const consumer = createDocumentGraph("design", "light");
   const [target] = consumer.getPages();
   const { componentId } = materializeLibraryAsset(consumer, v1, "card");
-  const place = (parent, name, y, locked = false) => {
+  const place = (parent, name, y, control = false) => {
+    const locked = control && !transparent;
     if (!framed) return consumer.createInstance(componentId, parent.id, { name, x: 0, y, locked });
     const frame = consumer.createNode("FRAME", parent.id, {
       name: locked ? "Locked frame" : "Editable frame", x: 0, y, width: 208, height: 124, locked,
@@ -42,7 +43,9 @@ export async function librarySwapFixture({ framed = false, transparent = false }
       name: "Behind", x: 20, y: 32, width: 50, height: 50, fills: fill(1, 0, 0),
     });
     consumer.createInstance(componentId, frame.id, { name, x: 12, y: 12 });
-    if (locked) consumer.createNode("FRAME", frame.id, { name: "Spacer", x: 198, y: 32, width: 6, height: 12 });
+    if (control) consumer.createNode("FRAME", frame.id, {
+      name: "Spacer", x: 32, y: 32, width: 50, height: 50, fills: [],
+    });
   };
   place(target, "Edited card", 0);
   place(target, "Inherited card", framed ? 156 : 120, true);

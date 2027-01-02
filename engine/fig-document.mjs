@@ -1027,6 +1027,8 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         row.contents = contents.map(c => ({
           id: c.id, parentId: c.parentId, name: c.name, nested: true, locked: c.locked, hidden: !c.visible,
           x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
+          // Empty siblings stay in Layers. Only their own paint can take a canvas hit.
+          ...(hasLibraryInstance && c.type === "FRAME" && !c.childIds.length && { frameCoverage: [] }),
           ...(row.flexLayout && c.layoutPositioning === "ABSOLUTE" && { absolute: true }),
         }));
         hitRows(row.contents);
