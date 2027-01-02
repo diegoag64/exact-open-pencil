@@ -98,7 +98,7 @@ final class AgentChat: NSView, NSTextViewDelegate {
 
   init(agent: NativeAgent) {
     self.agent = agent
-    super.init(frame: CGRect(x: 0, y: 0, width: 172, height: 250))
+    super.init(frame: CGRect(x: 0, y: 0, width: 172, height: 276))
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
     setAccessibilityLabel("Chat")
@@ -114,7 +114,7 @@ final class AgentChat: NSView, NSTextViewDelegate {
     transcript.drawsBackground = false
     transcript.isEditable = false
     transcript.setAccessibilityLabel("Recent replies")
-    editor.frame = CGRect(x: 0, y: 158, width: 172, height: 52)
+    editor.frame = CGRect(x: 0, y: 184, width: 172, height: 52)
     editor.borderType = .bezelBorder
     editor.hasVerticalScroller = true
     editor.autohidesScrollers = true
@@ -142,11 +142,11 @@ final class AgentChat: NSView, NSTextViewDelegate {
     }
     revoke.toolTip = "End agent access for this document until it closes"
     send.bezelColor = .controlAccentColor
-    undo.frame = CGRect(x: -3, y: 128, width: 88, height: 26)
-    restore.frame = CGRect(x: -3, y: 128, width: 94, height: 26)
-    again.frame = CGRect(x: 84, y: 128, width: 91, height: 26)
-    revoke.frame = CGRect(x: -3, y: 214, width: 110, height: 26)
-    send.frame = CGRect(x: 108, y: 214, width: 67, height: 26)
+    undo.frame = CGRect(x: -3, y: 154, width: 88, height: 26)
+    restore.frame = CGRect(x: -3, y: 154, width: 94, height: 26)
+    again.frame = CGRect(x: 84, y: 154, width: 91, height: 26)
+    revoke.frame = CGRect(x: -3, y: 240, width: 110, height: 26)
+    send.frame = CGRect(x: 108, y: 240, width: 67, height: 26)
     stop.frame = send.frame
   }
 
@@ -253,9 +253,8 @@ final class AgentChat: NSView, NSTextViewDelegate {
     historyAction(restore, "Restore", snapshot.restoreReplyId)
     // A partially undone reply can offer both directions.
     let both = !undo.isHidden && !restore.isHidden
-    history.frame.size.height = again.isHidden ? 100 : 74
-    edit.frame = CGRect(x: both ? 84 : -3, y: 102, width: both ? 91 : 178, height: 26)
-    undo.frame.origin.y = both ? 102 : 128
+    edit.frame = CGRect(x: both ? 84 : -3, y: 128, width: both ? 91 : 178, height: 26)
+    undo.frame.origin.y = both ? 128 : 154
     again.frame.origin.x = restore.isHidden ? 84 : 90
     again.frame.size.width = restore.isHidden ? 91 : 85
     edit.isHidden = again.isHidden
@@ -265,7 +264,6 @@ final class AgentChat: NSView, NSTextViewDelegate {
   }
 
   func refresh() {
-    // Check before the two rows of reply actions shorten the transcript.
     let follow = transcript.visibleRect.maxY >= transcript.bounds.maxY - 2
     syncControls()
     guard let snapshot = agent?.state, let document = board?.state else { return }
