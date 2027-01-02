@@ -1678,6 +1678,7 @@ def verify_scoped_file_races(product, capture):
 
 def verify_agents(product, folder, visual_out):
     (folder / "welcome.done").touch()
+    web.agent_axes_fixture(runtime(), folder)
     shutil.copy(ROOT / "tools/agents/companion.py", folder)
     output = launch(product, folder, "agents", "wait:75000", "light", timeout=90,
                     environment={"WITNESS_PYTHON": sys.executable})
@@ -1690,6 +1691,8 @@ def verify_agents(product, folder, visual_out):
                  "agent-resize-preview.png", "agent-resize-commit.png", "agent-resize-undo.png", "agent-resize-redo.png",
                  "agent-width-preview.png", "agent-height-preview.png", "agent-dimensions-commit.png",
                  "agent-dimensions-undo.png", "agent-dimensions-restore.png",
+                 "agent-x-preview.png", "agent-y-preview.png", "agent-axes-commit.png",
+                 "agent-axes-undo.png", "agent-axes-restore.png",
                  "agent-process.png", "agent-exit.png", "agent-retry.png",
                  "agent-partial.png", "agent-partial-exit.png", "agent-parked-retry.png",
                  "agent-parked-undo.png", "agent-manual-partial.png", "agent-manual-partial-exit.png",
