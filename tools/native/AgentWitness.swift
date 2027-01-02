@@ -1479,6 +1479,7 @@ extension Board {
       case deliverAfterThreeUndos = "pair-three-undos-"
       case deliverAfterCreationUndo = "pair-four-undos-"
       case deliverAfterCreationRedo = "pair-recreated-"
+      case deliverAfterFreshEdit = "pair-reedited-"
     }
     func twoMoveReply(_ action: PartialReplyAction) async throws {
       mode = "pair"
@@ -1491,7 +1492,7 @@ extension Board {
       let both = ["committed", "committed"]
       let firstOnly = ["committed", "undone"]
       let neither = ["undone", "undone"]
-      var creationUndone = false
+      var cardSelected = true
       func checkPair(_ revision: Int, _ suffix: String, _ calls: [String], _ x: CGFloat?, _ y: CGFloat?,
                      canUndo: Bool, canRestore: Bool, redo: String? = "Move", stopped: Bool = false,
                      discardedID: Int? = nil) async throws {
@@ -1521,11 +1522,12 @@ extension Board {
         }
         // The snapshot request can yield to a refresh that disables chat controls.
         try await wait(prefix + suffix + " controls") { !pair.acting && panel.again.isEnabled }
-        if creationUndone {
+        if !cardSelected {
           try expect(state?.selection.isEmpty == true && !xField.isEnabled && xField.stringValue.isEmpty,
                      "Expected no selection after " + suffix)
         } else if let x {
-          try expect(xField.doubleValue == Double(x), "Wrong inspector X after " + suffix)
+          try expect(state?.selection == [card.id] && xField.isEnabled && xField.doubleValue == Double(x),
+                     "Wrong selection or inspector X after " + suffix)
         }
         try expect(chat === panel && pairBridge.opens == opens &&
                    panel.stop.isHidden && pair.state?.preview == nil,
@@ -1631,7 +1633,7 @@ extension Board {
             if action == .deliverAfterRedos {
               try await deliver(10, firstOnly, 320, 80, redo: nil)
             }
-            let undoCreation = action == .deliverAfterCreationUndo || action == .deliverAfterCreationRedo
+            let undoCreation = [.deliverAfterCreationUndo, .deliverAfterCreationRedo, .deliverAfterFreshEdit].contains(action)
             let undoFirstReply = action == .deliverAfterBothUndos || action == .deliverAfterThreeUndos || undoCreation
             if action == .deliverAfterRedos || action == .deliverAfterManualUndo || undoFirstReply {
               history("undo")
@@ -1654,7 +1656,7 @@ extension Board {
                 revision = 13
                 if undoCreation {
                   history("undo")
-                  creationUndone = true
+                  cardSelected = false
                   try await checkStopped(14, "creation-undo", neither, nil, nil, redo: "Create rectangle")
                   if action == .deliverAfterCreationUndo {
                     try await deliver(14, neither, nil, nil, redo: "Create rectangle")
@@ -1662,6 +1664,21 @@ extension Board {
                   history("redo")
                   revision = 15
                   try await checkStopped(revision, "creation-redo", neither, 40, 40)
+                  if action == .deliverAfterFreshEdit {
+                    selectLayers("selectAll")
+                    try await wait("reselect recreated card") {
+                      state?.selection == [card.id] && xField.isEnabled && xField.doubleValue == 40
+                    }
+                    cardSelected = true
+                    try editCardX("224", id: card.id)
+                    try await checkStopped(16, "fresh", neither, 224, 40, redo: nil)
+                    try await deliver(16, neither, 224, 40, redo: nil)
+                    history("undo")
+                    try await checkStopped(17, "fresh-undo", neither, 40, 40)
+                    history("redo")
+                    try await checkStopped(18, "fresh-redo", neither, 224, 40, redo: nil)
+                    return
+                  }
                 }
                 if action != .deliverAfterCreationUndo { try await deliver(revision, neither, 40, 40) }
                 history("redo")
@@ -1708,5 +1725,6 @@ extension Board {
     try await twoMoveReply(.deliverAfterThreeUndos)
     try await twoMoveReply(.deliverAfterCreationUndo)
     try await twoMoveReply(.deliverAfterCreationRedo)
+    try await twoMoveReply(.deliverAfterFreshEdit)
   }
 }

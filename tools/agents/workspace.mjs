@@ -1071,11 +1071,19 @@ async function run(engine, origin) {
       const pair = await openPreview(key, "two", 240, true);
       await pair.stream.commit("two", pair.intent);
       await pair.stream.done();
-      let creationUndone = false;
+      let cardSelected = true;
+      async function reselect() {
+        const layer = page.locator(".layers button[data-layer]").filter({ hasText: /^Card$/ });
+        await expect(layer).toHaveAttribute("data-layer", pair.tab.layer);
+        await layer.click();
+        await expect(layer).toHaveAttribute("aria-pressed", "true");
+        await expect(x).toHaveValue("40");
+        cardSelected = true;
+      }
       async function checkPair(revision, suffix, calls, left, top, canUndo, canRestore, redo = "Move", stops = []) {
         await checkRevision(revision);
         if (left === null) {
-          creationUndone = true;
+          cardSelected = false;
           await expect(byId("undo")).toBeDisabled();
           assert.deepEqual(await projection(pair.tab.id), { revision, undo: null, redo, rows: [] });
         } else {
@@ -1085,8 +1093,8 @@ async function run(engine, origin) {
           });
         }
         // Redo recreates the card without selecting it.
-        if (creationUndone) await expect(x).toBeDisabled();
-        await expect(x).toHaveValue(creationUndone ? "" : String(left));
+        await expect(x).toBeEnabled({ enabled: cardSelected });
+        await expect(x).toHaveValue(cardSelected ? String(left) : "");
         for (const [name, enabled] of [["Undo reply", canUndo], ["Restore reply", canRestore]]) {
           if (enabled) await expect(button(name)).toBeEnabled();
           else await expect(button(name)).toHaveCount(0);
@@ -1108,7 +1116,7 @@ async function run(engine, origin) {
       await checkPair(4, "committed", both, 240, 160, true, false, null);
       await byId("undo").click();
       await checkPair(5, "partial", firstOnly, 180, 80, true, true);
-      return { checkPair, pair };
+      return { checkPair, pair, reselect };
     }
     const { checkPair } = await partialReply("N", "pair-");
     await button("Restore reply").click();
@@ -1125,13 +1133,14 @@ async function run(engine, origin) {
     console.log("Both reply actions worked across partial Undo and Redo without consuming the manual move");
 
     async function undoManualReplacement(key, prefix) {
-      const { checkPair, pair } = await partialReply(key, prefix);
+      const retry = await partialReply(key, prefix);
+      const { checkPair } = retry;
       await x.fill("320");
       await x.press("Enter");
       await checkPair(6, "edited", firstOnly, 320, 80, false, false, null);
       await byId("undo").click();
       await checkPair(7, "edit-undo", firstOnly, 180, 80, true, false);
-      return { checkPair, pair };
+      return retry;
     }
     const { checkPair: checkReplacement } = await undoManualReplacement("O", "pair-branch-");
     await button("Undo reply").click();
@@ -1161,11 +1170,12 @@ async function run(engine, origin) {
     }
 
     async function pendingRegeneration(key, prefix) {
-      const { pair, checkPair } = await undoManualReplacement(key, prefix);
+      const retry = await undoManualReplacement(key, prefix);
+      const { pair } = retry;
       const rolledBack = { ...pair.edited, revision: 8, redo: "Move" };
       const prior = [failedLookup, { state: "completed", calls: neither }];
       const pending = await requestRegeneration(key, pair, prior, rolledBack, prefix + "lookup");
-      return { pair, pending, prior, rolledBack, checkPair };
+      return { ...retry, pending, prior, rolledBack };
     }
 
     async function previewRegeneration(key, prefix, { pair, pending, prior, rolledBack }) {
@@ -1308,7 +1318,19 @@ async function run(engine, origin) {
         await byId("redo").click();
         await checkStopped(12, "manual-redo", firstOnly, 320, 80, null, stops);
       }
-      if (deliveryRevision >= 12) {
+      async function editRecreatedCard() {
+        await retry.reselect();
+        await x.fill("224");
+        await x.press("Enter");
+        await checkStopped(16, "fresh", neither, 224, 40, null, stops);
+        await deliver(neither, 224, 40, null);
+        await byId("undo").click();
+        await checkStopped(17, "fresh-undo", neither, 40, 40, "Move", stops);
+        await byId("redo").click();
+        await checkStopped(18, "fresh-redo", neither, 224, 40, null, stops);
+      }
+
+      async function undoFirstReply() {
         await byId("undo").click();
         await checkStopped(12, "first-undo", neither, 96, 40, "Move", stops);
         let revision = 12;
@@ -1325,6 +1347,7 @@ async function run(engine, origin) {
             await byId("redo").click();
             revision = 15;
             await checkStopped(revision, "creation-redo", neither, 40, 40, "Move", stops);
+            if (deliveryRevision === 16) return editRecreatedCard();
           }
           if (deliveryRevision === revision) await deliver(neither, 40, 40, "Move");
           await byId("redo").click();
@@ -1336,6 +1359,7 @@ async function run(engine, origin) {
         await byId("redo").click();
         await checkStopped(revision + 2, "manual-redo", firstOnly, 320, 80, null, stops);
       }
+      if (deliveryRevision >= 12) await undoFirstReply();
       assert.deepEqual(await page.evaluate(key => window.providers[key].received.map(message => message.type), key),
         [...resendMessages, "abort", "observed"]);
     }
@@ -1355,6 +1379,8 @@ async function run(engine, origin) {
     console.log("Late commit left the card absent, then Redo restored it at X 40, 96, 180 and 320");
     await stopFreshPreview("Z", "pair-recreated-", 15);
     console.log("Late commit after creation Redo kept the card unselected at X 40 and preserved all three moves");
+    await stopFreshPreview("AA", "pair-reedited-", 16);
+    console.log("Late commit preserved the new X 224 edit and only that move returned after Undo");
 
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");
