@@ -1473,7 +1473,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
             assert.ok(posted && !posted.deleted && posted.createdAt > lastUpdate, name);
             assert.deepEqual([posted.id, posted.author, posted.text], [id, author, text], name);
             const target = prior[index];
-            assert.deepEqual(pair, prior.with(index, { ...target, updatedAt: posted.createdAt,
+            const open = target.resolved ? { ...target, resolved: false, resolvedAt: null } : target;
+            assert.deepEqual(pair, prior.with(index, { ...open, updatedAt: posted.createdAt,
               replies: [...target.replies, posted] }), name);
             prior = pair;
             lastUpdate = posted.createdAt;
@@ -1484,8 +1485,14 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
           assert.ok(updatedAt > lastUpdate, step);
           const replies = target.replies.with(withdrawn, { ...target.replies[withdrawn], deleted: true });
           assert.deepEqual(removed, prior.with(index, { ...target, updatedAt, replies }), step + "-removed");
-          prior = removed;
-          lastUpdate = updatedAt;
+          const visible = "menu-visible-" + actor + "-" + outcome;
+          const resolved = await numberedPair(visible);
+          const resolvedAt = resolved[index].updatedAt;
+          assert.ok(resolvedAt > updatedAt, visible);
+          assert.deepEqual(resolved, removed.with(index, { ...removed[index],
+            resolved: true, resolvedAt, updatedAt: resolvedAt }), visible);
+          prior = resolved;
+          lastUpdate = resolvedAt;
         }
         const threads = await numberedPair(stage);
         const { updatedAt } = threads[index];
@@ -1496,6 +1503,7 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
       }
       console.log("PASS eight mixed pin Delete FIGs kept cancelled threads, tombstones and replies");
       console.log("PASS 24 mixed FIGs kept peer reply tombstones and surviving rows during pin Delete");
+      console.log("PASS eight visible Resolve FIGs and both guests' tombstones kept the latest resolution and replies");
     """, folder], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
@@ -1537,6 +1545,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                       *(f"menu-pending-{actor}-{state}" for actor in ("browser", "native")
                         for state in ("resolved", "reopened")),
                       "menu-delete-browser-cancel", "menu-delete-browser", "menu-delete-native-cancel", "menu-delete-native",
+                      *(f"menu-visible-{actor}-{outcome}" for actor in ("browser", "native")
+                        for outcome in ("cancel", "confirm")),
                       *(f"menu-reply-{actor}-{outcome}{suffix}" for actor in ("browser", "native")
                         for outcome in ("cancel", "confirm") for suffix in ("-extra", "", "-removed"))]
             if side == "browser":
@@ -1568,6 +1578,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                     capture = visual_out / f"0402-step67-{side}-{stage}.png"
                 elif stage.startswith("menu-pending-"):
                     capture = visual_out / f"0402-step71-{side}-{stage}.png"
+                elif stage.startswith("menu-visible-"):
+                    capture = visual_out / f"0402-step72-{side}-{stage}.png"
                 elif stage.startswith("menu-delete-"):
                     capture = visual_out / f"0402-step68-{side}-{stage}.png"
                 elif stage.startswith("menu-reply-"):
@@ -1662,6 +1674,7 @@ def verify_agents(product, folder, visual_out):
         (line for line in output.splitlines() if line.startswith("agent replay failed")), output)
     for name in ("agent-before.png", "agent-moved.png", "agent-undone.png",
                  "agent-earlier-split.png", "agent-earlier-undone.png", "agent-earlier-restored.png",
+                 "agent-context-undo.png", "agent-context-move.png",
                  "agent-process.png", "agent-exit.png", "agent-retry.png",
                  "agent-partial.png", "agent-partial-exit.png", "agent-parked-retry.png",
                  "agent-parked-undo.png", "agent-manual-partial.png", "agent-manual-partial-exit.png",
