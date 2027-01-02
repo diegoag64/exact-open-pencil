@@ -27940,6 +27940,7 @@ async function updateLibrary(browser, engine) {
             [256, 124, ["Inherited card", 12, 12, width, 100], ["Fixed marker", width + 24, 12, 20, 100]],
           ]);
           const marker = tab.locator(".layers button[data-layer]").filter({ hasText: /^Marker$/ });
+          await clickCardPoint(width + 25, 13, parent);
           await clickCardPoint(width + 34, 60, marker);
         }
         if (placement === "plain")

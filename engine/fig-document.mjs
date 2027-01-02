@@ -583,9 +583,10 @@ function frameShape(node) {
 }
 
 // Selection can descend into more layouts than whole-frame dragging supports.
-function supportedCardChildren(children, selectionPage) {
+function supportedCardChildren(children, selectionPage, hasLibraryInstance = false) {
   return children.every(c => !c.internalOnly && !c.isMask &&
     (c.type === "RECTANGLE" || (c.type === "TEXT" && !c.skew) ||
+      (hasLibraryInstance && (clipboardPageShape(c) || (c.type === "BOOLEAN_OPERATION" && !c.skew))) ||
       (selectionPage && (simpleFrame(c) || frameLibraryInstance(graph, c, selectionPage)))));
 }
 
@@ -999,8 +1000,8 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
       const auto = n.layoutMode !== "NONE";
       const children = graph.getChildren(n.id);
       const hasVector = !auto && plainFrame(n) && children.some(clipboardFrameVector);
-      const hasLibraryInstance = !auto && children.some(c => frameLibraryInstance(graph, c, n.parentId));
-      const contents = auto ? (supportedCardChildren(children, n.parentId) ? children : []) : children.filter(c =>
+      const hasLibraryInstance = children.some(c => frameLibraryInstance(graph, c, n.parentId));
+      const contents = auto ? (supportedCardChildren(children, n.parentId, hasLibraryInstance) ? children : []) : children.filter(c =>
         frameShape(c) || frameLibraryInstance(graph, c, n.parentId) || (plainFrame(n) && clipboardFrameChild(c)) ||
         (plainFrame(n) && c.type === "TEXT" && !c.skew && !c.isMask && !c.internalOnly) ||
         (hasLibraryInstance && simpleFrame(c) && !c.childIds.length && c.layoutMode === "NONE") ||
@@ -1020,7 +1021,7 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
           id: c.id, parentId: c.parentId, name: c.name, nested: true, locked: c.locked, hidden: !c.visible,
           x: row.x + c.x, y: row.y + c.y, width: c.width, height: c.height,
           // Empty siblings stay in Layers. Only their own paint can take a canvas hit.
-          ...(hasLibraryInstance && c.type === "FRAME" && !c.childIds.length && { frameCoverage: [] }),
+          ...(!auto && hasLibraryInstance && c.type === "FRAME" && !c.childIds.length && { frameCoverage: [] }),
           ...(row.flexLayout && c.layoutPositioning === "ABSOLUTE" && { absolute: true }),
         }));
         hitRows(row.contents);
@@ -1100,7 +1101,8 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
     }
     const polygonal = simplePolygonalShape(n) && graph.getNode(n.parentId)?.type === "CANVAS";
     if (!ellipse && !line && !polygonal && !circle && clipboardPageShape(n) &&
-        (coverage || graph.getNode(n.parentId)?.type === "CANVAS" || (row.nested && plainFrame(graph.getNode(n.parentId))))) {
+        (coverage || graph.getNode(n.parentId)?.type === "CANVAS" ||
+          (row.nested && (plainFrame(graph.getNode(n.parentId)) || graph.getNode(n.parentId)?.layoutMode === "HORIZONTAL")))) {
       if (!n.visible) row.hidden = true;
       else {
         if (!world && (n.rotation || n.flipX || n.flipY)) Object.assign(row, projectedBox(n, graph, row));

@@ -3375,6 +3375,14 @@ async function librarySwapUpdateCase(equal, send, { framed = false, horizontal =
     const edited = placedCard(graph, first);
     const inherited = placedCard(graph, second);
     if (framed) equal(graph.hitTestDeep(25, 61, page.id, 3.5)?.id, edited.id);
+    if (horizontal) {
+      const marker = graph.getChildren(first.id)[1];
+      equal(marker.type, "ELLIPSE");
+      equal(graph.hitTestDeep(169, 13, page.id, 3.5)?.id, first.id);
+      equal(graph.hitTestDeep(178, 60, page.id, 3.5)?.id, marker.id);
+      send(writer, { kind: "select", ids: [marker.id] });
+      equal(writer.snapshot().selection, [marker.id]);
+    }
     const [action] = exposedInstances(graph, edited);
     const [property] = componentPropertyDefinitions(graph, action);
     const [original] = graph.getChildren(action.id);

@@ -933,7 +933,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       const parent = graph.getNode(node.parentId);
       if (parent?.parentId === page && plainFrame(parent)) return true;
     }
-    if (selectableFrameShapes.has(node.type) && !node.isMask && plainFrameAncestry(graph, node.parentId, page)) return true;
+    if (selectableFrameShapes.has(node.type) && !node.isMask) {
+      if (plainFrameAncestry(graph, node.parentId, page)) return true;
+      const frame = graph.getNode(node.parentId);
+      if (frame?.layoutMode === "HORIZONTAL" && !node.skew && node.type !== "GROUP" &&
+          graph.getChildren(frame.id).some(child => frameLibraryInstance(graph, child, page))) return true;
+    }
     if (node.type === "RECTANGLE" && rectangleParent(page, node.parentId)) return true;
     // Frame navigation reaches every frame placed in sections, however deep.
     if (frameTypes.has(node.type)) {

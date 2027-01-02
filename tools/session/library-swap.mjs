@@ -58,7 +58,7 @@ export async function librarySwapFixture({ framed = false, transparent = false, 
         width: control ? 256 : 200,
       });
       consumer.createInstance(componentId, frame.id, { name, x: 12, y: 12 });
-      consumer.createNode("RECTANGLE", frame.id, {
+      consumer.createNode(control ? "RECTANGLE" : "ELLIPSE", frame.id, {
         name: control ? "Fixed marker" : "Marker", x: 168, y: 12, width: 20, height: 100, fills: fill(0.43, 0.23, 0.83),
       });
       return;
