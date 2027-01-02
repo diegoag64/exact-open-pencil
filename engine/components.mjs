@@ -302,7 +302,7 @@ export function planLibraryEdit(graph, intent, loadPage) {
 // FIG assigns GUIDs to OpenPencil's prop: IDs. Updating a saved consumer
 // restores the publication IDs on definitions but leaves assignments keyed
 // by the old GUIDs. Match only a unique swap on the same bound layer.
-// Distinct FIG GUIDs identify different properties even on that same layer.
+// Distinct FIG GUIDs can also mean the author deleted and recreated the swap.
 function librarySwaps(graph, owner) {
   const properties = owner.componentPropertyDefinitions;
   const swaps = new Map();
