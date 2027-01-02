@@ -74,6 +74,7 @@
 | `0402/native-browser-hidden-visits` | With pins hidden, an off-page result centers at the destination zoom and keeps focus in Share. Showing comments restores the selected pin and focused Reply draft. Each guest keeps its own view and page draft, and both FIGs preserve the comments. (Step 65) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-pin-resolution-menu` | With resolved pins visible, either guest can resolve and reopen the same pin from its menu. Peer updates replace the other guest's action and invalidate a held Resolve. Focus and local drafts survive, and both FIGs agree after each edit. (Step 66) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-pin-copy-text` | After a peer resolves or reopens a visible pin, Copy text writes the exact thread body only to the acting guest's clipboard. Both guests keep focus, local drafts and clean history. Both FIGs preserve the comments across each copy round. (Step 67) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
+| `0402/native-browser-pin-delete` | Cancel and Escape from pin-menu Delete preserve each guest's drafts and saved conversation. With both prompts open, either guest can confirm. Both hosts clear the prompts, pin and Share entry in one revision. Both FIGs retain the thread tombstone and all replies. (Step 68) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 
 ## Implementation
 
@@ -674,6 +675,15 @@ the drafts and the eight FIGs preserve all comments. Step 66 missed
 a prepended author. Step 67 detects it on both hosts.
 Prepared Exact checks and test passed. Hostless verify and governs
 repeated the earlier findings. Foreground menu tracking, system
-clipboards and shipping Safari remain open. Next, check pin-menu
-Delete across hosts, including cancellation and saved tombstones,
-as in Steps 25 and 51.
+clipboards and shipping Safari remain open.
+
+[Step 68 evidence](../evidence/0402.md#step-68-mixed-pin-menu-delete)
+shows both guests cancelling Delete on #3 and escaping on #5.
+Chromium confirmed on #3 and AppKit on #5. Each edit closed both
+prompts, and the eight FIGs preserved all replies and tombstones.
+Step 67 missed a focus loss on Cancel. Step 68 caught that failure
+and lost replies in a deleted pin. Prepared Exact checks and test
+passed. Hostless verify and governs repeated the earlier findings.
+Foreground sheet tracking and shipping Safari remain open.
+Next, post a peer reply while pin-menu Delete is pending and check
+that cancellation and confirmation both preserve it in each FIG.
