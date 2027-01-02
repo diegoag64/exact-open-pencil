@@ -1323,9 +1323,10 @@ async function run(engine, origin) {
         await x.fill("224");
         await x.press("Enter");
         await checkStopped(16, "fresh", neither, 224, 40, null, stops);
-        await deliver(neither, 224, 40, null);
+        if (deliveryRevision === 16) await deliver(neither, 224, 40, null);
         await byId("undo").click();
         await checkStopped(17, "fresh-undo", neither, 40, 40, "Move", stops);
+        if (deliveryRevision === 17) await deliver(neither, 40, 40, "Move");
         await byId("redo").click();
         await checkStopped(18, "fresh-redo", neither, 224, 40, null, stops);
       }
@@ -1347,7 +1348,7 @@ async function run(engine, origin) {
             await byId("redo").click();
             revision = 15;
             await checkStopped(revision, "creation-redo", neither, 40, 40, "Move", stops);
-            if (deliveryRevision === 16) return editRecreatedCard();
+            if (deliveryRevision >= 16) return editRecreatedCard();
           }
           if (deliveryRevision === revision) await deliver(neither, 40, 40, "Move");
           await byId("redo").click();
@@ -1381,6 +1382,8 @@ async function run(engine, origin) {
     console.log("Late commit after creation Redo kept the card unselected at X 40 and preserved all three moves");
     await stopFreshPreview("AA", "pair-reedited-", 16);
     console.log("Late commit preserved the new X 224 edit and only that move returned after Undo");
+    await stopFreshPreview("AB", "pair-reedited-undo-", 17);
+    console.log("Late commit after Undo kept X 40 selected and Redo restored only the new X 224 move");
 
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");
