@@ -1478,6 +1478,7 @@ extension Board {
       case deliverAfterBothUndos = "pair-two-undos-"
       case deliverAfterThreeUndos = "pair-three-undos-"
       case deliverAfterCreationUndo = "pair-four-undos-"
+      case deliverAfterCreationRedo = "pair-recreated-"
     }
     func twoMoveReply(_ action: PartialReplyAction) async throws {
       mode = "pair"
@@ -1630,7 +1631,8 @@ extension Board {
             if action == .deliverAfterRedos {
               try await deliver(10, firstOnly, 320, 80, redo: nil)
             }
-            let undoFirstReply = [.deliverAfterBothUndos, .deliverAfterThreeUndos, .deliverAfterCreationUndo].contains(action)
+            let undoCreation = action == .deliverAfterCreationUndo || action == .deliverAfterCreationRedo
+            let undoFirstReply = action == .deliverAfterBothUndos || action == .deliverAfterThreeUndos || undoCreation
             if action == .deliverAfterRedos || action == .deliverAfterManualUndo || undoFirstReply {
               history("undo")
               try await checkStopped(11, "manual-undo", firstOnly, 180, 80)
@@ -1650,17 +1652,18 @@ extension Board {
                 history("undo")
                 try await checkStopped(13, "initial-undo", neither, 40, 40)
                 revision = 13
-                if action == .deliverAfterCreationUndo {
+                if undoCreation {
                   history("undo")
                   creationUndone = true
                   try await checkStopped(14, "creation-undo", neither, nil, nil, redo: "Create rectangle")
-                  try await deliver(14, neither, nil, nil, redo: "Create rectangle")
+                  if action == .deliverAfterCreationUndo {
+                    try await deliver(14, neither, nil, nil, redo: "Create rectangle")
+                  }
                   history("redo")
                   revision = 15
                   try await checkStopped(revision, "creation-redo", neither, 40, 40)
-                } else {
-                  try await deliver(13, neither, 40, 40)
                 }
+                if action != .deliverAfterCreationUndo { try await deliver(revision, neither, 40, 40) }
                 history("redo")
                 revision += 1
                 try await checkStopped(revision, "initial-redo", neither, 96, 40)
@@ -1704,5 +1707,6 @@ extension Board {
     try await twoMoveReply(.deliverAfterBothUndos)
     try await twoMoveReply(.deliverAfterThreeUndos)
     try await twoMoveReply(.deliverAfterCreationUndo)
+    try await twoMoveReply(.deliverAfterCreationRedo)
   }
 }
