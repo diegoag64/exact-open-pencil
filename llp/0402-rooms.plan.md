@@ -81,6 +81,7 @@
 | `0402/native-browser-delete-visible-resolution` | With resolved pins visible, peer Resolve keeps pin-menu Delete open on both hosts. Cancel or Escape keeps the resolution and local drafts. A peer reply reopens the pin. After a second Resolve, both FIGs preserve its timestamp and all replies in the deleted thread. (Step 72) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/browser-peer-cursors` | Chromium shows each peer's named, tinted pointer in matching panes at the local zoom and pan. Pointer exit and switching to Home clear it. WebKit clears the pointer on disconnect. (Step 73) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 | `0402/peer-selection-outlines` | Chromium outlines the peer's selected layers on matching pages. The border follows edits at the local zoom, clears on deselection and leaves the guest's selection, history and saved layers intact. WebKit clears it on disconnect. (Step 74) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
+| `0402/peer-delete-during-drag` | When a peer deletes a board layer during a move, Chromium and WebKit release capture and clear selection before mouse-up. Both saved copies omit the layer. Undo and Redo act on each guest's own edits. (Step 75) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 
 ## Implementation
 
@@ -728,6 +729,11 @@ and cleared the pointer on disconnect.
 [Step 74 evidence](../evidence/0402.md#step-74-peer-selection-outlines)
 shows Chromium and AppKit drawing peer selections from transient
 layer IDs. The browser followed a layer move and the native edge
-pixels returned to their original values on deselection. Next,
-check concurrent editing when a peer deletes the layer under a
-local drag, including release, Undo and both saved FIGs.
+pixels returned to their original values on deselection.
+
+[Step 75 evidence](../evidence/0402.md#step-75-peer-deletion-during-a-layer-drag)
+shows the dragging guest dropping the preview before release. Both
+saved boards kept the other layer. Only the deleting guest's Undo
+restored the target at its original position. Next, move the same
+layer from a peer during a local drag and check which position
+survives release, Undo and Save Copy.

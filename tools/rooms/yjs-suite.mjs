@@ -139,7 +139,10 @@ test("Exact and reference peers converge after concurrent offline edits and repl
   const comment = { id: "thread", pageId: source.getPages()[0].id, text: "Visible comment", x: 1, y: 2,
     author: "Exact", createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
     resolved: false, replies: [] };
+  const deletedIds = [];
+  const expectedDeleted = ["Delete me", "Under deletion"].map(name => named(source, name).id);
   const exactRoom = host.join({ seed: true,
+    onDocumentChange: ids => deletedIds.push(...ids),
     requestMicrophone: async () => { throw Object.assign(new Error("denied"), { name: "NotAllowedError" }); } });
   exactRoom.setComment(comment);
   const peer = f.reference();
@@ -179,6 +182,7 @@ test("Exact and reference peers converge after concurrent offline edits and repl
   assert.equal(named(source, "Delete me"), undefined);
   assert.equal(named(source, "Under deletion"), undefined);
   assert.equal(named(source, "Moved out").parentId, page);
+  assert.deepEqual(deletedIds.sort(), expectedDeleted.sort(), "only the lost subtree should cancel moves");
   assert.equal(named(source, "Left").x, 12);
   const synced = source.getChildren(named(source, "Card instance").id)[0];
   assert.deepEqual([synced.x, synced.y], [7, 9]);

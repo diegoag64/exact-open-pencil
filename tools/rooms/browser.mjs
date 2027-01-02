@@ -526,6 +526,87 @@ function canvasCenter(scope) {
 
 const cursors = scope => scope.locator(".room-cursors > div");
 
+async function checkDeletedDrag(dragger, owner) {
+  const apply = (page, intent) => page.evaluate(intent => workspace.apply(intent), intent);
+  const button = (parent, name) => parent.getByRole("button", { name, exact: true });
+  await owner.evaluate(() => workspace.open(null, undefined, false, "board"));
+  await apply(owner, { kind: "create", name: "Drag target", x: 40, y: 30, width: 80, height: 60 });
+  await button(owner, "Share").click();
+  const link = await owner.getByRole("textbox", { name: "Room link", exact: true }).inputValue();
+  await button(owner, "Share").click();
+  await dragger.evaluate(() => workspace.open());
+  await button(dragger, "Join").click();
+  const join = dragger.getByRole("dialog", { name: "Join room" });
+  await join.getByRole("textbox", { name: "Room link or ID" }).fill(link);
+  await button(join, "Join room").click();
+  await dragger.waitForFunction(() => !workspace.busy && workspace.state.rows.some(row => row.name === "Drag target"));
+  await button(dragger, "Share").click();
+  await dragger.evaluate(() => workspace.navigate(0, { x: 80, y: 60, zoom: 1 }));
+  await dragger.waitForFunction(() => !workspace.busy);
+
+  const marker = "Local Undo witness";
+  const rows = page => page.evaluate(() => workspace.state.rows.map(({ id, name, x, y }) => ({ id, name, x, y })));
+  const original = await rows(dragger);
+  const target = original.find(row => row.name === "Drag target");
+  const { id } = target;
+  const saved = async (page, expected) => {
+    const { graph } = await figFormat.readDocument({ name: "Drag.fig", data: await savedBytes(page) });
+    const layers = graph.getChildren(graph.getPages()[0].id).map(({ id, name, x, y }) => ({ id, name, x, y }));
+    assert.deepEqual(layers, expected);
+  };
+
+  await apply(dragger, { kind: "create", name: marker, x: 180, y: 30, width: 50, height: 40 });
+  const withMarker = await rows(dragger);
+  assert.deepEqual(withMarker.map(row => row.name), ["Drag target", marker]);
+  await expect.poll(() => rows(owner)).toEqual(withMarker);
+  await apply(dragger, { kind: "select", ids: [id] });
+  await apply(owner, { kind: "select", ids: [id] });
+  const { x, y } = await dragger.evaluate(({ x, y }) => {
+    const pane = workspace.panes[0], box = pane.canvas.getBoundingClientRect();
+    return { x: box.x + pane.left + (x + 40) * pane.scale, y: box.y + pane.top + (y + 30) * pane.scale };
+  }, target);
+
+  await dragger.mouse.move(x, y);
+  await dragger.mouse.down();
+  await dragger.mouse.move(x + 35, y + 50, { steps: 3 });
+  await dragger.waitForFunction(id => workspace.drag?.id === id && workspace.drag.dragStarted, id);
+  const pointer = await dragger.evaluate(() => workspace.drag.pointer);
+  const captured = () => dragger.evaluate(pointer => workspace.activeCanvas().hasPointerCapture(pointer), pointer);
+  assert.ok(await captured());
+  const history = () => dragger.evaluate(() => {
+    const { undo, redo, revision } = workspace.state;
+    return { undo, redo, revision };
+  });
+  const held = await history();
+  if (process.env.ROOM_DRAG_BEFORE) await dragger.screenshot({ path: process.env.ROOM_DRAG_BEFORE });
+  await owner.evaluate(() => workspace.activeCanvas().focus());
+  await owner.keyboard.press("Delete");
+  const deleted = withMarker.filter(row => row.id !== id);
+  await expect.poll(() => rows(owner)).toEqual(deleted);
+  await expect.poll(() => rows(dragger), { message: "Peer deletion must reach the canvas before release" }).toEqual(deleted);
+  assert.equal(await captured(), false);
+  assert.deepEqual(await dragger.evaluate(() => workspace.state.selection), []);
+  if (process.env.ROOM_DRAG_AFTER) await dragger.screenshot({ path: process.env.ROOM_DRAG_AFTER });
+  await dragger.mouse.move(x + 60, y + 60);
+  await dragger.mouse.up();
+  assert.deepEqual(await history(), { ...held, revision: held.revision + 1 });
+  for (const page of [dragger, owner]) await saved(page, deleted);
+
+  await apply(dragger, { kind: "undo" });
+  const remaining = original.filter(row => row.id !== id);
+  for (const page of [dragger, owner]) await expect.poll(() => rows(page)).toEqual(remaining);
+  await apply(owner, { kind: "undo" });
+  for (const page of [dragger, owner]) {
+    await expect.poll(() => rows(page)).toEqual(original);
+    await saved(page, original);
+  }
+  await apply(owner, { kind: "redo" });
+  for (const page of [dragger, owner]) await expect.poll(() => rows(page)).toEqual(remaining);
+  await apply(dragger, { kind: "redo" });
+  for (const page of [dragger, owner]) await expect.poll(() => rows(page)).toEqual(deleted);
+  console.log("PASS peer Delete retired the captured drag before release, both guests undid their own edits and both FIGs agreed");
+}
+
 async function checkRoomCursor(host, guest, layerId, moveLayer) {
   const share = page => page.getByRole("button", { name: "Share", exact: true });
   for (const page of [host, guest]) await share(page).click();
@@ -2497,6 +2578,7 @@ async function checkTrystero(origin) {
       await expect(pins(guest)).toHaveCount(3);
       await checkCoincidentPins(guest);
       await checkClusterDuringEdit(guest);
+      await checkDeletedDrag(host, guest);
       console.log("PASS cross-context Trystero discovery, bidirectional edits and offline convergence after WebRTC reconnect");
     }
     console.log(JSON.stringify({ mqtt: relay.stats, networkRequests, negativeControl }));
@@ -2669,6 +2751,7 @@ async function checkWebKitRoom() {
         await host.waitForFunction(() => !workspace.busy && workspace.state.camera?.zoom === 1.5);
         await host.screenshot({ path: process.env.ROOM_WEBKIT_CAPTURE });
       }
+      await checkDeletedDrag(host, guest);
     }
     assert.deepEqual(errors, []);
     assert.deepEqual(relay.errors, []);
