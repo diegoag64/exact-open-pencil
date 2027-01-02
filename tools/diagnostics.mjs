@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { checkReferenceChat, exerciseChat } from "./diagnostics/chat.mjs";
-import { checkReferenceDocuments, exerciseDocuments, exerciseImportReport, referenceDocumentReport } from "./diagnostics/documents.mjs";
+import { checkReferenceDocuments, exerciseDocuments, exerciseEditReport, referenceDocumentReport } from "./diagnostics/documents.mjs";
 import { checkReferencePreparations, exercisePreparations } from "./diagnostics/preparation.mjs";
 import { checkReferenceReport, exerciseReport } from "./diagnostics/report.mjs";
 import { exerciseRuntime, exerciseWorkspace, longEvent, mixedEvents, runtimeBurst, checkRuntime } from "./diagnostics/workspace.mjs";
@@ -338,6 +338,7 @@ for (const engine of [chromium, webkit]) {
     const draft = await checkReferenceReport(report.page);
     const exportReport = await referenceDocumentReport(report.page, "export");
     const importReport = await referenceDocumentReport(report.page, "import");
+    const saveReport = await referenceDocumentReport(report.page, "save");
     assert.deepEqual(report.requests, []);
     assert.deepEqual(report.errors, []);
     await report.page.close();
@@ -406,15 +407,19 @@ for (const engine of [chromium, webkit]) {
       const documentContext = () => engine.launchPersistentContext("", {
         headless: true, serviceWorkers: "block", locale: "en-US", userAgent: browserAgent(engine),
       });
-      const imports = await documentContext();
-      try {
-        const sink = await installSink(imports, publication);
-        await exerciseImportReport(imports, origin, expect, importReport,
-          engine === chromium && process.env.PENCIL_IMPORT_REPORT_PNG);
-        assert.deepEqual(sink, { requests: [], errors: [] });
-        console.log("PASS failed SVG batch, private report, undo, redo, FIG recovery and silent sink");
-      } finally {
-        await imports.close();
+      for (const [operation, reference, capture] of [
+        ["import", importReport, process.env.PENCIL_IMPORT_REPORT_PNG],
+        ["save", saveReport, process.env.PENCIL_SAVE_REPORT_PNG],
+      ]) {
+        const edits = await documentContext();
+        try {
+          const sink = await installSink(edits, publication);
+          await exerciseEditReport(edits, origin, expect, operation, reference, engine === chromium && capture);
+          assert.deepEqual(sink, { requests: [], errors: [] });
+          console.log("PASS failed", operation, "with private report, undo, redo, FIG recovery and silent sink");
+        } finally {
+          await edits.close();
+        }
       }
       const documents = await documentContext();
       try {
