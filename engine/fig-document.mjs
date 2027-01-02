@@ -3704,7 +3704,7 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
     (!variableEdits.has(intent.kind) && !componentEdits.has(intent.kind) && !libraryEdits.has(intent.kind) &&
       !boardEdits.has(intent.kind) && !statusEdits.has(intent.kind) && !asyncSpecEdits.has(intent.kind) &&
       !(intent.kind === "delete" && current.documentKind === "board") && intent.kind !== "specCreate" &&
-      !["formatText", "editText", "replaceText", "replaceFindMatches", "create", "duplicate", "move", "positionSelection", "resize", "reparent", "select", "slideNotes", "slideSkip", "slideAddFirst", "slideAdd", "slideDuplicate", "slideDelete", "slideResize", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
+      !["formatText", "editText", "replaceText", "replaceFindMatches", "create", "duplicate", "move", "placeSelection", "positionSelection", "resize", "reparent", "select", "slideNotes", "slideSkip", "slideAddFirst", "slideAdd", "slideDuplicate", "slideDelete", "slideResize", "slideReorder", "slideMoveRow", "slideNewRow", "layout", "setShaderPaint", "setShaderEffect", "setShaderEffects", "undo", "redo", "translateSelection", "addPageGuide", "addFrameGuide", "moveGuide", "removeGuide", "vector", "exportSetting"].includes(intent.kind)) ||
     (intent.kind === "duplicate" && !canvasDuplicate(graph.getNode(intent.id), current.page)) ||
     (intent.kind === "move" && !movableLayer(graph.getNode(intent.id)) &&
       !movableNestedFrame(graph, graph.getNode(intent.id), current.page))
@@ -3717,6 +3717,30 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   }
   if (intent.kind === "translateSelection") {
     intent = selectionTranslation(graph, current, intent, canNudge, movableLayer);
+  }
+  if (intent.kind === "placeSelection") {
+    const { targets } = intent;
+    const { selection } = current;
+    if (current.documentKind !== "board" || selection.length < 2 || !Array.isArray(targets))
+      throw Error("Invalid selection placement");
+    const nodes = selection.map(id => graph.getNode(id)).filter(node =>
+      node?.parentId === current.page && canNudge(node, current.page));
+    let cursor = 0;
+    const items = [];
+    for (const target of targets) {
+      const index = selection.indexOf(target?.id, cursor);
+      if (index < 0 || !Number.isFinite(target.x) || !Number.isFinite(target.y))
+        throw Error("Invalid selection placement");
+      const node = graph.getNode(target.id);
+      if (node?.parentId !== current.page || node.locked || node.internalOnly || node.isMask)
+        throw Error("Invalid selection placement");
+      cursor = index + 1;
+      if (canNudge(node, current.page))
+        items.push({ kind: "move", id: target.id, x: target.x, y: target.y });
+    }
+    if (!nodes.length || items.length !== nodes.length || !nodes.every((node, i) => items[i].id === node.id))
+      throw Error("Invalid selection placement");
+    intent = { kind: "batch", items };
   }
   await checkNestedPlacement(current, intent);
   if (intent.kind === "slideResize") {

@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { resolve, sep } from "node:path";
 import { chromium, expect, webkit } from "@playwright/test";
+import { createDocumentGraph } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
 import { SceneGraph } from "@open-pencil/scene-graph";
 import { readComments, writeComments } from "@open-pencil/scene-graph/comments";
@@ -648,6 +649,163 @@ async function checkRoomDrags(dragger, owner) {
   await apply(dragger, { kind: "redo" });
   await both(dropped, true);
   console.log("PASS the local drop won after a peer move and Undo restored the peer position in both boards");
+
+  await apply(dragger, { kind: "undo" });
+  await both(peer);
+  await apply(owner, { kind: "undo" });
+  await both(withMarker);
+  const ids = withMarker.map(row => row.id);
+  await apply(dragger, { kind: "select", ids });
+  await dragger.mouse.move(x, y);
+  await dragger.mouse.down();
+  await dragger.keyboard.down("Control");
+  await dragger.mouse.move(x + 35, y + 50, { steps: 3 });
+  await dragger.waitForFunction(() => workspace.drag?.group?.size === 2 && workspace.drag.dragStarted);
+  const groupStart = await history();
+  const groupDrop = withMarker.map(row => ({ ...row, x: row.x + 35, y: row.y + 50 }));
+  const preview = () => dragger.evaluate(() => {
+    const { dx, dy, group, pointer, canvas } = workspace.drag;
+    return {
+      captured: canvas.hasPointerCapture(pointer), selection: workspace.state.selection,
+      positions: workspace.state.rows.filter(row => group.has(row.id)).map(row => [row.x + dx, row.y + dy]),
+    };
+  });
+  const heldGroup = { captured: true, selection: ids, positions: groupDrop.map(row => [row.x, row.y]) };
+  assert.deepEqual(await preview(), heldGroup);
+  await apply(owner, { kind: "move", id, x: 20, y: 115 });
+  await expect.poll(() => rows(owner)).toEqual(peer);
+  await dragger.waitForFunction(() => !!workspace.tabs.get(workspace.active).automationRefresh);
+  assert.deepEqual(await preview(), heldGroup);
+  assert.deepEqual(await history(), groupStart);
+  if (process.env.ROOM_GROUP_MOVE_HELD) await dragger.screenshot({ path: process.env.ROOM_GROUP_MOVE_HELD });
+  await dragger.mouse.up();
+  await dragger.keyboard.up("Control");
+  await both(groupDrop, true);
+  assert.equal((await history()).revision, groupStart.revision + 2);
+  assert.deepEqual(await dragger.evaluate(() => workspace.state.selection), ids);
+  if (process.env.ROOM_GROUP_MOVE_RELEASED) await dragger.screenshot({ path: process.env.ROOM_GROUP_MOVE_RELEASED });
+  await apply(dragger, { kind: "undo" });
+  await both(peer, true);
+  await apply(owner, { kind: "undo" });
+  await both(withMarker);
+  await apply(owner, { kind: "redo" });
+  await both(peer);
+  await apply(dragger, { kind: "redo" });
+  await both(groupDrop, true);
+
+  const rejectPlacements = targets => dragger.evaluate(async targets => {
+    const { revision, visit } = workspace.state;
+    return Promise.all(targets.map(async targets => {
+      try {
+        await workspace.ask(workspace.worker, { op: "apply", intent: { kind: "placeSelection", targets },
+          revision, visit, requestId: crypto.randomUUID() });
+        return "accepted";
+      } catch (error) {
+        return error.message;
+      }
+    }));
+  }, targets);
+  const rejected = await rejectPlacements([[], [...groupDrop].reverse(), [{ ...groupDrop[0], x: null }, groupDrop[1]]]);
+  assert.deepEqual(rejected, Array(3).fill("Invalid selection placement"));
+  await both(groupDrop);
+  console.log("PASS the group drop kept both absolute landings, rejected invalid placements and preserved peer history in both boards");
+
+  const groupY = dragger.getByLabel("Y", { exact: true });
+  await groupY.fill("60");
+  await dragger.mouse.move(x + 35, y + 50);
+  await dragger.mouse.down();
+  await dragger.keyboard.down("Control");
+  await dragger.mouse.move(x + 70, y + 100, { steps: 3 });
+  await dragger.waitForFunction(() => workspace.drag?.group?.size === 2 && workspace.drag.dragStarted);
+  const edited = groupDrop.map(row => ({ ...row, y: 60 }));
+  await both(edited);
+  const editedDrop = edited.map(row => ({ ...row, x: row.x + 35, y: row.y + 50 }));
+  const editedPreview = { ...heldGroup, positions: editedDrop.map(row => [row.x, row.y]) };
+  assert.deepEqual(await preview(), editedPreview);
+  await apply(owner, { kind: "move", id, x: 20, y: 115 });
+  await dragger.waitForFunction(() => !!workspace.tabs.get(workspace.active).automationRefresh);
+  assert.deepEqual(await preview(), editedPreview);
+  await dragger.mouse.up();
+  await dragger.keyboard.up("Control");
+  await both(editedDrop);
+  console.log("PASS the group drop kept the inspector-edited preview after a peer move");
+
+  await dragger.mouse.move(x + 70, y + 80);
+  await dragger.mouse.down();
+  await dragger.keyboard.down("Control");
+  await dragger.mouse.move(x + 105, y + 130, { steps: 3 });
+  await dragger.waitForFunction(() => workspace.drag?.group?.size === 2 && workspace.drag.dragStarted);
+  const returnStart = await history();
+  await apply(owner, { kind: "move", id, x: 20, y: 115 });
+  await dragger.waitForFunction(() => !!workspace.tabs.get(workspace.active).automationRefresh);
+  await dragger.mouse.move(x + 70, y + 80, { steps: 3 });
+  assert.deepEqual(await preview(), editedPreview);
+  await dragger.mouse.up();
+  await dragger.keyboard.up("Control");
+  const returnPeer = editedDrop.map(row => row.id === id ? { ...row, x: 20, y: 115 } : row);
+  await both(returnPeer);
+  assert.deepEqual(await history(), { ...returnStart, revision: returnStart.revision + 1 });
+  console.log("PASS a zero-distance group drop kept the peer move as the only revision");
+
+  const graph = createDocumentGraph("board", "light"), page = graph.getPages()[0].id;
+  const fills = [{ type: "SOLID", color: { r: 0.2, g: 0.4, b: 0.8, a: 1 }, opacity: 1, visible: true }];
+  graph.createNode("RECTANGLE", page, { name: "First", x: 40, y: 30, width: 80, height: 60, fills });
+  graph.createNode("RECTANGLE", page, { name: "Locked", x: 150, y: 30, width: 50, height: 40, locked: true, fills });
+  graph.createNode("RECTANGLE", page, { name: "Last", x: 240, y: 30, width: 50, height: 40, fills });
+  graph.createNode("RECTANGLE", page, { name: "Hidden", x: 340, y: 30, width: 50, height: 40, visible: false, fills });
+  graph.createNode("ELLIPSE", page, { name: "Hidden stroked ellipse", x: 440, y: 30, width: 50, height: 40,
+    visible: false, strokes: [{ ...fills[0], weight: 2, align: "CENTER" }] });
+  const bytes = new Uint8Array((await figFormat.writeDocument(graph)).data);
+  await owner.evaluate(data => workspace.open(new File([data], "Locked group.jam")), bytes);
+  await button(owner, "Share").click();
+  const lockedLink = await owner.getByRole("textbox", { name: "Room link", exact: true }).inputValue();
+  await button(owner, "Share").click();
+  await dragger.evaluate(() => workspace.open());
+  await button(dragger, "Join").click();
+  await join.getByRole("textbox", { name: "Room link or ID" }).fill(lockedLink);
+  await button(join, "Join room").click();
+  await dragger.waitForFunction(() => !workspace.busy && workspace.state.rows.some(row => row.name === "Locked"));
+  await button(dragger, "Share").click();
+  await dragger.evaluate(() => workspace.navigate(0, { x: 80, y: 60, zoom: 1 }));
+  await dragger.waitForFunction(() => !workspace.busy);
+  const mixed = await rows(dragger);
+  const mixedIds = ["First", "Locked", "Last", "Hidden", "Hidden stroked ellipse"]
+    .map(name => mixed.find(row => row.name === name).id);
+  assert.equal(await dragger.evaluate(() => workspace.state.documentKind), "board");
+  await dragger.evaluate(() => workspace.command("selectAll"));
+  await dragger.waitForFunction(() => !workspace.busy);
+  assert.deepEqual(await dragger.evaluate(() => workspace.state.selection), mixedIds);
+  const [a, lock, b, hidden, ellipse] = mixedIds;
+  const point = await dragger.evaluate(() => {
+    const pane = workspace.panes[0], box = pane.canvas.getBoundingClientRect();
+    return [box.x + pane.left + 80 * pane.scale, box.y + pane.top + 60 * pane.scale];
+  });
+  await dragger.mouse.move(...point);
+  await dragger.mouse.down();
+  await dragger.keyboard.down("Control");
+  await dragger.mouse.move(point[0] + 35, point[1] + 50, { steps: 3 });
+  assert.deepEqual(await preview(), { captured: true, selection: mixedIds,
+    positions: [[75, 80], [275, 80], [375, 80], [475, 80]] });
+  await apply(owner, { kind: "move", id: a, x: 20, y: 115 });
+  await dragger.waitForFunction(() => !!workspace.tabs.get(workspace.active).automationRefresh);
+  await dragger.mouse.up();
+  await dragger.keyboard.up("Control");
+  const mixedDrop = mixed.map(row => row.id === lock || row.id === ellipse
+    ? row : { ...row, x: row.x + 35, y: row.y + 50 });
+  await both(mixedDrop, true);
+  assert.deepEqual(await dragger.evaluate(() => workspace.state.selection), mixedIds);
+  const unlocked = mixedDrop.filter(row => row.id !== lock);
+  assert.deepEqual(await rejectPlacements([
+    [mixedDrop.find(row => row.id === b)], mixedDrop, unlocked.filter(row => row.id !== hidden),
+    [unlocked.at(-1), ...unlocked.slice(0, -1)], [...unlocked, unlocked.at(-1)],
+    [...unlocked.slice(0, -1), { ...unlocked.at(-1), x: null }],
+    [...unlocked.slice(0, -1), { ...unlocked.at(-1), id: "unknown-layer" }],
+  ]), Array(7).fill("Invalid selection placement"));
+  await apply(dragger, { kind: "undo" });
+  await both(mixed.map(row => row.id === a ? { ...row, x: 20, y: 115 } : row));
+  console.log("PASS the room group drop moved the ordered movable subset and left the locked layer unchanged");
+  console.log("PASS the selected hidden layer moved with the group and returned on Undo");
+  console.log("PASS the hidden stroked ellipse stayed put without blocking the drop or relaxing placement validation");
 }
 
 async function checkRoomCursor(host, guest, layerId, moveLayer) {

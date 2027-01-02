@@ -8685,6 +8685,26 @@ class Workspace {
     // Room snapshots wait for pointer-up. Keep an absolute board drop at
     // the pointer, but record its Undo against the peer's latest position.
     const tab = this.tabs.get(this.active);
+    if (intent?.groupDrop) {
+      const { groupDrop, ...translation } = intent;
+      intent = translation;
+      if (tab !== groupDrop.tab || tab.room !== groupDrop.room) return;
+      if (tab.automationRefresh) {
+        const { doc, incarnation, page, pane, visit, selection, targets } = groupDrop;
+        const current = () => !this.closed && this.tabs.get(this.active) === tab && tab.room === groupDrop.room &&
+          this.state.doc === doc && this.state.incarnation === incarnation && this.state.documentKind === "board" &&
+          this.state.page === page && this.state.visit === visit &&
+          (this.state.activePane ?? 0) === pane && this.state.selection.length === selection.length &&
+          this.state.selection.every((id, i) => id === selection[i]);
+        if (!current() || !targets.length) return;
+        await this.applyProjection(null, { op: "automationSnapshot" });
+        if (!current()) return;
+        const movable = selection.filter(id => this.state.rows.some(row => row.id === id &&
+          !row.nested && !row.locked && (!row.frame || row.movableFrame)));
+        if (movable.length !== targets.length || !movable.every((id, i) => id === targets[i].id)) return;
+        intent = { kind: "placeSelection", targets };
+      }
+    }
     if (intent?.kind === "move" && tab?.room && tab.automationRefresh && this.state.documentKind === "board" &&
         this.state.rows.some(row => row.id === intent.id) && this.selected()?.id === intent.id) {
       const { page, visit, activePane } = this.state;
@@ -14323,10 +14343,11 @@ class Workspace {
       vectorizeMenu.style.top = Math.max(4, Math.min(clientY, innerHeight - vectorizeMenu.offsetHeight - 4)) + "px";
       convert.focus({ preventScroll: true });
     };
-    const beginMove = (e, hit, activate, origin = hit, reorderDraft, snapParent) => {
+    const beginMove = (e, hit, activate, origin = hit, reorderDraft, snapParent, position) => {
       c.setPointerCapture(e.pointerId);
       const drag = this.drag = { ...origin, origin, touch: e.pointerType === "touch",
         canvas: c, startX: e.clientX, startY: e.clientY, pointer: e.pointerId };
+      if (position) drag.position = position;
       if (reorderDraft) drag.reorderDraft = reorderDraft;
       if (snapParent) {
         drag.snapParent = snapParent.id;
@@ -14353,6 +14374,18 @@ class Workspace {
           drag.group = drag.selected = null;
           drag.toggleOnly = false;
           ids = [hit.id];
+        }
+      }
+      const tab = this.tabs.get(this.active);
+      if (drag.group && !snapParent && this.state.documentKind === "board" && tab?.room) {
+        const origins = [...drag.group].map(id => page.rows.find(row => row.id === id));
+        const visit = this.state.paneVisits?.[index] ?? this.state.visit;
+        if (origins.every(row => row && !row.nested)) {
+          const { doc, incarnation } = this.state;
+          drag.boardGroup = { tab, room: tab.room, doc, incarnation, page: page.page, pane: index, visit,
+            selection: ids, origins: origins.map(row => ({
+              id: row.id, x: row.x + positionOffset(row, position, "x"), y: row.y + positionOffset(row, position, "y"),
+            })) };
         }
       }
       drag.canDuplicate = e.pointerType === "mouse" && hit.duplicable && ids.length === 1;
@@ -14902,8 +14935,7 @@ class Workspace {
             hit?.positionable && prior.includes(hit.id)) {
           if (snapParent || (!prior.some(id => parentOf(page.rows, id)) &&
               !page.rows.some(row => row.frame && !row.locked && !row.movableFrame && prior.includes(row.id)))) {
-            beginMove(e, hit, false, hit, undefined, snapParent);
-            this.drag.position = position;
+            beginMove(e, hit, false, hit, undefined, snapParent, position);
             return;
           }
         }
@@ -15399,8 +15431,12 @@ class Workspace {
         return this.navigate(index, camera, pan);
       }
       if (dragStarted) {
-        if (duplicate && !dx && !dy) return this.paint();
+        if ((duplicate || drag.boardGroup) && !dx && !dy) return this.paint();
         const move = moveIntent(drag, duplicate);
+        if (drag.boardGroup && !duplicate) {
+          const { origins, ...group } = drag.boardGroup;
+          move.groupDrop = { ...group, targets: origins.map(row => ({ id: row.id, x: row.x + dx, y: row.y + dy })) };
+        }
         // The press may still be selecting this rectangle on the worker.
         if (this.busy) {
           // The selection reply paints before the move reply arrives.
