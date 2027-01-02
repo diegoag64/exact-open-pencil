@@ -1594,6 +1594,43 @@ async function run(engine, origin) {
     }
     await verifyResize();
 
+    async function verifyCombinedUpdate() {
+      await byId("tabbar-new").click();
+      const tab = await design();
+      await attach("combined", tab.id);
+      async function checkBox(revision, expected) {
+        await checkRevision(revision);
+        assert.deepEqual(await page.evaluate(id => window.testAgentBox(id), tab.id), expected);
+      }
+      await prompt.fill("Move and resize the card");
+      await button("Send").click();
+      const response = await turn("combined");
+      const bounds = { x: 96, y: 120, width: 200, height: 60 };
+      const update = { kind: "update_node", id: tab.layer, ...bounds };
+      await response.preview("box", update);
+      await expect(chat).toContainText("Preview 200 × 60 at X 96, Y 120");
+      await expect.poll(previewPixels).toBeGreaterThan(100);
+      assert.deepEqual((await state(tab.id)).preview.bounds, bounds);
+      await checkBox(1, [40, 40, 120, 80]);
+      await shot("combined-preview");
+      await response.commit("box", update);
+      await response.commit("box", update);
+      await response.done();
+      assert.deepEqual(await settled(tab.id, 1), [{ state: "completed", calls: ["committed"] }]);
+      await expect.poll(previewPixels).toBe(0);
+      await expect(chat).toContainText("Update node · Committed");
+      await checkBox(2, [96, 120, 200, 60]);
+      await shot("combined-commit");
+      await button("Undo reply").click();
+      await checkBox(3, [40, 40, 120, 80]);
+      await shot("combined-undo");
+      await button("Restore reply").click();
+      await checkBox(4, [96, 120, 200, 60]);
+      await shot("combined-restore");
+      console.log("One update_node moved and resized the card, Undo and Restore each took one step");
+    }
+    await verifyCombinedUpdate();
+
     async function verifyDimensions() {
       await byId("tabbar-new").click();
       const tab = await design();

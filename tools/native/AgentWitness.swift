@@ -1885,24 +1885,45 @@ extension Board {
     try await verifyHistoryContext()
     try await verifyHistoryContext(edit: true)
 
-    func verifyResize(separateCalls: Bool) async throws {
+    func verifyResize(_ scenario: String) async throws {
       newDesign()
       try await wait("resize document") { state?.revision == 0 }
       apply(["kind": "create", "name": "Card", "x": 40, "y": 40, "width": 120, "height": 80])
       try await wait("resize card") { state?.revision == 1 }
       guard let card = state?.rows.first, let owner = self.agent(in: active) else { throw Failure("Missing resize host") }
-      mode = separateCalls ? "dimensions" : "resize"
+      mode = scenario
       let provider = ProcessCompanion { makeChild(card.id) }
       defer { provider.close() }
       try await owner.attach(provider)
       try await wait("resize chat") { chat?.status.stringValue == "Ready" }
       guard let panel = chat else { throw Failure("Missing resize chat") }
-      func matches(_ revision: Int, _ x: CGFloat, _ width: CGFloat, _ height: CGFloat) -> Bool {
+      func matches(_ revision: Int, _ x: CGFloat, _ width: CGFloat, _ height: CGFloat, y: CGFloat = 40) -> Bool {
         guard let row = state?.rows.first else { return false }
-        return state?.revision == revision && row.id == card.id && row.x == x && row.y == 40 &&
+        return state?.revision == revision && row.id == card.id && row.x == x && row.y == y &&
           row.width == width && row.height == height && !owner.acting
       }
-      if separateCalls {
+      if scenario == "combined" {
+        try await owner.control("send", prompt: "Move and resize the card")
+        try await wait("combined preview") {
+          matches(1, 40, 120, 80) && panel.transcript.string.contains("Preview 200 × 60 at X 96, Y 120")
+        }
+        try capture("combined-preview", preview: true, previewX: 96, previewY: 180)
+        try Data().write(to: URL(fileURLWithPath: "combined.ready"))
+        try await wait("combined commit") {
+          matches(2, 96, 200, 60, y: 120) && panel.status.stringValue == "Completed" && !panel.undo.isHidden
+        }
+        try expect(owner.state?.conversation.last?.calls.map(\.state) == ["committed"] &&
+                   panel.transcript.string.contains("Update node · Committed"), "Wrong update receipt")
+        try capture("combined-commit", previewX: 96, previewY: 180)
+        panel.undo.performClick(nil)
+        try await wait("undo combined change") { matches(3, 40, 120, 80) && !panel.restore.isHidden }
+        try capture("combined-undo")
+        panel.restore.performClick(nil)
+        try await wait("restore combined change") { matches(4, 96, 200, 60, y: 120) && !panel.undo.isHidden }
+        try capture("combined-restore")
+        return
+      }
+      if scenario == "dimensions" {
         try await owner.control("send", prompt: "Set width to 200, then height to 60")
         try await wait("width preview") {
           matches(1, 40, 120, 80) && panel.transcript.string.contains("Preview 200 × 80")
@@ -1954,8 +1975,9 @@ extension Board {
       try await wait("manual Redo over resize") { matches(7, 96, 200, 60) && panel.undo.isHidden }
       try capture("resize-redo")
     }
-    try await verifyResize(separateCalls: false)
-    try await verifyResize(separateCalls: true)
+    try await verifyResize("resize")
+    try await verifyResize("dimensions")
+    try await verifyResize("combined")
 
     func verifyAxes() async throws {
       let previous = active

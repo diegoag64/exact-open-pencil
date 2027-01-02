@@ -26,8 +26,14 @@ def wait_for(path):
         time.sleep(0.02)
 
 
-if mode in ("resize", "dimensions", "axes"):
-    if mode == "axes":
+if mode in ("resize", "dimensions", "axes", "combined"):
+    kind = "resize"
+    if mode == "combined":
+        kind = "update_node"
+        assert request == {"prompt": "Move and resize the card"}
+        calls = [("combined", {"x": 96, "y": 120, "width": 200, "height": 60})]
+    elif mode == "axes":
+        kind = "move"
         assert request == {"prompt": "Set X to 20, then Y to 40"}
         calls = [("x", {"x": 20}), ("y", {"y": 40})]
     elif mode == "dimensions":
@@ -37,7 +43,7 @@ if mode in ("resize", "dimensions", "axes"):
         assert request == {"prompt": "Wider"}
         calls = [("resize", {"width": 200, "height": 60})]
     for name, fields in calls:
-        intent = {"kind": "move" if mode == "axes" else "resize", "id": card, **fields}
+        intent = {"kind": kind, "id": card, **fields}
         for action in ("preview", "commit", "commit"):
             event = {"type": action, "callId": name, "intent": intent}
             print(json.dumps({"type": "event", "event": event}), flush=True)
