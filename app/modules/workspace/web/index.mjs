@@ -8184,8 +8184,8 @@ class Workspace {
       return false;
     }
     if (!tab.agentListener) {
-      tab.chat = createChatPanel((action, prompt) =>
-        this.active === tabId && this.agentControl(tabId, action, prompt));
+      tab.chat = createChatPanel((action, prompt, replyId) =>
+        this.active === tabId && this.agentControl(tabId, action, prompt, replyId));
       tab.agentListener = ({ data }) => {
         // Automation shares the worker and disposes of it after both have closed.
         if (data.agentClosed && !tab.automationListener) return this.disposeAutomationWorker(tab);
@@ -8219,10 +8219,10 @@ class Workspace {
     tab.worker.postMessage({ agentAttach: true }, [port]);
     return true;
   }
-  agentControl(tabId, action, prompt) {
+  agentControl(tabId, action, prompt, replyId) {
     const tab = this.tabs.get(tabId);
     if (this.closed || !tab?.agentListener) return false;
-    tab.worker.postMessage({ agentControl: { action, prompt } });
+    tab.worker.postMessage({ agentControl: { action, prompt, replyId } });
     return true;
   }
   dismissAutomationConsent() {

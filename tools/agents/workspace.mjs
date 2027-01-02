@@ -1385,6 +1385,49 @@ async function run(engine, origin) {
     await stopFreshPreview("AB", "pair-reedited-undo-", 17);
     console.log("Late commit after Undo kept X 40 selected and Redo restored only the new X 224 move");
 
+    await byId("tabbar-new").click();
+    const earlier = await design();
+    await attach("earlier", earlier.id);
+    for (const [index, position] of [180, 320, null].entries()) {
+      await prompt.fill("Move card");
+      await button("Send").click();
+      const response = await turn("earlier");
+      if (position) await response.commit("one", move(earlier, position));
+      else await response.say("No changes");
+      await response.done();
+      await settled(earlier.id, index + 1);
+    }
+    const articles = chat.getByRole("article");
+    const earlierButton = (index, action) => articles.nth(index).getByRole("button", { name: action + " this reply" });
+    async function checkEarlier(revision, position, calls, undo, restore) {
+      await checkRevision(revision);
+      await expect(x).toHaveValue(String(position));
+      const row = await card(earlier.id);
+      assert.deepEqual([row.id, row.x], [earlier.layer, position]);
+      await expect(articles).toHaveCount(3);
+      await expect(latest).toContainText("No changes");
+      await expect(button("Undo reply")).toHaveCount(0);
+      await expect(button("Restore reply")).toHaveCount(0);
+      for (const [index, call] of calls.entries()) {
+        await expect(articles.nth(index)).toContainText("Move · " + call);
+        await expect(earlierButton(index, "Undo")).toHaveCount(Number(index === undo));
+        await expect(earlierButton(index, "Restore")).toHaveCount(Number(index === restore));
+      }
+    }
+    await checkEarlier(3, 320, ["Committed", "Committed"], 1, null);
+    await earlierButton(1, "Undo").click();
+    await checkEarlier(4, 180, ["Committed", "Undone"], 0, 1);
+    await shot("earlier-split");
+    await earlierButton(0, "Undo").click();
+    await checkEarlier(5, 40, ["Undone", "Undone"], null, 0);
+    await shot("earlier-undone");
+    await earlierButton(0, "Restore").click();
+    await checkEarlier(6, 180, ["Committed", "Undone"], 0, 1);
+    await earlierButton(1, "Restore").click();
+    await checkEarlier(7, 320, ["Committed", "Committed"], 1, null);
+    await shot("earlier-restored");
+    console.log("Undo and Restore targeted both earlier replies through a text-only follow-up");
+
     assert.deepEqual(errors, []);
     console.log(engine.name(), browser.version(), "workspace agent wiring passed");
   } finally {

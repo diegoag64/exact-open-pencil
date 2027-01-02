@@ -176,6 +176,123 @@ await check(async () => {
   assert.equal(f.x(layer), 60);
 });
 
+await check(async () => {
+  const f = fixture(), agent = f.connect();
+  async function reply(count, x) {
+    await f.host.control("send", "Same prompt");
+    const turn = await agent.turn();
+    if (x) turn.commit("one", f.move(x));
+    else turn.say("No changes");
+    turn.done();
+    await f.settled(count, "reply " + count);
+    return f.state.published.conversation.at(-1).id;
+  }
+  const first = await reply(1, 10);
+  const second = await reply(2, 20);
+  const latest = await reply(3);
+  const before = f.canvas.sync(-1);
+  await f.host.control("undo", undefined, second);
+  assert.equal(f.x(), 10, "Undo the second reply through a text-only follow-up");
+  const history = () => {
+    const { undoReplyId, restoreReplyId } = f.state.published;
+    return [f.x(), undoReplyId, restoreReplyId];
+  };
+  assert.ok(first && second && latest && new Set([first, second, latest]).size === 3);
+  assert.deepEqual(history(), [10, first, second]);
+  assert.deepEqual([f.state.published.canUndo, f.state.published.canRestore], [false, false]);
+  await f.host.control("undo", undefined, second);
+  await f.host.control("undo", undefined, latest);
+  await f.host.control("undo", undefined, "missing");
+  await f.host.control("undo");
+  assert.deepEqual(history(), [10, first, second]);
+  await f.host.control("undo", undefined, first);
+  await f.host.control("restore", undefined, second);
+  assert.deepEqual(history(), [0, null, first]);
+  f.state.ready = false;
+  await f.host.control("restore", undefined, first);
+  f.state.ready = true;
+  f.show(f.other);
+  await f.host.control("restore", undefined, first);
+  f.show(f.first);
+  assert.equal(f.x(), 0);
+  await f.host.control("restore", undefined, first);
+  assert.deepEqual(history(), [10, first, second]);
+  await f.host.control("restore", undefined, second);
+  assert.deepEqual(history(), [20, second, null]);
+  assert.deepEqual(f.canvas.sync(-1).rows, before.rows);
+  assert.equal(f.state.changes, 6);
+  f.canvas.apply(f.canvas.request(f.move(30)));
+  await f.host.control("undo", undefined, second);
+  assert.deepEqual(history(), [30, null, null]);
+  f.canvas.apply(f.canvas.request({ kind: "undo" }));
+  await f.host.control("send", "Waiting");
+  const waiting = await agent.turn();
+  await f.host.control("undo", undefined, second);
+  assert.deepEqual(history(), [20, null, null]);
+  waiting.done();
+  await f.settled(4, "text only");
+  assert.deepEqual(history(), [20, second, null]);
+  await f.host.control("revoke");
+  await f.host.control("undo", undefined, second);
+  assert.deepEqual(history(), [20, null, null]);
+});
+
+await check(async () => {
+  const f = fixture(), agent = f.connect();
+  await f.host.control("send", "Move on the first page");
+  const move = await agent.turn();
+  move.commit("one", f.move(10));
+  move.done();
+  await f.settled(1, "first page move");
+  const id = f.state.published.undoReplyId;
+  f.show(f.other);
+  await f.host.control("send", "Describe the second page");
+  const describe = await agent.turn();
+  describe.say("Empty page");
+  describe.done();
+  await f.settled(2, "second page text");
+  const other = f.canvas.sync(-1);
+  assert.equal(f.state.published.undoReplyId, null);
+  await f.host.control("undo", undefined, id);
+  assert.deepEqual(f.canvas.sync(-1), other);
+  f.show(f.first);
+  await f.host.control("snapshot");
+  assert.equal(f.state.published.undoReplyId, id);
+  await f.host.control("undo", undefined, id);
+  assert.equal(f.x(), 0);
+  f.show(f.other);
+  await f.host.control("restore", undefined, id);
+  assert.equal(f.state.published.restoreReplyId, null);
+  assert.deepEqual(f.canvas.sync(-1).rows, other.rows);
+  f.show(f.first);
+  await f.host.control("snapshot");
+  assert.equal(f.state.published.restoreReplyId, id);
+  await f.host.control("restore", undefined, id);
+  assert.equal(f.x(), 10);
+  assert.equal(f.state.changes, 3);
+});
+
+await check(async () => {
+  const f = fixture(), agent = f.connect();
+  let evicted;
+  for (let index = 1; index <= 9; index++) {
+    await f.host.control("send", "Move card");
+    const turn = await agent.turn();
+    turn.commit("one", f.move(index));
+    turn.done();
+    await f.settled(Math.min(index, 8), "bounded reply " + index);
+    if (index === 1) evicted = f.state.published.undoReplyId;
+  }
+  assert.ok(evicted && !f.state.published.conversation.some(turn => turn.id === evicted));
+  await f.host.control("undo", undefined, evicted);
+  assert.equal(f.x(), 9, "Evicted ID must not target the latest reply");
+  await f.host.control("undo");
+  await f.host.control("restore", undefined, evicted);
+  assert.equal(f.x(), 8);
+  assert.equal(f.state.published.undoReplyId, f.state.published.conversation.at(-2).id);
+  assert.equal(f.state.published.restoreReplyId, f.state.published.conversation.at(-1).id);
+});
+
 async function retryAfterStop(rotate = false) {
   const f = fixture(), agent = f.connect();
   await f.host.control("send", "Move the card");
@@ -854,7 +971,7 @@ async function regenerateOnBranch(retry, previousId, manualStep, discardedStep) 
   assert.ok(editStep && ![manualStep, discardedStep, step].includes(editStep));
   assert.deepEqual([f.x(), edited.revision, edited.undo, edited.redo], [65, branch.revision + 6, "Move", null]);
   // The call is still committed. Even a stale Undo reply request must leave the new edit alone.
-  const blocked = { ...committed, canUndo: false };
+  const blocked = { ...committed, canUndo: false, undoReplyId: null };
   assert.deepEqual(f.state.published, blocked);
   await f.host.control("undo");
   assert.deepEqual(f.canvas.sync(-1), edited);

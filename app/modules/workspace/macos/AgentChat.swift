@@ -56,6 +56,7 @@ final class AgentChat: NSView, NSTextViewDelegate {
 
   final class Button: NSButton {
     weak var chat: AgentChat?
+    var replyId: String?
     override var acceptsFirstResponder: Bool { true }
     override func keyDown(with event: NSEvent) {
       if chat?.board?.traverseStops(event, from: self) != true { super.keyDown(with: event) }
@@ -162,14 +163,14 @@ final class AgentChat: NSView, NSTextViewDelegate {
     case send: submit()
     case stop: perform("stop")
     case revoke: perform("revoke")
-    case undo: perform("undo")
-    case restore: perform("restore")
+    case undo: perform("undo", replyId: undo.replyId)
+    case restore: perform("restore", replyId: restore.replyId)
     case again: perform("regenerate")
     default: break
     }
   }
 
-  private func perform(_ action: String, draft: String? = nil) {
+  private func perform(_ action: String, draft: String? = nil, replyId: String? = nil) {
     guard let agent, let board, board.chat === self, !pending else { return }
     let message = draft == nil ? "" : prompt
     pending = true
@@ -177,7 +178,7 @@ final class AgentChat: NSView, NSTextViewDelegate {
     syncControls()
     Task { @MainActor in
       do {
-        try await agent.control(action, prompt: message)
+        try await agent.control(action, prompt: message, replyId: replyId)
         if let draft, input.string == draft {
           input.string = ""
           input.undoManager?.removeAllActions()
@@ -208,8 +209,22 @@ final class AgentChat: NSView, NSTextViewDelegate {
     revoke.isEnabled = !pending
     send.isHidden = streaming || !snapshot.granted
     again.isHidden = !snapshot.granted || streaming || last == nil
-    undo.isHidden = again.isHidden || !snapshot.canUndo
-    restore.isHidden = again.isHidden || !snapshot.canRestore
+    func historyAction(_ button: Button, _ verb: String, _ replyId: String?) {
+      button.replyId = replyId
+      guard !again.isHidden, let index = snapshot.conversation.firstIndex(where: { $0.id == replyId }) else {
+        button.isHidden = true
+        return
+      }
+      let turn = snapshot.conversation[index]
+      let earlier = turn.id != last?.id
+      button.title = earlier ? "\(verb) #\(index + 1)" : "\(verb) reply"
+      button.toolTip = earlier ? turn.prompt : nil
+      button.setAccessibilityLabel(earlier ? "\(verb) reply \(index + 1)" : button.title)
+      button.isHidden = false
+      button.isEnabled = !pending && board?.busy == false && turn.page == document.page
+    }
+    historyAction(undo, "Undo", snapshot.undoReplyId)
+    historyAction(restore, "Restore", snapshot.restoreReplyId)
     // A partially undone reply can offer both directions.
     let both = !undo.isHidden && !restore.isHidden
     history.frame.size.height = both ? 74 : 100
@@ -217,8 +232,6 @@ final class AgentChat: NSView, NSTextViewDelegate {
     again.frame.origin.x = restore.isHidden ? 84 : 90
     again.frame.size.width = restore.isHidden ? 91 : 85
     again.isEnabled = !pending && board?.busy == false && last?.page == document.page
-    undo.isEnabled = again.isEnabled
-    restore.isEnabled = again.isEnabled
     syncSend()
   }
 
@@ -233,9 +246,10 @@ final class AgentChat: NSView, NSTextViewDelegate {
         .font: NSFont.systemFont(ofSize: 12, weight: weight), .foregroundColor: color
       ]))
     }
-    for turn in snapshot.conversation {
+    for (index, turn) in snapshot.conversation.enumerated() {
       if text.length > 0 { line("", .labelColor) }
-      line(turn.prompt, .labelColor, weight: .semibold)
+      let number = snapshot.conversation.count > 1 ? "#\(index + 1)  " : ""
+      line(number + turn.prompt, .labelColor, weight: .semibold)
       if !turn.text.isEmpty { line(turn.text, .labelColor) }
       var committed = 0, undone = 0
       for call in turn.calls {
