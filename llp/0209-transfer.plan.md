@@ -395,9 +395,14 @@ one editable sweep on two fills or a fill and a stroke. A half-turn
 moves the seam through style edits, history and FIG reopen. Chromium
 checks both sides of each starting ray after Paste in Place.
 
-Step 57 will compare a shared diamond gradient with pinned Core.
-Sample the axes and diagonals to distinguish straight contours from
-a radial fill. Check a skew edit through history, Cut, Paste and FIG reopen.
+[Step 57 shared diamond gradient](../evidence/0209.md#step-57) keeps
+both users linked through a skew edit, history, Cut/Paste and FIG
+reopen. Chromium samples the axes and all four diagonals to catch
+a radial substitution.
+
+Step 58 will compare a shared stack of two solid fills with pinned
+Core. Edit the translucent top paint and check layer order and
+composited pixels through history, Cut/Paste and FIG reopen.
 
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
