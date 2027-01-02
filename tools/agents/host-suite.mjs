@@ -457,6 +457,8 @@ await check(async () => {
   first.done();
   await f.settled(1, "two original moves");
   const id = f.state.published.undoReplyId;
+  const { messageId } = f.state.published.conversation[0];
+  assert.ok(messageId);
   const resend = (prompt, target = id) => f.host.control("resend", prompt, target);
   const before = f.canvas.sync(-1);
   await resend("  ");
@@ -477,6 +479,7 @@ await check(async () => {
   assert.equal(replacement.open.prompt, "Further");
   const next = f.state.published.conversation.at(-1);
   assert.notEqual(next.id, id);
+  assert.equal(next.messageId, messageId);
   assert.equal(next.prompt, "Further");
   await resend("While streaming", next.id);
   replacement.commit("one", f.move(40));
@@ -542,6 +545,42 @@ await check(async () => {
   assert.equal(done.open.prompt, "Done");
   done.done();
   await f.settled(3, "no repeat");
+});
+
+await check(async () => {
+  const f = fixture(), agent = f.connect();
+  await f.host.control("send", "Move");
+  const first = await agent.turn();
+  first.commit("one", f.move(20));
+  first.done();
+  await f.settled(1, "first move");
+  await f.host.control("undo");
+  await f.host.control("send", "Read");
+  const read = await agent.turn();
+  read.done();
+  await f.settled(2, "before failure");
+  const latest = () => f.state.published.conversation.at(-1);
+  const { messageId } = latest();
+  await f.host.control("resend", "Fix", latest().id);
+  const failed = await agent.turn();
+  assert.equal(failed.open.prompt, noted("Fix", ["one"]));
+  failed.fail();
+  await f.settled(2, "failed resend");
+  assert.equal(latest().state, "failed");
+  assert.equal(latest().prompt, "Fix");
+  await f.host.control("resend", "Retry", latest().id);
+  const retry = await agent.turn();
+  assert.equal(retry.open.prompt, noted("Retry", ["one"]));
+  await f.host.control("stop");
+  await f.settled(2, "stopped resend");
+  assert.equal((await agent.next("abort")).id, retry.open.id);
+  assert.equal(latest().messageId, messageId);
+  assert.equal(latest().state, "stopped");
+  await f.host.control("regenerate");
+  const regenerated = await agent.turn();
+  assert.equal(regenerated.open.prompt, retry.open.prompt);
+  regenerated.done();
+  await f.settled(3, "regenerated edit");
 });
 
 async function retryAfterStop(rotate = false) {

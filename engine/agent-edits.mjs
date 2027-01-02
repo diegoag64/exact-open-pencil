@@ -179,16 +179,14 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     });
   }
 
-  function start(prompt, replacing) {
+  function start(prompt, { messageId = crypto.randomUUID(), report } = {}) {
     if (typeof prompt !== "string" || !prompt || prompt.length > maxText) throw new TypeError("Invalid agent prompt");
     if (!granted || current) return Promise.resolve(false);
     const target = view.sync(-1);
     if (target.reason) return Promise.resolve(false);
     const controller = new AbortController();
-    // Regenerate replays the user request, including its original note.
-    const report = replacing ? replacing.report : historyChanges();
-    const turn = { id: crypto.randomUUID(), target, controller, signal: controller.signal, state: "streaming",
-      calls: new Map(), edits: [], prompt, report, text: "" };
+    const turn = { id: crypto.randomUUID(), messageId, target, controller, signal: controller.signal, state: "streaming",
+      calls: new Map(), edits: [], prompt, report: report ?? historyChanges(), text: "" };
     remember(conversation, turn);
     current = turn;
     return run(turn, credentialRevision);
@@ -287,7 +285,9 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
         }
       }
     }
-    return start(prompt.trim());
+    // Preserve the request identity but issue a fresh reply ID so a stale
+    // Undo or a second queued edit cannot target the replacement.
+    return start(prompt.trim(), { messageId: last.messageId });
   }
 
   return {
@@ -304,7 +304,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
       // A manual edit can block rollback. Keep tracking any surviving reply,
       // but omit a fully reverted reply even if the user undid it earlier.
       last.replaced = last.edits.every(call => callState(call) === "undone");
-      return start(last.prompt, last);
+      return start(last.prompt, { report: last.report });
     },
     stop() {
       if (current) finish(current, "stopped");
@@ -337,6 +337,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
         preview: preview ? structuredClone(preview) : null,
         conversation: conversation.map(turn => ({
           id: turn.id,
+          messageId: turn.messageId,
           page: turn.target.page,
           prompt: safeText(turn.prompt),
           state: turn.state,
