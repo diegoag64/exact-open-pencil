@@ -720,6 +720,25 @@ extension Board {
     return answer
   }
 
+  private func escapePinDelete(_ dismiss: @escaping (NSApplication.ModalResponse) -> Void) throws {
+    guard let sheet = pinDeletion?.alert.window, let cancel = pinDeletion?.alert.buttons.first,
+          let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: sheet.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+            isARepeat: false, keyCode: 53) else { throw Failure("Missing Escape event") }
+    // Bridge the button to the captured response in place of the live sheet session.
+    final class CancelTarget: NSObject {
+      var answer: ((NSApplication.ModalResponse) -> Void)?
+      @objc func cancelDelete(_ sender: NSButton) { answer?(.alertFirstButtonReturn) }
+    }
+    let receiver = CancelTarget()
+    receiver.answer = dismiss
+    cancel.target = receiver
+    cancel.action = #selector(CancelTarget.cancelDelete(_:))
+    guard withExtendedLifetime(receiver, { sheet.performKeyEquivalent(with: escape) }) else {
+      throw Failure("Escape did not reach Cancel")
+    }
+  }
+
   private func testRoomsPinThreads(peer: Board, first: RoomComment, window: NSWindow, content: NSView,
                                    controls: RoomControls, initialName: String) async throws {
     func find(_ view: NSView, _ id: String) -> NSView? {
@@ -1687,22 +1706,7 @@ extension Board {
         [list, peerList].allSatisfy { $0.string.contains("While confirming") }
     }
     guard pinDeletion != nil, let updated = state else { throw Failure("Reply dismissed a valid Delete") }
-    guard let sheet = pinDeletion?.alert.window, let cancel = pinDeletion?.alert.buttons.first,
-          let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-            windowNumber: sheet.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
-            isARepeat: false, keyCode: 53) else { throw Failure("Missing Escape event") }
-    // Bridge the button to the captured response in place of the live sheet session.
-    final class CancelTarget: NSObject {
-      var answer: ((NSApplication.ModalResponse) -> Void)?
-      @objc func cancelDelete(_ sender: NSButton) { answer?(.alertFirstButtonReturn) }
-    }
-    let receiver = CancelTarget()
-    receiver.answer = dismiss
-    cancel.target = receiver
-    cancel.action = #selector(CancelTarget.cancelDelete(_:))
-    guard withExtendedLifetime(receiver, { sheet.performKeyEquivalent(with: escape) }) else {
-      throw Failure("Escape did not reach Cancel")
-    }
+    try escapePinDelete(dismiss)
     guard !busy, pinDeletion == nil, state?.revision == updated.revision, selectedRoomPin?.thread == spacing.id,
           input.stringValue == "Keep spacing draft", pageInput.stringValue == "Page draft",
           window.firstResponder === self else { throw Failure("Dismissal lost draft or edited the thread") }
@@ -4016,6 +4020,54 @@ extension Board {
       try await save("menu-copied-" + stage, capturePNG: true)
     }
     print("PASS native pin Copy text kept exact bodies, focus and drafts through peer changes")
+
+    func deletePin(_ target: RoomComment, actor: String, pageDraft: String, replyDraft: String) async throws {
+      let stage = "menu-delete-" + actor
+      let remaining = actor == "browser" ? [folio] : []
+      guard let before = state, !before.dirty, before.revision == revision, before.page == target.pageId,
+            room?.comments?.threads == [target] + remaining, selectedRoomPin?.thread == target.id,
+            reply.stringValue == replyDraft, composer.stringValue == pageDraft
+      else { throw Failure("Missing native target or drafts before " + stage) }
+      func checkView() throws {
+        guard let state, state.page == before.page, state.visit == before.visit,
+              state.selection == before.selection, state.paneCameras == before.paneCameras,
+              state.undo == before.undo, state.redo == before.redo, composer.stringValue == pageDraft,
+              pinDeletion == nil, window.firstResponder === self
+        else { throw Failure("Native Delete changed view, history, page draft or focus: " + stage) }
+      }
+      let dismiss = try askPinDelete(target)
+      if actor == "browser" { dismiss(.alertFirstButtonReturn) }
+      else { try escapePinDelete(dismiss) }
+      try checkView()
+      guard !busy, state?.dirty == false, state?.revision == before.revision,
+            selectedRoomPin?.thread == target.id, listedRoomComments == [target] + remaining,
+            !reply.isHiddenOrHasHiddenAncestor, reply.stringValue == replyDraft
+      else { throw Failure("Native pin dismissal edited the thread or lost Reply: " + stage) }
+      try await save(stage + "-cancel", capturePNG: true)
+
+      let answer = try askPinDelete(target)
+      _ = try await waitForMarker("browser-" + stage + "-pending.txt")
+      guard pinDeletion?.target.pin.thread == target.id else { throw Failure("Lost native prompt: " + stage) }
+      try writeMarker("native-" + stage + "-pending.txt")
+      if actor == "native" { answer(.alertSecondButtonReturn) }
+      try await untilRoom("Missing native pin deletion: " + stage) {
+        !busy && state?.dirty == true && state?.revision == before.revision + 1 &&
+          pinDeletion == nil && room?.comments?.threads == remaining
+      }
+      // Late sheet completion after peer deletion must not target a surviving thread.
+      answer(.alertSecondButtonReturn)
+      try checkView()
+      let marks = roomPins(in: singlePane, index: 0, page: target.pageId, pan: .zero)
+      guard !busy, state?.revision == before.revision + 1, marks.pins.isEmpty, marks.counts.isEmpty,
+            selectedRoomPin == nil, listedRoomComments == remaining, !list.string.contains(target.text),
+            picker.indexOfSelectedItem == 0, reply.isHiddenOrHasHiddenAncestor
+      else { throw Failure("Native pin Delete left stale controls: " + stage) }
+      try await save(stage, capturePNG: true)
+    }
+    try await deletePin(updated, actor: "browser", pageDraft: "Native page draft", replyDraft: "Keep native reply")
+    try await chooseRoomThread(folio.text, picker: picker)
+    try await deletePin(folio, actor: "native", pageDraft: "Native folio draft", replyDraft: "Native folio reply")
+    print("PASS native pin Delete kept drafts on Cancel and Escape and cleared both pending prompts")
     _ = try await waitForMarker("interop-done.txt")
     print("PASS native-to-browser room interop, reconnect convergence, and reverse join")
   }

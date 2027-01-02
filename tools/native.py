@@ -1200,6 +1200,7 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
     assert "PASS hidden native Share kept picker focus and restored Reply independently" in output, output
     assert "PASS native pin menu followed browser changes and rejected stale Resolve" in output, output
     assert "PASS native pin Copy text kept exact bodies, focus and drafts through peer changes" in output, output
+    assert "PASS native pin Delete kept drafts on Cancel and Escape and cleared both pending prompts" in output, output
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { figFormat } from "@open-pencil/core/io";
@@ -1224,6 +1225,10 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
           const stored = JSON.parse(entry.value);
           if (stage.startsWith("menu-copy-")) storedComments.set(side, stored);
           if (stage.startsWith("menu-copied-")) assert.deepEqual(stored, storedComments.get(side), name);
+          if (stage.startsWith("menu-delete-")) {
+            if (stage.endsWith("-cancel")) assert.deepEqual(stored, storedComments.get(side), name);
+            else storedComments.set(side, stored);
+          }
           assert.deepEqual(stored.map(t => t.id), threads.map(t => t.id), name);
           assert.ok(stored.every(t => !("number" in t) && !("displayPageName" in t)), name);
         } else {
@@ -1426,6 +1431,7 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
       }
       console.log("PASS four mixed FIGs kept all comments through hidden visits and showing pins");
       let lastUpdate = removed.updatedAt;
+      let prior = filtered;
       for (const actor of ["native", "browser", "copy"]) {
         for (const resolved of [true, false]) {
           const stage = "menu-" + actor + (resolved ? "-resolved" : "-reopened");
@@ -1436,13 +1442,25 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
           assert.deepEqual(threads, filtered.with(2, target), stage);
           if (actor === "copy") {
             const after = resolved ? "menu-copied-resolved" : "menu-copied-reopened";
-            assert.deepEqual(await numberedPair(after), threads, after);
+            prior = await numberedPair(after);
+            assert.deepEqual(prior, threads, after);
           }
           lastUpdate = updatedAt;
         }
       }
       console.log("PASS eight mixed pin menu FIGs changed only #3 resolution and timestamps");
       console.log("PASS eight mixed Copy text FIGs preserved all comments before and after copying");
+      for (const [actor, index] of [["browser", 2], ["native", 4]]) {
+        const stage = "menu-delete-" + actor;
+        assert.deepEqual(await numberedPair(stage + "-cancel"), prior, stage + "-cancel");
+        const threads = await numberedPair(stage);
+        const { updatedAt } = threads[index];
+        assert.ok(updatedAt > lastUpdate, stage);
+        assert.deepEqual(threads, prior.with(index, { ...prior[index], deleted: true, updatedAt }), stage);
+        prior = threads;
+        lastUpdate = updatedAt;
+      }
+      console.log("PASS eight mixed pin Delete FIGs kept cancelled threads, tombstones and replies");
     """, folder], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
@@ -1480,9 +1498,10 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                       "numbers-all", "numbers-filtered", "numbers-restored", "pages-return", "pages-revisit",
                       "pages-hidden", "pages-shown", "menu-native-resolved", "menu-native-reopened",
                       "menu-browser-resolved", "menu-browser-reopened",
-                      "menu-copy-resolved", "menu-copy-reopened", "menu-copied-resolved", "menu-copied-reopened"]
+                      "menu-copy-resolved", "menu-copy-reopened", "menu-copied-resolved", "menu-copied-reopened",
+                      "menu-delete-browser-cancel", "menu-delete-browser", "menu-delete-native-cancel", "menu-delete-native"]
             if side == "browser":
-                stages.append("confirm")
+                stages.extend(["confirm", "menu-delete-prompt"])
             for stage in stages:
                 png = (folder / f"{side}-{stage}.png").read_bytes()
                 assert png.startswith(b"\x89PNG\r\n\x1a\n")
@@ -1508,6 +1527,8 @@ def verify_rooms_interop(product, folder, bun, negative, visual_out):
                     capture = visual_out / f"0402-step64-{side}-{stage}.png"
                 elif stage.startswith("menu-cop"):
                     capture = visual_out / f"0402-step67-{side}-{stage}.png"
+                elif stage.startswith("menu-delete-"):
+                    capture = visual_out / f"0402-step68-{side}-{stage}.png"
                 elif stage.startswith("menu-"):
                     capture = visual_out / f"0402-step66-{side}-{stage}.png"
                 else:
