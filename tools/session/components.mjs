@@ -3363,10 +3363,10 @@ async function checkDeferredLibraryLock(equal, consumer) {
 }
 
 async function librarySwapUpdateCase(equal, send, {
-  framed = false, horizontal = false, unvisited = false, newIcon = false,
+  framed = false, horizontal = false, unvisited = false, newIcon = false, recreate = false,
 } = {}) {
   const { openArchive } = await import("../../engine/archive.mjs");
-  const { consumer, publication } = await librarySwapFixture({ framed, horizontal, newIcon });
+  const { consumer, publication } = await librarySwapFixture({ framed, horizontal, newIcon, recreate });
   await checkDeferredLibraryLock(equal, consumer);
   const revision = await readPublishedLibraryRevision(await parseFigFile(publication));
   const reference = await parseFigFile(consumer);
@@ -3471,14 +3471,16 @@ async function librarySwapUpdateCase(equal, send, {
             swapped ? { [icon.id]: local.id } : {}, swapped ? local.id : defaultId];
         });
         // Core keeps the old FIG assignment key in memory, then drops it on save.
-        if (core && replaced) {
-          for (const index of [0, 2]) expected[index][4] = design === reference ? { [property.id]: local.id } : {};
+        if ((core || recreate) && replaced) {
+          const live = design === reference || design === graph;
+          for (const index of [0, 2]) expected[index][4] = live ? { [property.id]: local.id } : {};
         }
         equal(read(design), expected);
         if (!core && newIcon) {
           const button = design.getNode(action.id);
-          equal(hasLayerOverride(design, button, "componentPropertyAssignments/" + icon.id), true);
-          if (replaced && icon.id !== property.id)
+          if (recreate && replaced) equal(icon.id !== property.id, true);
+          equal(hasLayerOverride(design, button, "componentPropertyAssignments/" + icon.id), !(recreate && replaced));
+          if (!recreate && replaced && icon.id !== property.id)
             equal(hasLayerOverride(design, button, "componentPropertyAssignments/" + property.id), false);
         }
       };
@@ -3569,6 +3571,9 @@ export async function libraryComponentArchiveCase(equal, ids, send) {
   await librarySwapUpdateCase(equal, send, { framed: true, horizontal: true });
   await librarySwapUpdateCase(equal, send, { framed: true, horizontal: true, unvisited: true });
   await librarySwapUpdateCase(equal, send, { framed: true, horizontal: true, unvisited: true, newIcon: true });
+  await librarySwapUpdateCase(equal, send, {
+    framed: true, horizontal: true, unvisited: true, newIcon: true, recreate: true,
+  });
   const { openArchive } = await import("../../engine/archive.mjs");
   const clear = await openArchive((await librarySwapFixture({ framed: true, transparent: true })).consumer);
   try {

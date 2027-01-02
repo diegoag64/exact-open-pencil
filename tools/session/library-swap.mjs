@@ -1,11 +1,12 @@
 import { createDocumentGraph, createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
+import { parseFigFile } from "@open-pencil/core/io/formats/fig";
 import { materializeLibraryAsset, publishLibraryInDocument } from "@open-pencil/core/library";
 
 export async function librarySwapFixture({
-  framed = false, transparent = false, horizontal = false, wide = false, newIcon = false,
+  framed = false, transparent = false, horizontal = false, wide = false, newIcon = false, recreate = false,
 } = {}) {
-  const library = createDocumentGraph("design", "light");
+  let library = createDocumentGraph("design", "light");
   const [page] = library.getPages();
   const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
   const mark = { width: 32, height: 32, cornerRadius: 16 };
@@ -17,7 +18,7 @@ export async function librarySwapFixture({
   });
   const layer = library.createInstance(icon.id, button.id, { x: 34, y: 12 });
   const editor = createEditor({ graph: library });
-  const propertyId = editor.exposeComponentProperty(layer.id, "INSTANCE_SWAP", "Icon");
+  editor.exposeComponentProperty(layer.id, "INSTANCE_SWAP", "Icon");
   editor.flushComponentSync();
   editor.dispose();
   const card = library.createNode("COMPONENT", page.id, {
@@ -41,7 +42,11 @@ export async function librarySwapFixture({
       strokes: [{ ...fill(0, 0, 0)[0], weight: 6, align: "OUTSIDE" }],
     });
   }
-  const publish = () => publishLibraryInDocument(library, { libraryId: "cards", name: "Cards" });
+  const publish = async () => {
+    // The workspace publishes from a reopened file, so a replacement has its own FIG GUID.
+    if (recreate) library = await parseFigFile((await figFormat.writeDocument(library)).data);
+    return publishLibraryInDocument(library, { libraryId: "cards", name: "Cards" });
+  };
   const v1 = await publish();
   const consumer = createDocumentGraph("design", "light");
   const [target] = consumer.getPages();
@@ -101,17 +106,23 @@ export async function librarySwapFixture({
   library.updateNode(card.id, { width: 184, fills: fill(0.4, 0.84, 0.66) });
   library.updateNode(button.id, { width: 120 });
   if (newIcon) {
+    const [property] = library.getNode(button.id).componentPropertyDefinitions;
     const [row] = consumer.getChildren(container.id);
     const [placed] = consumer.getChildren(row.id);
     const [nested] = consumer.getChildren(placed.id);
     const reader = createEditor({ graph: consumer });
-    reader.setInstanceComponentProperty(nested.id, propertyId, local.id);
+    reader.setInstanceComponentProperty(nested.id, property.id, local.id);
     reader.flushComponentSync();
     reader.dispose();
     const fresh = library.createNode("COMPONENT", page.id, {
       ...mark, name: "Fresh", componentKey: "fresh", fills: fill(0.18, 0.76, 0.28),
     });
     const author = createEditor({ graph: library });
+    let propertyId = property.id;
+    if (recreate) {
+      if (!author.deleteComponentProperty(button.id, propertyId)) throw Error("Delete original Icon");
+      propertyId = author.exposeComponentProperty(layer.id, "INSTANCE_SWAP", "Icon");
+    }
     author.setComponentPropertyDefault(button.id, propertyId, fresh.id);
     author.flushComponentSync();
     author.dispose();
