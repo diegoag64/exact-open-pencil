@@ -1956,5 +1956,51 @@ extension Board {
     }
     try await verifyResize(separateCalls: false)
     try await verifyResize(separateCalls: true)
+
+    func verifyAxes() async throws {
+      let previous = active
+      open(URL(fileURLWithPath: "axes.fig"))
+      try await wait("nested document") { active != previous && state?.revision == 0 }
+      guard let child = state?.rows.first?.parts?.first, let owner = self.agent(in: active) else {
+        throw Failure("Missing nested frame or host")
+      }
+      mode = "axes"
+      let provider = ProcessCompanion { makeChild(child.id) }
+      defer { provider.close() }
+      try await owner.attach(provider)
+      try await wait("nested chat") { chat?.status.stringValue == "Ready" }
+      guard let panel = chat else { throw Failure("Missing nested chat") }
+      func matches(_ revision: Int, _ x: CGFloat, _ y: CGFloat) -> Bool {
+        guard let row = state?.rows.first?.parts?.first else { return false }
+        return state?.revision == revision && row.id == child.id && row.x == x && row.y == y &&
+          row.width == 120 && row.height == 80 && !owner.acting
+      }
+      try await owner.control("send", prompt: "Set X to 20, then Y to 40")
+      try await wait("nested X preview") {
+        matches(0, 90, 90) && panel.transcript.string.contains("Preview at X 20, Y 30") &&
+          owner.state?.preview?.bounds?.x == 100 && owner.state?.preview?.bounds?.y == 90
+      }
+      try capture("x-preview", preview: true, previewX: 100, previewY: 90)
+      try Data().write(to: URL(fileURLWithPath: "x.ready"))
+      try await wait("nested Y preview") {
+        matches(1, 100, 90) && panel.transcript.string.contains("Preview at X 20, Y 40") &&
+          owner.state?.preview?.bounds?.x == 100 && owner.state?.preview?.bounds?.y == 100
+      }
+      try capture("y-preview", preview: true, previewX: 100, previewY: 100)
+      try Data().write(to: URL(fileURLWithPath: "y.ready"))
+      try await wait("both axes committed") {
+        matches(2, 100, 100) && panel.status.stringValue == "Completed" && !panel.undo.isHidden
+      }
+      try expect(owner.state?.conversation.last?.calls.map(\.state) == ["committed", "committed"],
+                 "Expected one commit per axis")
+      try capture("axes-commit", previewX: 100, previewY: 100)
+      panel.undo.performClick(nil)
+      try await wait("undo both axes") { matches(4, 90, 90) && !panel.restore.isHidden }
+      try capture("axes-undo")
+      panel.restore.performClick(nil)
+      try await wait("restore both axes") { matches(6, 100, 100) && !panel.undo.isHidden }
+      try capture("axes-restore")
+    }
+    try await verifyAxes()
   }
 }

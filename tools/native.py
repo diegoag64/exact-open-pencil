@@ -1132,16 +1132,24 @@ def verify_rooms_presence(product, folder, bun, negative, visual_out):
         raise SystemExit("Negative control: peer awareness did not reach native")
     assert "PASS native presence cleared and scoped FIG saved without document or history changes" in output, output
     assert "PASS peer deletion retired the native drag before release and preserved both Undo stacks" in output, output
+    assert "PASS native drop after peer move preserved both positions through Undo and Redo" in output, output
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { parseFigFile } from "@open-pencil/core/io/formats/fig";
-      for (const file of process.argv.slice(1)) {
-        const graph = await parseFigFile(await Bun.file(file).arrayBuffer());
-        const rows = graph.getChildren(graph.getPages()[0].id);
-        assert.deepEqual(rows.map(({name, x, y}) => [name, x, y]), [["Local Undo witness", 180, 30]]);
+      for (const [stage, expected] of [
+        ["drag-delete", ["Local Undo witness", 180, 30]],
+        ["drop", ["Drag target", 75, 80]],
+        ["drop-undo", ["Drag target", 20, 115]],
+      ]) {
+        for (const host of ["native", "peer"]) {
+          const file = process.argv[1] + "/" + host + "-" + stage + ".jam";
+          const graph = await parseFigFile(await Bun.file(file).arrayBuffer());
+          const rows = graph.getChildren(graph.getPages()[0].id);
+          assert.deepEqual(rows.map(({name, x, y}) => [name, x, y]), [expected], file);
+        }
       }
-      console.log("PASS native and peer FIGs after release contain only the local witness");
-    """, folder / "native-drag-delete.jam", folder / "peer-drag-delete.jam"], cwd=SOURCE, check=True)
+      console.log("PASS native and peer boards after deletion, drop and Undo");
+    """, folder], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { parseFigBuffer } from "@open-pencil/fig";
@@ -1678,6 +1686,7 @@ def verify_scoped_file_races(product, capture):
 
 def verify_agents(product, folder, visual_out):
     (folder / "welcome.done").touch()
+    web.agent_axes_fixture(runtime(), folder)
     shutil.copy(ROOT / "tools/agents/companion.py", folder)
     output = launch(product, folder, "agents", "wait:75000", "light", timeout=90,
                     environment={"WITNESS_PYTHON": sys.executable})
@@ -1690,6 +1699,8 @@ def verify_agents(product, folder, visual_out):
                  "agent-resize-preview.png", "agent-resize-commit.png", "agent-resize-undo.png", "agent-resize-redo.png",
                  "agent-width-preview.png", "agent-height-preview.png", "agent-dimensions-commit.png",
                  "agent-dimensions-undo.png", "agent-dimensions-restore.png",
+                 "agent-x-preview.png", "agent-y-preview.png", "agent-axes-commit.png",
+                 "agent-axes-undo.png", "agent-axes-restore.png",
                  "agent-process.png", "agent-exit.png", "agent-retry.png",
                  "agent-partial.png", "agent-partial-exit.png", "agent-parked-retry.png",
                  "agent-parked-undo.png", "agent-manual-partial.png", "agent-manual-partial-exit.png",
@@ -5027,6 +5038,7 @@ def report_body():
 
 def verify_document_report(product, folder, operation, visual_out=None):
     prefix = f"welcome-diagnostics-{operation}-report-"
+    fmt = "fig" if operation == "save" else "svg"
     files = {"PRIVATE_LAYER.svg": (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80">'
                                    b'<path id="PRIVATE_CONTENT" fill="#e97922" d="M10 65L50 10L90 65Z"/></svg>')}
     if operation == "import":
@@ -5034,20 +5046,25 @@ def verify_document_report(product, folder, operation, visual_out=None):
         files["PRIVATE_PARTIAL.svg"] = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">'
                                         b'<circle cx="10" cy="10" r="8"/></svg>')
         files["PRIVATE_BAD.SVG"] = b"<svg>PRIVATE_REJECTED"
-        recovery, exported = "recover", "before.svg"
     else:
-        files["PRIVATE_EXISTING.svg"] = b"PRIVATE_DESTINATION"
-        recovery, exported = "retry", "retry.svg"
+        files[f"PRIVATE_EXISTING.{fmt}"] = b"PRIVATE_DESTINATION"
+    recovery, exported = ("retry", "retry.svg") if operation == "export" else ("recover", "before.svg")
     preview = ("press:open;wait:4000;press:commands;wait:400;press:palette-settings;wait:500;"
                "press:settings-report;wait:400;type:report-note:Example problem;wait:400")
     exclude = ";press:report-activity;wait:300"
-    cancel = ";press:report-cancel;wait:300;press:app-settings-done;wait:400;press:save;wait:3500"
-    for name, actions in (("included", ""), ("excluded", exclude), (recovery, exclude + cancel)):
+    cancel = ";press:report-cancel;wait:300"
+    retry = ";press:app-settings-done;wait:400;press:save;wait:3500"
+    trials = [("included", ""), ("excluded", exclude), (recovery, exclude + cancel + retry)]
+    if operation == "save":
+        trials.extend([("disabled", ""), ("cancel", cancel)])
+    for name, actions in trials:
         trial = prefix + name
         work = folder / trial
         work.mkdir()
         (work / "welcome.done").touch()
         (work / "language.txt").write_text("en")
+        if name == "disabled":
+            (work / "open-pencil:diagnostics-enabled").write_text("false")
         for filename, data in files.items():
             (work / filename).write_bytes(data)
         started = time.time_ns() // 1_000_000
@@ -5056,7 +5073,7 @@ def verify_document_report(product, folder, operation, visual_out=None):
         stages = [json.loads(line[6:]) for line in output.splitlines() if line.startswith("stage ")]
         expected = ["before-failure", "after-failure"]
         if name == recovery:
-            expected += ["after-cancel", "after-redo" if operation == "import" else "after-retry"]
+            expected += ["after-cancel", "after-retry" if operation == "export" else "after-redo"]
         assert [row["stage"] for row in stages] == expected, stages
         before = stages[0]
         assert before["nodes"] == "4" and before["dirty"] == "true" and before["revision"] == "1", before
@@ -5064,15 +5081,30 @@ def verify_document_report(product, folder, operation, visual_out=None):
             revision = "3" if row["stage"] == "after-redo" else "1"
             assert row == dict(before, stage=row["stage"], revision=revision), row
         assert all((work / filename).read_bytes() == data for filename, data in files.items())
-        log, = work.glob("*/storage-v1/diagnostics.json")
-        assert b"PRIVATE_" not in log.read_bytes() and b"Example problem" not in log.read_bytes()
-        events = json.loads(log.read_bytes())
-        check_document_failures(events, [(operation, "svg")], started)
+        if operation == "save":
+            copies = {path.name for path in work.glob("*.fig")} - {"PRIVATE_EXISTING.fig"}
+            assert copies == ({"closed.fig"} if name == recovery else set()), copies
         probe = json.loads((work / (trial + ".json")).read_text())
         previews = [json.loads(text) for text in probe["texts"] if text.startswith("{")]
+        if name in ("included", "excluded", "disabled"):
+            assert probe["dialogs_open"] == 2
+            assert not any("PRIVATE_" in text for text in probe["texts"])
+        else:
+            assert not previews and not any("Example problem" in text for text in probe["texts"])
+        logs = list(work.glob("*/storage-v1/diagnostics.json"))
+        if name == "disabled":
+            assert not logs and previews == [report_body()], trial
+            continue
+        assert len(logs) == 1, trial
+        log, = logs
+        assert b"PRIVATE_" not in log.read_bytes() and b"Example problem" not in log.read_bytes()
+        events = json.loads(log.read_bytes())
+        check_document_failures(events, [(operation, fmt)], started)
+        if name == "cancel":
+            assert probe["dialogs_open"] == 1 and probe["focused_test_id"] == "settings-report", trial
+            continue
         if name == recovery:
             assert "document report saved" in output and probe["dialogs_open"] == 0
-            assert not previews and not any("Example problem" in text for text in probe["texts"])
             artwork = (work / exported).read_bytes()
             path, = ET.fromstring(artwork).iter("{http://www.w3.org/2000/svg}path")
             assert path.get("d") == "M0 55L40 0L80 55L0 55Z" and path.get("fill") == "#E97922"
@@ -5084,8 +5116,6 @@ def verify_document_report(product, folder, operation, visual_out=None):
             assert reopened == events + [preparation]
             assert all((work / filename).read_bytes() == data for filename, data in files.items())
             continue
-        assert probe["dialogs_open"] == 2
-        assert not any("PRIVATE_" in text for text in probe["texts"])
         body = report_body()
         if name == "included":
             event, = events
@@ -5190,6 +5220,7 @@ def verify_report_preview(product, folder, visual_out=None):
 def verify_diagnostics(product, folder, visual_out=None):
     verify_report_preview(product, folder, visual_out)
     verify_document_report(product, folder, "import", visual_out)
+    verify_document_report(product, folder, "save", visual_out)
     verify_document_report(product, folder, "export", visual_out)
     verify_chat_diagnostics(product, folder, visual_out)
     verify_document_failures(product, folder, visual_out)

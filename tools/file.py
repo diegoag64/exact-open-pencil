@@ -276,8 +276,9 @@ roster["drawing-view"].view = class extends Workspace {
     window.testAttachAgent = (id, port) => this.attachAgentPort(id, port);
     window.testAgentControl = (id, action, prompt) => this.agentControl(id, action, prompt);
     window.testAgentState = id => this.tabs.get(id)?.agent;
-    window.testAgentBox = id => {
-      const { x, y, width, height } = this.tabs.get(id).state.rows[0];
+    window.testAgentBox = (id, nested = false) => {
+      const row = this.tabs.get(id).state.rows[0];
+      const { x, y, width, height } = nested ? row.parts[0] : row;
       return [x, y, width, height];
     };
     window.testAutomationProjection = id => {
@@ -767,6 +768,23 @@ def verify_aurora_photo(capture):
             print(name, "Aurora photo bytes preserved:", len(png))
 
 
+def agent_axes_fixture(bun, folder):
+    subprocess.run([bun, "-e", """
+import { SceneGraph } from "@open-pencil/scene-graph";
+import { figFormat } from "@open-pencil/core/io";
+const graph = new SceneGraph();
+const parent = graph.createNode("FRAME", graph.getPages()[0].id,
+  { name: "Parent", x: 80, y: 60, width: 300, height: 200 });
+graph.createNode("FRAME", parent.id, { name: "Nested", x: 10, y: 30, width: 120, height: 80,
+  fills: [{ type: "SOLID", color: { r: 0.2, g: 0.6, b: 0.8, a: 1 }, opacity: 1, visible: true }] });
+const { data } = await figFormat.writeDocument(graph);
+await Bun.write(process.argv[1] + "/axes.fig", data);
+const { graph: saved } = await figFormat.readDocument({ name: "axes.fig", data });
+const root = saved.getChildren(saved.getPages()[0].id)[0];
+await Bun.write(process.argv[1] + "/axes.id", root.childIds[0]);
+""", str(folder)], cwd=SOURCE, check=True)
+
+
 def vector_inspector_fixture(bun, path):
     subprocess.run([bun, "-e", (ROOT / "tools/file/vector-inspector.mjs").read_text(), path],
                    cwd=SOURCE, check=True)
@@ -1152,6 +1170,7 @@ const { graph: saved } = await figFormat.readDocument({ name: "nested.fig", data
 const root = saved.getChildren(saved.getPages()[0].id).find(node => node.type === "FRAME");
 await Bun.write(process.argv[1] + "/nested.id", root.childIds[0]);
 """, str(capture)], cwd=SOURCE, check=True)
+            agent_axes_fixture(bun, capture)
             result = subprocess.run(["node", ROOT / "tools/agents/workspace.mjs", SOURCE, dist, capture])
             if "AGENTS_SCREENSHOTS" in os.environ:
                 shutil.copytree(capture, os.environ["AGENTS_SCREENSHOTS"], dirs_exist_ok=True)
