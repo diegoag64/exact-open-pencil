@@ -192,6 +192,82 @@ await check(async () => {
 });
 
 await check(async () => {
+  const f = fixture("geometry"), agent = f.connect();
+  const width = { kind: "resize", id: f.id, width: 200 };
+  const height = { kind: "resize", id: f.id, height: 60 };
+  function size() {
+    const { revision, rows: [card] } = f.canvas.sync(-1);
+    return [revision, card.width, card.height];
+  }
+  await f.host.control("send", "Resize one dimension at a time");
+  const turn = await agent.turn();
+  turn.preview("height", height);
+  await until(() => f.turns()[0].calls.length, "height preview");
+  assert.deepEqual(f.state.published.preview?.bounds, { x: 0, y: 0, width: 20, height: 60 });
+  assert.deepEqual(size(), [1, 20, 10]);
+  turn.commit("width", width);
+  await until(() => f.turns()[0].calls.length === 2, "width commit");
+  assert.equal(f.state.published.preview, null);
+  assert.deepEqual(size(), [2, 200, 10]);
+  // The earlier proposal inherits this reply's width when it commits.
+  turn.commit("height", height);
+  turn.commit("width", width);
+  turn.done();
+  await f.settled(1, "partial resize");
+  assert.deepEqual(f.turns(), [{ state: "completed", calls: ["committed", "committed"] }]);
+  assert.deepEqual(size(), [3, 200, 60]);
+  assert.equal(f.state.tools.length, 2);
+  await f.host.control("undo");
+  assert.deepEqual(size(), [5, 20, 10]);
+  await f.host.control("restore");
+  assert.deepEqual(size(), [7, 200, 60]);
+});
+
+await check(async () => {
+  const f = fixture("geometry"), agent = f.connect();
+  const resize = { kind: "resize", id: f.id };
+  const width = { ...resize, width: 200 };
+  await f.host.control("send", "Change width");
+  const turn = await agent.turn();
+  turn.preview("width", width);
+  await until(() => f.state.published.preview, "width preview");
+  f.canvas.apply(f.canvas.request({ ...resize, x: 0, y: 0, width: 20, height: 90 }));
+  turn.preview("width", { ...width, width: 240 });
+  turn.commit("empty", resize);
+  await until(() => f.turns()[0].calls.length === 2, "updated proposal");
+  assert.equal(f.state.published.preview, null);
+  turn.commit("width", width);
+  turn.commit("null", { ...width, height: null });
+  turn.commit("string", { ...resize, width: "200" });
+  turn.commit("noop", { ...resize, height: 90 });
+  turn.done();
+  await f.settled(1, "stale width");
+  assert.deepEqual(f.turns()[0].calls,
+    ["refused:stale", "refused:invalid", "refused:invalid", "refused:invalid", "unchanged"]);
+  await f.host.control("undo");
+  const { revision, rows: [card] } = f.canvas.sync(-1);
+  assert.deepEqual([revision, card.width, card.height], [2, 20, 90]);
+});
+
+await check(async () => {
+  const f = fixture("geometry"), agent = f.connect();
+  const frame = f.graph.createNode("FRAME", f.first, { width: 4200, height: 80 });
+  const resize = { kind: "resize", id: frame.id };
+  await f.host.control("send", "Resize a large frame");
+  const turn = await agent.turn();
+  turn.preview("height", { ...resize, height: 60 });
+  await until(() => f.turns()[0].calls.length, "oversize preview");
+  assert.equal(f.state.published.preview, null);
+  turn.commit("height", { ...resize, height: 60 });
+  turn.commit("width", { ...resize, width: 4096 });
+  turn.commit("width", { ...resize, width: 4096, height: 80 });
+  await f.settled(1, "different resize under the same ID");
+  assert.deepEqual(f.turns(), [{ state: "failed", calls: ["refused:invalid", "committed"] }]);
+  assert.deepEqual(f.state.published.diagnostics, ["call_conflict"]);
+  assert.deepEqual([frame.width, frame.height], [4096, 80]);
+});
+
+await check(async () => {
   const f = fixture(), agent = f.connect();
   await f.host.control("send", "Move only");
   const turn = await agent.turn();
@@ -200,10 +276,11 @@ await check(async () => {
   await until(() => f.state.published.conversation[0].calls.length, "move-only refusal");
   assert.equal(f.state.published.preview, null);
   turn.commit("size", resize);
+  turn.commit("height", { kind: "resize", id: f.id, height: 60 });
   turn.commit("position", f.move(40));
   turn.done();
   await f.settled(1, "move only");
-  assert.deepEqual(f.turns(), [{ state: "completed", calls: ["refused:forbidden", "committed"] }]);
+  assert.deepEqual(f.turns(), [{ state: "completed", calls: ["refused:forbidden", "refused:forbidden", "committed"] }]);
   assert.equal(f.canvas.sync(-1).rows[0].width, 20);
   await f.host.control("undo");
   assert.equal(f.x(), 0);

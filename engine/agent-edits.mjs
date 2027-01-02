@@ -16,13 +16,19 @@ function untilStop(signal, run) {
   });
 }
 
+// Use the source tool's minimum and the workspace's rectangle limit.
+function validLength(value) {
+  return Number.isFinite(value) && value >= 1 && value <= 4096;
+}
+
 function editIntent(intent) {
   if (typeof intent?.id !== "string" || !intent.id) return null;
   const { kind, id, x, y, width, height } = intent;
   if (kind === "move" && Number.isFinite(x) && Number.isFinite(y)) return { kind, id, x, y };
-  // Use the source tool's minimum and the workspace's rectangle limit.
-  if (kind === "resize" && [width, height].every(n => Number.isFinite(n) && n >= 1 && n <= 4096))
-    return { kind, id, width, height };
+  if (kind === "resize") {
+    const supplied = [width, height].filter(value => value !== undefined);
+    if (supplied.length && supplied.every(validLength)) return { kind, id, width, height };
+  }
   return null;
 }
 
@@ -103,12 +109,16 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
 
   async function applyCall(turn, { callId, type }, prior, tool, intent, signature) {
     let failure;
-    // A resize owns only the size. Resolve its origin on the current page,
-    // including moves committed earlier in the reply, outside the retry key.
+    // Resolve omitted dimensions after computing the retry key. An earlier
+    // call in this reply can change the card between preview and commit.
     const resize = tool === "resize";
-    const origin = resize && intent && view.cardPosition(intent.id);
-    if (origin) intent = { ...intent, ...origin };
-    const eligible = resize ? !!origin : intent && view.canMove(intent.id);
+    const card = resize && intent && view.cardBounds(intent.id);
+    if (card) {
+      const { width = card.width, height = card.height } = intent;
+      intent = validLength(width) && validLength(height)
+        ? { ...intent, x: card.x, y: card.y, width, height } : null;
+    }
+    const eligible = intent && (resize ? !!card : view.canMove(intent.id));
     const check = resize ? view.checkResize : view.checkMove;
     const baseRevision = prior?.baseRevision ?? view.sync(-1).revision;
     if (type === "commit" && eligible && check) {
@@ -138,7 +148,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     if (type === "preview") {
       call.state = "preview";
       call.preview = eligible ? { intent, revision: call.baseRevision } : null;
-      if (call.preview && resize) call.preview.bounds = { ...origin, width: intent.width, height: intent.height };
+      if (call.preview && resize) call.preview.bounds = { ...card, width: intent.width, height: intent.height };
       else if (call.preview && view.nestedMoveBounds) call.preview.bounds = view.nestedMoveBounds(intent);
       return;
     }
