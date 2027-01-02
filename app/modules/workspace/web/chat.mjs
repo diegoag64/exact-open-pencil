@@ -42,7 +42,7 @@ export function createChatPanel(control) {
   const input = find("textarea"), send = find(".send"), stop = find(".stop");
   const again = find(".again"), undo = find(".undo"), restore = find(".restore"), revoke = find(".revoke");
   const log = find(".transcript"), status = find("[role=status]");
-  let state, shownMove, blocked;
+  let state, shownMove, blocked, shownPage;
 
   function syncSend() {
     send.disabled = blocked || input.disabled || send.hidden || !input.value.trim();
@@ -65,8 +65,8 @@ export function createChatPanel(control) {
   stop.onclick = () => control("stop");
   revoke.onclick = () => control("revoke");
   again.onclick = () => control("regenerate");
-  undo.onclick = () => control("undo");
-  restore.onclick = () => control("restore");
+  undo.onclick = () => control("undo", undefined, state.undoReplyId);
+  restore.onclick = () => control("restore", undefined, state.restoreReplyId);
 
   function update(snapshot, page, revision, busy) {
     const { conversation, granted, preview } = snapshot;
@@ -74,12 +74,26 @@ export function createChatPanel(control) {
     const streaming = last?.state === "streaming";
     const samePage = page === last?.page;
     const move = samePage && preview?.revision === revision ? preview.intent : null;
-    if (state !== snapshot || shownMove !== move) {
+    if (state !== snapshot || shownMove !== move || shownPage !== page || blocked !== busy) {
       const follow = log.scrollTop + log.clientHeight >= log.scrollHeight - 2;
-      log.replaceChildren(...conversation.map(turn => reply(turn, turn === last ? move : null)));
+      log.replaceChildren(...conversation.map(turn => {
+        const item = reply(turn, turn === last ? move : null);
+        if (turn === last || turn.page !== page) return item;
+        function action(kind, title) {
+          const button = document.createElement("button");
+          button.textContent = title;
+          button.disabled = busy;
+          button.onclick = () => control(kind, undefined, turn.id);
+          item.append(button);
+        }
+        if (turn.id === snapshot.undoReplyId) action("undo", "Undo this reply");
+        if (turn.id === snapshot.restoreReplyId) action("restore", "Restore this reply");
+        return item;
+      }));
       if (follow) log.scrollTop = log.scrollHeight;
       state = snapshot;
       shownMove = move;
+      shownPage = page;
     }
     status.textContent = !granted ? "Access revoked" : last ? label(last.state) : "Ready";
     input.disabled = revoke.hidden = !granted;

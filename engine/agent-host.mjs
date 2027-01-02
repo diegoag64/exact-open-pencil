@@ -134,11 +134,11 @@ export function createAgentHost({ view, visible, enqueue, ready, publish, change
     regenerate() {
       if (ready()) follow(owner.regenerate());
     },
-    undo() {
-      if (ready()) owner.undo();
+    undo(_, replyId) {
+      if (ready()) owner.undo(visible(), replyId);
     },
-    restore() {
-      if (ready()) owner.restore(visible());
+    restore(_, replyId) {
+      if (ready()) owner.restore(visible(), replyId);
     },
     stop: () => owner.stop(),
     revoke: () => owner.revoke(),
@@ -157,12 +157,12 @@ export function createAgentHost({ view, visible, enqueue, ready, publish, change
       port.start();
       return act(() => {});
     },
-    control(action, prompt) {
+    control(action, prompt, replyId) {
       if (closed || !Object.hasOwn(actions, action)) return Promise.resolve();
       // Ending a turn cannot wait behind other work. It runs again in order
       // to end a turn that an earlier queued request starts.
       if (action === "stop" || action === "revoke") actions[action]();
-      return act(() => actions[action](prompt));
+      return act(() => actions[action](prompt, replyId));
     },
     close() {
       if (closed) return;

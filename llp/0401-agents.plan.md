@@ -99,6 +99,8 @@
 
 **Step 49.** Undo the recreated card's new X 224 move before releasing the stopped X 340 commit. Require a revision 17 receipt, the selected card at X 40, the original creation ID on Undo and the new move ID on Redo. Redo to X 224 and require empty Redo with both earlier calls undone and the retry discarded.
 
+**Step 50.** Undo and restore an earlier retained reply by ID after a text-only follow-up. Show the action on its owning reply in the browser and identify it by number in AppKit. Check both history boundaries independently, including two different replies at the same time. Reject expired IDs, covered edits and requests during streaming, saves or revocation.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -199,4 +201,6 @@
 
 [Step 49 evidence](../evidence/0401.md#step-49-deliver-after-undoing-the-new-move) covers the new move as the only Redo. Chromium, WebKit and background AppKit kept identical captures of the selected card at X 40 across delivery. Redo restored X 224 and exhausted the stack. The host caught 13 faults that passed Step 48. Chromium rejected a revision 16 receipt. Exact host checks passed. Hostless verification and ownership findings matched the base.
 
-Next, redo the new move before delivery. Check that delivery at revision 18 keeps X 224 and the same move ID, then undo to X 40 with only that move on Redo. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 50 evidence](../evidence/0401.md#step-50-undo-and-restore-earlier-replies) covers two editable replies followed by a text-only reply. Chromium, WebKit and AppKit undid both moves and restored them in order. The host refused stale and evicted IDs, intervening manual edits, a different page, saving, streaming and revoked access. The pinned replay passed 14 assertions. Hostless verification and ownership findings matched the base.
+
+Next, report earlier undone and restored calls to the companion on the next prompt, following the pinned `undoToReport` contract. Keep the report scoped to the owning document and avoid repeating acknowledged changes. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
