@@ -570,6 +570,16 @@ async function checkRoomCursor(host, guest) {
   if (process.env.ROOM_CURSOR_SCREENSHOT) await guest.screenshot({ path: process.env.ROOM_CURSOR_SCREENSHOT });
   assert.deepEqual(await state(), before);
   assert.deepEqual(await saved(), original);
+  // The hand grabs a fixed world point even as the sender's camera moves.
+  await host.mouse.down({ button: "middle" });
+  await host.mouse.move(x + 56, y + 10, { steps: 4 });
+  await host.mouse.up({ button: "middle" });
+  await guest.waitForFunction(() => {
+    const viewport = workspace.tabs.get(workspace.active).room.peers[0]?.presence.viewport;
+    return viewport?.x === 40 && viewport.y === 40;
+  });
+  await expect.poll(location).toEqual({ ...expected, dx: 64, dy: -40 });
+  await host.evaluate(() => workspace.navigate(0, { x: 80, y: 60, zoom: 1 }));
   await guest.evaluate(() => workspace.command("splitRight"));
   await expect(cursor).toHaveCount(2);
   await guest.evaluate(() => workspace.command("nextPage"));

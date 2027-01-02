@@ -8168,11 +8168,13 @@ class Workspace {
     }
     while (cursors.childElementCount > count) cursors.lastChild.remove();
   }
-  publishRoomCursor(pane, event) {
+  publishRoomCursor(pane, event, preview = this.panPreview(pane)) {
     const tab = this.tabs.get(this.active), room = tab?.room;
     if (!room?.listener || pane.canvas !== this.activeCanvas() || !(pane.scale > 0)) return;
+    const scale = preview?.zoom ?? pane.scale;
     room.cursor = { pageId: this.state.page, point: event ? {
-      x: (event.offsetX - pane.left) / pane.scale, y: (event.offsetY - pane.top) / pane.scale,
+      x: (event.offsetX - (preview?.left ?? pane.left)) / scale,
+      y: (event.offsetY - (preview?.top ?? pane.top)) / scale,
     } : null };
     if (room.cursorFrame) return;
     room.cursorFrame = requestAnimationFrame(() => {
@@ -15015,6 +15017,14 @@ class Workspace {
     };
     c.onpointermove = (e) => {
       if (this.behaviourPreview?.canvas === c) return;
+      // Project this sample through the pan it produces, not the preceding frame.
+      const drag = this.drag;
+      if (drag?.pan && drag.canvas === c && drag.pointer === e.pointerId) {
+        drag.pan.left = e.clientX - drag.startX;
+        drag.pan.top = e.clientY - drag.startY;
+        this.publishRoomCursor(pane, e);
+        return this.paint();
+      }
       this.publishRoomCursor(pane, e);
       if (this.extendLabelCaret(c, pane, e)) return;
       const pen = this.penDraft;
@@ -15133,11 +15143,6 @@ class Workspace {
         return;
       }
       if (this.drag.tap) return;
-      if (this.drag.pan) {
-        this.drag.pan.left = e.clientX - this.drag.startX;
-        this.drag.pan.top = e.clientY - this.drag.startY;
-        return this.paint();
-      }
       if (!this.drag.dragStarted) {
         if (!isPastPointerDragThreshold(this.drag.startX, this.drag.startY, e.clientX, e.clientY)) return;
         this.drag.dragStarted = true;
@@ -15312,6 +15317,7 @@ class Workspace {
         return this.apply({ kind: "select", ids: tap });
       }
       if (pan) {
+        this.publishRoomCursor(pane, e, pan);
         c.style.cursor = this.hand === c ? grab : "";
         if (this.zoomKey) zoomAlt(e.altKey);
         if (pan.left === pane.left && pan.top === pane.top) {
