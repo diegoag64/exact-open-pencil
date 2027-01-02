@@ -3,6 +3,7 @@ import { drawableFill } from "./shader-fills.mjs";
 import { createAutomationHost } from "./automation.mjs";
 import { attachBrowserAutomationTransport } from "./automation-browser.mjs";
 import { createPortRoomTransport } from "./room-port.mjs";
+import { randomGuestColor } from "./room-info.mjs";
 import { openYjsRoom } from "./yjs-room.mjs";
 import { liveReplies } from "@open-pencil/scene-graph/comments";
 import { darkenForContrast } from "@open-pencil/scene-graph/color";
@@ -79,7 +80,7 @@ function attachRoom(module, { roomId, seed, guestName }, port) {
     });
   }
   binding.room = openYjsRoom({
-    roomId, session, seed, joinRoom: () => createPortRoomTransport(port, enqueueRoomEvent),
+    roomId, session, seed, guestColor: randomGuestColor(), joinRoom: () => createPortRoomTransport(port, enqueueRoomEvent),
     onPresenceChange: publish,
     // Local layer edits already refresh the canvas but can also move anchored threads.
     onLocalEdit() {

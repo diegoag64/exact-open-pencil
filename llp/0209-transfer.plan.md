@@ -385,10 +385,14 @@ two fills or a fill and a stroke linked to one local gradient through
 Kiwi, stop and transform edits, history and FIG reopen. Invalid stops
 refuse the transfer before any layer or style is inserted.
 
-Step 55 will compare a shared radial gradient style with pinned Core.
-Verify its off-center origin, unequal axes and stop colors through
-Paste, style edits, history and FIG reopen. Sample both axes and
-refuse incomplete transforms atomically.
+[Step 55 shared radial gradient](../evidence/0209.md#step-55) keeps
+an off-center ellipse and its stop colors editable through Kiwi,
+history and FIG reopen. Chromium samples both axes. An incomplete
+transform refuses Copy and Cut before either user changes.
+
+Step 56 will compare a shared angular gradient with pinned Core.
+Check the starting ray and sweep direction on both sides of the
+seam through Paste, style rotation, Undo, Redo and FIG reopen.
 
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service

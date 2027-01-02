@@ -27871,13 +27871,13 @@ async function updateLibrary(browser, engine) {
     console.log("Passed workspace Libraries: open, preview, selective update, undo/redo, disconnect and FIG reopen",
       engine, browser.version());
 
-    const clickCardPoint = async (x, y, layer) => {
+    const clickCardPoint = async (x, y, layer, modifiers = []) => {
       const canvas = tab.getByLabel("Drawing", { exact: true });
       const position = await canvas.evaluate((c, point) => {
         const p = c.getContext("2d").getTransform().transformPoint(point);
         return { x: p.x * c.clientWidth / c.width, y: p.y * c.clientHeight / c.height };
       }, { x, y });
-      await canvas.click({ position });
+      await canvas.click({ position, modifiers });
       await expect(layer).toHaveAttribute("aria-pressed", "true");
     };
     const card = tab.locator(".layers button[data-layer]").filter({ hasText: /^Edited card$/ });
@@ -27893,6 +27893,24 @@ async function updateLibrary(browser, engine) {
     await clickCardPoint(31, 242, inherited);
     await clickCardPoint(50, 50, card);
     await clickCardPoint(50, 206, inherited);
+    const backing = tab.locator(".layers button[data-layer]").filter({ hasText: /^Backing$/ });
+    const parent = tab.locator(".layers button[data-layer]").filter({ hasText: /^Editable frame$/ }).first();
+    await expect(tab.locator(".layers button[data-layer]").filter({ hasText: /^Empty$/ })).toBeVisible();
+    for (const modifier of ["Meta", "Control"]) {
+      await clickCardPoint(25, 61, behind, [modifier]);
+      await clickCardPoint(25, 61, card);
+      await clickCardPoint(25, 217, backing, [modifier]);
+      await clickCardPoint(25, 217, inherited);
+      // The empty sibling behind the Card also passes deep clicks through.
+      await clickCardPoint(120, 61, parent, [modifier]);
+      await clickCardPoint(120, 61, card);
+    }
+    await clickCardPoint(50, 206, backing, ["Meta"]);
+    await clickCardPoint(50, 50, behind, ["Meta"]);
+    await clickCardPoint(120, 61, parent, ["Meta"]);
+    await clickCardPoint(25, 61, behind, ["Meta"]);
+    if (engine === "chromium" && process.env.PENCIL_COMMAND_PADDING_PNG)
+      await tab.screenshot({ path: process.env.PENCIL_COMMAND_PADDING_PNG });
 
     for (const [consumer, publication, framed] of [
       ["library-swap.fig", "cards-v2.fig", false],
@@ -27925,6 +27943,8 @@ async function updateLibrary(browser, engine) {
         // Click the painted edge above Behind, outside the nested Button.
         await expect(card).toBeVisible();
         await clickCardPoint(25, 50, card);
+        await clickCardPoint(6, 50, behind);
+        await clickCardPoint(25, 61, card, ["Meta"]);
       } else {
         await card.click();
       }

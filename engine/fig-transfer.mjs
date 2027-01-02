@@ -460,24 +460,26 @@ const paintStyles = [
     keys: new Set([...wirePaintKeys, ...STROKE_LINE_KEYS]) },
 ];
 
+const styleGradients = new Set(["GRADIENT_LINEAR", "GRADIENT_RADIAL"]);
+
 function stylePaints(fills, keys = wirePaintKeys) {
   if (fills?.length !== 1) throw unsupportedFill();
   const [fill] = fills;
-  const linear = fill.type === "GRADIENT_LINEAR";
-  if ((!linear && fill.type !== "SOLID") || fill.colorVar != null ||
+  const gradient = styleGradients.has(fill.type);
+  if ((!gradient && fill.type !== "SOLID") || fill.colorVar != null ||
       (fill.blendMode != null && fill.blendMode !== "NORMAL")) throw unsupportedFill();
   for (const key of Object.keys(fill)) {
-    if (linear && (key === "gradientStops" || key === "gradientTransform")) continue;
+    if (gradient && (key === "gradientStops" || key === "gradientTransform")) continue;
     if (!keys.has(key) && fill[key] != null) throw unsupportedFill();
   }
   const result = paint(fill);
-  if (linear && result.gradientStops.some(stop =>
+  if (gradient && result.gradientStops.some(stop =>
       !unitFloat(stop.position) || !colorKeys.every(key => unitFloat(stop.color[key])))) throw bad();
   return [{ ...result, blendMode: "NORMAL" }];
 }
 
 function validateWireStylePaints(fills) {
-  if (fills?.length === 1 && fills[0].type === "GRADIENT_LINEAR") {
+  if (fills?.length === 1 && styleGradients.has(fills[0].type)) {
     const { stops, transform, color = BLACK, ...fill } = fills[0];
     stylePaints([{ ...fill, color, gradientStops: stops, gradientTransform: transform }]);
   } else {
