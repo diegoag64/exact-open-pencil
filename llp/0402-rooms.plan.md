@@ -3,7 +3,7 @@
 **Type:** Plan
 **Status:** Active
 **Governs:** `engine/room-info.mjs`, `engine/room-transport.mjs`, `engine/room-browser-transport.mjs`, `engine/room-port.mjs`, `engine/room-voice.mjs`, `engine/yjs-room.mjs`, `app/modules/workspace/web/comment-pins.mjs`, `app/modules/workspace/macos/RoomPinCluster.swift`, `tools/native/RoomWitness.swift`, `tools/rooms.py`, `tools/rooms/`
-**Source:** `packages/collab/src/graph-sync.ts`, `packages/collab/src/shared-tree`, `src/app/collab/transport/trystero.ts`, `packages/docs/user-guide/collaboration.md`, `src/app/comments`, `src/components/comments`, `src/theme/comments.ts`, `packages/scene-graph/src/comments/threads.ts`, `packages/scene-graph/src/comments/list.ts`, `packages/collab/tests`, `tests/integration/collab`, `tests/e2e/collab`, `tests/e2e/comments`
+**Source:** `src/app/collab/session.ts`, `src/app/presence/registry.ts`, `packages/core/src/canvas/overlays/presence.ts`, `tests/app/collab/session.test.ts`, `packages/collab/src/graph-sync.ts`, `packages/collab/src/shared-tree`, `src/app/collab/transport/trystero.ts`, `packages/docs/user-guide/collaboration.md`, `src/app/comments`, `src/components/comments`, `src/theme/comments.ts`, `packages/scene-graph/src/comments/threads.ts`, `packages/scene-graph/src/comments/list.ts`, `packages/collab/tests`, `tests/integration/collab`, `tests/e2e/collab`, `tests/e2e/comments`
 **Related:** LLP 0202, LLP 0301
 
 ## Properties
@@ -79,6 +79,7 @@
 | `0402/native-browser-pending-delete-reply-removal` | A peer can delete one reply while pin-menu Delete stays open on AppKit or Chromium. Dismissal keeps the newer reply and local drafts. Confirmation preserves the withdrawn reply inside the deleted thread in both FIGs. (Step 70) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-pending-delete-resolution` | With resolved pins hidden, a peer's Resolve dismisses pin-menu Delete on Chromium or AppKit. A late confirmation after Reopen leaves the thread and replies intact in both FIGs. Each guest recovers its drafts. (Step 71) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
 | `0402/native-browser-delete-visible-resolution` | With resolved pins visible, peer Resolve keeps pin-menu Delete open on both hosts. Cancel or Escape keeps the resolution and local drafts. A peer reply reopens the pin. After a second Resolve, both FIGs preserve its timestamp and all replies in the deleted thread. (Step 72) | `python3 tools/parity/scratch.py run python3 tools/native.py --rooms-interop` | holds |
+| `0402/browser-peer-cursors` | Chromium shows each peer's named, tinted pointer in matching panes at the local zoom and pan. Pointer exit and switching to Home clear it. WebKit clears the pointer on disconnect. (Step 73) | `python3 tools/parity/scratch.py run python3 tools/rooms.py` | holds |
 
 ## Implementation
 
@@ -716,6 +717,11 @@ prompt. Step 71 caught it and a stale browser submission.
 shows that Cancel in Chromium and Escape in AppKit preserved the
 resolved pin and both drafts. A reply reopened each thread. After
 another Resolve, both guests saved the second resolution time and
-all replies inside the thread tombstone. Next, move a pin to a
-different anchor while Delete is open and verify the latest anchor
-in both FIGs after dismissal and confirmation.
+all replies inside the thread tombstone.
+
+[Step 73 evidence](../evidence/0402.md#step-73-browser-peer-cursors)
+shows the browser drawing the peer's named pointer from room
+awareness. Chromium tracked the same layer position sent by AppKit
+and cleared the pointer on disconnect. Next, publish peer layer
+selections and check that outlines track edits, clear on deselection
+and stay out of saved FIGs.

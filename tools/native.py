@@ -1675,6 +1675,7 @@ def verify_agents(product, folder, visual_out):
     for name in ("agent-before.png", "agent-moved.png", "agent-undone.png",
                  "agent-earlier-split.png", "agent-earlier-undone.png", "agent-earlier-restored.png",
                  "agent-context-undo.png", "agent-context-move.png",
+                 "agent-edit-message.png", "agent-edit-replaced.png", "agent-edit-manual.png",
                  "agent-process.png", "agent-exit.png", "agent-retry.png",
                  "agent-partial.png", "agent-partial-exit.png", "agent-parked-retry.png",
                  "agent-parked-undo.png", "agent-manual-partial.png", "agent-manual-partial-exit.png",
