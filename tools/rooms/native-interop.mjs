@@ -766,12 +766,55 @@ async function checkConversation(page, panel) {
     assert.deepEqual(await snapshot(), before, "Pin dismissal edited the document or view");
     await save(stage + "-cancel", true);
 
-    await askDelete(pin);
+    // Only the other guest can post while the actor's Delete prompt is open.
+    const remaining = before.comments.filter(entry => entry.id !== target.id);
+    const deleting = actor === "browser";
+    const author = deleting ? "Native Amber" : "Browser Indigo";
+    let current = target;
+    for (const outcome of ["cancel", "confirm"]) {
+      const step = "menu-reply-" + actor + "-" + outcome;
+      const text = author + " before " + outcome;
+      if (deleting) {
+        await askDelete(pin);
+        await writeMarker(step + "-open.txt");
+      } else {
+        await waitForMarker(step + "-open.txt");
+        await draft.fill(text);
+        await card.getByRole("button", { name: "Post reply" }).click();
+      }
+      const id = deleting ? await waitForMarker(step + "-id.txt") : expect.any(String);
+      const expected = { ...current, replies: [...current.replies, { id, author, text }] };
+      const edited = { ...before, revision: revision + 1, dirty: true };
+      await expect.poll(snapshot, { message: step, timeout }).toEqual({ ...edited, comments: [expected, ...remaining] });
+      current = (await snapshot()).comments[0];
+      const posted = current.replies.at(-1);
+      if (deleting) {
+        await expect(cancel).toBeFocused();
+        if (outcome === "cancel") {
+          await cancel.click();
+          await expect(dialog).toHaveCount(0);
+          await expect(pin).toBeFocused();
+        }
+      } else {
+        await writeMarker(step + "-id.txt", posted.id);
+      }
+      await expect(rows).toHaveCount(current.replies.length);
+      await expect(rows.last()).toHaveAttribute("data-reply", posted.id);
+      await expect(rows.last()).toContainText(text);
+      await expect(draft).toHaveValue(deleting ? replyText : "");
+      await expect(pin).toHaveAttribute("aria-expanded", "true");
+      assert.equal(await page.evaluate(() => workspace.tabs.get(workspace.active).room.drafts.get(
+        workspace.roomDraftKey())), pageText);
+      assert.deepEqual(await snapshot(), { ...edited, comments: [current, ...remaining] }, step);
+      await save(step, true);
+    }
+
+    if (actor === "native") await askDelete(pin);
+    await expect(cancel).toBeFocused();
     await writeMarker("browser-" + stage + "-pending.txt");
     await waitForMarker("native-" + stage + "-pending.txt");
     if (actor === "browser") await dialog.getByRole("button", { name: "Delete", exact: true }).press("Space");
-    const remaining = before.comments.filter(entry => entry.id !== target.id);
-    const after = { ...before, revision: before.revision + 1, dirty: true, comments: remaining };
+    const after = { ...before, revision: revision + 1, dirty: true, comments: remaining };
     await expect.poll(snapshot, { message: stage, timeout }).toEqual(after);
     await expect(dialog).toHaveCount(0);
     await expect(card).toHaveCount(0);
