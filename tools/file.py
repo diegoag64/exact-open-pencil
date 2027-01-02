@@ -633,6 +633,7 @@ def bundle(work, engine, fixed, entry, output, *, settle_frame=False, edit_conte
         "--alias:selection-placement=" + str(SOURCE / "packages/core/src/canvas/labels/transform.ts"),
         "--alias:viewport-fit=" + str(SOURCE / "packages/core/src/editor/viewport/actions.ts"),
         "--alias:guest-name=" + str(SOURCE / "src/app/collab/guest-name.ts"),
+        "--alias:agent-context=" + str(SOURCE / "src/app/ai/chat/context.ts"),
         "--alias:diagnostic-error=" + str(SOURCE / "src/app/diagnostics/error.ts"),
         "--alias:local-fonts=" + str(SOURCE / "packages/core/src/text/font/local.ts"),
         "--external:undici", *online, *runtime_aliases,
