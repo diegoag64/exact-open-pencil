@@ -437,7 +437,7 @@ actor ScopedFileRecords {
   // Validate the same closed set at the WebKit boundary and on log read.
   // A failed fetch and an internal fault can both be TypeError.
   struct EditDiagnostic: Sendable {
-    static let tools = ["move", "resize"]
+    static let tools = ["move", "resize", "update_node"]
     let tool: String
     let level: String
     let durationMs: Int

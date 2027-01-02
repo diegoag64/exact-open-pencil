@@ -48,7 +48,7 @@ async function checkStats(page, expect, count, size, shown = Math.min(count, 20)
   if (!count) await expect(details(page)).toHaveCount(0);
 }
 
-async function failedOpen(page) {
+export async function failedOpen(page) {
   const chooser = page.waitForEvent("filechooser");
   await page.getByTestId("open").click();
   await (await chooser).setFiles({

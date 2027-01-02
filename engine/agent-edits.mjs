@@ -22,6 +22,12 @@ function validLength(value) {
   return Number.isFinite(value) && value >= 1 && value <= 4096;
 }
 
+function validPosition(value) {
+  return Number.isFinite(value) && Math.abs(value) <= MAX_LAYOUT_LENGTH;
+}
+
+const updateFields = new Set(["kind", "id", "x", "y", "width", "height"]);
+
 function editIntent(intent) {
   if (typeof intent?.id !== "string" || !intent.id) return null;
   const { kind, id, x, y, width, height } = intent;
@@ -29,12 +35,16 @@ function editIntent(intent) {
     if (Number.isFinite(x) && Number.isFinite(y)) return { kind, id, x, y };
     // Single-axis updates use update_node's layoutPosition range.
     const value = x === undefined ? y : x;
-    if ((x === undefined || y === undefined) && Number.isFinite(value) && Math.abs(value) <= MAX_LAYOUT_LENGTH)
+    if ((x === undefined || y === undefined) && validPosition(value))
       return { kind, id, x, y };
   }
-  if (kind === "resize") {
+  if (kind === "resize" || kind === "update_node") {
     const supplied = [width, height].filter(value => value !== undefined);
-    if (supplied.length && supplied.every(validLength)) return { kind, id, width, height };
+    if (!supplied.length || !supplied.every(validLength)) return null;
+    if (kind === "resize") return { kind, id, width, height };
+    const positions = [x, y].filter(value => value !== undefined);
+    if (positions.length && positions.every(validPosition) && Object.keys(intent).every(key => updateFields.has(key)))
+      return { kind, id, x, y, width, height };
   }
   return null;
 }
@@ -83,7 +93,8 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     const { callId } = event;
     if (typeof callId !== "string" || !callId || callId.length > 256) return;
     const prior = turn.calls.get(callId);
-    const tool = event.intent?.kind === "resize" ? "resize" : "move";
+    const kind = event.intent?.kind;
+    const tool = kind === "resize" || kind === "update_node" ? kind : "move";
     const intent = editIntent(event.intent);
     const signature = JSON.stringify(intent);
     if (prior && (prior.state !== "preview" || prior.tool !== tool)) {
@@ -118,7 +129,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     let failure;
     // Resolve omitted geometry after computing the retry key. An earlier
     // call in this reply can change the layer between preview and commit.
-    const resize = tool === "resize";
+    const resize = tool !== "move";
     const position = !resize && intent && view.movePosition(intent.id);
     if (position) {
       const { x = position.x, y = position.y } = intent;
@@ -127,10 +138,11 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     const card = resize && intent && view.cardBounds(intent.id);
     let bounds;
     if (card) {
-      const { width = card.width, height = card.height } = intent;
+      const { x = card.x, y = card.y, width = card.width, height = card.height } = intent;
       if (validLength(width) && validLength(height)) {
-        bounds = { ...card, width, height };
-        intent = { ...intent, ...bounds };
+        bounds = { x, y, width, height };
+        // The session's resize applies the complete box in one history step.
+        intent = { kind: "resize", id: intent.id, ...bounds };
       }
     }
     const eligible = resize ? !!bounds : !!position;
@@ -163,7 +175,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     call.baseRevision = baseRevision;
     if (type === "preview") {
       call.state = "preview";
-      call.preview = eligible ? { intent, revision: call.baseRevision } : null;
+      call.preview = eligible ? { intent: { ...intent, kind: tool }, revision: call.baseRevision } : null;
       if (bounds) call.preview.bounds = bounds;
       else if (call.preview && view.nestedMoveBounds) call.preview.bounds = view.nestedMoveBounds(intent);
       return;
