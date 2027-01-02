@@ -1132,16 +1132,24 @@ def verify_rooms_presence(product, folder, bun, negative, visual_out):
         raise SystemExit("Negative control: peer awareness did not reach native")
     assert "PASS native presence cleared and scoped FIG saved without document or history changes" in output, output
     assert "PASS peer deletion retired the native drag before release and preserved both Undo stacks" in output, output
+    assert "PASS native drop after peer move preserved both positions through Undo and Redo" in output, output
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { parseFigFile } from "@open-pencil/core/io/formats/fig";
-      for (const file of process.argv.slice(1)) {
-        const graph = await parseFigFile(await Bun.file(file).arrayBuffer());
-        const rows = graph.getChildren(graph.getPages()[0].id);
-        assert.deepEqual(rows.map(({name, x, y}) => [name, x, y]), [["Local Undo witness", 180, 30]]);
+      for (const [stage, expected] of [
+        ["drag-delete", ["Local Undo witness", 180, 30]],
+        ["drop", ["Drag target", 75, 80]],
+        ["drop-undo", ["Drag target", 20, 115]],
+      ]) {
+        for (const host of ["native", "peer"]) {
+          const file = process.argv[1] + "/" + host + "-" + stage + ".jam";
+          const graph = await parseFigFile(await Bun.file(file).arrayBuffer());
+          const rows = graph.getChildren(graph.getPages()[0].id);
+          assert.deepEqual(rows.map(({name, x, y}) => [name, x, y]), [expected], file);
+        }
       }
-      console.log("PASS native and peer FIGs after release contain only the local witness");
-    """, folder / "native-drag-delete.jam", folder / "peer-drag-delete.jam"], cwd=SOURCE, check=True)
+      console.log("PASS native and peer boards after deletion, drop and Undo");
+    """, folder], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { parseFigBuffer } from "@open-pencil/fig";
@@ -1678,6 +1686,7 @@ def verify_scoped_file_races(product, capture):
 
 def verify_agents(product, folder, visual_out):
     (folder / "welcome.done").touch()
+    web.agent_axes_fixture(runtime(), folder)
     shutil.copy(ROOT / "tools/agents/companion.py", folder)
     output = launch(product, folder, "agents", "wait:75000", "light", timeout=90,
                     environment={"WITNESS_PYTHON": sys.executable})
@@ -1690,6 +1699,8 @@ def verify_agents(product, folder, visual_out):
                  "agent-resize-preview.png", "agent-resize-commit.png", "agent-resize-undo.png", "agent-resize-redo.png",
                  "agent-width-preview.png", "agent-height-preview.png", "agent-dimensions-commit.png",
                  "agent-dimensions-undo.png", "agent-dimensions-restore.png",
+                 "agent-x-preview.png", "agent-y-preview.png", "agent-axes-commit.png",
+                 "agent-axes-undo.png", "agent-axes-restore.png",
                  "agent-process.png", "agent-exit.png", "agent-retry.png",
                  "agent-partial.png", "agent-partial-exit.png", "agent-parked-retry.png",
                  "agent-parked-undo.png", "agent-manual-partial.png", "agent-manual-partial-exit.png",

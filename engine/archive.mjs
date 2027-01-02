@@ -21,12 +21,13 @@ import { createOccurrenceInterpreter } from "../node_modules/@open-pencil/fig/sr
 import { readOverrideKey } from "../node_modules/@open-pencil/fig/src/instance-overrides/source-index.ts";
 import { forEachOverrideRecord } from "../node_modules/@open-pencil/fig/src/instance-overrides/types.ts";
 import { recordOwner } from "../node_modules/@open-pencil/core/dist/io/formats/fig/export/patch/owner.js";
+import { archiveRecords } from "../node_modules/@open-pencil/core/dist/io/formats/fig/export/patch/archived.js";
 import { guidToString } from "@open-pencil/kiwi/fig/guid";
 import { figArchive, registerFigArchive } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/archive/access.js";
 import { archiveBaseline, archiveChanges } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/archive/changes.js";
 import { loadReaderVariant } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/document-state.js";
 import { readerSessionOptions } from "../node_modules/@open-pencil/core/dist/kiwi/fig/session/options.js";
-import { figWriteSchema, parseFigBuffer, patchFigArchive, readStreamBytes, zipStream, readZipDirectory, zipEntryContents } from "@open-pencil/fig";
+import { figArchiveComponentUsePages, figWriteSchema, parseFigBuffer, patchFigArchive, readStreamBytes, zipStream, readZipDirectory, zipEntryContents } from "@open-pencil/fig";
 import { loadFigDataCompressor, parseFigKiwiChunks } from "@open-pencil/kiwi/fig/container";
 import { ByteBuffer, compileSchema } from "@open-pencil/kiwi/schema-runtime";
 import { OPEN_PENCIL_PLUGIN_DATA, OPEN_PENCIL_PLUGIN_ID, withPluginData } from "@open-pencil/scene-graph/plugin-data";
@@ -42,6 +43,28 @@ export function resolveFigComponent(graph, id, swapParents) {
 
 export function pendingSwapChoices(graph, parents) {
   return componentReaders.get(graph)?.choices(parents) ?? [];
+}
+
+// Use the same dependency closure as FIG export, while the original definitions
+// still own the saved placements. A raw Core reader may have no archive adapter.
+export function pendingComponentPages(graph, definitions) {
+  const pending = graph.getPages().filter(page => isFigPagePending(graph, page.id));
+  if (!pending.length) return [];
+  const reader = componentReaders.get(graph);
+  if (!reader) return pending;
+  const records = archiveRecords(graph);
+  if (!records) return pending;
+  const components = [];
+  const layers = new Set(definitions);
+  for (const node of layers) {
+    if (node.type === "COMPONENT") {
+      const guid = records.byNode.get(node.id);
+      if (guid) components.push(guid);
+    }
+    for (const child of graph.getChildren(node.id)) layers.add(child);
+  }
+  const pages = new Set(reader.componentPages(components));
+  return pending.filter(page => pages.has(records.byNode.get(page.id)));
 }
 
 // Core copies the protected definition's lock onto placed library instances
@@ -623,6 +646,7 @@ export async function openArchive(data, { signal, budget = 384 * MiB } = {}) {
   const stopRestore = restoreImportedFields(graph, bytes);
   let index;
   componentReaders.set(graph, {
+    componentPages: ids => figArchiveComponentUsePages(bytes.buffer, ids),
     resolve(id, swapParents) {
       if (typeof id !== "string" || !graph.getPages(true).some(page => isFigPagePending(graph, page.id))) return;
       index ??= componentIndex(bytes);

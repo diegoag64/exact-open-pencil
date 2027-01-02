@@ -460,12 +460,10 @@ const paintStyles = [
     keys: new Set([...wirePaintKeys, ...STROKE_LINE_KEYS]) },
 ];
 
-const styleGradients = new Set(["GRADIENT_LINEAR", "GRADIENT_RADIAL", "GRADIENT_ANGULAR"]);
-
 function stylePaints(fills, keys = wirePaintKeys) {
   if (fills?.length !== 1) throw unsupportedFill();
   const [fill] = fills;
-  const gradient = styleGradients.has(fill.type);
+  const gradient = gradients.has(fill.type);
   if ((!gradient && fill.type !== "SOLID") || fill.colorVar != null ||
       (fill.blendMode != null && fill.blendMode !== "NORMAL")) throw unsupportedFill();
   for (const key of Object.keys(fill)) {
@@ -479,7 +477,7 @@ function stylePaints(fills, keys = wirePaintKeys) {
 }
 
 function validateWireStylePaints(fills) {
-  if (fills?.length === 1 && styleGradients.has(fills[0].type)) {
+  if (fills?.length === 1 && gradients.has(fills[0].type)) {
     const { stops, transform, color = BLACK, ...fill } = fills[0];
     stylePaints([{ ...fill, color, gradientStops: stops, gradientTransform: transform }]);
   } else {
