@@ -86,6 +86,8 @@ function deleteFromStore(operation: () => Promise<void>) {
                         "--alias:@=" + str(SOURCE / "src"), "--outfile=" + str(destination)],
                        cwd=stage, check=True, env=dict(os.environ, NODE_PATH=str(SOURCE / "node_modules")),
                        input=(b'export { summarizeDiagnosticEvent } from "./summary.ts";'
+                              b'export { buildReport } from "@/app/reports/build";'
+                              b'export { parseUserAgent } from "@/app/shell/support/detect";'
                               b'export const diagnosticMessages = ' + json.dumps(labels).encode() + b';'
                               b'export { recordChatCompleted, recordChatFailed, recordChatStopped } from "./events/ai.ts";'
                               b'export { recordDocumentFailure } from "./events/document.ts";'

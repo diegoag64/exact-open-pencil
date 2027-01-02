@@ -346,8 +346,16 @@ before replacing the clipboard, including unrelated sibling bindings.
 Packaged Chromium measured a color and offset edit and retained the
 renamed style. Library styles and conflicting overrides still refuse.
 
-Step 48 will compare local variable-bound foreground blur radii with
-pinned Core through Kiwi, mode changes and FIG reopen.
+[Step 48 local foreground blur radii](../evidence/0209.md#step-48)
+preserves direct and scaled FLOAT bindings on layer blur. Kiwi Paste
+keeps the variables editable. Switching modes gives the same radii as
+pinned Core after FIG reopen. Cut and Paste reuse a newly bound local
+style and preserve signed edits. Unsupported blur properties still
+refuse the whole batch.
+
+Step 49 will compare local variable-bound uniform background blur radii
+with pinned Core through Kiwi, mode changes and FIG reopen. Verify the
+pasted layer against a shared frame backdrop.
 
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
