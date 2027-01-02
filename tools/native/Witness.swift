@@ -600,34 +600,52 @@ extension Board {
     print("chat diagnostics settled")
   }
 
-  private func testExportReport() async throws {
+  private func testDocumentReport(importing: Bool) async throws {
     if trial.hasSuffix("-reopen") {
       open(folder.appendingPathComponent("closed.fig"))
       try await settle()
-      guard let layer = state?.rows.first, layer.name == "PRIVATE_LAYER",
+      guard state?.nodes == 4, state?.rows.count == 1,
+            let layer = state?.rows.first, layer.name == "PRIVATE_LAYER",
             layer.selectionRows.contains(where: { $0.name == "PRIVATE_CONTENT" }),
             state?.dirty == false else { throw Failure("Missing saved SVG layer") }
       apply(["kind": "select", "ids": [layer.id]])
       try await settle()
       try await captureSVGExport(to: folder.appendingPathComponent("reopened.svg"))
-      print("export report reopened")
+      print("document report reopened")
       return
     }
     newDesign()
     try await settle()
-    let drag = transferDrag(["PRIVATE_LAYER.svg"])
-    defer { drag.draggingPasteboard.releaseGlobally() }
-    let pane = singlePane.bounds
-    drag.draggingLocation = convert(CGPoint(x: pane.midX, y: pane.midY), to: nil)
-    guard draggingEntered(drag) == .copy, performDragOperation(drag) else { throw Failure("Rejected report SVG") }
-    try await settle()
+    try await dropDiagnosticFiles(["PRIVATE_LAYER.svg"])
     guard state?.selected?.name == "PRIVATE_LAYER", state?.dirty == true,
           state?.undo == "Drop files" else { throw Failure("Missing selected SVG: " + notice.stringValue) }
-    record("before-conflict")
-    try await captureSVGExport(to: folder.appendingPathComponent("PRIVATE_EXISTING.svg"))
-    guard svgExportSuggestion == "PRIVATE_LAYER.svg", notice.stringValue == ScopedFileError.conflict.localizedDescription
-      else { throw Failure("Expected SVG conflict: " + notice.stringValue) }
-    record("after-conflict")
+    if importing && trial.hasSuffix("-recover") {
+      try await captureSVGExport(to: folder.appendingPathComponent("before.svg"))
+    }
+    record("before-failure")
+    if importing {
+      try await dropDiagnosticFiles(["PRIVATE_PARTIAL.svg", "PRIVATE_BAD.SVG"])
+      guard notice.stringValue.contains("MALFORMED_PAYLOAD") else {
+        throw Failure("Expected malformed SVG: " + notice.stringValue)
+      }
+    } else {
+      try await captureSVGExport(to: folder.appendingPathComponent("PRIVATE_EXISTING.svg"))
+      guard svgExportSuggestion == "PRIVATE_LAYER.svg", notice.stringValue == ScopedFileError.conflict.localizedDescription
+        else { throw Failure("Expected SVG conflict: " + notice.stringValue) }
+    }
+    record("after-failure")
+  }
+
+  private func dropDiagnosticFiles(_ names: [String]) async throws {
+    let drag = transferDrag(names)
+    defer { drag.draggingPasteboard.releaseGlobally() }
+    layoutSubtreeIfNeeded()
+    let pane = singlePane.bounds
+    drag.draggingLocation = convert(CGPoint(x: pane.midX, y: pane.midY), to: nil)
+    guard draggingEntered(drag) == .copy, performDragOperation(drag) else {
+      throw Failure("Rejected drop \(names) at \(pane)")
+    }
+    try await settle()
   }
 
   private func testDocumentFailures() async throws {
@@ -637,15 +655,7 @@ extension Board {
     try await settle()
     guard let engine, let web = engine.agent.web else { throw Failure("Missing document engine") }
     func drop(_ names: [String], expecting message: String) async throws {
-      let drag = transferDrag(names)
-      defer { drag.draggingPasteboard.releaseGlobally() }
-      layoutSubtreeIfNeeded()
-      let pane = singlePane.bounds
-      drag.draggingLocation = convert(CGPoint(x: pane.midX, y: pane.midY), to: nil)
-      guard draggingEntered(drag) == .copy, performDragOperation(drag) else {
-        throw Failure("Rejected drop \(names) at \(pane)")
-      }
-      try await settle()
+      try await dropDiagnosticFiles(names)
       guard notice.stringValue.contains(message), state?.revision == 0, state?.dirty == false else {
         throw Failure("Unexpected drop result: " + notice.stringValue)
       }
@@ -710,10 +720,11 @@ extension Board {
   }
 
   func testOpen() {
-    if trial.hasPrefix("welcome-diagnostics-export-report-") {
+    let importing = trial.hasPrefix("welcome-diagnostics-import-report-")
+    if importing || trial.hasPrefix("welcome-diagnostics-export-report-") {
       Task {
-        do { try await testExportReport() }
-        catch { print("export report failed", error) }
+        do { try await testDocumentReport(importing: importing) }
+        catch { print("document report failed", error) }
       }
       return
     }
@@ -10789,17 +10800,28 @@ extension Board {
   }
 
   func testSave() {
-    if trial == "welcome-diagnostics-export-report-retry" {
+    let recovering = trial == "welcome-diagnostics-import-report-recover"
+    if recovering || trial == "welcome-diagnostics-export-report-retry" {
       Task {
         do {
           record("after-cancel")
-          try await captureSVGExport(to: folder.appendingPathComponent("retry.svg"))
-          record("after-retry")
+          if recovering {
+            history("undo")
+            try await settle()
+            guard state?.nodes == 2, state?.rows.isEmpty == true, state?.selection.isEmpty == true,
+                  state?.undo == nil, state?.redo == "Drop files" else { throw Failure("Expected one SVG undo") }
+            history("redo")
+            try await settle()
+            record("after-redo")
+          } else {
+            try await captureSVGExport(to: folder.appendingPathComponent("retry.svg"))
+            record("after-retry")
+          }
           saveCopy()
           try await settle()
-          guard state?.dirty == false else { throw Failure("Failed to save after export retry") }
-          print("export report saved")
-        } catch { print("export report failed", error) }
+          guard state?.dirty == false else { throw Failure("Failed to save after report") }
+          print("document report saved")
+        } catch { print("document report failed", error) }
       }
       return
     }
