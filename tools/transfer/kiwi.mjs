@@ -2271,6 +2271,110 @@ async function importedEffectRefusal() {
   console.log("PASS imported FIG repeats, blur, texture, effect style and binding refuse Copy/Cut atomically and survive FIG reopen");
 }
 
+async function localFillStyle() {
+  const graph = new SceneGraph();
+  const [page] = graph.getPages();
+  const red = { type: "SOLID", color: { r: 1, g: 0, b: 0, a: 1 }, visible: true, opacity: 1 };
+  const blue = { ...red, color: { r: 0, g: 0, b: 1, a: 1 } };
+  const style = graph.createNode("RECTANGLE", page.id, {
+    name: "Brand", symbolDescription: "Card color", sharedStyleType: "FILL", internalOnly: true, fills: [red],
+  });
+  style.source.id = "1:520";
+  const cards = [0, 140].map(x => graph.createNode("RECTANGLE", page.id, {
+    name: "Card", x, fills: [red], fillStyleId: style.source.id,
+  }));
+  const editor = createEditor({ graph });
+  editor.select(cards.map(node => node.id));
+  const { html } = await editor.prepareCopy();
+  const reference = await parseFigmaClipboard(html);
+  const definition = reference.nodes.find(node => node.styleType === "FILL");
+  const linked = reference.nodes.filter(node => node.name === "Card");
+  assert.equal(linked.length, 2);
+  for (const node of linked) assert.deepEqual(node.styleIdForFill, { guid: definition.guid });
+  const definitions = scene => [...scene.getAllNodes()].filter(node => node.sharedStyleType === "FILL");
+  function check(scene, fill) {
+    const styles = definitions(scene);
+    assert.equal(styles.length, 1);
+    const [owner] = styles;
+    assert.equal(owner.name, "Brand");
+    assert.equal(owner.symbolDescription, "Card color");
+    assert.deepEqual(owner.fills[0].color, fill.color);
+    const users = [...scene.getAllNodes()].filter(node => node.name === "Card");
+    assert.equal(users.length, 2);
+    for (const user of users) {
+      assert.equal(user.fillStyleId, owner.source.id);
+      assert.deepEqual(user.fills, owner.fills);
+    }
+    return owner.source.id;
+  }
+  const target = await archiveOf();
+  try {
+    const doc = target.graph;
+    const alternate = doc.createNode("RECTANGLE", doc.getPages()[0].id, { name: "Blue", fills: [blue] });
+    await withClipboard(graph, doc, async ({ copy, paste, view }) => {
+      const send = intent => assert.equal(view.apply(view.request(intent)).reason, undefined);
+      const payload = await copy(cards);
+      const copied = await parseFigmaClipboard(payload);
+      const core = new SceneGraph();
+      importClipboardNodes(copied.nodes, core, core.getPages()[0].id, 0, 0, copied.blobs);
+      const coreStyle = await new FigmaAPI(core).getStyleByIdAsync(check(core, red));
+      coreStyle.paints = [blue];
+      check(core, blue);
+      send({ kind: "select", ids: [alternate.id] });
+      const before = view.snapshot(), clipboard = written;
+      for (const [record, patch] of [
+        [linked[1], { styleIdForFill: { guid: { sessionID: 9, localID: 22 } } }],
+        [linked[1], { styleIdForFill: { assetRef: { key: "unavailable" } } }],
+        [definition, { key: "library-fill" }],
+        [definition, { fillPaints: [red, blue] }],
+      ]) {
+        const changes = reference.nodes.map(node => node === record ? { ...node, ...patch } : node);
+        await assert.rejects(paste(encodeFigmaClipboard(changes, reference.blobs, 41), undefined, false, "No fallback"),
+          { code: "UNSUPPORTED_CONTENT" });
+        assert.deepEqual(view.snapshot(), before);
+        assert.equal(written, clipboard);
+        assert.deepEqual(definitions(doc), []);
+        assert.deepEqual(doc.getChildren(alternate.parentId).map(node => node.id), [alternate.id]);
+      }
+      await paste(html);
+      const styleId = check(doc, red);
+      assert.notEqual(styleId, style.source.id);
+      send({ kind: "undo" });
+      assert.deepEqual(definitions(doc), []);
+      send({ kind: "redo" });
+      assert.equal(check(doc, red), styleId);
+      send({ kind: "styleUpdate", styleId, id: alternate.id });
+      check(doc, blue);
+      send({ kind: "undo" });
+      check(doc, red);
+      send({ kind: "redo" });
+      check(doc, blue);
+      assert.deepEqual(style.fills, [red]);
+    });
+    await withClipboard(doc, doc, async ({ cut, paste }) => {
+      const styleId = check(doc, blue);
+      const card = doc.getAllNodes().find(node => node.name === "Card");
+      await paste(await cut([card]));
+      assert.equal(check(doc, blue), styleId);
+    });
+    await reopen(target, scene => check(scene, blue));
+    graph.updateNode(cards[1].id, { fillStyleId: "1:999" });
+    await withClipboard(graph, graph, async ({ copy, cut, view }) => {
+      assert.equal(view.apply(view.request({ kind: "select", ids: cards.map(node => node.id) })).reason, undefined);
+      const clipboard = written, before = view.snapshot();
+      for (const operation of [copy, cut]) {
+        await assert.rejects(operation(cards), { code: "UNSUPPORTED_CONTENT" });
+        assert.deepEqual(view.snapshot(), before);
+        assert.equal(written, clipboard);
+        for (const card of cards) assert.equal(graph.getNode(card.id), card);
+      }
+    });
+  } finally {
+    target.close();
+  }
+  console.log("PASS shared solid fill style: pinned Kiwi, two users, edit, history, Cut/Paste and FIG reopen");
+}
+
 async function localEffectStyle(graph, plain, styled) {
   const definition = graph.getSharedStyleNode(styled.effectStyleId, "EFFECT");
   const editor = createEditor({ graph });
@@ -3887,6 +3991,7 @@ await offscreenPasteModes();
 await pasteInPlaceOutsideFrame();
 await pasteInPlaceAtFrameEdge();
 await pastePageContainers();
+await localFillStyle();
 await effectDependencyIsolation();
 await effectRadiusBindings("DROP_SHADOW", "INNER_SHADOW");
 await effectRadiusBindings("FOREGROUND_BLUR", "FOREGROUND_BLUR");

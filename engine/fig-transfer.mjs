@@ -26,7 +26,7 @@ import { computeImageHash, coverImageTransform, imageHeader } from "@open-pencil
 import { instanceLayerId, overridePathKey, overrideTarget, parseInstanceLayerId, parseOverridePathKey,
   setLayerOverride } from "@open-pencil/scene-graph/instances";
 import { createDefaultNode, createDefaultSourceMetadata } from "@open-pencil/scene-graph/node-defaults";
-import { internalCanvas, newSharedStyleId } from "@open-pencil/scene-graph/shared-styles";
+import { internalCanvas, newSharedStyleId, sharedStylePatch } from "@open-pencil/scene-graph/shared-styles";
 import { OPEN_PENCIL_PLUGIN_DATA, OPEN_PENCIL_PLUGIN_ID, readPluginData } from "@open-pencil/scene-graph/plugin-data";
 import { POINT_COUNT_RANGE } from "@open-pencil/scene-graph/polygon";
 import { copyVariableTables, layerDependencies, libraryModeOf, matchLibraryResources,
@@ -108,6 +108,7 @@ const clipboardFontDefaults = new Map(convertFontFeatures(FONT_FEATURE_DEFAULTS)
 const bad = () => new TransferError("MALFORMED_PAYLOAD");
 const unsupported = () => new TransferError("UNSUPPORTED_FLAVOR");
 const unsupportedEffect = () => new TransferError("UNSUPPORTED_CONTENT", "Unsupported clipboard effect");
+const unsupportedFill = () => new TransferError("UNSUPPORTED_CONTENT", "Unsupported clipboard fill style");
 const fits = (width, height) => width > 0 && height > 0 && width <= 4096 && height <= 4096;
 const fitsLine = (width, height) => Number.isFinite(width) && Math.fround(width) > 0 && width <= 4096 && height === 0;
 const fitsVector = (width, height) => width >= 0 && height >= 0 && width <= 4096 && height <= 4096;
@@ -384,9 +385,10 @@ function clipboardEffects(effects, wire = false, bindings) {
     wire ? effect?.radiusVar != null : bindings?.[effectBindingField(index, "radius")] != null));
 }
 
-function effectReference(style) {
-  if (style?.assetRef) throw unsupportedEffect();
-  if (style?.guid && !isUnsetGuid(style.guid)) return guidToString(style.guid);
+function styleReference(style, refuse) {
+  if (style == null) return;
+  if (!style.guid || style.assetRef) throw refuse();
+  if (!isUnsetGuid(style.guid)) return guidToString(style.guid);
 }
 
 // Core can omit unsupported expressions or read just their static value.
@@ -441,7 +443,7 @@ function validateSourceEffects(node, graph) {
   if (raw !== undefined && (!Array.isArray(raw) ||
       raw.some(effect => !modeledEffectType(effect?.type)))) throw unsupportedEffect();
   const fields = effectiveFigmaRawNodeFields(node);
-  const reference = effectReference(fields.styleIdForEffect);
+  const reference = styleReference(fields.styleIdForEffect, unsupportedEffect);
   if (reference && reference !== node.effectStyleId) throw unsupportedEffect();
   if (fields.effects !== undefined) {
     clipboardEffects(fields.effects, true);
@@ -449,7 +451,23 @@ function validateSourceEffects(node, graph) {
   }
 }
 
-function localEffectStyle(node, id, graph, effectVariables) {
+function solidStylePaints(fills) {
+  if (fills?.length !== 1 || fills[0].type !== "SOLID" || fills[0].colorVar != null ||
+      (fills[0].blendMode != null && fills[0].blendMode !== "NORMAL") ||
+      Object.keys(fills[0]).some(key => !wirePaintKeys.has(key) && fills[0][key] != null)) throw unsupportedFill();
+  return [{ ...paint(fills[0]), blendMode: "NORMAL" }];
+}
+
+function localStyle(node, id, graph, effectVariables) {
+  if (node?.sharedStyleType === "FILL") {
+    const raw = effectiveFigmaRawNodeFields(node);
+    if (node.type !== "RECTANGLE" || node.childIds.length || raw.key != null ||
+        node.fillStyleId != null || styleReference(raw.styleIdForFill, unsupportedFill) ||
+        bindingFields.some(key => Object.keys(node[key]).length)) throw unsupportedFill();
+    if (raw.fillPaints) solidStylePaints(raw.fillPaints);
+    return { name: node.name, symbolDescription: node.symbolDescription, internalOnly: true, sharedStyleType: "FILL",
+      fills: solidStylePaints(node.fills), source: { ...createDefaultSourceMetadata(), id } };
+  }
   if (node?.sharedStyleType !== "EFFECT" || node.type !== "RECTANGLE" || node.childIds.length ||
       node.effectStyleId != null || effectiveFigmaRawNodeFields(node).key != null ||
       Object.keys(node.variableModes).length || [node.boundVariables, node.variableBindingScales].some(
@@ -465,11 +483,11 @@ function localEffectStyle(node, id, graph, effectVariables) {
     effects: clipboardEffects(node.effects, false, node.boundVariables), source: { ...createDefaultSourceMetadata(), id } };
 }
 
-function reusableEffectStyle(original, saved, graph) {
+function reusableStyle(original, saved, graph) {
   // A restored driver needs a separate definition to preserve existing users' links.
-  if (!original || Object.values(saved.boundVariables).some(id => !graph.variables.has(id))) return;
+  if (!original || Object.values(saved.boundVariables ?? {}).some(id => !graph.variables.has(id))) return;
   try {
-    return localEffectStyle(original, original.source.id, graph);
+    return localStyle(original, original.source.id, graph);
   } catch (error) {
     // An unsupported edit since Cut must not invalidate the already checked clipboard copy.
     if (!(error instanceof TransferError) ||
@@ -477,7 +495,7 @@ function reusableEffectStyle(original, saved, graph) {
   }
 }
 
-function validateWireEffects(nodeChanges) {
+function validateWireStyles(nodeChanges) {
   const definitions = new Map();
   const variables = new Map();
   for (const change of nodeChanges) {
@@ -485,15 +503,24 @@ function validateWireEffects(nodeChanges) {
       variables.set(guidToString(change.guid), change);
       if (change.key) variables.set(change.key, change);
     }
-    if (change.styleType !== "EFFECT") continue;
-    if (change.key != null || change.type !== "RECTANGLE") throw unsupportedEffect();
+    if (change.styleType !== "EFFECT" && change.styleType !== "FILL") continue;
+    if (change.key != null || change.type !== "RECTANGLE")
+      throw change.styleType === "FILL" ? unsupportedFill() : unsupportedEffect();
+    if (change.styleType === "FILL") solidStylePaints(change.fillPaints);
+    if (definitions.has(guidToString(change.guid))) throw bad();
     definitions.set(guidToString(change.guid), change);
   }
   const pending = [...nodeChanges];
   while (pending.length) {
     const change = pending.pop();
-    const reference = effectReference(change.styleIdForEffect);
-    if (reference && (!definitions.has(reference) || change.styleType || !change.guid)) throw unsupportedEffect();
+    const fill = styleReference(change.styleIdForFill, unsupportedFill);
+    if (fill) {
+      if (definitions.get(fill)?.styleType !== "FILL" || change.styleType || !change.guid) throw unsupportedFill();
+      if (change.fillPaints?.length) solidStylePaints(change.fillPaints);
+    }
+    const reference = styleReference(change.styleIdForEffect, unsupportedEffect);
+    if (reference && (definitions.get(reference)?.styleType !== "EFFECT" || change.styleType || !change.guid))
+      throw unsupportedEffect();
     if (change.effects !== undefined) {
       clipboardEffects(change.effects, true);
       for (const { alias, type } of effectAliases(change.effects)) {
@@ -514,7 +541,7 @@ function validateWireEffects(nodeChanges) {
     for (const nested of change.symbolData?.symbolOverrides ?? []) pending.push(nested);
     for (const nested of change.derivedSymbolData ?? []) pending.push(nested);
   }
-  return [...definitions.keys()];
+  return definitions;
 }
 
 function vectorNetwork(network) {
@@ -626,6 +653,7 @@ function layer(node) {
     ...fields(node, ["variableBindingScales"], recordOf(Number.isFinite)),
   };
   if (node.effectStyleId != null) result.effectStyleId = node.effectStyleId;
+  if (node.fillStyleId != null) result.fillStyleId = node.fillStyleId;
   validateEffectFields(node);
   if (node.effects !== undefined) {
     const effects = clipboardEffects(node.effects, false, node.boundVariables);
@@ -735,6 +763,14 @@ function validateEffectBindings(node, graph, effectVariables) {
 
 function capture(node, graph, effectVariables) {
   validateSourceEffects(node, graph);
+  const raw = effectiveFigmaRawNodeFields(node);
+  const fill = styleReference(raw.styleIdForFill, unsupportedFill);
+  if (fill && fill !== node.fillStyleId) throw unsupportedFill();
+  if (node.fillStyleId != null) {
+    const style = graph.getSharedStyleNode(node.fillStyleId, "FILL");
+    if (!style || Object.keys(node.boundVariables).some(field => field.startsWith("fills/")) ||
+        !isEqual(solidStylePaints(node.fills), solidStylePaints(style.fills))) throw unsupportedFill();
+  }
   if (node.effectStyleId != null) {
     const style = graph.getSharedStyleNode(node.effectStyleId, "EFFECT");
     if (!style) throw unsupportedEffect();
@@ -890,7 +926,7 @@ function planVariables(graph, { variables, collections, effectResources }, sameD
 function copyTransferResources(source, target, nodes) {
   const { variables, collections, styles } = layerDependencies(source, nodes);
   for (const style of styles)
-    target.createNode("RECTANGLE", internalCanvas(target).id, localEffectStyle(style, style.source.id, source));
+    target.createNode("RECTANGLE", internalCanvas(target).id, localStyle(style, style.source.id, source));
   copyVariableTables(target, variables, collections, () => [source]);
   for (const id of variables) {
     const variable = source.variables.get(id);
@@ -1024,7 +1060,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     if (buffer.offset !== buffer.length || message.type !== "NODE_CHANGES" ||
         !Array.isArray(message.nodeChanges)) throw bad();
     if (message.pasteAssetType != null && message.pasteAssetType !== "UNKNOWN") throw unsupported();
-    wireStyles = validateWireEffects(message.nodeChanges);
+    wireStyles = validateWireStyles(message.nodeChanges);
     const blobs = (message.blobs ?? []).map(blob => blob.bytes);
     for (const change of message.nodeChanges) {
       const type = change.type === "REGULAR_POLYGON" ? "POLYGON" : change.type;
@@ -1056,7 +1092,9 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     const { graph, sources } = fragment;
     for (const change of message.nodeChanges) {
       const node = graph.getNode(sources.get(guidToString(change.guid)));
-      const reference = effectReference(change.styleIdForEffect);
+      const fill = styleReference(change.styleIdForFill, unsupportedFill);
+      if (fill && node?.fillStyleId !== fill) throw unsupportedFill();
+      const reference = styleReference(change.styleIdForEffect, unsupportedEffect);
       if (reference && node?.effectStyleId !== reference) throw unsupportedEffect();
       validateEffectAliases(change.effects, node, graph);
       if (isWireGroup(change) && node?.type !== "GROUP") throw bad();
@@ -1102,23 +1140,27 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
       ? target : undefined;
     frameId = placeFragment(fragment, viewport, frame, sources, returningTo === targetId, pasteInPlace);
   }
-  const effectStyles = new Map();
+  const sharedStyles = new Map();
   const effectVariables = new Set();
-  for (const [index, id] of wireStyles.entries()) {
-    const style = graph.getSharedStyleNode(id, "EFFECT");
-    if (!style || !dependencyPageIds.includes(style.parentId)) throw unsupportedEffect();
-    const originalId = sameDocument && Array.isArray(source.effectStyles) && source.effectStyles[index];
-    const original = typeof originalId === "string" && destination.getSharedStyleNode(originalId, "EFFECT");
-    const props = localEffectStyle(style, newSharedStyleId(), graph, effectVariables);
-    props.effects = mapEffectColors(props.effects,
+  // Earlier clipboard payloads only carried effect styles.
+  const originals = sameDocument && (source.sharedStyles ?? source.effectStyles);
+  for (const [id, { styleType }] of wireStyles) {
+    const style = graph.getSharedStyleNode(id, styleType);
+    if (!style || !dependencyPageIds.includes(style.parentId))
+      throw styleType === "FILL" ? unsupportedFill() : unsupportedEffect();
+    const originalId = Array.isArray(originals) && originals[sharedStyles.size];
+    const original = typeof originalId === "string" && destination.getSharedStyleNode(originalId, styleType);
+    const props = localStyle(style, newSharedStyleId(), graph, effectVariables);
+    if (props.fills) convertPaintColors(props.fills, graph.documentColorSpace, destination.documentColorSpace);
+    if (props.effects) props.effects = mapEffectColors(props.effects,
       color => convertColor(color, graph.documentColorSpace, destination.documentColorSpace, "map"));
-    effectStyles.set(id, { props, original });
+    sharedStyles.set(id, { props, original });
   }
   const nodes = [], seen = new Set();
   const pending = rootIds.map(id => [id, sourcePageId]).reverse();
   for (const id of [...dependencyPageIds].reverse()) {
     const { name, childIds: children } = graph.getNode(id);
-    const childIds = children.filter(child => graph.getNode(child).sharedStyleType !== "EFFECT");
+    const childIds = children.filter(child => !wireStyles.has(graph.getNode(child).source.id));
     if (!childIds.length) continue;
     seen.add(id);
     nodes.push({ id, kind: "dependency-page", dependencyOnly: true, name, childIds, x: 0, y: 0 });
@@ -1162,7 +1204,7 @@ async function decodeClipboard({ meta, binary }, { maxBytes, signal, pasteInPlac
     collections: [...graph.variableCollections.values()], effectResources,
     variables: [...graph.variables.values()].map(item => shadowColors?.variables.get(item.id) ?? item),
   } : undefined;
-  return { sourcePageId, sourceDocId, nodes, variableResources, effectStyles,
+  return { sourcePageId, sourceDocId, nodes, variableResources, sharedStyles,
     [placementApplied]: sameDocument, [destinationFrame]: frameId };
 }
 
@@ -1306,7 +1348,7 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
         }
         ensureActive();
       }
-      const effectStyles = copyTransferResources(graph, scene, scene.getAllNodes());
+      const sharedStyles = copyTransferResources(graph, scene, scene.getAllNodes());
       const { sources, transforms } = clipboardPlacement(graph, roots.map(root => graph.getNode(root.id)));
       // Detached roots lose their ancestors. Bake the canvas transforms into
       // the Kiwi nodes so flipped and rotated sources match their source boxes.
@@ -1317,7 +1359,7 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       ensureActive();
       const { meta, binary } = decodeFigmaHtmlPayload(html, { maxBytes });
       const clipboard = wrapFigmaClipboardHtml({ meta: {
-        ...meta, fileKey: clipboardFileKey, portSource: { doc: id, page, sources, effectStyles },
+        ...meta, fileKey: clipboardFileKey, portSource: { doc: id, page, sources, sharedStyles },
       }, binary });
       checkSize(clipboard.length, maxBytes);
       await checkClipboardExpansion(binary, maxBytes, signal);
@@ -1513,21 +1555,26 @@ export function figTransferDocument({ graph, view, state, handleStore, signal, d
       const resources = payload?.variableResources && planVariables(
         graph, payload.variableResources, payload.sourceDocId === id, issued, frame ?? page);
       const definitions = new Map();
+      function resolveStyle(id, type) {
+        const entry = payload?.sharedStyles?.get(id);
+        if (entry?.props.sharedStyleType !== type) throw type === "FILL" ? unsupportedFill() : unsupportedEffect();
+        if (definitions.has(id)) return definitions.get(id);
+        const saved = { ...entry.props };
+        resources?.remap(saved, false);
+        const live = reusableStyle(entry.original, saved, graph);
+        if (!live) styles.add(saved);
+        definitions.set(id, live ?? saved);
+        return live ?? saved;
+      }
       for (const { type, props, parent } of created.values()) {
         if (type === "INSTANCE" && created.get(props.componentId)?.type !== "COMPONENT") throw bad();
         resources?.remap(props, parent === page);
-        if (props.effectStyleId == null) continue;
-        let style = definitions.get(props.effectStyleId);
-        if (!style) {
-          const entry = payload?.effectStyles?.get(props.effectStyleId);
-          if (!entry) throw unsupportedEffect();
-          style = { ...entry.props };
-          resources?.remap(style, false);
-          const live = reusableEffectStyle(entry.original, style, graph);
-          if (live) style = live;
-          else styles.add(style);
-          definitions.set(props.effectStyleId, style);
+        if (props.fillStyleId != null) {
+          const style = resolveStyle(props.fillStyleId, "FILL");
+          Object.assign(props, sharedStylePatch(graph, "fill", props, style.source.id, style));
         }
+        if (props.effectStyleId == null) continue;
+        const style = resolveStyle(props.effectStyleId, "EFFECT");
         props.effectStyleId = style.source.id;
         props.effects = structuredClone(style.effects);
         for (const key of ["boundVariables", "variableBindingScales"]) {
