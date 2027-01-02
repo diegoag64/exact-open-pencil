@@ -317,6 +317,108 @@ await check(async () => {
 });
 
 await check(async () => {
+  const f = fixture("agent"), agent = f.connect();
+  const update = opacity => ({ kind: "update_node", id: f.id, opacity });
+  const current = () => [f.canvas.sync(-1).revision, f.graph.getNode(f.id).opacity];
+  const initialStep = f.canvas.undoStep();
+  await f.host.control("send", "Hide the card");
+  const hidden = await agent.turn();
+  hidden.preview("fade", update(" 0 "));
+  await until(() => f.turns()[0].calls.length, "opacity preview");
+  assert.deepEqual(f.state.published.preview, { intent: update(0), revision: 1 });
+  assert.deepEqual(current(), [1, 1]);
+  assert.equal(f.canvas.undoStep(), initialStep);
+  hidden.commit("fade", update(0));
+  hidden.commit("fade", update(" 0 "));
+  hidden.commit("same", update(0));
+  hidden.done();
+  await f.settled(1, "opacity commit");
+  assert.deepEqual(f.turns()[0].calls, ["committed", "unchanged"]);
+  assert.deepEqual(f.state.tools, [
+    { tool: "update_node", failed: false }, { tool: "update_node", failed: false },
+  ]);
+  assert.deepEqual(current(), [2, 0]);
+  await f.host.control("undo");
+  assert.deepEqual(current(), [3, 1]);
+  assert.equal(f.canvas.undoStep(), initialStep);
+  await f.host.control("restore");
+  assert.deepEqual(current(), [4, 0]);
+
+  await f.host.control("send", "Show the card");
+  const shown = await agent.turn();
+  shown.commit("show", update(1));
+  shown.commit("show", update(0.5));
+  await f.settled(2, "conflicting opacity");
+  assert.deepEqual(f.turns()[1], { state: "failed", calls: ["committed"] });
+  assert.deepEqual(f.state.published.diagnostics, ["call_conflict"]);
+  assert.deepEqual(current(), [5, 1]);
+});
+
+await check(async () => {
+  const f = fixture("agent"), agent = f.connect();
+  const update = { kind: "update_node", id: f.id, opacity: "0.5" };
+  const frame = f.graph.createNode("FRAME", f.first, { x: 40, width: 120, height: 80,
+    librarySource: { readOnly: true, sourceNodeId: "source",
+      identity: { libraryId: "library", assetKey: "card", revisionId: "v1" } } });
+  await f.host.control("send", "Change the opacity");
+  const turn = await agent.turn();
+  turn.preview("stale", update);
+  await until(() => f.state.published.preview, "before the manual opacity edit");
+  assert.equal(f.canvas.apply(f.canvas.request({
+    kind: "opacity", id: f.id, value: 0.75, gesture: "picker",
+  })).reason, undefined);
+  turn.preview("stale", update);
+  turn.commit("stale", update);
+  const invalid = [-0.01, 1.01, NaN, Infinity, "", "  ", "NaN", "Infinity", "1.1",
+    true, false, null, {}, [], [0.5], undefined];
+  for (const [i, opacity] of invalid.entries()) turn.commit(String(i), { ...update, opacity });
+  turn.commit("mixed", { ...update, x: 96, width: 200 });
+  turn.commit("mixed-resize", { ...update, kind: "resize", width: 200 });
+  turn.commit("unknown", { ...update, name: "Other" });
+  const readOnly = { ...update, id: frame.id };
+  turn.preview("library", readOnly);
+  await until(() => f.turns()[0].calls.length === invalid.length + 5, "read-only opacity preview");
+  assert.equal(f.state.published.preview, null);
+  turn.commit("library", readOnly);
+  turn.done();
+  await f.settled(1, "opacity refusals");
+  assert.deepEqual(f.turns()[0].calls, [
+    "refused:stale", ...invalid.map(() => "refused:invalid"), "refused:invalid",
+    "refused:invalid", "refused:invalid", "refused:library-definition",
+  ]);
+  const { revision, rows } = f.canvas.sync(-1);
+  const card = rows.find(row => row.id === f.id);
+  assert.deepEqual([revision, card.x, card.width, card.opacity, frame.opacity], [2, 0, 20, 0.75, 1]);
+  assert.equal(f.state.published.canUndo, false);
+
+  await f.host.control("send", "Fade the card after the picker edit");
+  const fade = await agent.turn();
+  fade.commit("fade", update);
+  fade.done();
+  await f.settled(2, "opacity after the picker");
+  assert.deepEqual(f.turns()[1].calls, ["committed"]);
+  assert.equal(f.graph.getNode(f.id).opacity, 0.5);
+  await f.host.control("undo");
+  assert.deepEqual([f.canvas.sync(-1).revision, f.graph.getNode(f.id).opacity], [4, 0.75]);
+  assert.equal(f.state.published.canUndo, false);
+});
+
+for (const access of ["move", "geometry"]) await check(async () => {
+  const f = fixture(access), agent = f.connect();
+  const update = { kind: "update_node", id: f.id, opacity: 0.5 };
+  await f.host.control("send", "Fade without the grant");
+  const turn = await agent.turn();
+  turn.preview("fade", update);
+  await until(() => f.turns()[0].calls.length, "forbidden opacity preview");
+  assert.equal(f.state.published.preview, null);
+  turn.commit("fade", update);
+  turn.done();
+  await f.settled(1, "forbidden opacity commit");
+  assert.deepEqual(f.turns()[0].calls, ["refused:forbidden"]);
+  assert.deepEqual([f.canvas.sync(-1).revision, f.graph.getNode(f.id).opacity], [1, 1]);
+});
+
+await check(async () => {
   const f = fixture("geometry"), agent = f.connect();
   const resize = { kind: "resize", id: f.id, width: 200, height: 60 };
   function box() {

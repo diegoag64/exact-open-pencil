@@ -24,7 +24,7 @@
 <rect x="1094" y="146" width="314" height="40" fill="#555"/>
 <text x="1251" y="174" font-size="23" text-anchor="middle" font-weight="600">linked evidence</text>
 <rect x="1408" y="146" width="244" height="40" fill="#497ee8"/>
-<text x="1530" y="174" font-size="23" text-anchor="middle" font-weight="600">1,568 references</text>
+<text x="1530" y="174" font-size="23" text-anchor="middle" font-weight="600">1,569 references</text>
 <text x="32" y="265" font-size="27" >Verified properties*: 89.53% (154/172)</text>
 <text x="32" y="315" font-size="27" >Local editor: 75.00% (21/28)</text>
 <g transform="translate(27 332)">
@@ -100,12 +100,12 @@
 <text x="878" y="315" font-size="27" >Design systems &amp; integrations: 95.52% (128/134)</text>
 <g transform="translate(873 332)">
 <title>Rooms · Active · 100.00% (74/74) · 77 links</title>
-<rect width="223" height="215" fill="#72767e"/>
-<rect width="223" height="215" fill="#509c4c"/>
-<rect width="223" height="215" fill="url(#grid5)"/>
+<rect width="224" height="215" fill="#72767e"/>
+<rect width="224" height="215" fill="#509c4c"/>
+<rect width="224" height="215" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Rooms</text>
 </g>
-<g transform="translate(1100 332)">
+<g transform="translate(1101 332)">
 <title>Components · Active · 0.00% (0/1) · 64 links</title>
 <rect width="185" height="215" fill="#72767e"/>
 <rect width="185" height="0" fill="#509c4c"/>
@@ -113,66 +113,66 @@
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Components</text>
 </g>
 <g transform="translate(873 551)">
-<title>Agents · Active · 0.00% (0/1) · 56 links</title>
-<rect width="141" height="247" fill="#72767e"/>
-<rect width="141" height="0" fill="#509c4c"/>
-<rect width="141" height="247" fill="url(#grid5)"/>
+<title>Agents · Active · 0.00% (0/1) · 57 links</title>
+<rect width="143" height="247" fill="#72767e"/>
+<rect width="143" height="0" fill="#509c4c"/>
+<rect width="143" height="247" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Agents</text>
 </g>
-<g transform="translate(1018 551)">
+<g transform="translate(1020 551)">
 <title>Variables · Active · 100.00% (1/1) · 55 links</title>
-<rect width="138" height="247" fill="#72767e"/>
-<rect width="138" height="247" fill="#509c4c"/>
-<rect width="138" height="247" fill="url(#grid5)"/>
+<rect width="137" height="247" fill="#72767e"/>
+<rect width="137" height="247" fill="#509c4c"/>
+<rect width="137" height="247" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Variables</text>
 </g>
-<g transform="translate(1160 551)">
+<g transform="translate(1161 551)">
 <title>Diagnostics · Active · 98.04% (50/51) · 50 links</title>
 <rect width="125" height="247" fill="#72767e"/>
 <rect width="125" height="242" fill="#509c4c"/>
 <rect width="125" height="247" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600" textLength="111" lengthAdjust="spacingAndGlyphs">Diagnostics</text>
 </g>
-<g transform="translate(1289 332)">
+<g transform="translate(1290 332)">
 <title>Motion · Active · 0.00% (0/1) · 49 links</title>
 <rect width="134" height="231" fill="#72767e"/>
 <rect width="134" height="0" fill="#509c4c"/>
 <rect width="134" height="231" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Motion</text>
 </g>
-<g transform="translate(1427 332)">
+<g transform="translate(1428 332)">
 <title>Boards + specs · Active · 0.00% (0/1) · 16 links</title>
 <rect width="134" height="231" fill="#72767e"/>
 <rect width="134" height="0" fill="#509c4c"/>
 <rect width="134" height="231" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600" textLength="120" lengthAdjust="spacingAndGlyphs">Boards + specs</text>
 </g>
-<g transform="translate(1565 332)">
+<g transform="translate(1566 332)">
 <title>Exports · Active · 100.00% (1/1) · 12 links</title>
-<rect width="134" height="231" fill="#72767e"/>
-<rect width="134" height="231" fill="#509c4c"/>
-<rect width="134" height="231" fill="url(#grid5)"/>
+<rect width="133" height="231" fill="#72767e"/>
+<rect width="133" height="231" fill="#509c4c"/>
+<rect width="133" height="231" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Exports</text>
 </g>
-<g transform="translate(1289 567)">
+<g transform="translate(1290 567)">
 <title>Automation · Active · 100.00% (1/1) · 5 links</title>
 <rect width="134" height="231" fill="#72767e"/>
 <rect width="134" height="231" fill="#509c4c"/>
 <rect width="134" height="231" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Automation</text>
 </g>
-<g transform="translate(1427 567)">
+<g transform="translate(1428 567)">
 <title>Formats · Active · 100.00% (1/1) · 3 links</title>
 <rect width="134" height="231" fill="#72767e"/>
 <rect width="134" height="231" fill="#509c4c"/>
 <rect width="134" height="231" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Formats</text>
 </g>
-<g transform="translate(1565 567)">
+<g transform="translate(1566 567)">
 <title>Review · Active · 0.00% (0/1) · 1 links</title>
-<rect width="134" height="231" fill="#72767e"/>
-<rect width="134" height="0" fill="#509c4c"/>
-<rect width="134" height="231" fill="url(#grid5)"/>
+<rect width="133" height="231" fill="#72767e"/>
+<rect width="133" height="0" fill="#509c4c"/>
+<rect width="133" height="231" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Review</text>
 </g>
 <text x="32" y="852" font-size="27" >Foundations &amp; distribution: 50.00% (5/10)</text>

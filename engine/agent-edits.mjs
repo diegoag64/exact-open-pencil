@@ -27,10 +27,18 @@ function validPosition(value) {
 }
 
 const updateFields = new Set(["kind", "id", "x", "y", "width", "height"]);
+const opacityFields = new Set(["kind", "id", "opacity"]);
 
 function editIntent(intent) {
   if (typeof intent?.id !== "string" || !intent.id) return null;
   const { kind, id, x, y, width, height } = intent;
+  if (Object.hasOwn(intent, "opacity")) {
+    if (kind !== "update_node") return null;
+    const { opacity } = intent;
+    const value = typeof opacity === "string" && /\S/.test(opacity) ? Number(opacity) : opacity;
+    return Number.isFinite(value) && value >= 0 && value <= 1 &&
+      Object.keys(intent).every(key => opacityFields.has(key)) ? { kind, id, opacity: value } : null;
+  }
   if (kind === "move") {
     if (Number.isFinite(x) && Number.isFinite(y)) return { kind, id, x, y };
     // Single-axis updates use update_node's layoutPosition range.
@@ -56,7 +64,7 @@ function sameTarget(left, right) {
 
 export function createAgentEdits({ view, resolveCredential, openStream, schedule = work => work(), historyLimit = Infinity,
   toolCompleted }) {
-  if (!["move", "geometry", "edit"].includes(view.sync(-1).access)) throw new TypeError("Agent edit attachment required");
+  if (!["move", "geometry", "agent", "edit"].includes(view.sync(-1).access)) throw new TypeError("Agent edit attachment required");
   let granted = true;
   let credentialRevision = 0;
   let current;
@@ -129,8 +137,9 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     let failure;
     // Resolve omitted geometry after computing the retry key. An earlier
     // call in this reply can change the layer between preview and commit.
-    const resize = tool !== "move";
-    const position = !resize && intent && view.movePosition(intent.id);
+    const opacity = intent?.opacity !== undefined;
+    const resize = !opacity && tool !== "move";
+    const position = tool === "move" && intent && view.movePosition(intent.id);
     if (position) {
       const { x = position.x, y = position.y } = intent;
       intent = { ...intent, x, y };
@@ -145,8 +154,8 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
         intent = { kind: "resize", id: intent.id, ...bounds };
       }
     }
-    const eligible = resize ? !!bounds : !!position;
-    const check = resize ? view.checkResize : view.checkMove;
+    const eligible = opacity ? view.canPreviewOpacity(intent.id) : resize ? !!bounds : !!position;
+    const check = resize ? view.checkResize : tool === "move" ? view.checkMove : null;
     const baseRevision = prior?.baseRevision ?? view.sync(-1).revision;
     if (type === "commit" && eligible && check) {
       try { await check(intent); }
@@ -177,7 +186,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
       call.state = "preview";
       call.preview = eligible ? { intent: { ...intent, kind: tool }, revision: call.baseRevision } : null;
       if (bounds) call.preview.bounds = bounds;
-      else if (call.preview && view.nestedMoveBounds) call.preview.bounds = view.nestedMoveBounds(intent);
+      else if (call.preview && tool === "move" && view.nestedMoveBounds) call.preview.bounds = view.nestedMoveBounds(intent);
       return;
     }
     if (resize && !eligible) {
@@ -185,6 +194,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
       call.reason = state.access === "move" ? "forbidden" : "unknown-layer";
       return { failed: true };
     }
+    if (opacity) intent = { kind: "opacity", id: intent.id, value: intent.opacity, gesture: call.requestId };
     const before = view.undoStep();
     const result = view.apply(view.request(intent, call.requestId, call.baseRevision, state.visit));
     const after = view.undoStep();
