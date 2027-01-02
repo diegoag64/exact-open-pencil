@@ -676,10 +676,10 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
 
       // Remove both Other bindings while the new swaps are still live.
       // The Custom children now depend on layer overrides alone.
-      const checkDeleted = async resetCount => {
+      const checkDeleted = async (resetCount, children = choices) => {
         await checkMove(true, {
           deleted: true, resetCount, otherDefault: "Basic",
-          badges: ["Custom", choices.light ?? "Basic"], darkChild: choices.dark,
+          badges: ["Custom", children.light ?? "Basic"], darkChild: children.dark,
         });
         await select("Cards");
         await expect(otherPicker).toHaveCount(0);
@@ -705,7 +705,37 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       await ready(++revision);
       await checkDeleted(cardNames.length);
       if (other) await capture(process.env.PENCIL_DELETE_OTHER_REDO_PNG);
-      await reopen(revision, "deleted-other-" + (other ?? "inherited"));
+      const deletedCopy = "deleted-other-" + (other ?? "inherited");
+      await saveCopy(revision, deletedCopy);
+
+      // Reset the unbound layers before import adds name overrides again.
+      // Light has nothing to undo when Second was already inherited.
+      let children = choices;
+      for (const variant of ["Light", "Dark"]) {
+        const next = { ...children, [variant.toLowerCase()]: "Basic" };
+        const recorded = variant === "Dark" || !!other;
+        await select(variant + " explicit");
+        await tab.getByTestId("edit-menu").click();
+        await tab.getByTestId("edit-instanceReset").click();
+        if (recorded) revision++;
+        await ready(revision);
+        await checkDeleted(cardNames.length, next);
+        await tab.getByTestId("undo").click();
+        await ready(++revision);
+        if (recorded) await checkDeleted(cardNames.length, children);
+        else await checkDefault("Basic", false, cardNames.length, choices);
+        if (!recorded) await capture(process.env.PENCIL_UNBOUND_NOOP_UNDO_PNG);
+        await tab.getByTestId("redo").click();
+        await ready(++revision);
+        await checkDeleted(cardNames.length, next);
+        if (other && variant === "Light") await capture(process.env.PENCIL_UNBOUND_LIGHT_PNG);
+        children = next;
+      }
+      await reopen(revision, "reset-unbound-" + (other ?? "inherited"));
+      await checkDeleted(0, children);
+      if (other) await capture(process.env.PENCIL_UNBOUND_REOPEN_PNG);
+      await tab.getByTestId("close").click();
+      await open(copyName(deletedCopy));
       await checkDeleted(0);
       await capture(other ? process.env.PENCIL_DELETE_OTHER_REOPEN_PNG : process.env.PENCIL_DELETE_OTHER_INHERITED_PNG);
       await tab.getByTestId("close").click();
@@ -722,7 +752,7 @@ export async function checkVariants(browser, engine, { origin, capture, expect, 
       if (other) await capture(process.env.PENCIL_RESET_REOPEN_PNG);
       await tab.getByTestId("close").click();
     }
-    console.log("Passed moved swaps, Reset, Other default and deletion after Custom, history and FIG reopen", engine, browser.version());
+    console.log("Passed moved swaps, Other deletion, Reset of unbound swaps, history and FIG reopen", engine, browser.version());
 
     await open(copyName("shared-swap"));
     const switched = {};
