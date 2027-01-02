@@ -24,63 +24,63 @@
 <rect x="1094" y="146" width="314" height="40" fill="#555"/>
 <text x="1251" y="174" font-size="23" text-anchor="middle" font-weight="600">linked evidence</text>
 <rect x="1408" y="146" width="244" height="40" fill="#497ee8"/>
-<text x="1530" y="174" font-size="23" text-anchor="middle" font-weight="600">1,531 references</text>
+<text x="1530" y="174" font-size="23" text-anchor="middle" font-weight="600">1,532 references</text>
 <text x="32" y="265" font-size="27" >Verified properties*: 88.61% (140/158)</text>
 <text x="32" y="315" font-size="27" >Local editor: 75.00% (21/28)</text>
 <g transform="translate(27 332)">
 <title>Text · Active · 0.00% (0/1) · 331 links</title>
-<rect width="393" height="246" fill="#72767e"/>
-<rect width="393" height="0" fill="#509c4c"/>
-<rect width="393" height="246" fill="url(#grid3)"/>
+<rect width="392" height="246" fill="#72767e"/>
+<rect width="392" height="0" fill="#509c4c"/>
+<rect width="392" height="246" fill="url(#grid3)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Text</text>
 </g>
 <g transform="translate(27 582)">
 <title>Viewport · Complete · 100.00% (1/1) · 292 links</title>
-<rect width="393" height="216" fill="#72767e"/>
-<rect width="393" height="216" fill="#509c4c"/>
-<rect width="393" height="216" fill="url(#grid3)"/>
+<rect width="392" height="216" fill="#72767e"/>
+<rect width="392" height="216" fill="#509c4c"/>
+<rect width="392" height="216" fill="url(#grid3)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Viewport</text>
 </g>
-<g transform="translate(424 332)">
+<g transform="translate(423 332)">
 <title>Workspace · Active · 0.00% (0/1) · 208 links</title>
-<rect width="234" height="258" fill="#72767e"/>
+<rect width="234" height="257" fill="#72767e"/>
 <rect width="234" height="0" fill="#509c4c"/>
-<rect width="234" height="258" fill="url(#grid5)"/>
+<rect width="234" height="257" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Workspace</text>
 </g>
-<g transform="translate(662 332)">
+<g transform="translate(661 332)">
 <title>Paint · Active · 93.33% (14/15) · 171 links</title>
-<rect width="191" height="258" fill="#72767e"/>
-<rect width="191" height="241" fill="#509c4c"/>
-<rect width="191" height="258" fill="url(#grid5)"/>
+<rect width="192" height="257" fill="#72767e"/>
+<rect width="192" height="240" fill="#509c4c"/>
+<rect width="192" height="257" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Paint</text>
 </g>
-<g transform="translate(424 594)">
-<title>Clipboard · Active · 0.00% (0/1) · 52 links</title>
-<rect width="214" height="67" fill="#72767e"/>
-<rect width="214" height="0" fill="#509c4c"/>
-<rect width="214" height="67" fill="url(#grid5)"/>
+<g transform="translate(423 593)">
+<title>Clipboard · Active · 0.00% (0/1) · 53 links</title>
+<rect width="215" height="68" fill="#72767e"/>
+<rect width="215" height="0" fill="#509c4c"/>
+<rect width="215" height="68" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Clipboard</text>
 </g>
-<g transform="translate(424 665)">
+<g transform="translate(423 665)">
 <title>Layout · Active · 0.00% (0/1) · 43 links</title>
-<rect width="214" height="64" fill="#72767e"/>
-<rect width="214" height="0" fill="#509c4c"/>
-<rect width="214" height="64" fill="url(#grid5)"/>
+<rect width="215" height="64" fill="#72767e"/>
+<rect width="215" height="0" fill="#509c4c"/>
+<rect width="215" height="64" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Layout</text>
 </g>
-<g transform="translate(424 733)">
+<g transform="translate(423 733)">
 <title>Authoring · Planned · 80.00% (4/5) · 27 links</title>
-<rect width="214" height="65" fill="#72767e"/>
-<rect width="214" height="52" fill="#509c4c"/>
-<rect width="214" height="65" fill="url(#grid5)"/>
+<rect width="215" height="65" fill="#72767e"/>
+<rect width="215" height="52" fill="#509c4c"/>
+<rect width="215" height="65" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Authoring</text>
 </g>
-<g transform="translate(642 594)">
+<g transform="translate(642 593)">
 <title>Vectors · Active · 0.00% (0/1) · 21 links</title>
-<rect width="211" height="65" fill="#72767e"/>
+<rect width="211" height="66" fill="#72767e"/>
 <rect width="211" height="0" fill="#509c4c"/>
-<rect width="211" height="65" fill="url(#grid5)"/>
+<rect width="211" height="66" fill="url(#grid5)"/>
 <text x="7" y="25" font-size="20" paint-order="stroke" stroke="#0e1117" stroke-width="4" stroke-linejoin="round" font-weight="600">Vectors</text>
 </g>
 <g transform="translate(642 663)">
