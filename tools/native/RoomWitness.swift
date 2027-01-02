@@ -26,6 +26,7 @@ extension Board {
   func testSaveURL(_ completion: @escaping (URL?) -> Void) {
     if !trial.hasPrefix("native-rooms-interop") && !["native-room-copy.fig", "native-presence-copy.fig",
          "native-drag-delete.jam", "native-drop.jam", "native-drop-undo.jam",
+         "native-group-drop.jam", "native-group-undo.jam", "native-group-redo.jam",
          "native-comments-copy.fig", "native-replies-copy.fig", "native-resolution-seed.fig",
          "native-resolution-resolved.fig", "native-resolution-copy.fig",
          "native-pin-threads-copy.fig", "peer-pin-threads-copy.fig",
@@ -2415,16 +2416,7 @@ extension Board {
     }
     print("PASS peer deletion retired the native drag before release and preserved both Undo stacks")
 
-    func expectPosition(_ x: CGFloat, _ y: CGFloat, save name: String? = nil) async throws {
-      try await untilRoom("Both guests expected the drag target at \(x), \(y)") {
-        let seen: Snapshot = try await owner.request(["op": "automationSnapshot"])
-        guard !busy, let state else { return false }
-        return [state, seen].allSatisfy { snapshot in
-          snapshot.rows.count == 1 && snapshot.rows.first?.id == id &&
-            snapshot.rows.first?.x == x && snapshot.rows.first?.y == y
-        }
-      }
-      guard let name else { return }
+    func saveDragCopies(_ name: String) async throws {
       Self.roomSaveName = "native-\(name).jam"
       saveCopy()
       try await untilRoom("Native move copy did not save") {
@@ -2436,6 +2428,17 @@ extension Board {
       defer { owner.scopedFiles.revoke(file.id) }
       let _: Snapshot = try await owner.request(["op": "scopedSave", "id": file.id, "roomId": shared.id,
                                                  "revision": seen.revision, "visit": seen.visit])
+    }
+    func expectPosition(_ x: CGFloat, _ y: CGFloat, save name: String? = nil) async throws {
+      try await untilRoom("Both guests expected the drag target at \(x), \(y)") {
+        let seen: Snapshot = try await owner.request(["op": "automationSnapshot"])
+        guard !busy, let state else { return false }
+        return [state, seen].allSatisfy { snapshot in
+          snapshot.rows.count == 1 && snapshot.rows.first?.id == id &&
+            snapshot.rows.first?.x == x && snapshot.rows.first?.y == y
+        }
+      }
+      if let name { try await saveDragCopies(name) }
     }
     apply(["kind": "select", "ids": [id]])
     try await untilRoom("Restored layer was not selected") {
@@ -2463,6 +2466,107 @@ extension Board {
     apply(["kind": "redo"])
     try await expectPosition(75, 80)
     print("PASS native drop after peer move preserved both positions through Undo and Redo")
+
+    apply(["kind": "undo"])
+    try await expectPosition(20, 115)
+    _ = try await edit(["kind": "undo"])
+    try await expectPosition(40, 30)
+    apply(["kind": "create", "name": "Local Undo witness", "x": 180, "y": 30, "width": 50, "height": 40])
+    try await untilRoom("Missing native group witness") {
+      let seen: Snapshot = try await owner.request(["op": "automationSnapshot"])
+      return !busy && state?.rows.count == 2 && seen.rows.count == 2
+    }
+    guard let other = state?.rows.last?.id, other != id else { throw Failure("Missing second group layer") }
+    let ids = [id, other]
+    func expectGroup(_ a: CGPoint, _ b: CGPoint, save name: String? = nil) async throws {
+      try await untilRoom("Both guests expected group at \(a), \(b)") {
+        let seen: Snapshot = try await owner.request(["op": "automationSnapshot"])
+        guard !busy, let state else { return false }
+        return [state, seen].allSatisfy { snapshot in
+          snapshot.rows.map(\.id) == ids && snapshot.rows.map { CGPoint(x: $0.x, y: $0.y) } == [a, b]
+        }
+      }
+      if let name { try await saveDragCopies(name) }
+    }
+    let originalA = CGPoint(x: 40, y: 30), originalB = CGPoint(x: 180, y: 30)
+    let peerA = CGPoint(x: 20, y: 115), landedA = CGPoint(x: 75, y: 80), landedB = CGPoint(x: 215, y: 80)
+    apply(["kind": "select", "ids": ids])
+    try await untilRoom("Native group was not selected") {
+      !busy && state?.selection == ids && !automationRefreshes.contains(active)
+    }
+    layoutSubtreeIfNeeded()
+    let groupCanvas = panes.first ?? singlePane
+    let groupPress = CGPoint(x: groupCanvas.origin.x + 80 * groupCanvas.scale,
+                             y: groupCanvas.origin.y + 60 * groupCanvas.scale)
+    let groupDrop = CGPoint(x: groupPress.x + 35 * groupCanvas.scale, y: groupPress.y + 50 * groupCanvas.scale)
+    try roomMouse(.leftMouseDown, at: groupPress)
+    try roomMouse(.leftMouseDragged, at: groupDrop, modifiers: .control)
+    guard let heldGroup = preview, let groupStart = state, moveTarget?.id == id, movable == ids,
+          heldGroup.origin == landedA else { throw Failure("Missing native group preview") }
+    _ = try await edit(["kind": "move", "id": id, "x": peerA.x, "y": peerA.y])
+    try await untilRoom("Peer move did not reach the held group") { automationRefreshes.contains(active) }
+    guard preview == heldGroup, start != nil, movable == ids, state?.selection == ids,
+          state?.revision == groupStart.revision else { throw Failure("Peer move displaced the group preview") }
+    try roomMouse(.leftMouseUp, at: groupDrop, modifiers: .control)
+    try await expectGroup(landedA, landedB, save: "group-drop")
+    guard state?.selection == ids, state?.revision == groupStart.revision + 2 else {
+      throw Failure("Unexpected native group drop state")
+    }
+    apply(["kind": "undo"])
+    try await expectGroup(peerA, originalB, save: "group-undo")
+    _ = try await edit(["kind": "undo"])
+    try await expectGroup(originalA, originalB)
+    _ = try await edit(["kind": "redo"])
+    try await expectGroup(peerA, originalB)
+    apply(["kind": "redo"])
+    try await expectGroup(landedA, landedB, save: "group-redo")
+    print("PASS native group drop kept both absolute landings and preserved peer history through Undo and Redo")
+
+    try button("room-leave").performClick(nil)
+    try await untilRoom("Native guest did not leave the drag fixture") { !busy && room == nil }
+    let mixed = Engine()
+    defer { mixed.close() }
+    try await mixed.start()
+    let fixture = folder.appendingPathComponent("Locked group.jam")
+    let mixedBoard: Snapshot = try await mixed.request(["op": "open", "name": fixture.lastPathComponent,
+      "data": Data(contentsOf: fixture).base64EncodedString()])
+    let mixedIDs = mixedBoard.rows.map(\.id)
+    guard mixedIDs.count == 4, mixedBoard.rows[1].locked == true, mixedBoard.rows[3].hidden == true else {
+      throw Failure("Missing locked or hidden group fixture")
+    }
+    let mixedRoom: RoomStatus = try await mixed.request(["op": "roomAttach", "seed": true])
+    mixed.room = mixedRoom
+    link.stringValue = mixedRoom.link
+    try button("room-join").performClick(nil)
+    try await untilRoom("Native guest did not join the locked group fixture") {
+      !busy && room?.id == mixedRoom.id && state?.rows.map(\.id) == mixedIDs
+    }
+    selectAll(nil)
+    try await untilRoom("Native locked group was not selected") {
+      !busy && state?.selection == mixedIDs && !automationRefreshes.contains(active)
+    }
+    layoutSubtreeIfNeeded()
+    let mixedCanvas = panes.first ?? singlePane
+    let mixedPress = CGPoint(x: mixedCanvas.origin.x + 80 * mixedCanvas.scale, y: mixedCanvas.origin.y + 60 * mixedCanvas.scale)
+    let mixedDrop = CGPoint(x: mixedPress.x + 35 * mixedCanvas.scale, y: mixedPress.y + 50 * mixedCanvas.scale)
+    try roomMouse(.leftMouseDown, at: mixedPress)
+    try roomMouse(.leftMouseDragged, at: mixedDrop, modifiers: .control)
+    guard preview?.origin == landedA, movable == [mixedIDs[0], mixedIDs[2], mixedIDs[3]] else {
+      throw Failure("Missing native movable-subset preview")
+    }
+    let beforeMove: Snapshot = try await mixed.request(["op": "automationSnapshot"])
+    let _: Snapshot = try await mixed.request(["op": "apply", "revision": beforeMove.revision, "visit": beforeMove.visit,
+      "requestId": UUID().uuidString, "intent": ["kind": "move", "id": mixedIDs[0], "x": peerA.x, "y": peerA.y]])
+    try await untilRoom("Peer move did not reach the held movable subset") { automationRefreshes.contains(active) }
+    try roomMouse(.leftMouseUp, at: mixedDrop, modifiers: .control)
+    let expected = [landedA, CGPoint(x: 150, y: 30), CGPoint(x: 275, y: 80), CGPoint(x: 375, y: 80)]
+    try await untilRoom("Native group drop did not move only the movable subset") {
+      let seen: Snapshot = try await mixed.request(["op": "automationSnapshot"])
+      guard !busy, let state, state.selection == mixedIDs else { return false }
+      return [state, seen].allSatisfy { $0.rows.map { CGPoint(x: $0.x, y: $0.y) } == expected }
+    }
+    print("PASS native room group drop moved the ordered movable subset and left the locked layer unchanged")
+    print("PASS native group drop moved the selected hidden layer")
   }
 
   private func testRoomsComments(replies: Bool = false, resolution: Bool = false) async throws {

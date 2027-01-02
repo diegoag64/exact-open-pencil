@@ -1109,6 +1109,7 @@ def verify_rooms_presence(product, folder, bun, negative, visual_out):
     (folder / "welcome.done").touch()
     fixture = folder / "Presence.fig"
     subprocess.run([bun, "-e", """
+      import { createDocumentGraph } from "@open-pencil/core";
       import { SceneGraph } from "@open-pencil/scene-graph";
       import { figFormat } from "@open-pencil/core/io";
       const graph = new SceneGraph();
@@ -1116,7 +1117,14 @@ def verify_rooms_presence(product, folder, bun, negative, visual_out):
       graph.createNode("RECTANGLE", first.id, { name: "First card", x: 20, y: 20, width: 140, height: 80 });
       graph.createNode("RECTANGLE", second.id, { name: "Review card", x: 20, y: 20, width: 140, height: 80 });
       await Bun.write(process.argv[1], (await figFormat.writeDocument(graph)).data);
-    """, fixture], cwd=SOURCE, check=True)
+      const mixed = createDocumentGraph("board", "light"), page = mixed.getPages()[0].id;
+      const fills = [{ type: "SOLID", color: { r: 0.2, g: 0.4, b: 0.8, a: 1 }, opacity: 1, visible: true }];
+      mixed.createNode("RECTANGLE", page, { name: "First", x: 40, y: 30, width: 80, height: 60, fills });
+      mixed.createNode("RECTANGLE", page, { name: "Locked", x: 150, y: 30, width: 50, height: 40, locked: true, fills });
+      mixed.createNode("RECTANGLE", page, { name: "Last", x: 240, y: 30, width: 50, height: 40, fills });
+      mixed.createNode("RECTANGLE", page, { name: "Hidden", x: 340, y: 30, width: 50, height: 40, visible: false, fills });
+      await Bun.write(process.argv[2], (await figFormat.writeDocument(mixed)).data);
+    """, fixture, folder / "Locked group.jam"], cwd=SOURCE, check=True)
     relay = native_room_relay()
     try:
         environment = json.loads(relay.stdout.readline())
@@ -1133,22 +1141,32 @@ def verify_rooms_presence(product, folder, bun, negative, visual_out):
     assert "PASS native presence cleared and scoped FIG saved without document or history changes" in output, output
     assert "PASS peer deletion retired the native drag before release and preserved both Undo stacks" in output, output
     assert "PASS native drop after peer move preserved both positions through Undo and Redo" in output, output
+    assert "PASS native group drop kept both absolute landings and preserved peer history through Undo and Redo" in output, output
+    assert "PASS native room group drop moved the ordered movable subset and left the locked layer unchanged" in output, output
+    assert "PASS native group drop moved the selected hidden layer" in output, output
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { parseFigFile } from "@open-pencil/core/io/formats/fig";
       for (const [stage, expected] of [
-        ["drag-delete", ["Local Undo witness", 180, 30]],
-        ["drop", ["Drag target", 75, 80]],
-        ["drop-undo", ["Drag target", 20, 115]],
+        ["drag-delete", [["Local Undo witness", 180, 30]]],
+        ["drop", [["Drag target", 75, 80]]],
+        ["drop-undo", [["Drag target", 20, 115]]],
+        ["group-drop", [["Drag target", 75, 80], ["Local Undo witness", 215, 80]]],
+        ["group-undo", [["Drag target", 20, 115], ["Local Undo witness", 180, 30]]],
+        ["group-redo", [["Drag target", 75, 80], ["Local Undo witness", 215, 80]]],
       ]) {
+        const copies = [];
         for (const host of ["native", "peer"]) {
           const file = process.argv[1] + "/" + host + "-" + stage + ".jam";
           const graph = await parseFigFile(await Bun.file(file).arrayBuffer());
           const rows = graph.getChildren(graph.getPages()[0].id);
-          assert.deepEqual(rows.map(({name, x, y}) => [name, x, y]), [expected], file);
+          assert.deepEqual(rows.map(({name, x, y}) => [name, x, y]), expected, file);
+          copies.push(rows.map(({id, name, x, y}) => [id, name, x, y]));
         }
+        if (stage.startsWith("group-")) assert.deepEqual(copies[0], copies[1], stage);
       }
       console.log("PASS native and peer boards after deletion, drop and Undo");
+      console.log("PASS both group layers matched in native and peer copies on drop, Undo and Redo");
     """, folder], cwd=SOURCE, check=True)
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
