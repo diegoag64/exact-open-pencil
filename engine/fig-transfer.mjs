@@ -460,7 +460,7 @@ const paintStyles = [
     keys: new Set([...wirePaintKeys, ...STROKE_LINE_KEYS]) },
 ];
 
-const styleGradients = new Set(["GRADIENT_LINEAR", "GRADIENT_RADIAL"]);
+const styleGradients = new Set(["GRADIENT_LINEAR", "GRADIENT_RADIAL", "GRADIENT_ANGULAR"]);
 
 function stylePaints(fills, keys = wirePaintKeys) {
   if (fills?.length !== 1) throw unsupportedFill();
