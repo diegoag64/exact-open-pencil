@@ -295,9 +295,13 @@ final class AgentChat: NSView, NSTextViewDelegate {
         line(label(turn.state), .secondaryLabelColor)
       }
     }
-    if let move = snapshot.move(on: document)?.intent {
-      line("Preview at X \(NSNumber(value: Double(move.x))), Y \(NSNumber(value: Double(move.y)))",
-           .systemPurple, weight: .medium)
+    if let preview = snapshot.preview(on: document) {
+      func number(_ value: CGFloat) -> NSNumber { NSNumber(value: Double(value)) }
+      if preview.intent.kind == "resize", let bounds = preview.bounds {
+        line("Preview \(number(bounds.width)) × \(number(bounds.height))", .systemPurple, weight: .medium)
+      } else {
+        line("Preview at X \(number(preview.intent.x)), Y \(number(preview.intent.y))", .systemPurple, weight: .medium)
+      }
     }
     guard transcript.string != text.string else { return }
     transcript.textStorage?.setAttributedString(text)

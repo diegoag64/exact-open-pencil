@@ -8,7 +8,7 @@ import { openYjsRoom } from "./yjs-room.mjs";
 import { liveReplies } from "@open-pencil/scene-graph/comments";
 import { darkenForContrast } from "@open-pencil/scene-graph/color";
 import { createAgentHost } from "./agent-host.mjs";
-import { moveDiagnostic } from "./diagnostics-tool.mjs";
+import { editDiagnostic } from "./diagnostics-tool.mjs";
 
 // One worker owns the loaded graph, the editor and its original archive.
 // Queue requests from startup, including while Taffy initializes.
@@ -105,7 +105,8 @@ function attachRoom(module, { roomId, seed, guestName }, port) {
 const roomActions = {
   roomSetGuestName: (room, data) => room.setGuestName(data.name),
   roomSetCursor: (room, data) => room.setCursor(data.point, data.pageId),
-  roomSetViewport: (room, data) => room.setViewport(data.viewport, data.pageId, { localInteraction: false }),
+  roomSetViewport: (room, data) => room.setViewport(data.viewport, data.pageId,
+    { localInteraction: false, selection: data.selection }),
   roomFollowPeer: (room, data) => room.followPeer(data.peerId),
   roomUnfollow: room => room.unfollow(),
   roomSetBackgrounded: (room, data) => room.setBackgrounded(data.backgrounded),
@@ -178,7 +179,7 @@ function attachAgent(module, port) {
     ...views, enqueue,
     ready: module.canRunAutomation,
     publish: state => self.postMessage({ agentState: state }),
-    toolCompleted: outcome => self.postMessage({ agentTool: moveDiagnostic(outcome) }),
+    toolCompleted: outcome => self.postMessage({ agentTool: editDiagnostic(outcome) }),
     changed: () => self.postMessage({ agentChanged: true }),
   });
   agentHost.connect(port);

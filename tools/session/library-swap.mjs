@@ -2,7 +2,7 @@ import { createDocumentGraph, createEditor } from "@open-pencil/core";
 import { figFormat } from "@open-pencil/core/io";
 import { materializeLibraryAsset, publishLibraryInDocument } from "@open-pencil/core/library";
 
-export async function librarySwapFixture({ framed = false, transparent = false } = {}) {
+export async function librarySwapFixture({ framed = false, transparent = false, horizontal = false } = {}) {
   const library = createDocumentGraph("design", "light");
   const [page] = library.getPages();
   const fill = (r, g, b) => [{ type: "SOLID", color: { r, g, b, a: 1 }, opacity: 1, visible: true }];
@@ -51,6 +51,18 @@ export async function librarySwapFixture({ framed = false, transparent = false }
       name: locked ? "Locked frame" : "Editable frame", x: 0, y, width: 208, height: 124, locked,
       fills: fill(1, 1, 1),
     });
+    if (horizontal) {
+      consumer.updateNode(frame.id, {
+        layoutMode: "HORIZONTAL", primaryAxisSizing: control ? "FIXED" : "HUG", counterAxisSizing: "HUG",
+        paddingLeft: 12, paddingRight: 12, paddingTop: 12, paddingBottom: 12, itemSpacing: 12,
+        width: control ? 256 : 200,
+      });
+      consumer.createInstance(componentId, frame.id, { name, x: 12, y: 12 });
+      consumer.createNode(control ? "RECTANGLE" : "ELLIPSE", frame.id, {
+        name: control ? "Fixed marker" : "Marker", x: 168, y: 12, width: 20, height: 100, fills: fill(0.43, 0.23, 0.83),
+      });
+      return;
+    }
     if (name === "Edited card" || (transparent && control)) consumer.createNode("RECTANGLE", frame.id, {
       name: control ? "Backing" : "Behind", x: 2, y: 32, width: 68, height: 70, fills: fill(1, 0, 0),
     });
@@ -68,7 +80,7 @@ export async function librarySwapFixture({ framed = false, transparent = false }
   place(target, "Edited card", 0);
   place(target, "Inherited card", framed ? 156 : 120, true);
   consumer.createNode("COMPONENT", target.id, {
-    ...mark, name: "Local", x: 240, y: 34, fills: fill(0.92, 0.26, 0.06),
+    ...mark, name: "Local", x: horizontal ? 280 : 240, y: 34, fills: fill(0.92, 0.26, 0.06),
   });
   const later = consumer.addPage("Later");
   const container = framed ? consumer.createNode("FRAME", later.id, { name: "Outer", width: 240, height: 160 }) : later;
@@ -83,7 +95,8 @@ export async function librarySwapFixture({ framed = false, transparent = false }
 }
 
 if (import.meta.main) {
-  const { consumer, publication } = await librarySwapFixture({ framed: process.argv[3] === "framed" });
+  const horizontal = process.argv[3] === "horizontal";
+  const { consumer, publication } = await librarySwapFixture({ framed: horizontal || process.argv[3] === "framed", horizontal });
   await Bun.write(process.argv[1], consumer);
   await Bun.write(process.argv[2], publication);
   if (process.argv[4]) {

@@ -20,7 +20,7 @@ import { donate } from "@/app/donation";
 const { diagnosticsEnabled, usageEnabled, diagnosticsRetention } = useDiagnosticsSettings();
 
 export { recordChatCompleted, recordChatFailed, recordChatStopped, recordToolCompleted } from "@/app/diagnostics/events/ai";
-export { moveDiagnostic } from "diagnostics-tool";
+export { editDiagnostic } from "diagnostics-tool";
 export { recordPreparationOutcome, recordRuntimeError } from "@/app/diagnostics";
 export { diagnosticErrorDetails } from "@/app/diagnostics/error";
 export { diagnostics, diagnosticsEnabled, recordDocumentFailure };

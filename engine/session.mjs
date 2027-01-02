@@ -78,7 +78,8 @@ export function plainFrame(frame) {
 export function frameLibraryInstance(graph, node, page) {
   if (node.type !== "INSTANCE" || node.isMask || node.internalOnly || isTransformed(node)) return false;
   const frame = graph.getNode(node.parentId);
-  return frame?.type === "FRAME" && frame.parentId === page && frame.layoutMode === "NONE" &&
+  return frame?.type === "FRAME" && frame.parentId === page &&
+    (frame.layoutMode === "NONE" || frame.layoutMode === "HORIZONTAL") &&
     !frame.isMask && !frame.internalOnly && !isTransformed(frame) && !!libraryIdentityForComponent(graph, node.componentId);
 }
 
@@ -845,9 +846,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   let vector = createVectorController(editor);
   let firstPage = editor.state.currentPageId;
   let history = editor.undo;
-  // A move-only attachment can reverse its own moves, never a step that
-  // predates its grant or contains another writer's unrestricted changes.
-  const moveOwners = new WeakMap();
+  // Scoped attachments can reverse only the geometry steps they created.
+  const geometryOwners = new WeakMap();
   // A nested slide is picked in the DECK inspector, independently of canvas selection.
   const slidePicks = new WeakMap();
   const trackedUndoSteps = new WeakMap();
@@ -932,7 +932,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       const parent = graph.getNode(node.parentId);
       if (parent?.parentId === page && plainFrame(parent)) return true;
     }
-    if (selectableFrameShapes.has(node.type) && !node.isMask && plainFrameAncestry(graph, node.parentId, page)) return true;
+    if (selectableFrameShapes.has(node.type) && !node.isMask) {
+      if (plainFrameAncestry(graph, node.parentId, page)) return true;
+      const frame = graph.getNode(node.parentId);
+      if (frame?.layoutMode === "HORIZONTAL" && !node.skew && node.type !== "GROUP" &&
+          graph.getChildren(frame.id).some(child => frameLibraryInstance(graph, child, page))) return true;
+    }
     if (node.type === "RECTANGLE" && rectangleParent(page, node.parentId)) return true;
     // Frame navigation reaches every frame placed in sections, however deep.
     if (frameTypes.has(node.type)) {
@@ -1621,9 +1626,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
 
   function allowed(view, kind) {
     if (local.has(kind) || view.access === "edit") return true;
-    if (view.access !== "move") return false;
-    if (kind === "undo") return moveOwners.get(history.peekUndo()) === view.token;
-    if (kind === "redo") return moveOwners.get(history.peekRedo()) === view.token;
+    if (view.access !== "move" && view.access !== "geometry") return false;
+    if (kind === "resize") return view.access === "geometry";
+    if (kind === "undo") return geometryOwners.get(history.peekUndo()) === view.token;
+    if (kind === "redo") return geometryOwners.get(history.peekRedo()) === view.token;
     return kind === "move" || kind === "batch";
   }
 
@@ -2358,9 +2364,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       if (kind === "slideAddFirst") slidePicks.set(step, { redo: created });
       if (kind === "slideDelete") slidePicks.set(step, { undo: id, redo: pickedSlide });
       if (kind === "slideResize" || (kind === "slideMoveRow" && pickedSlide)) slidePicks.set(step, { undo: id, redo: id });
-      if ((kind === "move" || kind === "batch") && step &&
+      if ((kind === "move" || kind === "batch" || kind === "resize") && step &&
           (!gesturedMove || step.coalesceKey === moveGesture.key)) {
-        moveOwners.set(step, view.token);
+        geometryOwners.set(step, view.token);
       }
       if (variableEdits.has(kind) && kind !== "variableDuplicate" && kind !== "variableReorder" &&
           !variableTokenEdits.has(kind)) variableEntries.add(history.peekUndo());
@@ -2473,7 +2479,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
 
   function attach(id, access = "edit") {
     assertReadable();
-    if (closed || !key(id) || views.has(id) || !["edit", "move", "read"].includes(access)) {
+    if (closed || !key(id) || views.has(id) || !["edit", "geometry", "move", "read"].includes(access)) {
       throw new Error("invalid attachment");
     }
     const view = {
@@ -2506,7 +2512,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     function ownsSteps(kind, ids) {
       return active() && ids.length > 0 && ids.every((id, index) => {
         const step = historyStep(kind, kind === "undo" ? ids.length - 1 - index : index);
-        return step && step.id === id && (access === "edit" || moveOwners.get(step) === view.token);
+        return step && step.id === id && (access === "edit" || geometryOwners.get(step) === view.token);
       });
     }
     function applySteps(kind, ids) {
@@ -2525,6 +2531,12 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       redoSteps: ids => applySteps("redo", ids),
       apply: (message, renderContext) => apply(view, message, undefined, renderContext),
       canMove: id => active() && !specWork && allowed(view, "move") && !moveError(view.page, id, view.selection),
+      cardPosition(id) {
+        if (!active() || specWork || !allowed(view, "resize")) return null;
+        const node = graph.getNode(id);
+        if (!resizableLayer(node, view.page) || !["RECTANGLE", "FRAME"].includes(node.type)) return null;
+        return { x: node.x, y: node.y };
+      },
       undoStep: () => active() ? history.peekUndo()?.id : undefined,
       trackUndoStep(id) {
         const step = active() && history.peekUndo();

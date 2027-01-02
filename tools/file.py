@@ -276,6 +276,10 @@ roster["drawing-view"].view = class extends Workspace {
     window.testAttachAgent = (id, port) => this.attachAgentPort(id, port);
     window.testAgentControl = (id, action, prompt) => this.agentControl(id, action, prompt);
     window.testAgentState = id => this.tabs.get(id)?.agent;
+    window.testAgentBox = id => {
+      const { x, y, width, height } = this.tabs.get(id).state.rows[0];
+      return [x, y, width, height];
+    };
     window.testAutomationProjection = id => {
       const { revision, undo, redo, rows } = this.tabs.get(id).state;
       return { revision, undo, redo, rows: rows.map(({ id, x, y }) => ({ id, x, y })) };
@@ -891,6 +895,9 @@ def verify(dist, bun, native=None, *, viewport=False, paint=False, aurora_photo=
         subprocess.run([bun, "-e", (ROOT / "tools/session/library-swap.mjs").read_text(),
                         str(capture / "framed-swap.fig"), str(capture / "framed-v2.fig"), "framed",
                         str(capture / "framed-clear.fig")], cwd=SOURCE, check=True)
+        subprocess.run([bun, "-e", (ROOT / "tools/session/library-swap.mjs").read_text(),
+                        str(capture / "horizontal-swap.fig"), str(capture / "horizontal-v2.fig"), "horizontal"],
+                       cwd=SOURCE, check=True)
         text_fixture = (ROOT / "tools/session/component-text.mjs").read_text()
         subprocess.run([bun, "-e", text_fixture, "", str(capture / "bound-text.fig")], cwd=SOURCE, check=True)
         subprocess.run([bun, "-e", text_fixture, "", str(capture / "link-text.fig"), "unlinked"], cwd=SOURCE, check=True)
