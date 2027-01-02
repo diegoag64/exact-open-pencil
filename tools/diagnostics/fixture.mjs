@@ -8,7 +8,7 @@ import { recordDiagnostic } from "@/app/diagnostics/recorder";
 import { useRecentDiagnostics } from "@/app/diagnostics/settings/recent";
 import { summarizeDiagnosticEvent } from "@/app/diagnostics/summary";
 import { scrubDiagnosticText } from "@/app/diagnostics/scrub";
-import { openReportDialog, REPORTS_ENABLED } from "@/app/reports/state";
+import { openReportDialog, reportDialogOpen, REPORTS_ENABLED } from "@/app/reports/state";
 import { useReportDialog } from "@/app/reports/dialog";
 import { offerUsageStatsPrompt, setUsageStatsConsent, trackDocumentFormat, usageStatsPrompt } from "@/app/telemetry";
 import { resolveUsageStatsQuestion } from "@/app/telemetry/consent";
@@ -147,6 +147,10 @@ export function disablePing() {
 }
 
 const dialog = useReportDialog();
+export function cancelReport() {
+  reportDialogOpen.value = false;
+}
+
 export async function preview() {
   openReportDialog();
   await nextTick();
