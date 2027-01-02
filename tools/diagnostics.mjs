@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { checkReferenceChat, exerciseChat } from "./diagnostics/chat.mjs";
-import { checkReferenceDocuments, exerciseDocuments, referenceExportReport } from "./diagnostics/documents.mjs";
+import { checkReferenceDocuments, exerciseDocuments, exerciseImportReport, referenceDocumentReport } from "./diagnostics/documents.mjs";
 import { checkReferencePreparations, exercisePreparations } from "./diagnostics/preparation.mjs";
 import { checkReferenceReport, exerciseReport } from "./diagnostics/report.mjs";
 import { exerciseRuntime, exerciseWorkspace, longEvent, mixedEvents, runtimeBurst, checkRuntime } from "./diagnostics/workspace.mjs";
@@ -336,7 +336,8 @@ for (const engine of [chromium, webkit]) {
     console.log(engine.name(), browser.version());
     const report = await localPage(browser, release);
     const draft = await checkReferenceReport(report.page);
-    const exportReport = await referenceExportReport(report.page);
+    const exportReport = await referenceDocumentReport(report.page, "export");
+    const importReport = await referenceDocumentReport(report.page, "import");
     assert.deepEqual(report.requests, []);
     assert.deepEqual(report.errors, []);
     await report.page.close();
@@ -402,9 +403,20 @@ for (const engine of [chromium, webkit]) {
         await chat.close();
       }
       // WebKit needs a persistent profile for the saved FIG in IndexedDB.
-      const documents = await engine.launchPersistentContext("", {
+      const documentContext = () => engine.launchPersistentContext("", {
         headless: true, serviceWorkers: "block", locale: "en-US", userAgent: browserAgent(engine),
       });
+      const imports = await documentContext();
+      try {
+        const sink = await installSink(imports, publication);
+        await exerciseImportReport(imports, origin, expect, importReport,
+          engine === chromium && process.env.PENCIL_IMPORT_REPORT_PNG);
+        assert.deepEqual(sink, { requests: [], errors: [] });
+        console.log("PASS failed SVG batch, private report, undo, redo, FIG recovery and silent sink");
+      } finally {
+        await imports.close();
+      }
+      const documents = await documentContext();
       try {
         const sink = await installSink(documents, publication);
         await exerciseDocuments(documents, origin, expect, exportReport,
