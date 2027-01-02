@@ -821,7 +821,13 @@ function hitRows(rows, sectionDepth = 0, coverage = false, transformed = false, 
         if (!row.hasPaint) {
           const children = graph.getChildren(n.id)
             .filter(child => child.visible && child.opacity > 0 && !child.isMask && !child.internalOnly)
-            .map(child => ({ id: child.id, name: child.name, ...getAxisAlignedWorldBounds(child, graph) }));
+            .map(child => ({
+              id: child.id, parentId: n.id, name: child.name, nested: true,
+              x: row.x + child.x, y: row.y + child.y, width: child.width, height: child.height,
+            }));
+          // Use the same paint and stroke hit geometry as other coverage
+          // rows, without making instance children selectable.
+          hitRows(children, 0, true, true);
           if (root) row.coverage = children;
           else {
             row.clip = clipsChildren(n);
