@@ -18,6 +18,7 @@ import { scanMessage } from "../node_modules/@open-pencil/fig/src/record-patch/s
 import { normalizeComponentPropertyRecords } from "../node_modules/@open-pencil/fig/src/document/property-records.ts";
 import { assignmentValue } from "../node_modules/@open-pencil/fig/src/instance-overrides/bindings/properties.ts";
 import { createOccurrenceInterpreter } from "../node_modules/@open-pencil/fig/src/instance-overrides/interpret.ts";
+import { readOverrideKey } from "../node_modules/@open-pencil/fig/src/instance-overrides/source-index.ts";
 import { forEachOverrideRecord } from "../node_modules/@open-pencil/fig/src/instance-overrides/types.ts";
 import { recordOwner } from "../node_modules/@open-pencil/core/dist/io/formats/fig/export/patch/owner.js";
 import { guidToString } from "@open-pencil/kiwi/fig/guid";
@@ -45,28 +46,51 @@ export function pendingSwapChoices(graph, parents) {
 
 // Core copies the protected definition's lock onto placed library instances
 // when reading FIG. Only an instance's own lock should block local edits.
-function unlockedInstances(bytes) {
+function placementLocks(bytes) {
   const { nodeChanges } = parseFigBuffer(bytes.buffer, undefined, {
-    NodeChange: ["guid", "type", "phase", "locked"], Message: ["nodeChanges"],
+    NodeChange: ["guid", "type", "phase", "locked", "symbolData", "guidPath", "overrideKey"],
+    SymbolData: ["symbolID", "symbolOverrides"], Message: ["nodeChanges"],
   });
-  const unlocked = new Set();
+  const keys = new Map();
   for (const record of nodeChanges) {
-    if (record.type === "INSTANCE" && record.guid && !record.locked && record.phase !== "REMOVED")
-      unlocked.add(guidToString(record.guid));
+    if (record.type !== "SYMBOL" || !record.guid || record.phase === "REMOVED") continue;
+    const key = readOverrideKey(record.overrideKey);
+    if (key) keys.set(guidToString(record.guid), guidToString(key));
   }
-  return unlocked;
+  const noLocks = [];
+  const placements = new Map();
+  for (const record of nodeChanges) {
+    if (record.type !== "INSTANCE" || !record.guid || record.locked || record.phase === "REMOVED") continue;
+    // Deferred creation precedes Core's recordPropertyClaims. A root lock
+    // can address the original or swapped component by GUID or override key.
+    const source = record.symbolData?.symbolID;
+    const sourceId = source && guidToString(source);
+    let targets;
+    for (const entry of record.symbolData?.symbolOverrides ?? []) {
+      const path = entry.guidPath?.guids;
+      if (!entry.locked || path?.length !== 1) continue;
+      targets ??= [];
+      targets.push(guidToString(path[0]));
+    }
+    if (targets?.includes(sourceId) || targets?.includes(keys.get(sourceId))) continue;
+    placements.set(guidToString(record.guid), targets ?? noLocks);
+  }
+  return placements;
 }
 
 function restoreImportedFields(graph, bytes) {
   const stopGrids = restoreFigGrids(graph, bytes);
-  let unlocked;
+  let placements;
   function restore(node) {
     if (node.type !== "INSTANCE" || !node.locked || node.instanceOverrides.self.has("locked")) return;
     const page = graph.getNode(node.parentId);
-    if (page?.type !== "CANVAS" || page.internalOnly || !graph.getNode(node.componentId)?.locked ||
+    const component = graph.getNode(node.componentId);
+    if (page?.type !== "CANVAS" || page.internalOnly || !component?.locked ||
         !libraryIdentityForComponent(graph, node.componentId)) return;
-    unlocked ??= unlockedInstances(bytes);
-    if (unlocked.has(node.source.id || node.id)) node.locked = false;
+    placements ??= placementLocks(bytes);
+    const targets = placements.get(node.source.id || node.id);
+    if (targets && !targets.includes(component.source.id || component.id) && !targets.includes(component.overrideKey))
+      node.locked = false;
   }
   for (const page of graph.getPages()) {
     for (const node of graph.getChildren(page.id)) restore(node);

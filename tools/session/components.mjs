@@ -3326,9 +3326,34 @@ async function librarySwapCase(equal, ids, send) {
   }
 }
 
+async function checkDeferredLibraryLock(equal, consumer) {
+  const { openArchive } = await import("../../engine/archive.mjs");
+  const buffer = consumer.slice().buffer;
+  const { nodeChanges, thumbnailPNG, metaJSON } = parseFigBuffer(buffer);
+  const { guid, symbolData } = nodeChanges.find(record => record.name === "Later card");
+  // A root symbol override can be the only saved lock on the instance.
+  symbolData.symbolOverrides[0].locked = true;
+  const fields = [{ guid, set: { symbolData }, unset: [] }];
+  const data = await readStreamBytes(patchFigArchive(buffer,
+    { fields, records: [], blobs: [], removed: [], replaceVariables: false }, { thumbnailPNG, metaJSON, images: [] }));
+  const file = await openArchive(data);
+  try {
+    const [, later] = file.graph.getPages();
+    equal(file.pending(later.id), true);
+    file.load(later.id);
+    for (const design of [await parseFigFile(data), file.graph]) {
+      const [card] = design.getChildren(later.id);
+      equal([card.locked, card.instanceOverrides.self.get("locked")], [true, true]);
+    }
+  } finally {
+    file.close();
+  }
+}
+
 async function librarySwapUpdateCase(equal, send) {
   const { openArchive } = await import("../../engine/archive.mjs");
   const { consumer, publication } = await librarySwapFixture();
+  await checkDeferredLibraryLock(equal, consumer);
   const revision = await readPublishedLibraryRevision(await parseFigFile(publication));
   const reference = await parseFigFile(consumer);
   const editor = createEditor({ graph: reference });
