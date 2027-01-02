@@ -165,8 +165,9 @@ async function checkConversation(page, panel) {
   const more = card.getByRole("button", { name: "More actions" });
   const dialog = page.getByRole("alertdialog", { name: "Delete comment?" });
   const cancel = dialog.getByRole("button", { name: "Cancel" });
-  async function askDelete() {
-    await more.click();
+  async function askDelete(pinSource) {
+    if (pinSource) await pinSource.click({ button: "right" });
+    else await more.click();
     await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
     await expect(dialog).toHaveAccessibleDescription(
       "This removes the comment and all of its replies for everyone.");
@@ -739,6 +740,55 @@ async function checkConversation(page, panel) {
   await expect(show).toBeChecked();
   assert.deepEqual(await snapshot(), { ...beforeMenu, revision: beforeMenu.revision + 6 });
   console.error("PASS browser pin Copy text kept exact bodies, focus and drafts through peer changes");
+
+  async function deletePin(actor, target, replyText, pageText, before) {
+    const title = target.author + ": " + target.text;
+    const stage = "menu-delete-" + actor;
+    await action(title).press("Enter");
+    await expect(draft).toBeFocused();
+    await expect(draft).toHaveValue(replyText);
+    await expect.poll(snapshot).toEqual(before);
+    await askDelete(pin);
+    if (actor === "browser") {
+      await page.screenshot({ path: join(witness, "browser-menu-delete-prompt.png") });
+      await cancel.click();
+    } else {
+      await page.keyboard.press("Escape");
+    }
+    await expect(dialog).toHaveCount(0);
+    await expect(pin).toBeFocused();
+    await expect(pin).toHaveAttribute("aria-expanded", "true");
+    await expect(card).toHaveAccessibleName(title);
+    await expect(draft).toHaveValue(replyText);
+    await expect(rows).toHaveCount(target.replies.length);
+    assert.equal(await page.evaluate(() => workspace.tabs.get(workspace.active).room.drafts.get(
+      workspace.roomDraftKey())), pageText);
+    assert.deepEqual(await snapshot(), before, "Pin dismissal edited the document or view");
+    await save(stage + "-cancel", true);
+
+    await askDelete(pin);
+    await writeMarker("browser-" + stage + "-pending.txt");
+    await waitForMarker("native-" + stage + "-pending.txt");
+    if (actor === "browser") await dialog.getByRole("button", { name: "Delete", exact: true }).press("Space");
+    const remaining = before.comments.filter(entry => entry.id !== target.id);
+    const after = { ...before, revision: before.revision + 1, dirty: true, comments: remaining };
+    await expect.poll(snapshot, { message: stage, timeout }).toEqual(after);
+    await expect(dialog).toHaveCount(0);
+    await expect(card).toHaveCount(0);
+    await expect(pin).toHaveCount(0);
+    await expect(page.locator("canvas[tabindex]:visible")).toBeFocused();
+    await share.click();
+    await expect(pageDraft).toHaveValue(pageText);
+    await expect(show).toBeChecked();
+    await checkOrder("newest", remaining, after);
+    await save(stage, true);
+  }
+  await deletePin("browser", updated, "Browser layer reply", "Keep browser draft", { ...beforeMenu, revision });
+  await deletePin("native", folio, "Browser folio reply", "Keep folio draft", {
+    ...beforeMenu, revision, comments: [folio], page: folio.pageId, visit: beforeMenu.visit + 1,
+    cameras: [{ x: folio.x, y: folio.y, zoom: 1.25 }],
+  });
+  console.error("PASS browser pin Delete kept drafts on Cancel and Escape and cleared both pending prompts");
 }
 
 const server = createServer(serveWorkspace);
