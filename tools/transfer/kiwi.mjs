@@ -4091,6 +4091,11 @@ for (const gradient of [
     initial: { m00: 0, m01: 1, m02: 0, m10: -1, m11: 0, m12: 1 },
     edited: { m00: 0, m01: -1, m02: 1, m10: 1, m11: 0, m12: 0 },
   },
+  {
+    type: "GRADIENT_DIAMOND",
+    initial: { m00: 1, m01: 0, m02: 0, m10: 0, m11: 1, m12: 0 },
+    edited: { m00: 1, m01: 1, m02: -0.5, m10: 0, m11: 1, m12: 0 },
+  },
 ]) {
   await localFillStyle({ gradient });
   await localFillStyle({ gradient, line: insideLine });

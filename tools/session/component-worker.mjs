@@ -72,6 +72,23 @@ try {
     };
     const instance = async id => [layer(id).componentId, await painted(id)];
     try {
+      for (const visited of [false, true]) {
+        start();
+        await send("open", { name: "wide.fig", data: await (await fetch("/wide-consumer.fig")).arrayBuffer() });
+        if (visited) {
+          await send("nextPage");
+          await send("previousPage");
+        }
+        const { library } = await send("inspectLibrary", { data: await (await fetch("/wide-v2.fig")).arrayBuffer() });
+        const update = await ask("apply", { intent: {
+          kind: "libraryUpdate", libraryId: library.libraryId, revisionId: library.revisionId,
+          assetKeys: ["card"], expectedRevisionId: library.expectedRevisionId,
+        } });
+        if (update.result) state = update.result;
+        await send("nextPage");
+        if (update.error !== "Unsupported page contents" || state.revision !== 0 || state.rows[1].width !== 8180)
+          throw Error("Oversized library update changed Later");
+      }
       const bindingBounds = [];
       const fixtures = {
         link: "visibility-bind", detach: "visibility-unbind", move: "visibility-move",

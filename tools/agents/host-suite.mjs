@@ -128,6 +128,76 @@ async function check(action) {
 }
 
 await check(async () => {
+  const f = fixture(), agent = f.connect();
+  const parent = f.graph.createNode("FRAME", f.first, { x: 80, y: 60, width: 300, height: 200 });
+  const child = f.graph.createNode("FRAME", parent.id, { x: 10, y: 30, width: 50, height: 50 });
+  const horizontal = { kind: "move", id: child.id, x: 20 };
+  const vertical = { kind: "move", id: child.id, y: 40 };
+  function position() {
+    const point = f.graph.getAbsolutePosition(child.id);
+    return [f.canvas.sync(-1).revision, child.x, child.y, point.x, point.y];
+  }
+  await f.host.control("send", "Move one axis at a time");
+  const turn = await agent.turn();
+  turn.preview("vertical", vertical);
+  await until(() => f.turns()[0].calls.length, "vertical preview");
+  assert.deepEqual(f.state.published.preview?.intent, { ...vertical, x: 10 });
+  assert.deepEqual(position(), [1, 10, 30, 90, 90]);
+  turn.commit("horizontal", horizontal);
+  await until(() => f.turns()[0].calls.length === 2, "horizontal commit");
+  assert.equal(f.state.published.preview, null);
+  assert.deepEqual(position(), [2, 20, 30, 100, 90]);
+  turn.commit("vertical", vertical);
+  turn.commit("horizontal", horizontal);
+  turn.done();
+  await f.settled(1, "two axes");
+  assert.deepEqual(f.turns(), [{ state: "completed", calls: ["committed", "committed"] }]);
+  assert.deepEqual(position(), [3, 20, 40, 100, 100]);
+  assert.equal(f.state.tools.length, 2);
+  await f.host.control("undo");
+  assert.deepEqual(position(), [5, 10, 30, 90, 90]);
+  await f.host.control("restore");
+  assert.deepEqual(position(), [7, 20, 40, 100, 100]);
+});
+
+await check(async () => {
+  const f = fixture("geometry"), agent = f.connect();
+  const move = { kind: "move", id: f.id };
+  await f.host.control("send", "Move X");
+  const turn = await agent.turn();
+  turn.preview("x", { ...move, x: 100 });
+  await until(() => f.turns()[0].calls.length, "horizontal preview");
+  assert.deepEqual(f.state.published.preview?.intent, { ...move, x: 100, y: 0 });
+  f.canvas.apply(f.canvas.request({ ...move, x: 15, y: 90 }));
+  turn.preview("x", { ...move, x: 120 });
+  turn.commit("x", { ...move, x: 120 });
+  turn.commit("empty", move);
+  turn.commit("string", { ...move, y: "80" });
+  turn.preview("null", { ...move, x: 0, y: null });
+  await until(() => f.turns()[0].calls.length === 4, "malformed preview");
+  assert.equal(f.state.published.preview, null);
+  assert.equal(f.turns()[0].calls[3], "refused:invalid");
+  turn.commit("null", { ...move, x: 0, y: null });
+  turn.commit("infinite", { ...move, x: Infinity });
+  turn.commit("outside", { ...move, y: -1_000_001 });
+  turn.commit("missing", { ...move, id: "unknown", y: 0 });
+  turn.commit("same", { ...move, y: 90 });
+  turn.commit("zero", { ...move, x: 0 });
+  turn.commit("negative", { ...move, y: -2.5 });
+  turn.commit("zero", { ...move, x: 0, y: -2.5 });
+  await f.settled(1, "stale and conflicting moves");
+  assert.deepEqual(f.turns(), [{ state: "failed", calls: [
+    "refused:stale", "refused:invalid", "refused:invalid", "refused:invalid", "refused:invalid",
+    "refused:invalid", "refused:unknown-layer", "unchanged", "committed", "committed",
+  ] }]);
+  assert.deepEqual(f.state.published.diagnostics, ["call_conflict"]);
+  const card = f.graph.getNode(f.id);
+  assert.deepEqual([card.x, card.y], [0, -2.5]);
+  await f.host.control("undo");
+  assert.deepEqual([card.x, card.y], [15, 90]);
+});
+
+await check(async () => {
   const f = fixture("geometry"), agent = f.connect();
   const resize = { kind: "resize", id: f.id, width: 200, height: 60 };
   function box() {
