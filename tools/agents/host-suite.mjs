@@ -258,13 +258,16 @@ await check(async () => {
   turn.preview("height", { ...resize, height: 60 });
   await until(() => f.turns()[0].calls.length, "oversize preview");
   assert.equal(f.state.published.preview, null);
+  assert.deepEqual(f.turns()[0].calls, ["preview"]);
   turn.commit("height", { ...resize, height: 60 });
+  turn.preview("pending", { ...resize, height: 60 });
   turn.commit("width", { ...resize, width: 4096 });
+  turn.commit("pending", { ...resize, height: 60 });
   turn.commit("width", { ...resize, width: 4096, height: 80 });
   await f.settled(1, "different resize under the same ID");
-  assert.deepEqual(f.turns(), [{ state: "failed", calls: ["refused:invalid", "committed"] }]);
+  assert.deepEqual([frame.width, frame.height], [4096, 60]);
+  assert.deepEqual(f.turns(), [{ state: "failed", calls: ["refused:invalid", "committed", "committed"] }]);
   assert.deepEqual(f.state.published.diagnostics, ["call_conflict"]);
-  assert.deepEqual([frame.width, frame.height], [4096, 80]);
 });
 
 await check(async () => {

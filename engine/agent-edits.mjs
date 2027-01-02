@@ -113,12 +113,15 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     // call in this reply can change the card between preview and commit.
     const resize = tool === "resize";
     const card = resize && intent && view.cardBounds(intent.id);
+    let bounds;
     if (card) {
       const { width = card.width, height = card.height } = intent;
-      intent = validLength(width) && validLength(height)
-        ? { ...intent, x: card.x, y: card.y, width, height } : null;
+      if (validLength(width) && validLength(height)) {
+        bounds = { ...card, width, height };
+        intent = { ...intent, ...bounds };
+      }
     }
-    const eligible = intent && (resize ? !!card : view.canMove(intent.id));
+    const eligible = resize ? !!bounds : intent && view.canMove(intent.id);
     const check = resize ? view.checkResize : view.checkMove;
     const baseRevision = prior?.baseRevision ?? view.sync(-1).revision;
     if (type === "commit" && eligible && check) {
@@ -138,7 +141,8 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
       return { failed: true };
     }
     call.signature = signature;
-    if (!intent || failure) {
+    // A hidden preview can become valid after another call resizes the card.
+    if (!intent || failure || (type === "commit" && card && !bounds)) {
       call.state = "refused";
       call.reason = "invalid";
       return failure ?? { failed: true };
@@ -148,7 +152,7 @@ export function createAgentEdits({ view, resolveCredential, openStream, schedule
     if (type === "preview") {
       call.state = "preview";
       call.preview = eligible ? { intent, revision: call.baseRevision } : null;
-      if (call.preview && resize) call.preview.bounds = { ...card, width: intent.width, height: intent.height };
+      if (bounds) call.preview.bounds = bounds;
       else if (call.preview && view.nestedMoveBounds) call.preview.bounds = view.nestedMoveBounds(intent);
       return;
     }
