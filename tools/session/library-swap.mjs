@@ -44,7 +44,7 @@ export async function librarySwapFixture({ framed = false, transparent = false, 
   const consumer = createDocumentGraph("design", "light");
   const [target] = consumer.getPages();
   const { componentId } = materializeLibraryAsset(consumer, v1, "card");
-  const place = (parent, name, y, control = false) => {
+  const place = (parent, name, y, control = false, placementLocked = false) => {
     const locked = control && !transparent;
     if (!framed) return consumer.createInstance(componentId, parent.id, { name, x: 0, y, locked });
     const frame = consumer.createNode("FRAME", parent.id, {
@@ -57,7 +57,7 @@ export async function librarySwapFixture({ framed = false, transparent = false, 
         paddingLeft: 12, paddingRight: 12, paddingTop: 12, paddingBottom: 12, itemSpacing: 12,
         width: control ? 256 : 200,
       });
-      consumer.createInstance(componentId, frame.id, { name, x: 12, y: 12 });
+      consumer.createInstance(componentId, frame.id, { name, x: 12, y: 12, locked: placementLocked });
       consumer.createNode(control ? "RECTANGLE" : "ELLIPSE", frame.id, {
         name: control ? "Fixed marker" : "Marker", x: 168, y: 12, width: 20, height: 100, fills: fill(0.43, 0.23, 0.83),
       });
@@ -85,6 +85,12 @@ export async function librarySwapFixture({ framed = false, transparent = false, 
   const later = consumer.addPage("Later");
   const container = framed ? consumer.createNode("FRAME", later.id, { name: "Outer", width: 240, height: 160 }) : later;
   place(container, "Later card", 0);
+  if (horizontal) {
+    place(later, "Later editable", 180);
+    place(later, "Later locked", 336, false, true);
+    const other = consumer.addPage("Unrelated");
+    consumer.createNode("RECTANGLE", other.id, { name: "Untouched", width: 24, height: 16 });
+  }
   library.updateNode(card.id, { width: 184, fills: fill(0.4, 0.84, 0.66) });
   library.updateNode(button.id, { width: 120 });
   await publish();
