@@ -54,6 +54,7 @@
 | `0404/web-report-contact` | The local web preview omits blank contact, includes a trimmed valid address and suppresses invalid drafts. Clearing the field removes the address. Cancel, Escape and reload discard it. The diagnostic log and request sink receive no contact. (Step 40) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
 | `0404/native-report-contact` | AppKit previews trimmed optional contact with or without activity. Blank contact is omitted. Malformed or overlong addresses suppress the preview. Cancel, Escape and relaunch discard contact. Local diagnostic storage and the request sink receive no draft. (Step 41) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/web-export-report` | After a failed SVG download, the web report includes only the classified failure as activity. Exclusion removes it. Cancel preserves the unsaved selection. Retry and a fresh export from the reopened FIG produce identical SVGs. The workspace request sink stays silent. (Step 42) | `python3 tools/parity/scratch.py run node tools/diagnostics.mjs --workspace` | holds |
+| `0404/native-export-report` | After an SVG destination conflict the AppKit preview shows only the classified failure as activity. Exclusion removes it. Cancel and retry preserve the dirty selection, history and original destination. Reopening the saved FIG and exporting the layer reproduces the retry SVG. The native request sink stays silent. (Step 43) | `python3 tools/parity/scratch.py run python3 tools/native.py --diagnostics` | holds |
 | `0404/distribution-surfaces` | Standalone embeds and offline shells respect origin, version and consent boundaries without a Cloud account. (Step 3) | — | unmeasured |
 
 ## Implementation
@@ -473,7 +474,12 @@ compares activity with the pinned report builder. Cancel keeps
 the layer selected and the document dirty. Reopening the saved
 FIG after reload and exporting again reproduces the retry SVG.
 
-Next open step (Step 43) is a background AppKit report after a
-failed SVG export. Check that private names and destination details
-stay out of the preview, Cancel preserves the edit and retry leaves
-the original destination intact. Reopen the saved FIG.
+Step 43, [AppKit report after an SVG destination conflict](../evidence/0404.md#step-43-appkit-report-after-an-svg-destination-conflict),
+checks report privacy in the edited window. After Cancel the
+selection exports to a new URL, the existing destination stays
+intact and the saved FIG reproduces the retry SVG on relaunch.
+
+Next open step (Step 44) is a failed web SVG import into a dirty
+design. Check that the report hides the rejected file and the
+existing artwork. Cancel, undo and redo the prior edit, then save
+and reopen the FIG to check for partial imports or lost artwork.
