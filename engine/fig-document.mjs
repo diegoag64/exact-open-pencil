@@ -3740,13 +3740,27 @@ export async function dispatch(message, rasterizer, onProgress, nativeTransfer) 
   }
   if (intent.kind === "placeSelection") {
     const { targets } = intent;
-    const nodes = current.selection.map(id => graph.getNode(id)).filter(node =>
-      node?.parentId === current.page && canNudge(node, current.page));
-    if (current.documentKind !== "board" || current.selection.length < 2 || !nodes.length ||
-        !Array.isArray(targets) || targets.length !== nodes.length || !nodes.every((node, i) =>
-          targets[i]?.id === node.id && Number.isFinite(targets[i].x) && Number.isFinite(targets[i].y)))
+    const { selection } = current;
+    if (current.documentKind !== "board" || selection.length < 2 || !Array.isArray(targets))
       throw Error("Invalid selection placement");
-    intent = { kind: "batch", items: targets.map(({ id, x, y }) => ({ kind: "move", id, x, y })) };
+    const nodes = selection.map(id => graph.getNode(id)).filter(node =>
+      node?.parentId === current.page && canNudge(node, current.page));
+    let cursor = 0;
+    const items = [];
+    for (const target of targets) {
+      const index = selection.indexOf(target?.id, cursor);
+      if (index < 0 || !Number.isFinite(target.x) || !Number.isFinite(target.y))
+        throw Error("Invalid selection placement");
+      const node = graph.getNode(target.id);
+      if (node?.parentId !== current.page || node.locked || node.internalOnly || node.isMask)
+        throw Error("Invalid selection placement");
+      cursor = index + 1;
+      if (canNudge(node, current.page))
+        items.push({ kind: "move", id: target.id, x: target.x, y: target.y });
+    }
+    if (!nodes.length || items.length !== nodes.length || !nodes.every((node, i) => items[i].id === node.id))
+      throw Error("Invalid selection placement");
+    intent = { kind: "batch", items };
   }
   await checkNestedPlacement(current, intent);
   if (intent.kind === "slideResize") {
