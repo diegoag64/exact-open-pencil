@@ -369,10 +369,15 @@ through Kiwi, Cut, Paste, mode changes and FIG reopen. Packaged Chromium
 matches Core at both ends of the layer edge and across the background
 under the translucent fill.
 
-Step 52 will compare two shapes sharing one local solid fill style
-through Kiwi, Paste, a style edit, Undo, Redo and FIG reopen. Check
-both users against pinned Core and refuse unresolved style references
-before changing the selection or clipboard.
+[Step 52 shared solid fill](../evidence/0209.md#step-52) keeps two pasted
+shapes linked to one local style. Updating the style repaints both
+users through Undo, Redo and FIG reopen. Missing references refuse
+Copy, Cut and Paste before selection or clipboard changes.
+
+Step 53 will compare a local solid paint style shared by one fill
+and one stroke with pinned Core. Verify the common link, stroke
+weight and alignment through Kiwi, style edits, history and FIG reopen.
+Refuse missing stroke references atomically.
 
 Next, verify the remaining transfer boundaries below.
 Verify live search, placement and reporting on both hosts when service
