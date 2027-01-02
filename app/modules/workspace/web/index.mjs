@@ -8700,7 +8700,7 @@ class Workspace {
         await this.applyProjection(null, { op: "automationSnapshot" });
         if (!current()) return;
         const movable = selection.filter(id => this.state.rows.some(row => row.id === id &&
-          !row.nested && !row.locked && !row.hidden && (!row.frame || row.movableFrame)));
+          !row.nested && !row.locked && (!row.frame || row.movableFrame)));
         if (movable.length !== targets.length || !movable.every((id, i) => id === targets[i].id)) return;
         intent = { kind: "placeSelection", targets };
       }
@@ -14383,7 +14383,7 @@ class Workspace {
         if (origins.every(row => row && !row.nested)) {
           const { doc, incarnation } = this.state;
           drag.boardGroup = { tab, room: tab.room, doc, incarnation, page: page.page, pane: index, visit,
-            selection: ids, origins: origins.filter(row => !row.hidden).map(row => ({
+            selection: ids, origins: origins.map(row => ({
               id: row.id, x: row.x + positionOffset(row, position, "x"), y: row.y + positionOffset(row, position, "y"),
             })) };
         }

@@ -1122,6 +1122,7 @@ def verify_rooms_presence(product, folder, bun, negative, visual_out):
       mixed.createNode("RECTANGLE", page, { name: "First", x: 40, y: 30, width: 80, height: 60, fills });
       mixed.createNode("RECTANGLE", page, { name: "Locked", x: 150, y: 30, width: 50, height: 40, locked: true, fills });
       mixed.createNode("RECTANGLE", page, { name: "Last", x: 240, y: 30, width: 50, height: 40, fills });
+      mixed.createNode("RECTANGLE", page, { name: "Hidden", x: 340, y: 30, width: 50, height: 40, visible: false, fills });
       await Bun.write(process.argv[2], (await figFormat.writeDocument(mixed)).data);
     """, fixture, folder / "Locked group.jam"], cwd=SOURCE, check=True)
     relay = native_room_relay()
@@ -1142,6 +1143,7 @@ def verify_rooms_presence(product, folder, bun, negative, visual_out):
     assert "PASS native drop after peer move preserved both positions through Undo and Redo" in output, output
     assert "PASS native group drop kept both absolute landings and preserved peer history through Undo and Redo" in output, output
     assert "PASS native room group drop moved the ordered movable subset and left the locked layer unchanged" in output, output
+    assert "PASS native group drop moved the selected hidden layer" in output, output
     subprocess.run([bun, "-e", """
       import assert from "node:assert/strict";
       import { parseFigFile } from "@open-pencil/core/io/formats/fig";

@@ -9332,7 +9332,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
       let locked = Set(candidates.filter { $0.locked == true }.map(\.id))
       movable = moveSelection.filter { !locked.contains($0) }
       if !nested, state.boardMode, room != nil, moveSelection.count > 1 {
-        boardGroupOrigins = Dictionary(uniqueKeysWithValues: candidates.filter { movable.contains($0.id) && $0.hidden != true }
+        boardGroupOrigins = Dictionary(uniqueKeysWithValues: candidates.filter { movable.contains($0.id) }
           .map { ($0.id, CGPoint(x: $0.x, y: $0.y)) })
       }
       movePane = index
@@ -9832,7 +9832,7 @@ final class Board: NSView, NSTextFieldDelegate, NSMenuItemValidation, @MainActor
                 next.activePane == before.activePane, next.selection == selected else { return }
           let currentMovable = selected.filter { id in
             next.rows.contains { $0.id == id && $0.nested != true && $0.locked != true &&
-              $0.hidden != true && ($0.frame != true || $0.movableFrame == true) }
+              ($0.frame != true || $0.movableFrame == true) }
           }
           guard currentMovable == targetIDs else { return }
           try await submit(["kind": "placeSelection", "targets": targets])

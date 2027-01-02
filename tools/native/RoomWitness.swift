@@ -2531,7 +2531,9 @@ extension Board {
     let mixedBoard: Snapshot = try await mixed.request(["op": "open", "name": fixture.lastPathComponent,
       "data": Data(contentsOf: fixture).base64EncodedString()])
     let mixedIDs = mixedBoard.rows.map(\.id)
-    guard mixedIDs.count == 3, mixedBoard.rows[1].locked == true else { throw Failure("Missing locked group fixture") }
+    guard mixedIDs.count == 4, mixedBoard.rows[1].locked == true, mixedBoard.rows[3].hidden == true else {
+      throw Failure("Missing locked or hidden group fixture")
+    }
     let mixedRoom: RoomStatus = try await mixed.request(["op": "roomAttach", "seed": true])
     mixed.room = mixedRoom
     link.stringValue = mixedRoom.link
@@ -2539,7 +2541,7 @@ extension Board {
     try await untilRoom("Native guest did not join the locked group fixture") {
       !busy && room?.id == mixedRoom.id && state?.rows.map(\.id) == mixedIDs
     }
-    apply(["kind": "select", "ids": mixedIDs])
+    selectAll(nil)
     try await untilRoom("Native locked group was not selected") {
       !busy && state?.selection == mixedIDs && !automationRefreshes.contains(active)
     }
@@ -2549,7 +2551,7 @@ extension Board {
     let mixedDrop = CGPoint(x: mixedPress.x + 35 * mixedCanvas.scale, y: mixedPress.y + 50 * mixedCanvas.scale)
     try roomMouse(.leftMouseDown, at: mixedPress)
     try roomMouse(.leftMouseDragged, at: mixedDrop, modifiers: .control)
-    guard preview?.origin == landedA, movable == [mixedIDs[0], mixedIDs[2]] else {
+    guard preview?.origin == landedA, movable == [mixedIDs[0], mixedIDs[2], mixedIDs[3]] else {
       throw Failure("Missing native movable-subset preview")
     }
     let beforeMove: Snapshot = try await mixed.request(["op": "automationSnapshot"])
@@ -2557,13 +2559,14 @@ extension Board {
       "requestId": UUID().uuidString, "intent": ["kind": "move", "id": mixedIDs[0], "x": peerA.x, "y": peerA.y]])
     try await untilRoom("Peer move did not reach the held movable subset") { automationRefreshes.contains(active) }
     try roomMouse(.leftMouseUp, at: mixedDrop, modifiers: .control)
-    let expected = [landedA, CGPoint(x: 150, y: 30), CGPoint(x: 275, y: 80)]
+    let expected = [landedA, CGPoint(x: 150, y: 30), CGPoint(x: 275, y: 80), CGPoint(x: 375, y: 80)]
     try await untilRoom("Native group drop did not move only the movable subset") {
       let seen: Snapshot = try await mixed.request(["op": "automationSnapshot"])
       guard !busy, let state, state.selection == mixedIDs else { return false }
       return [state, seen].allSatisfy { $0.rows.map { CGPoint(x: $0.x, y: $0.y) } == expected }
     }
     print("PASS native room group drop moved the ordered movable subset and left the locked layer unchanged")
+    print("PASS native group drop moved the selected hidden layer")
   }
 
   private func testRoomsComments(replies: Bool = false, resolution: Bool = false) async throws {
