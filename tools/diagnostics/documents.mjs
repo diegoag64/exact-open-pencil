@@ -2,6 +2,23 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { checkFailure, events } from "./workspace.mjs";
 
+export async function referenceExportReport(page) {
+  const report = await page.evaluate(async () => {
+    fixture.cancelReport();
+    await fixture.diagnostics.clear();
+    fixture.recordDocumentFailure({
+      operation: "export", format: "svg", errorName: "SecurityError", errorCode: "18", retryable: null,
+      fileName: "PRIVATE_LAYER.svg", message: "PRIVATE_DESTINATION", stack: "PRIVATE_STACK",
+    });
+    const { preview } = await fixture.preview();
+    fixture.cancelReport();
+    return preview;
+  });
+  assert.equal(report.steps.length, 1);
+  assert.doesNotMatch(JSON.stringify(report), /PRIVATE_|installId|files/);
+  return report;
+}
+
 export async function checkReferenceDocuments(page) {
   const log = await page.evaluate(async () => {
     await fixture.diagnostics.clear();
@@ -32,7 +49,32 @@ async function read(page) {
   return log.filter(event => event.name === "document.operation.failed");
 }
 
-export async function exerciseDocuments(context, origin, expect, capture) {
+async function checkExportReport(page, expect, reference, failure, capture) {
+  const { steps, ...body } = reference;
+  body.version = "0.0.0-exact";
+  // The reference recorder uses a fixed clock. Match the local event's time.
+  const step = { ...steps[0], timestamp: new Date(failure.timestamp).toISOString() };
+  const dialog = page.getByRole("dialog", { name: "Local report preview" });
+  const preview = dialog.getByTestId("report-preview");
+  const open = page.getByRole("button", { name: "Local report preview" });
+  await page.getByTestId("commands").click();
+  await page.getByTestId("palette-settings").click();
+  await open.click();
+  await dialog.getByRole("textbox", { name: "What happened?" }).fill(body.note);
+  await expect(preview).toBeVisible();
+  await expect.poll(async () => JSON.parse(await preview.textContent())).toEqual({ ...body, steps: [step] });
+  assert.doesNotMatch(await dialog.textContent(), /PRIVATE_|appSession|installId/);
+  if (capture) await page.screenshot({ path: capture });
+  await dialog.getByRole("button", { name: "Include recent activity" }).click();
+  await expect.poll(async () => JSON.parse(await preview.textContent())).toEqual(body);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByTestId("report-preview")).toHaveCount(0);
+  await expect(open).toBeFocused();
+  await page.getByTestId("app-settings-done").click();
+  await expect(page.getByTestId("settings")).toBeHidden();
+}
+
+export async function exerciseDocuments(context, origin, expect, reference, capture, reportCapture) {
   const page = await context.newPage();
   await page.goto(origin);
   await page.getByTestId("welcome-skip").click();
@@ -53,7 +95,6 @@ export async function exerciseDocuments(context, origin, expect, capture) {
   };
   const run = page.locator(".run-export");
   const setupExport = async () => {
-    await page.getByRole("button", { name: /rectangle/i }).first().click();
     await page.locator('[data-revision="1"][aria-busy="false"]').waitFor();
     await page.locator(".add-export").click();
     await expect(run).toBeEnabled();
@@ -77,6 +118,7 @@ export async function exerciseDocuments(context, origin, expect, capture) {
     await expect(page.locator("[data-revision]")).toHaveAttribute("data-revision", revision);
   };
   await drop();
+  await page.getByRole("button", { name: /rectangle/i }).first().click();
   await setupExport();
   await failExport();
   assert.equal(await page.evaluate(() => window.inspected), true);
@@ -103,6 +145,17 @@ export async function exerciseDocuments(context, origin, expect, capture) {
   await page.reload();
   await design();
   await drop();
+  const layer = page.locator(".layers button").filter({ hasText: /^PRIVATE_LAYER$/ });
+  await page.getByLabel("Drawing", { exact: true }).evaluate(canvas => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80">' +
+      '<path id="PRIVATE_CONTENT" fill="#e97922" d="M10 65L50 10L90 65Z"/></svg>';
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([svg], "PRIVATE_LAYER.svg", { type: "image/svg+xml" }));
+    const { left, top } = canvas.getBoundingClientRect();
+    canvas.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, composed: true,
+      cancelable: true, clientX: left + 190, clientY: top + 160 }));
+  });
+  await expect(layer).toHaveAttribute("aria-pressed", "true");
   await setupExport();
   await failExport();
   assert.equal(await page.evaluate(() => window.inspected), false);
@@ -147,11 +200,20 @@ export async function exerciseDocuments(context, origin, expect, capture) {
   const failed = await read(page);
   assert.equal(failed.length, 3);
   checkFailure(failed[2], "export", "SecurityError", "18", "svg");
-  const [download] = await Promise.all([page.waitForEvent("download"), run.click()]);
-  assert.match(await readFile(await download.path(), "utf8"), /<svg/);
-  assert.deepEqual(downloads, [download.suggestedFilename()]);
-  assert.doesNotMatch(download.suggestedFilename(), /PRIVATE_/);
+  await checkExportReport(page, expect, reference, failed[2], reportCapture);
+  await expect(page.locator("[data-revision]")).toHaveAttribute("data-dirty", "true");
+  await expect(layer).toHaveAttribute("aria-pressed", "true");
+  const exportSvg = async () => {
+    const [download] = await Promise.all([page.waitForEvent("download"), run.click()]);
+    return readFile(await download.path(), "utf8");
+  };
+  const svg = await exportSvg();
+  assert.match(svg, /<svg/);
+  assert.match(svg, /<path\b/);
+  assert.match(svg, /#e97922/i);
+  assert.deepEqual(downloads, ["PRIVATE_LAYER.svg"]);
   await expect(page.locator("[data-revision]")).toHaveAttribute("data-revision", revision);
+  await expect(page.locator("[data-revision]")).toHaveAttribute("data-dirty", "true");
   assert.deepEqual(await read(page), failed);
   await expect(rows).toHaveCount(3);
   await rows.first().press("Enter");
@@ -160,4 +222,18 @@ export async function exerciseDocuments(context, origin, expect, capture) {
     await fields.evaluate(element => element.scrollIntoView({ block: "center" }));
     await settings.screenshot({ path: capture });
   }
+  await page.getByTestId("save").click();
+  await page.locator('[data-dirty="false"][aria-busy="false"]').waitFor();
+  await page.getByTestId("close").click();
+  await page.getByTestId("recent-1").waitFor();
+  await page.reload();
+  await page.getByTestId("recent-1").click();
+  await expect(layer).toBeVisible();
+  await expect(page.locator(".layers button").filter({ hasText: /^PRIVATE_CONTENT$/ })).toBeVisible();
+  await layer.click();
+  await expect(format).toHaveValue("svg");
+  assert.equal(await exportSvg(), svg);
+  assert.deepEqual(downloads, ["PRIVATE_LAYER.svg", "PRIVATE_LAYER.svg"]);
+  assert.deepEqual(await read(page), failed);
+  assert(!JSON.stringify(await events(page)).includes(reference.note));
 }
