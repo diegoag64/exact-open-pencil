@@ -846,8 +846,8 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
   let vector = createVectorController(editor);
   let firstPage = editor.state.currentPageId;
   let history = editor.undo;
-  // Scoped attachments can reverse only the geometry steps they created.
-  const geometryOwners = new WeakMap();
+  // Scoped attachments can reverse only the steps they created.
+  const scopedEditOwners = new WeakMap();
   // A nested slide is picked in the DECK inspector, independently of canvas selection.
   const slidePicks = new WeakMap();
   const trackedUndoSteps = new WeakMap();
@@ -1626,10 +1626,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
 
   function allowed(view, kind) {
     if (local.has(kind) || view.access === "edit") return true;
-    if (view.access !== "move" && view.access !== "geometry") return false;
-    if (kind === "resize") return view.access === "geometry";
-    if (kind === "undo") return geometryOwners.get(history.peekUndo()) === view.token;
-    if (kind === "redo") return geometryOwners.get(history.peekRedo()) === view.token;
+    if (view.access !== "move" && view.access !== "geometry" && view.access !== "agent") return false;
+    if (kind === "resize") return view.access !== "move";
+    if (kind === "opacity") return view.access === "agent";
+    if (kind === "undo") return scopedEditOwners.get(history.peekUndo()) === view.token;
+    if (kind === "redo") return scopedEditOwners.get(history.peekRedo()) === view.token;
     return kind === "move" || kind === "batch";
   }
 
@@ -2145,6 +2146,11 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         break;
       }
       case "opacity": {
+        if (view.access === "agent") {
+          picker = null;
+          editor.updateNodeWithUndo(id, { opacity: intent.value }, "Change opacity");
+          break;
+        }
         // Close each tick synchronously. Only adjacent ticks in this gesture
         // may coalesce, so another writer or Undo can interrupt the picker.
         if (picker?.view !== view.token || picker.id !== id || picker.gesture !== intent.gesture) {
@@ -2364,9 +2370,10 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
       if (kind === "slideAddFirst") slidePicks.set(step, { redo: created });
       if (kind === "slideDelete") slidePicks.set(step, { undo: id, redo: pickedSlide });
       if (kind === "slideResize" || (kind === "slideMoveRow" && pickedSlide)) slidePicks.set(step, { undo: id, redo: id });
-      if ((kind === "move" || kind === "batch" || kind === "resize") && step &&
+      if ((kind === "move" || kind === "batch" || kind === "resize" ||
+          (kind === "opacity" && view.access === "agent")) && step &&
           (!gesturedMove || step.coalesceKey === moveGesture.key)) {
-        geometryOwners.set(step, view.token);
+        scopedEditOwners.set(step, view.token);
       }
       if (variableEdits.has(kind) && kind !== "variableDuplicate" && kind !== "variableReorder" &&
           !variableTokenEdits.has(kind)) variableEntries.add(history.peekUndo());
@@ -2479,7 +2486,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
 
   function attach(id, access = "edit") {
     assertReadable();
-    if (closed || !key(id) || views.has(id) || !["edit", "geometry", "move", "read"].includes(access)) {
+    if (closed || !key(id) || views.has(id) || !["edit", "agent", "geometry", "move", "read"].includes(access)) {
       throw new Error("invalid attachment");
     }
     const view = {
@@ -2512,7 +2519,7 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
     function ownsSteps(kind, ids) {
       return active() && ids.length > 0 && ids.every((id, index) => {
         const step = historyStep(kind, kind === "undo" ? ids.length - 1 - index : index);
-        return step && step.id === id && (access === "edit" || geometryOwners.get(step) === view.token);
+        return step && step.id === id && (access === "edit" || scopedEditOwners.get(step) === view.token);
       });
     }
     function applySteps(kind, ids) {
@@ -2541,6 +2548,9 @@ export function bindDocument(doc, graph, insertShape, initiallyDirty = false, ca
         if (!resizableLayer(node, view.page) || !["RECTANGLE", "FRAME"].includes(node.type)) return null;
         if (!getNodeEditCapability(graph, id).editable) return null;
         return { x: node.x, y: node.y, width: node.width, height: node.height };
+      },
+      canPreviewOpacity(id) {
+        return active() && !specWork && allowed(view, "opacity") && !liveError(view.page, id);
       },
       undoStep: () => active() ? history.peekUndo()?.id : undefined,
       trackUndoStep(id) {

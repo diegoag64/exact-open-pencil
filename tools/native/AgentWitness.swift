@@ -1902,6 +1902,50 @@ extension Board {
         return state?.revision == revision && row.id == card.id && row.x == x && row.y == y &&
           row.width == width && row.height == height && !owner.acting
       }
+      if scenario == "opacity" {
+        func cardPixel() throws -> [CGFloat] {
+          let point = project(CGRect(x: 100, y: 80, width: 0, height: 0)).origin
+          guard let image = bitmapImageRepForCachingDisplay(in: bounds) else { throw Failure("Missing board") }
+          cacheDisplay(in: bounds, to: image)
+          let x = Int((point.x * CGFloat(image.pixelsWide) / bounds.width).rounded())
+          let y = Int((point.y * CGFloat(image.pixelsHigh) / bounds.height).rounded())
+          guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else {
+            throw Failure("Missing opacity sample")
+          }
+          return [color.redComponent, color.greenComponent, color.blueComponent, color.alphaComponent]
+        }
+        func difference(_ sample: [CGFloat], _ other: [CGFloat]) -> CGFloat {
+          zip(sample, other).map { abs($0.0 - $0.1) }.max() ?? 0
+        }
+        let opaque = try cardPixel()
+        try await owner.control("send", prompt: "Fade the card")
+        try await wait("opacity preview") {
+          matches(1, 40, 120, 80) && panel.transcript.string.contains("Preview opacity: 0.5")
+        }
+        try capture("opacity-preview", preview: true, previewX: 40, previewY: 40)
+        let preview = try cardPixel()
+        try expect(difference(preview, opaque) < 2.0 / 255, "Opacity preview changed the card")
+        try Data().write(to: URL(fileURLWithPath: "opacity.ready"))
+        try await wait("opacity commit") {
+          matches(2, 40, 120, 80) && panel.status.stringValue == "Completed" && !panel.undo.isHidden
+        }
+        try expect(owner.state?.conversation.last?.calls.map(\.state) == ["committed"] &&
+                   panel.transcript.string.contains("Update node · Committed"), "Wrong opacity receipt")
+        try capture("opacity-commit", previewX: 40, previewY: 40)
+        let faded = try cardPixel()
+        try expect(difference(faded, opaque) > 8.0 / 255, "Opacity commit did not change the card")
+        panel.undo.performClick(nil)
+        try await wait("undo opacity") { matches(3, 40, 120, 80) && !panel.restore.isHidden }
+        try capture("opacity-undo", previewX: 40, previewY: 40)
+        let undone = try cardPixel()
+        try expect(difference(undone, opaque) < 2.0 / 255, "Undo did not restore opaque pixels")
+        panel.restore.performClick(nil)
+        try await wait("restore opacity") { matches(4, 40, 120, 80) && !panel.undo.isHidden }
+        try capture("opacity-restore", previewX: 40, previewY: 40)
+        let restored = try cardPixel()
+        try expect(difference(restored, faded) < 2.0 / 255, "Restore did not restore faded pixels")
+        return
+      }
       if scenario == "combined" {
         try await owner.control("send", prompt: "Move and resize the card")
         try await wait("combined preview") {
@@ -1978,6 +2022,7 @@ extension Board {
     try await verifyResize("resize")
     try await verifyResize("dimensions")
     try await verifyResize("combined")
+    try await verifyResize("opacity")
 
     func verifyAxes() async throws {
       let previous = active

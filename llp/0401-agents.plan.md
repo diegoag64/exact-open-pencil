@@ -113,6 +113,8 @@
 
 **Step 56.** Move and resize an editable card in one scoped `update_node`. Resolve omitted fields at commit. Refuse the entire change for invalid fields, read-only definitions and move-only grants. Check one history entry through duplicate delivery, Undo and Restore.
 
+**Step 57.** Change a card's opacity in one scoped `update_node`. Preview without committing, then check one history entry through duplicate delivery, Undo and Restore. Refuse invalid values, read-only definitions and insufficient grants without changing the document. An intervening manual edit makes the proposal stale.
+
 ## Proof
 
 [Evidence](../evidence/0401.md) maps the pinned sources and records the Step 1 settings checks: saved model, tool and skill settings read as the pinned app reads them, API, ACP and Harness sessions are described separately, and Cloud sessions are refused. No UI consumes the module, and onboarding, credential storage, streaming, attachments, generation, previews, context and review are mapped but not ported. The `0401/agents` claim remains unmeasured.
@@ -227,4 +229,6 @@
 
 [Step 56 evidence](../evidence/0401.md#step-56-move-and-resize-a-card) follows one call from (40, 40) at 120 × 80 to (96, 120) at 200 × 60. Undo and Restore each change all four fields in one revision.
 
-Next, check the pinned `update_node` opacity change on a card. Bound the value and the grant, check the canvas and preserve the reply history boundary. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.
+[Step 57 evidence](../evidence/0401.md#step-57-change-a-cards-opacity) follows an opacity-only call through preview, duplicate delivery, reply Undo and Restore.
+
+Next, compare a scoped visibility change with pinned `update_node`, including how a hidden card is previewed and restored. Real-companion and credential-store acceptance and prerequisites LLP 0400 and LLP 0201 remain open. The `0401/agents` property remains unmeasured.

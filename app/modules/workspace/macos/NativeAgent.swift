@@ -13,7 +13,7 @@ struct AgentState: Decodable {
   struct Preview: Decodable {
     struct Intent: Decodable {
       let kind, id: String
-      let x, y: CGFloat
+      let x, y, opacity: CGFloat?
     }
     struct Bounds: Decodable {
       let x, y, width, height: CGFloat
