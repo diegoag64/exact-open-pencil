@@ -1480,6 +1480,7 @@ extension Board {
       case deliverAfterCreationUndo = "pair-four-undos-"
       case deliverAfterCreationRedo = "pair-recreated-"
       case deliverAfterFreshEdit = "pair-reedited-"
+      case deliverAfterFreshUndo = "pair-reedited-undo-"
     }
     func twoMoveReply(_ action: PartialReplyAction) async throws {
       mode = "pair"
@@ -1633,7 +1634,8 @@ extension Board {
             if action == .deliverAfterRedos {
               try await deliver(10, firstOnly, 320, 80, redo: nil)
             }
-            let undoCreation = [.deliverAfterCreationUndo, .deliverAfterCreationRedo, .deliverAfterFreshEdit].contains(action)
+            let editRecreatedCard = action == .deliverAfterFreshEdit || action == .deliverAfterFreshUndo
+            let undoCreation = action == .deliverAfterCreationUndo || action == .deliverAfterCreationRedo || editRecreatedCard
             let undoFirstReply = action == .deliverAfterBothUndos || action == .deliverAfterThreeUndos || undoCreation
             if action == .deliverAfterRedos || action == .deliverAfterManualUndo || undoFirstReply {
               history("undo")
@@ -1664,7 +1666,7 @@ extension Board {
                   history("redo")
                   revision = 15
                   try await checkStopped(revision, "creation-redo", neither, 40, 40)
-                  if action == .deliverAfterFreshEdit {
+                  if editRecreatedCard {
                     selectLayers("selectAll")
                     try await wait("reselect recreated card") {
                       state?.selection == [card.id] && xField.isEnabled && xField.doubleValue == 40
@@ -1672,9 +1674,10 @@ extension Board {
                     cardSelected = true
                     try editCardX("224", id: card.id)
                     try await checkStopped(16, "fresh", neither, 224, 40, redo: nil)
-                    try await deliver(16, neither, 224, 40, redo: nil)
+                    if action == .deliverAfterFreshEdit { try await deliver(16, neither, 224, 40, redo: nil) }
                     history("undo")
                     try await checkStopped(17, "fresh-undo", neither, 40, 40)
+                    if action == .deliverAfterFreshUndo { try await deliver(17, neither, 40, 40) }
                     history("redo")
                     try await checkStopped(18, "fresh-redo", neither, 224, 40, redo: nil)
                     return
@@ -1726,5 +1729,6 @@ extension Board {
     try await twoMoveReply(.deliverAfterCreationUndo)
     try await twoMoveReply(.deliverAfterCreationRedo)
     try await twoMoveReply(.deliverAfterFreshEdit)
+    try await twoMoveReply(.deliverAfterFreshUndo)
   }
 }
